@@ -66,6 +66,7 @@ import io.mockk.verify
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
+import kotlin.math.sqrt
 
 class AccelerometerGyroscopeAndMagnetometerMeasurementGeneratorProcessorTest {
 
@@ -151,7 +152,7 @@ class AccelerometerGyroscopeAndMagnetometerMeasurementGeneratorProcessorTest {
             processor.initialStaticSamples
         )
         assertEquals(
-            TriadStaticIntervalDetector.DEFAULT_INSTANTANEOUS_NOISE_LEVEL_FACTOR,
+            TriadStaticIntervalDetector.DEFAULT_THRESHOLD_FACTOR,
             processor.thresholdFactor,
             0.0
         )
@@ -168,7 +169,7 @@ class AccelerometerGyroscopeAndMagnetometerMeasurementGeneratorProcessorTest {
         val baseNoiseLevelAbsoluteThreshold1 =
             processor.baseNoiseLevelAbsoluteThresholdAsMeasurement
         assertEquals(
-            processor.baseNoiseLevelAbsoluteThreshold,
+            sqrt(processor.baseNoiseLevelAbsoluteThreshold),
             baseNoiseLevelAbsoluteThreshold1.value.toDouble(),
             0.0
         )
@@ -275,7 +276,7 @@ class AccelerometerGyroscopeAndMagnetometerMeasurementGeneratorProcessorTest {
             processor.initialStaticSamples
         )
         assertEquals(
-            TriadStaticIntervalDetector.DEFAULT_INSTANTANEOUS_NOISE_LEVEL_FACTOR,
+            TriadStaticIntervalDetector.DEFAULT_THRESHOLD_FACTOR,
             processor.thresholdFactor,
             0.0
         )
@@ -292,7 +293,7 @@ class AccelerometerGyroscopeAndMagnetometerMeasurementGeneratorProcessorTest {
         val baseNoiseLevelAbsoluteThreshold1 =
             processor.baseNoiseLevelAbsoluteThresholdAsMeasurement
         assertEquals(
-            processor.baseNoiseLevelAbsoluteThreshold,
+            sqrt(processor.baseNoiseLevelAbsoluteThreshold),
             baseNoiseLevelAbsoluteThreshold1.value.toDouble(),
             0.0
         )
@@ -749,7 +750,7 @@ class AccelerometerGyroscopeAndMagnetometerMeasurementGeneratorProcessorTest {
         val baseNoiseLevelAbsoluteThreshold1 =
             processor.baseNoiseLevelAbsoluteThresholdAsMeasurement
         assertEquals(
-            TriadStaticIntervalDetector.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD,
+            sqrt(TriadStaticIntervalDetector.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD),
             baseNoiseLevelAbsoluteThreshold1.value.toDouble(),
             0.0
         )

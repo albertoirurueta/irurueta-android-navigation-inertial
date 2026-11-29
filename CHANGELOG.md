@@ -29,6 +29,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Reworked attitude estimators (geomagnetic, fused, double-fused, leveling, leveled relative and relative gyroscope)
   and synced sensor collectors on top of the new shared attitude estimation base.
 - Updated Gradle wrapper and dependency versions; the release workflow replaces the former `publish` workflow.
+- Updated the irurueta dependencies to `irurueta-navigation` 1.8.3, `irurueta-navigation-inertial` 1.12.1,
+  `irurueta-navigation-inertial-extra` 1.9.1, `irurueta-android-glutils` 1.2.0, `irurueta-android-gl-cube` 1.2.0 and
+  `irurueta-android-test-utils` 1.3.3. They are built for Java 21 class files, so CI now builds with JDK 21.
+- The library follows the upstream defaults of the static interval detectors: the base noise level absolute
+  threshold, exposed as a measurement, is now `sqrt(TriadStaticIntervalDetector.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD)`
+  (previously the raw value), and the measurement generator processors default `thresholdFactor` to
+  `TriadStaticIntervalDetector.DEFAULT_THRESHOLD_FACTOR` (4.0, previously 9.0). Unit tests reference the upstream
+  constants instead of literals.
 
 ### Removed
 
