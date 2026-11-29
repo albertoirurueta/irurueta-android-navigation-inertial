@@ -29,6 +29,7 @@ import com.irurueta.android.navigation.inertial.processors.filters.LowPassAverag
 import com.irurueta.android.navigation.inertial.processors.filters.MeanAveragingFilter
 import com.irurueta.android.navigation.inertial.processors.filters.MedianAveragingFilter
 import com.irurueta.android.navigation.inertial.test.LocationActivity
+import com.irurueta.android.testutils.ConditionalIgnoreRule
 import com.irurueta.android.testutils.RequiresRealDevice
 import io.mockk.spyk
 import org.junit.Assert.assertEquals
@@ -39,6 +40,9 @@ import org.junit.Rule
 import org.junit.Test
 
 class AccurateLevelingEstimatorTest {
+
+    @get:Rule
+    val conditionalIgnoreRule = ConditionalIgnoreRule()
 
     @get:Rule
     val permissionRule: GrantPermissionRule = GrantPermissionRule.grant(

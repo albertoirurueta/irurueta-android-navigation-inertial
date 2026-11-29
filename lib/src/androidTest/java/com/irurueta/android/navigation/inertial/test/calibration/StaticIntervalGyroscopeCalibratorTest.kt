@@ -24,6 +24,7 @@ import com.irurueta.android.navigation.inertial.ThreadSyncHelper
 import com.irurueta.android.navigation.inertial.calibration.StaticIntervalGyroscopeCalibrator
 import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorType
 import com.irurueta.android.navigation.inertial.collectors.measurements.GyroscopeSensorType
+import com.irurueta.android.testutils.ConditionalIgnoreRule
 import com.irurueta.android.testutils.RequiresRealDevice
 import com.irurueta.numerical.robust.RobustEstimatorMethod
 import org.junit.Before
@@ -31,6 +32,9 @@ import org.junit.Rule
 import org.junit.Test
 
 class StaticIntervalGyroscopeCalibratorTest {
+
+    @get:Rule
+    val conditionalIgnoreRule = ConditionalIgnoreRule()
 
     private val syncHelper = ThreadSyncHelper()
 

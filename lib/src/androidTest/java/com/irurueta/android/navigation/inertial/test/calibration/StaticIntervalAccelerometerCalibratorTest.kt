@@ -27,6 +27,7 @@ import com.irurueta.android.navigation.inertial.ThreadSyncHelper
 import com.irurueta.android.navigation.inertial.calibration.StaticIntervalAccelerometerCalibrator
 import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorType
 import com.irurueta.android.navigation.inertial.test.LocationActivity
+import com.irurueta.android.testutils.ConditionalIgnoreRule
 import com.irurueta.android.testutils.RequiresRealDevice
 import com.irurueta.numerical.robust.RobustEstimatorMethod
 import io.mockk.spyk
@@ -38,6 +39,9 @@ import org.junit.Rule
 import org.junit.Test
 
 class StaticIntervalAccelerometerCalibratorTest {
+
+    @get:Rule
+    val conditionalIgnoreRule = ConditionalIgnoreRule()
 
     private val syncHelper = ThreadSyncHelper()
 

@@ -26,6 +26,7 @@ import com.irurueta.android.navigation.inertial.ThreadSyncHelper
 import com.irurueta.android.navigation.inertial.calibration.noise.GyroscopeNormEstimator
 import com.irurueta.android.navigation.inertial.test.LocationActivity
 import com.irurueta.android.navigation.inertial.toNEDPosition
+import com.irurueta.android.testutils.ConditionalIgnoreRule
 import com.irurueta.android.testutils.RequiresRealDevice
 import com.irurueta.navigation.frames.CoordinateTransformation
 import com.irurueta.navigation.frames.ECEFPosition
@@ -48,6 +49,9 @@ import org.junit.Rule
 import org.junit.Test
 
 class GyroscopeNormEstimatorTest {
+
+    @get:Rule
+    val conditionalIgnoreRule = ConditionalIgnoreRule()
 
     @get:Rule
     val permissionRule: GrantPermissionRule = GrantPermissionRule.grant(

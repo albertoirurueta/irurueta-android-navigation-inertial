@@ -38,6 +38,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   `TriadStaticIntervalDetector.DEFAULT_THRESHOLD_FACTOR` (4.0, previously 9.0). Unit tests reference the upstream
   constants instead of literals.
 
+### Fixed
+
+- `LocationService.getCurrentLocation` no longer crashes with a `NullPointerException` when the location provider
+  reports that no location can be determined (for example on an emulator without a simulated position); the listener
+  is simply not called in that case.
+- Instrumented tests annotated with `@RequiresRealDevice` now declare `ConditionalIgnoreRule`, so they are actually
+  skipped on emulators instead of running and failing there.
+
 ### Removed
 
 - Numerical utilities (factorial, matrix exponential, Pade approximant, quaternion step integrators and quadrature

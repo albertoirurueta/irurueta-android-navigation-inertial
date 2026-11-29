@@ -153,6 +153,10 @@ class LocationService(val context: Context) {
      * This method returns immediately and notifies in provided listener when location is found.
      * Current location request can be cancelled by calling [cancelCurrentLocation].
      * Once the request is cancelled, provider listener is no longer called.
+     * The underlying providers report a null location when none can be determined (for instance
+     * when the device has no location fix, as happens on an emulator without a simulated position).
+     * In that case the listener is not called at all, so callers that wait for the callback must use
+     * a timeout.
      * There are no guarantees on which thread the listener will be called on. This will depend on
      * Android version on the device and whether Google Play Services location provider is available
      * or not.
@@ -165,8 +169,9 @@ class LocationService(val context: Context) {
             val token = cancellationTokenSource.token
             val locationRequest = CurrentLocationRequest.Builder().build()
             fusedLocationClient.getCurrentLocation(locationRequest, token)
-                .addOnSuccessListener { location ->
-                    listener.onCurrentLocation(location)
+                .addOnSuccessListener { location: Location? ->
+                    // the fused provider reports null when no location can be determined
+                    location?.let { listener.onCurrentLocation(it) }
                 }
         } else {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -179,9 +184,10 @@ class LocationService(val context: Context) {
                     FUSED_PROVIDER,
                     cancellationSignal,
                     Executors.newCachedThreadPool()
-                ) { location ->
+                ) { location: Location? ->
                     cancellationSignal = null
-                    listener.onCurrentLocation(location)
+                    // the location manager reports null when no location can be determined
+                    location?.let { listener.onCurrentLocation(it) }
                 }
             } else {
                 @Suppress("DEPRECATION")
@@ -382,6 +388,7 @@ class LocationService(val context: Context) {
     fun interface OnCurrentLocationListener {
         /**
          * Called when new location is received or a recent cached location is available.
+         * It is not called when no location can be determined.
          *
          * @param location current location.
          */
