@@ -84,6 +84,10 @@ sonar {
         property("sonar.sourceEncoding", "UTF-8")
         property("sonar.sources", "src/main/java")
         property("sonar.exclusions", "**/*Test*/**,*.json,'**/*test*/**,**/.gradle/**,**/R.class")
+        // The legacy `old` package is scheduled for deletion and holds near copies of current
+        // classes; without this, any new line in a class that has an `old` copy is reported as
+        // duplicated new code.
+        property("sonar.cpd.exclusions", "**/old/**")
 
         val libraries = project.android.sdkDirectory.path + "/platforms/android-36/android.jar"
         property("sonar.libraries", libraries)
