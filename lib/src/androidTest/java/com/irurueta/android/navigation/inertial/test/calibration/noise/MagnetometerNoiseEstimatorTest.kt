@@ -186,6 +186,7 @@ class MagnetometerNoiseEstimatorTest {
         assertEquals(elapsedTime.toDouble(), elapsedTime1.value.toDouble(), 0.0)
     }
 
+    @RequiresRealDevice
     @Test
     fun estimatedResult_whenDeviceStatic_returnsValueCloseToExpectedGravity() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
