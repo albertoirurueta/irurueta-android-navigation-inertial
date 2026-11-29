@@ -93,10 +93,10 @@ xref:pose-estimators.adoc[Pose estimators] for the other options.
 
 == Building from source
 
-Run Gradle with JDK 21. The irurueta dependencies (`irurueta-navigation`, `irurueta-navigation-inertial`,
-`irurueta-navigation-inertial-extra` and the Android GL and test utilities) are published as Java 21 class files, so
-the unit tests, which run on the host JVM, cannot load them on an older JDK. The library itself still targets JVM 17
-bytecode.
+Run Gradle with JDK 21. The pure-Java irurueta dependencies (`irurueta-navigation`, `irurueta-navigation-inertial`,
+`irurueta-navigation-inertial-extra` and their transitive `irurueta-algebra` and `irurueta-numerical`) are published
+as Java 21 class files, so the compiler and the unit tests, which run on the host JVM, cannot load them on an older
+JDK. The library itself still targets JVM 17 bytecode.
 
 [source,bash]
 ----
