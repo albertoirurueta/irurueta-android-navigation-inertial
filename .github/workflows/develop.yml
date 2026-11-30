@@ -3,7 +3,7 @@ name: Develop
 on:
   push:
     branches: [ develop ]
-  # Build, tests and lint also run on pull requests; Sonar, Pages and publishing stay push-only.
+  # Build, tests, lint and Sonar also run on pull requests; Pages and publishing stay push-only.
   pull_request:
     branches: [ develop, main ]
   workflow_dispatch:
@@ -111,8 +111,13 @@ jobs:
           sarif_file: app/build/reports/lint-results-debug.sarif
           category: android-lint-app
 
+      # SonarCloud Automatic Analysis is off, so this scan is the only Sonar analysis: it also runs on
+      # pull requests. Pull requests from forks and from Dependabot get no SONAR_TOKEN, so they skip it.
       - name: Run SonarCloud analysis
-        if: github.event_name != 'pull_request'
+        if: >-
+          github.event_name != 'pull_request' ||
+          (github.event.pull_request.head.repo.full_name == github.repository &&
+          github.actor != 'dependabot[bot]')
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
