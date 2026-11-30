@@ -523,8 +523,8 @@ class AccelerometerAndGyroscopeMeasurementGeneratorProcessor(
     ) {
         // convert from device ENU coordinates to local plane NED coordinates
         measurement.toNed(nedMeasurement)
-        // convert to triad taking into account measurement bias if available
-        nedMeasurement.toTriad(accelerationTriad)
+        // convert to triad using raw (uncompensated) values, since calibration estimates the bias
+        nedMeasurement.toRawTriad(accelerationTriad)
 
         kinematics.specificForceTriad = accelerationTriad
         result.kinematics = kinematics
@@ -541,7 +541,7 @@ class AccelerometerAndGyroscopeMeasurementGeneratorProcessor(
     ) {
         // convert from device ENU coordinates to local plane NED coordinates
         measurement.toNed(nedGyroscopeMeasurement)
-        nedGyroscopeMeasurement.toTriad(angularSpeedTriad)
+        nedGyroscopeMeasurement.toRawTriad(angularSpeedTriad)
 
         // set gyroscope information
         kinematics.angularRateTriad = angularSpeedTriad

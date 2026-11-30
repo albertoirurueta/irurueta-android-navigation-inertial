@@ -54,10 +54,20 @@ class AccelerometerSensorMeasurementNormConverterTest {
 
         val norm = AccelerometerSensorMeasurementNormConverter.convert(measurement)
 
-        val x = ax.toDouble() + bx.toDouble()
-        val y = ay.toDouble() + by.toDouble()
-        val z = az.toDouble() + bz.toDouble()
+        val x = ax.toDouble() - bx.toDouble()
+        val y = ay.toDouble() - by.toDouble()
+        val z = az.toDouble() - bz.toDouble()
         val expectedNorm = sqrt(x * x + y * y + z * z)
         assertEquals(expectedNorm, norm, 0.0)
+    }
+
+    @Test
+    fun convert_whenUncalibratedEqualsCalibratedPlusBias_returnsCalibratedNorm() {
+        val measurement =
+            AccelerometerSensorMeasurement(3.0f + 1.0f, 0.0f - 2.0f, 4.0f + 0.5f, 1.0f, -2.0f, 0.5f)
+
+        val norm = AccelerometerSensorMeasurementNormConverter.convert(measurement)
+
+        assertEquals(5.0, norm, 1e-6)
     }
 }

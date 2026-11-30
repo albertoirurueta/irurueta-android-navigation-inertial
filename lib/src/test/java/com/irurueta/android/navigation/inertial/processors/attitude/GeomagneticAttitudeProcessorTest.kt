@@ -503,17 +503,17 @@ class GeomagneticAttitudeProcessorTest {
             getPrivateProperty(BaseGeomagneticAttitudeProcessor::class, processor, "triad")
         requireNotNull(triad)
         assertEquals(
-            bx.toDouble() + hardIronX.toDouble(),
+            bx.toDouble() - hardIronX.toDouble(),
             triad.valueY,
             0.0
         )
         assertEquals(
-            by.toDouble() + hardIronY.toDouble(),
+            by.toDouble() - hardIronY.toDouble(),
             triad.valueX,
             0.0
         )
         assertEquals(
-            bz.toDouble() + hardIronZ.toDouble(),
+            bz.toDouble() - hardIronZ.toDouble(),
             -triad.valueZ,
             0.0
         )

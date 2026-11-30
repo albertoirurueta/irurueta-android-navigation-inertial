@@ -258,9 +258,9 @@ class AccurateRelativeGyroscopeAttitudeProcessorTest {
         // check
         verify(exactly = 1) {
             triadSpy.setValueCoordinates(
-                wx.toDouble() + bx.toDouble(),
-                wy.toDouble() + by.toDouble(),
-                wz.toDouble() + bz.toDouble()
+                wx.toDouble() - bx.toDouble(),
+                wy.toDouble() - by.toDouble(),
+                wz.toDouble() - bz.toDouble()
             )
         }
         verify(exactly = 1) {
@@ -269,9 +269,9 @@ class AccurateRelativeGyroscopeAttitudeProcessorTest {
                 0.0,
                 0.0,
                 0.0,
-                wx.toDouble() + bx.toDouble(),
-                wy.toDouble() + by.toDouble(),
-                wz.toDouble() + bz.toDouble(),
+                wx.toDouble() - bx.toDouble(),
+                wy.toDouble() - by.toDouble(),
+                wz.toDouble() - bz.toDouble(),
                 INTERVAL_SECONDS,
                 internalAttitude
             )
@@ -342,9 +342,9 @@ class AccurateRelativeGyroscopeAttitudeProcessorTest {
         // check
         verify(exactly = 1) {
             triadSpy.setValueCoordinates(
-                wx.toDouble() + bx.toDouble(),
-                wy.toDouble() + by.toDouble(),
-                wz.toDouble() + bz.toDouble()
+                wx.toDouble() - bx.toDouble(),
+                wy.toDouble() - by.toDouble(),
+                wz.toDouble() - bz.toDouble()
             )
         }
         verify(exactly = 1) {
@@ -353,9 +353,9 @@ class AccurateRelativeGyroscopeAttitudeProcessorTest {
                 0.0,
                 0.0,
                 0.0,
-                wx.toDouble() + bx.toDouble(),
-                wy.toDouble() + by.toDouble(),
-                wz.toDouble() + bz.toDouble(),
+                wx.toDouble() - bx.toDouble(),
+                wy.toDouble() - by.toDouble(),
+                wz.toDouble() - bz.toDouble(),
                 INTERVAL_SECONDS,
                 internalAttitude
             )

@@ -852,9 +852,24 @@ class AccelerometerSensorMeasurementTest {
         measurement.toTriad(triad2)
 
         // check
-        assertEquals(ax.toDouble() + bx.toDouble(), triad1.valueX, 0.0)
-        assertEquals(ay.toDouble() + by.toDouble(), triad1.valueY, 0.0)
-        assertEquals(az.toDouble() + bz.toDouble(), triad1.valueZ, 0.0)
+        assertEquals(ax.toDouble() - bx.toDouble(), triad1.valueX, 0.0)
+        assertEquals(ay.toDouble() - by.toDouble(), triad1.valueY, 0.0)
+        assertEquals(az.toDouble() - bz.toDouble(), triad1.valueZ, 0.0)
+        assertEquals(AccelerationUnit.METERS_PER_SQUARED_SECOND, triad1.unit)
+        assertEquals(triad1, triad2)
+    }
+
+    @Test
+    fun toRawTriad_ignoresBias() {
+        val measurement = AccelerometerSensorMeasurement(1.0f, 2.0f, 3.0f, 0.1f, 0.2f, 0.3f)
+
+        val triad1 = measurement.toRawTriad()
+        val triad2 = AccelerationTriad()
+        measurement.toRawTriad(triad2)
+
+        assertEquals(1.0, triad1.valueX, 0.0)
+        assertEquals(2.0, triad1.valueY, 0.0)
+        assertEquals(3.0, triad1.valueZ, 0.0)
         assertEquals(AccelerationUnit.METERS_PER_SQUARED_SECOND, triad1.unit)
         assertEquals(triad1, triad2)
     }
@@ -917,9 +932,9 @@ class AccelerometerSensorMeasurementTest {
         val norm = measurement.toNorm()
 
         // check
-        val x = ax.toDouble() + bx.toDouble()
-        val y = ay.toDouble() + by.toDouble()
-        val z = az.toDouble() + bz.toDouble()
+        val x = ax.toDouble() - bx.toDouble()
+        val y = ay.toDouble() - by.toDouble()
+        val z = az.toDouble() - bz.toDouble()
         val expected = sqrt(x * x + y * y + z * z)
         assertEquals(expected, norm, 0.0)
     }

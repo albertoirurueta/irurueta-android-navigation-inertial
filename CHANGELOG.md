@@ -19,11 +19,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   processors, gyroscope predictor, accelerometer/magnetometer correctors, phi matrix estimators, process noise
   covariance integrators and external acceleration covariance estimators).
 - Antora documentation site under `docs/`.
+- `toRawTriad()` on the accelerometer, gyroscope and magnetometer sensor measurements (and `convertRaw` on their triad
+  converters) to get the reading without bias compensation. Calibration measurement generators and interval detectors use it.
 - Gitflow GitHub Actions workflows: `develop` (build and tests), `main` release, `sync` and `security` scans, plus
   Dependabot configuration.
 
 ### Changed
 
+- The bias of uncalibrated sensors is now subtracted instead of added: `toTriad()` and `toNorm()` return
+  `uncalibrated - bias`, as Android defines `uncalibrated = calibrated + bias` (the magnetometer bias is the hard
+  iron). Previously the bias was doubled in every attitude, pose, zero-velocity and detection consumer.
 - Refactored the library: calibrators now use internal accelerometer, gyroscope and magnetometer calibrator builders,
   and measurement generators delegate to dedicated measurement generator processors.
 - Reworked attitude estimators (geomagnetic, fused, double-fused, leveling, leveled relative and relative gyroscope)

@@ -1804,15 +1804,15 @@ class AccelerometerAndGyroscopeMeasurementGeneratorProcessorTest {
 
         val timedBodyKinematics = slot.captured
         assertEquals(
-            ay.toDouble() + by.toDouble(), timedBodyKinematics.kinematics.fx,
+            ay.toDouble(), timedBodyKinematics.kinematics.fx,
             0.0
         )
         assertEquals(
-            ax.toDouble() + bx.toDouble(), timedBodyKinematics.kinematics.fy,
+            ax.toDouble(), timedBodyKinematics.kinematics.fy,
             0.0
         )
         assertEquals(
-            -az.toDouble() - bz.toDouble(), timedBodyKinematics.kinematics.fz,
+            -az.toDouble(), timedBodyKinematics.kinematics.fz,
             0.0
         )
         assertEquals(0.0, timedBodyKinematics.kinematics.angularRateX, 0.0)
@@ -1898,15 +1898,15 @@ class AccelerometerAndGyroscopeMeasurementGeneratorProcessorTest {
 
         val timedBodyKinematics = slot.captured
         assertEquals(
-            ay.toDouble() + by.toDouble(), timedBodyKinematics.kinematics.fx,
+            ay.toDouble(), timedBodyKinematics.kinematics.fx,
             0.0
         )
         assertEquals(
-            ax.toDouble() + bx.toDouble(), timedBodyKinematics.kinematics.fy,
+            ax.toDouble(), timedBodyKinematics.kinematics.fy,
             0.0
         )
         assertEquals(
-            -az.toDouble() - bz.toDouble(), timedBodyKinematics.kinematics.fz,
+            -az.toDouble(), timedBodyKinematics.kinematics.fz,
             0.0
         )
         assertEquals(0.0, timedBodyKinematics.kinematics.angularRateX, 0.0)
@@ -1983,15 +1983,15 @@ class AccelerometerAndGyroscopeMeasurementGeneratorProcessorTest {
 
         val bodyKinematics = slot.captured
         assertEquals(
-            ay.toDouble() + by.toDouble(), bodyKinematics.kinematics.fx,
+            ay.toDouble(), bodyKinematics.kinematics.fx,
             0.0
         )
         assertEquals(
-            ax.toDouble() + bx.toDouble(), bodyKinematics.kinematics.fy,
+            ax.toDouble(), bodyKinematics.kinematics.fy,
             0.0
         )
         assertEquals(
-            -az.toDouble() - bz.toDouble(), bodyKinematics.kinematics.fz,
+            -az.toDouble(), bodyKinematics.kinematics.fz,
             0.0
         )
         assertEquals(0.0, bodyKinematics.kinematics.angularRateX, 0.0)
@@ -2079,15 +2079,15 @@ class AccelerometerAndGyroscopeMeasurementGeneratorProcessorTest {
 
         val bodyKinematics = slot.captured
         assertEquals(
-            ay.toDouble() + by.toDouble(), bodyKinematics.kinematics.fx,
+            ay.toDouble(), bodyKinematics.kinematics.fx,
             0.0
         )
         assertEquals(
-            ax.toDouble() + bx.toDouble(), bodyKinematics.kinematics.fy,
+            ax.toDouble(), bodyKinematics.kinematics.fy,
             0.0
         )
         assertEquals(
-            -az.toDouble() - bz.toDouble(), bodyKinematics.kinematics.fz,
+            -az.toDouble(), bodyKinematics.kinematics.fz,
             0.0
         )
         assertEquals(0.0, bodyKinematics.kinematics.angularRateX, 0.0)
@@ -2175,15 +2175,15 @@ class AccelerometerAndGyroscopeMeasurementGeneratorProcessorTest {
 
         val bodyKinematics = slot.captured
         assertEquals(
-            ay.toDouble() + by.toDouble(), bodyKinematics.kinematics.fx,
+            ay.toDouble(), bodyKinematics.kinematics.fx,
             0.0
         )
         assertEquals(
-            ax.toDouble() + bx.toDouble(), bodyKinematics.kinematics.fy,
+            ax.toDouble(), bodyKinematics.kinematics.fy,
             0.0
         )
         assertEquals(
-            -az.toDouble() - bz.toDouble(), bodyKinematics.kinematics.fz,
+            -az.toDouble(), bodyKinematics.kinematics.fz,
             0.0
         )
         assertEquals(0.0, bodyKinematics.kinematics.angularRateX, 0.0)
@@ -2272,15 +2272,15 @@ class AccelerometerAndGyroscopeMeasurementGeneratorProcessorTest {
 
         val bodyKinematics = slot.captured
         assertEquals(
-            ay.toDouble() + by.toDouble(), bodyKinematics.kinematics.fx,
+            ay.toDouble(), bodyKinematics.kinematics.fx,
             0.0
         )
         assertEquals(
-            ax.toDouble() + bx.toDouble(), bodyKinematics.kinematics.fy,
+            ax.toDouble(), bodyKinematics.kinematics.fy,
             0.0
         )
         assertEquals(
-            -az.toDouble() - bz.toDouble(), bodyKinematics.kinematics.fz,
+            -az.toDouble(), bodyKinematics.kinematics.fz,
             0.0
         )
         assertEquals(0.0, bodyKinematics.kinematics.angularRateX, 0.0)
@@ -2818,9 +2818,9 @@ class AccelerometerAndGyroscopeMeasurementGeneratorProcessorTest {
         processor.processGyroscopeMeasurement(measurement)
 
         // check
-        assertEquals(wy.toDouble() + by.toDouble(), kinematics.angularRateX, 0.0)
-        assertEquals(wx.toDouble() + bx.toDouble(), kinematics.angularRateY, 0.0)
-        assertEquals(-wz.toDouble() - bz.toDouble(), kinematics.angularRateZ, 0.0)
+        assertEquals(wy.toDouble(), kinematics.angularRateX, 0.0)
+        assertEquals(wx.toDouble(), kinematics.angularRateY, 0.0)
+        assertEquals(-wz.toDouble(), kinematics.angularRateZ, 0.0)
         assertEquals(1, processor.numberOfProcessedGyroscopeMeasurements)
     }
 
@@ -2881,9 +2881,9 @@ class AccelerometerAndGyroscopeMeasurementGeneratorProcessorTest {
         processor.processGyroscopeMeasurement(measurement)
 
         // check
-        assertEquals(wy.toDouble() + by.toDouble(), kinematics.angularRateX, 0.0)
-        assertEquals(wx.toDouble() + bx.toDouble(), kinematics.angularRateY, 0.0)
-        assertEquals(-wz.toDouble() - bz.toDouble(), kinematics.angularRateZ, 0.0)
+        assertEquals(wy.toDouble(), kinematics.angularRateX, 0.0)
+        assertEquals(wx.toDouble(), kinematics.angularRateY, 0.0)
+        assertEquals(-wz.toDouble(), kinematics.angularRateZ, 0.0)
         assertEquals(1, processor.numberOfProcessedGyroscopeMeasurements)
 
         verify(exactly = 1) {
@@ -2956,9 +2956,9 @@ class AccelerometerAndGyroscopeMeasurementGeneratorProcessorTest {
         processor.processGyroscopeMeasurement(measurement)
 
         // check
-        assertEquals(wy.toDouble() + by.toDouble(), kinematics.angularRateX, 0.0)
-        assertEquals(wx.toDouble() + bx.toDouble(), kinematics.angularRateY, 0.0)
-        assertEquals(-wz.toDouble() - bz.toDouble(), kinematics.angularRateZ, 0.0)
+        assertEquals(wy.toDouble(), kinematics.angularRateX, 0.0)
+        assertEquals(wx.toDouble(), kinematics.angularRateY, 0.0)
+        assertEquals(-wz.toDouble(), kinematics.angularRateZ, 0.0)
         assertEquals(1, processor.numberOfProcessedGyroscopeMeasurements)
 
         verify(exactly = 1) {
@@ -3031,9 +3031,9 @@ class AccelerometerAndGyroscopeMeasurementGeneratorProcessorTest {
         processor.processGyroscopeMeasurement(measurement)
 
         // check
-        assertEquals(wy.toDouble() + by.toDouble(), kinematics.angularRateX, 0.0)
-        assertEquals(wx.toDouble() + bx.toDouble(), kinematics.angularRateY, 0.0)
-        assertEquals(-wz.toDouble() - bz.toDouble(), kinematics.angularRateZ, 0.0)
+        assertEquals(wy.toDouble(), kinematics.angularRateX, 0.0)
+        assertEquals(wx.toDouble(), kinematics.angularRateY, 0.0)
+        assertEquals(-wz.toDouble(), kinematics.angularRateZ, 0.0)
         assertEquals(1, processor.numberOfProcessedGyroscopeMeasurements)
 
         verify(exactly = 1) {
@@ -3106,9 +3106,9 @@ class AccelerometerAndGyroscopeMeasurementGeneratorProcessorTest {
         processor.processGyroscopeMeasurement(measurement)
 
         // check
-        assertEquals(wy.toDouble() + by.toDouble(), kinematics.angularRateX, 0.0)
-        assertEquals(wx.toDouble() + bx.toDouble(), kinematics.angularRateY, 0.0)
-        assertEquals(-wz.toDouble() - bz.toDouble(), kinematics.angularRateZ, 0.0)
+        assertEquals(wy.toDouble(), kinematics.angularRateX, 0.0)
+        assertEquals(wx.toDouble(), kinematics.angularRateY, 0.0)
+        assertEquals(-wz.toDouble(), kinematics.angularRateZ, 0.0)
         assertEquals(1, processor.numberOfProcessedGyroscopeMeasurements)
 
         verify(exactly = 0) {

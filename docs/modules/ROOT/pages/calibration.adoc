@@ -43,6 +43,14 @@ and recommends `StaticIntervalAccelerometerCalibrator` instead.
 recommends `StaticIntervalMagnetometerCalibrator` instead for better results.
 |===
 
+=== Raw measurements
+
+Measurements handed to a calibrator are built with `toRawTriad()`, i.e. the raw uncalibrated readings without
+subtracting the sensor bias reported by Android, since the calibration estimates the bias itself. The interval
+detectors also work on raw values, so the accumulated averages that the single-sensor calibrators use as measurements
+are raw too, and a change in the bias estimated by Android cannot end a static interval. Noise estimation uses the
+compensated values (`toTriad()` / `toNorm()`). See the bias convention in xref:sensor-collectors.adoc[Sensor collectors].
+
 === Lifecycle
 
 [mermaid]

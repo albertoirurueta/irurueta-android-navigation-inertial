@@ -54,10 +54,20 @@ class GyroscopeSensorMeasurementNormConverterTest {
 
         val norm = GyroscopeSensorMeasurementNormConverter.convert(measurement)
 
-        val x = wx.toDouble() + bx.toDouble()
-        val y = wy.toDouble() + by.toDouble()
-        val z = wz.toDouble() + bz.toDouble()
+        val x = wx.toDouble() - bx.toDouble()
+        val y = wy.toDouble() - by.toDouble()
+        val z = wz.toDouble() - bz.toDouble()
         val expectedNorm = sqrt(x * x + y * y + z * z)
         assertEquals(expectedNorm, norm, 0.0)
+    }
+
+    @Test
+    fun convert_whenKnownValues_subtractsBias() {
+        // compensated = (4 - 1, 6 - 2, 1 - 1) = (3, 4, 0)
+        val measurement = GyroscopeSensorMeasurement(4.0f, 6.0f, 1.0f, 1.0f, 2.0f, 1.0f)
+
+        val norm = GyroscopeSensorMeasurementNormConverter.convert(measurement)
+
+        assertEquals(5.0, norm, 1e-12)
     }
 }

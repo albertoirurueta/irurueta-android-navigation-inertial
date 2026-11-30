@@ -58,17 +58,42 @@ class MagnetometerSensorMeasurementTriadConverterTest {
         val triad2 = MagnetometerSensorMeasurementTriadConverter.convert(measurement)
 
         assertEquals(
-            bx.toDouble() + hardIronX.toDouble(), triad1.valueX,
+            bx.toDouble() - hardIronX.toDouble(), triad1.valueX,
             0.0
         )
         assertEquals(
-            by.toDouble() + hardIronY.toDouble(), triad1.valueY,
+            by.toDouble() - hardIronY.toDouble(), triad1.valueY,
             0.0
         )
         assertEquals(
-            bz.toDouble() + hardIronZ.toDouble(), triad1.valueZ,
+            bz.toDouble() - hardIronZ.toDouble(), triad1.valueZ,
             0.0
         )
+        assertEquals(MagneticFluxDensityUnit.MICROTESLA, triad1.unit)
+        assertEquals(triad1, triad2)
+    }
+
+    @Test
+    fun convert_whenKnownPair_subtractsHardIron() {
+        val measurement = MagnetometerSensorMeasurement(30.0f, -20.0f, 10.0f, 5.0f, -4.0f, 2.0f)
+
+        val triad = MagnetometerSensorMeasurementTriadConverter.convert(measurement)
+
+        assertEquals(25.0, triad.valueX, 0.0)
+        assertEquals(-16.0, triad.valueY, 0.0)
+        assertEquals(8.0, triad.valueZ, 0.0)
+    }
+
+    @Test
+    fun convertRaw_whenHardIron_ignoresHardIron() {
+        val measurement = MagnetometerSensorMeasurement(30.0f, -20.0f, 10.0f, 5.0f, -4.0f, 2.0f)
+        val triad1 = MagneticFluxDensityTriad()
+        MagnetometerSensorMeasurementTriadConverter.convertRaw(measurement, triad1)
+        val triad2 = MagnetometerSensorMeasurementTriadConverter.convertRaw(measurement)
+
+        assertEquals(30.0, triad1.valueX, 0.0)
+        assertEquals(-20.0, triad1.valueY, 0.0)
+        assertEquals(10.0, triad1.valueZ, 0.0)
         assertEquals(MagneticFluxDensityUnit.MICROTESLA, triad1.unit)
         assertEquals(triad1, triad2)
     }

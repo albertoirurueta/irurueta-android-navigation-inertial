@@ -180,8 +180,8 @@ class AccelerometerMeasurementGeneratorProcessor(
     ) {
         // convert from device ENU coordinates to local plane NED coordinates
         measurement.toNed(nedMeasurement)
-        // convert to triad taking into account measurement bias if available
-        nedMeasurement.toTriad(accelerationTriad)
+        // convert to triad using raw (uncompensated) values, since calibration estimates the bias
+        nedMeasurement.toRawTriad(accelerationTriad)
 
         result.specificForceTriad = accelerationTriad
     }

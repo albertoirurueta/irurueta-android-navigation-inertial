@@ -233,15 +233,15 @@ class RelativeGyroscopeAttitudeProcessorTest {
         // check
         verify(exactly = 1) {
             triadSpy.setValueCoordinates(
-                wx.toDouble() + bx.toDouble(),
-                wy.toDouble() + by.toDouble(),
-                wz.toDouble() + bz.toDouble()
+                wx.toDouble() - bx.toDouble(),
+                wy.toDouble() - by.toDouble(),
+                wz.toDouble() - bz.toDouble()
             )
         }
 
-        val expectedRoll = (wx.toDouble() + bx.toDouble()) * INTERVAL_SECONDS
-        val expectedPitch = (wy.toDouble() + by.toDouble()) * INTERVAL_SECONDS
-        val expectedYaw = (wz.toDouble() + bz.toDouble()) * INTERVAL_SECONDS
+        val expectedRoll = (wx.toDouble() - bx.toDouble()) * INTERVAL_SECONDS
+        val expectedPitch = (wy.toDouble() - by.toDouble()) * INTERVAL_SECONDS
+        val expectedYaw = (wz.toDouble() - bz.toDouble()) * INTERVAL_SECONDS
         verify(exactly = 1) {
             deltaAttitudeSpy.setFromEulerAngles(
                 expectedRoll,
@@ -308,15 +308,15 @@ class RelativeGyroscopeAttitudeProcessorTest {
         // check
         verify(exactly = 1) {
             triadSpy.setValueCoordinates(
-                wx.toDouble() + bx.toDouble(),
-                wy.toDouble() + by.toDouble(),
-                wz.toDouble() + bz.toDouble()
+                wx.toDouble() - bx.toDouble(),
+                wy.toDouble() - by.toDouble(),
+                wz.toDouble() - bz.toDouble()
             )
         }
 
-        val expectedRoll = (wx.toDouble() + bx.toDouble()) * INTERVAL_SECONDS
-        val expectedPitch = (wy.toDouble() + by.toDouble()) * INTERVAL_SECONDS
-        val expectedYaw = (wz.toDouble() + bz.toDouble()) * INTERVAL_SECONDS
+        val expectedRoll = (wx.toDouble() - bx.toDouble()) * INTERVAL_SECONDS
+        val expectedPitch = (wy.toDouble() - by.toDouble()) * INTERVAL_SECONDS
+        val expectedYaw = (wz.toDouble() - bz.toDouble()) * INTERVAL_SECONDS
         verify(exactly = 1) {
             deltaAttitudeSpy.setFromEulerAngles(
                 expectedRoll,

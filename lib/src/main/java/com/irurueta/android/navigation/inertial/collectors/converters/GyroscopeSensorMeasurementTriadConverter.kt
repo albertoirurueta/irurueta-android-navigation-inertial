@@ -23,6 +23,8 @@ import com.irurueta.units.AngularSpeedUnit
 /**
  * Converts a [com.irurueta.android.navigation.inertial.collectors.measurements.GyroscopeSensorMeasurement] into an [com.irurueta.navigation.inertial.calibration.AngularSpeedTriad].
  * Conversion keeps into account any available sensor bias data, and preserves coordinates system.
+ * Android defines uncalibrated = calibrated + bias, so the compensated (calibrated) value is
+ * obtained as compensated = uncalibrated - bias.
  */
 object GyroscopeSensorMeasurementTriadConverter :
     SensorMeasurementTriadConverter<GyroscopeSensorMeasurement, AngularSpeedTriad> {
@@ -30,6 +32,8 @@ object GyroscopeSensorMeasurementTriadConverter :
     /**
      * Converts provided sensor measurement into a triad and stores the result
      * in the provided output instance.
+     * Bias, if available, is subtracted from the measured values (compensated = uncalibrated -
+     * bias).
      *
      * @param input input measurement to be converted.
      * @param output instance where converted measurement will be stored.
@@ -45,9 +49,9 @@ object GyroscopeSensorMeasurementTriadConverter :
         val by = input.by?.toDouble()
         val bz = input.bz?.toDouble()
 
-        val x = if (bx != null) wx + bx else wx
-        val y = if (by != null) wy + by else wy
-        val z = if (bz != null) wz + bz else wz
+        val x = if (bx != null) wx - bx else wx
+        val y = if (by != null) wy - by else wy
+        val z = if (bz != null) wz - bz else wz
         output.setValueCoordinates(x, y, z)
         output.unit = AngularSpeedUnit.RADIANS_PER_SECOND
     }
@@ -62,6 +66,35 @@ object GyroscopeSensorMeasurementTriadConverter :
     override fun convert(input: GyroscopeSensorMeasurement): AngularSpeedTriad {
         val triad = AngularSpeedTriad()
         convert(input, triad)
+        return triad
+    }
+
+    /**
+     * Converts provided sensor measurement into a raw triad (ignoring any bias) and stores the
+     * result in the provided output instance. Resulting unit is radians per second (rad/s).
+     *
+     * @param input input measurement to be converted.
+     * @param output instance where converted raw measurement will be stored.
+     */
+    fun convertRaw(input: GyroscopeSensorMeasurement, output: AngularSpeedTriad) {
+        output.setValueCoordinates(
+            input.wx.toDouble(),
+            input.wy.toDouble(),
+            input.wz.toDouble()
+        )
+        output.unit = AngularSpeedUnit.RADIANS_PER_SECOND
+    }
+
+    /**
+     * Converts provided sensor measurement into a raw triad (ignoring any bias) and returns a
+     * new instance containing the result. Resulting unit is radians per second (rad/s).
+     *
+     * @param input input measurement to be converted.
+     * @return a new instance containing converted raw measurement.
+     */
+    fun convertRaw(input: GyroscopeSensorMeasurement): AngularSpeedTriad {
+        val triad = AngularSpeedTriad()
+        convertRaw(input, triad)
         return triad
     }
 }
