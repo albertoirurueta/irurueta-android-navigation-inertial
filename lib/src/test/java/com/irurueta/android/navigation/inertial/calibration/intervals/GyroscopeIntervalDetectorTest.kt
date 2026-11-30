@@ -2780,9 +2780,9 @@ class GyroscopeIntervalDetectorTest {
         val slot = slot<AngularSpeedTriad>()
         verify { internalDetector.process(capture(slot)) }
         val triad = slot.captured
-        assertEquals(wy.toDouble() - by.toDouble(), triad.valueX, 0.0)
-        assertEquals(wx.toDouble() - bx.toDouble(), triad.valueY, 0.0)
-        assertEquals(-wz.toDouble() + bz.toDouble(), triad.valueZ, 0.0)
+        assertEquals(wy.toDouble(), triad.valueX, 0.0)
+        assertEquals(wx.toDouble(), triad.valueY, 0.0)
+        assertEquals(-wz.toDouble(), triad.valueZ, 0.0)
 
         assertEquals(1, detector.numberOfProcessedMeasurements)
     }
@@ -2841,9 +2841,9 @@ class GyroscopeIntervalDetectorTest {
         val slot = slot<AngularSpeedTriad>()
         verify { internalDetector.process(capture(slot)) }
         val triad = slot.captured
-        assertEquals(wy.toDouble() - by.toDouble(), triad.valueX, 0.0)
-        assertEquals(wx.toDouble() - bx.toDouble(), triad.valueY, 0.0)
-        assertEquals(-wz.toDouble() + bz.toDouble(), triad.valueZ, 0.0)
+        assertEquals(wy.toDouble(), triad.valueX, 0.0)
+        assertEquals(wx.toDouble(), triad.valueY, 0.0)
+        assertEquals(-wz.toDouble(), triad.valueZ, 0.0)
 
         assertEquals(2, detector.numberOfProcessedMeasurements)
     }
@@ -2903,9 +2903,9 @@ class GyroscopeIntervalDetectorTest {
         val slot = slot<AngularSpeedTriad>()
         verify { internalDetector.process(capture(slot)) }
         val triad = slot.captured
-        assertEquals(wy.toDouble() - by.toDouble(), triad.valueX, 0.0)
-        assertEquals(wx.toDouble() - bx.toDouble(), triad.valueY, 0.0)
-        assertEquals(-wz.toDouble() + bz.toDouble(), triad.valueZ, 0.0)
+        assertEquals(wy.toDouble(), triad.valueX, 0.0)
+        assertEquals(wx.toDouble(), triad.valueY, 0.0)
+        assertEquals(-wz.toDouble(), triad.valueZ, 0.0)
 
         assertEquals(1, detector.numberOfProcessedMeasurements)
         verify(exactly = 1) { internalDetector.timeInterval = averageTimeInterval }

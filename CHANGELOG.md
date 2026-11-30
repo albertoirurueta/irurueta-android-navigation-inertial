@@ -20,7 +20,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   covariance integrators and external acceleration covariance estimators).
 - Antora documentation site under `docs/`.
 - `toRawTriad()` on the accelerometer, gyroscope and magnetometer sensor measurements (and `convertRaw` on their triad
-  converters) to get the reading without bias compensation. Calibration measurement generators use it.
+  converters) to get the reading without bias compensation. Calibration measurement generators and interval detectors use it.
 - Gitflow GitHub Actions workflows: `develop` (build and tests), `main` release, `sync` and `security` scans, plus
   Dependabot configuration.
 
