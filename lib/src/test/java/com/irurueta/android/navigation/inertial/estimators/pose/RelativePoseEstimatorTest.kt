@@ -611,7 +611,7 @@ class RelativePoseEstimatorTest {
 
         // check default value
         assertEquals(
-            com.irurueta.android.navigation.inertial.old.processors.attitude.BaseFusedGeomagneticAttitudeProcessor.DEFAULT_PANIC_COUNTER_THRESHOLD,
+            com.irurueta.android.navigation.inertial.processors.attitude.BaseFusedGeomagneticAttitudeProcessor.DEFAULT_PANIC_COUNTER_THRESHOLD,
             estimator.attitudePanicCounterThreshold,
         )
 

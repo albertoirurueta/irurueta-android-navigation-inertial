@@ -22,7 +22,7 @@ import android.hardware.SensorEvent
 import com.irurueta.android.navigation.inertial.collectors.measurements.GyroscopeSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.GyroscopeSensorType
 import com.irurueta.android.navigation.inertial.collectors.measurements.SensorAccuracy
-import com.irurueta.android.navigation.inertial.old.collectors.GyroscopeSensorMeasurementConverter
+import com.irurueta.android.navigation.inertial.collectors.converters.GyroscopeSensorEventMeasurementConverter
 
 /**
  * Manages and collects gyroscope sensor measurements.
@@ -70,7 +70,7 @@ class GyroscopeSensorCollector(
         measurement: GyroscopeSensorMeasurement,
         event: SensorEvent?
     ): Boolean {
-        return GyroscopeSensorMeasurementConverter.convert(event, measurement)
+        return GyroscopeSensorEventMeasurementConverter.convert(event, measurement)
     }
 
     /**

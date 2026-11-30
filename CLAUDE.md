@@ -24,8 +24,6 @@ packages) should be removed rather than maintained.
     sensor access, so they are unit-testable with synthetic data.
   - `estimators`: wire a collector to a processor and expose listeners.
   - `calibration`: noise estimation, static-interval detection, sensor calibrators.
-  - `old`: legacy first attempt. Believed wrong; scheduled for deletion. Do not add
-    dependencies on it and do not fix bugs in it.
 - `app`: sample app. Shows 3DoF as a rotating cube and 6DoF as a cube fixed in a virtual scene,
   using `irurueta-android-gl-cube` and `irurueta-android-glutils`.
 - `docs`: Antora documentation site.

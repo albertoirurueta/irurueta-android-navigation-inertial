@@ -35,7 +35,7 @@ flowchart TB
 
 |(root)
 |Services and helpers: `LocationService`, `LocationPermissionService`, `SensorAvailabilityService`,
-`BatteryTemperatureService`, `GravityHelper` (gravity at a location), `ENUtoNEDConverter`, `QuaternionHelper`,
+`GravityHelper` (gravity at a location), `ENUtoNEDConverter`, `QuaternionHelper`,
 `DisplayOrientationHelper` and location extension functions.
 
 |`collectors`
@@ -96,7 +96,4 @@ phi-matrix estimators, process-noise covariance integrators and external-acceler
 |`estimators.pose`
 |Pose estimators (see xref:pose-estimators.adoc[Pose estimators]).
 
-|`old`
-|Earlier implementation of collectors, calibration, processors and estimators that is still present in the source
-tree. The sample app does not import it; prefer the packages above.
 |===

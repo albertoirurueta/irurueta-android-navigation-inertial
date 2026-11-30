@@ -397,7 +397,7 @@ class AccelerometerLeveledRelativeAttitudeProcessorTest {
         val processor = AccelerometerLeveledRelativeAttitudeProcessor()
 
         assertEquals(
-            com.irurueta.android.navigation.inertial.old.processors.attitude.BaseLeveledRelativeAttitudeProcessor.DEFAULT_INTERPOLATION_VALUE,
+            com.irurueta.android.navigation.inertial.processors.attitude.BaseLeveledRelativeAttitudeProcessor.DEFAULT_INTERPOLATION_VALUE,
             processor.interpolationValue,
             0.0
         )
@@ -415,7 +415,7 @@ class AccelerometerLeveledRelativeAttitudeProcessorTest {
         val processor = AccelerometerLeveledRelativeAttitudeProcessor()
 
         assertEquals(
-            com.irurueta.android.navigation.inertial.old.processors.attitude.BaseLeveledRelativeAttitudeProcessor.DEFAULT_INTERPOLATION_VALUE,
+            com.irurueta.android.navigation.inertial.processors.attitude.BaseLeveledRelativeAttitudeProcessor.DEFAULT_INTERPOLATION_VALUE,
             processor.interpolationValue,
             0.0
         )
@@ -585,7 +585,7 @@ class AccelerometerLeveledRelativeAttitudeProcessorTest {
 
         // check default value
         assertEquals(
-            com.irurueta.android.navigation.inertial.old.processors.attitude.BaseLeveledRelativeAttitudeProcessor.DEFAULT_PANIC_COUNTER_THRESHOLD,
+            com.irurueta.android.navigation.inertial.processors.attitude.BaseLeveledRelativeAttitudeProcessor.DEFAULT_PANIC_COUNTER_THRESHOLD,
             processor.panicCounterThreshold
         )
 
