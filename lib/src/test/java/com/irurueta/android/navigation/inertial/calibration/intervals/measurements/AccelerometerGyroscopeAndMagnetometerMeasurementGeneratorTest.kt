@@ -67,6 +67,7 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import kotlin.math.sqrt
 
 class AccelerometerGyroscopeAndMagnetometerMeasurementGeneratorTest {
 
@@ -221,7 +222,7 @@ class AccelerometerGyroscopeAndMagnetometerMeasurementGeneratorTest {
         val baseNoiseLevelAbsoluteThreshold1 =
             generator.baseNoiseLevelAbsoluteThresholdAsMeasurement
         assertEquals(
-            generator.baseNoiseLevelAbsoluteThreshold,
+            sqrt(generator.baseNoiseLevelAbsoluteThreshold),
             baseNoiseLevelAbsoluteThreshold1.value.toDouble(),
             0.0
         )
@@ -408,7 +409,7 @@ class AccelerometerGyroscopeAndMagnetometerMeasurementGeneratorTest {
         val baseNoiseLevelAbsoluteThreshold1 =
             generator.baseNoiseLevelAbsoluteThresholdAsMeasurement
         assertEquals(
-            generator.baseNoiseLevelAbsoluteThreshold,
+            sqrt(generator.baseNoiseLevelAbsoluteThreshold),
             baseNoiseLevelAbsoluteThreshold1.value.toDouble(),
             0.0
         )

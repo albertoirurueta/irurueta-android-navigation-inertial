@@ -74,6 +74,18 @@ stateDiagram-v2
 Interval detection can be tuned with `windowSize`, `initialStaticSamples`, `thresholdFactor`,
 `instantaneousNoiseLevelFactor` and `baseNoiseLevelAbsoluteThreshold`.
 
+`baseNoiseLevelAbsoluteThreshold` is an upper bound on the base noise level measured during initialization. The
+raw value is variance based, like the base noise level itself (`sqrt(varX^2 + varY^2 + varZ^2)` over the initial
+static samples, in (m/s^2)^2 for acceleration), and initialization fails with
+`OVERALL_EXCESSIVE_MOVEMENT_DETECTED_DURING_INITIALIZATION` when the measured base noise level exceeds it. Its default
+follows the upstream `TriadStaticIntervalDetector.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD`
+(`Double.MAX_VALUE`, i.e. no limit). The value exposed as a measurement
+(`baseNoiseLevelAbsoluteThresholdAsMeasurement`) is the square root of the raw value, expressed in the sensor unit
+(for example m/s^2), so by default it reads `sqrt(Double.MAX_VALUE)`. Lower the threshold to reject noisy starts.
+
+`thresholdFactor` defaults to the upstream `TriadStaticIntervalDetector.DEFAULT_THRESHOLD_FACTOR` (4.0): the static
+or dynamic decision threshold is the detected base noise level multiplied by this factor.
+
 === Results
 
 After completion, estimated parameters are exposed as properties, for example

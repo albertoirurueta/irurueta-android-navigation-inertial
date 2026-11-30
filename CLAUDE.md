@@ -49,6 +49,9 @@ When an upstream default or API changes, tests here that assert default values b
 
 The unit suite has about 16,000 tests; run a selector while iterating.
 
+Gradle must run on JDK 21 (the pure-Java irurueta dependencies are Java 21 class files); the
+library still targets JVM 17.
+
 ## Conventions that are easy to get wrong
 
 - **Frames.** Android reports sensors in the device frame with an ENU world frame. The library

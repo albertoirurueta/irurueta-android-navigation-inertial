@@ -314,6 +314,80 @@ class LocationServiceTest {
         }
     }
 
+    @Test
+    fun getCurrentLocation_whenFusedClientAndNullLocation_doesNotNotify() {
+        every { googleApiAvailability.isGooglePlayServicesAvailable(context) }.returns(
+            ConnectionResult.SUCCESS
+        )
+        mockkStatic(GoogleApiAvailability::class) {
+            every {
+                GoogleApiAvailability.getInstance()
+            }.returns(googleApiAvailability)
+
+            val service = LocationService(context)
+
+            val fusedLocationClient: FusedLocationProviderClient? =
+                service.getPrivateProperty("fusedLocationClient")
+            requireNotNull(fusedLocationClient)
+
+            val fusedLocationClientSpy = spyk(fusedLocationClient)
+            service.setPrivateProperty("fusedLocationClient", fusedLocationClientSpy)
+
+            every { task.addOnSuccessListener(any()) }.answers { answer ->
+                @Suppress("UNCHECKED_CAST")
+                val listener = answer.invocation.args[0] as OnSuccessListener<Location?>
+                // the fused provider reports null when no location can be determined
+                listener.onSuccess(null)
+                return@answers task
+            }
+            val locationRequest = CurrentLocationRequest.Builder().build()
+            every {
+                fusedLocationClientSpy.getCurrentLocation(
+                    locationRequest, any()
+                )
+            }.returns(task)
+
+            justRun { currentLocationListener.onCurrentLocation(any()) }
+            service.getCurrentLocation(currentLocationListener)
+
+            verify(exactly = 1) { task.addOnSuccessListener(any()) }
+            verify(exactly = 0) { currentLocationListener.onCurrentLocation(any()) }
+        }
+    }
+
+    @Config(sdk = [Build.VERSION_CODES.R])
+    @Test
+    fun getCurrentLocation_whenNoFusedClientNullLocationAndSdkR_doesNotNotify() {
+        val service = LocationService(context)
+
+        val locationManager: LocationManager? = service.getPrivateProperty("locationManager")
+        requireNotNull(locationManager)
+        val locationManagerSpy = spyk(locationManager)
+        service.setPrivateProperty("locationManager", locationManagerSpy)
+        every {
+            locationManagerSpy.getCurrentLocation(
+                LocationService.FUSED_PROVIDER,
+                any(),
+                any(),
+                any<Consumer<Location>>()
+            )
+        }.answers { answer ->
+            @Suppress("UNCHECKED_CAST")
+            val consumer = answer.invocation.args[3] as Consumer<Location?>
+            // the location manager reports null when no location can be determined
+            consumer.accept(null)
+        }
+
+        justRun { currentLocationListener.onCurrentLocation(any()) }
+        service.getCurrentLocation(currentLocationListener)
+
+        val cancellationSignal: CancellationSignal? =
+            service.getPrivateProperty("cancellationSignal")
+        assertNull(cancellationSignal)
+
+        verify(exactly = 0) { currentLocationListener.onCurrentLocation(any()) }
+    }
+
     @Config(sdk = [Build.VERSION_CODES.R])
     @Test
     fun getCurrentLocation_whenNoFusedClientAndNoPreviousRequestAndSdkR_callsExpectedMethods() {

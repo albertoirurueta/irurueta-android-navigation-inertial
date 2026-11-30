@@ -50,6 +50,7 @@ import io.mockk.verify
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
+import kotlin.math.sqrt
 
 class AccelerometerIntervalDetectorTest {
 
@@ -152,7 +153,7 @@ class AccelerometerIntervalDetectorTest {
         val baseNoiseLevelAbsoluteThreshold1 =
             detector.baseNoiseLevelAbsoluteThresholdAsMeasurement
         assertEquals(
-            detector.baseNoiseLevelAbsoluteThreshold,
+            sqrt(detector.baseNoiseLevelAbsoluteThreshold),
             baseNoiseLevelAbsoluteThreshold1.value.toDouble(),
             0.0
         )
@@ -463,7 +464,7 @@ class AccelerometerIntervalDetectorTest {
         val baseNoiseLevelAbsoluteThreshold1 =
             detector.baseNoiseLevelAbsoluteThresholdAsMeasurement
         assertEquals(
-            detector.baseNoiseLevelAbsoluteThreshold,
+            sqrt(detector.baseNoiseLevelAbsoluteThreshold),
             baseNoiseLevelAbsoluteThreshold1.value.toDouble(),
             0.0
         )
@@ -1025,7 +1026,7 @@ class AccelerometerIntervalDetectorTest {
         val baseNoiseLevelAbsoluteThreshold1 =
             detector.baseNoiseLevelAbsoluteThresholdAsMeasurement
         assertEquals(
-            TriadStaticIntervalDetector.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD,
+            sqrt(TriadStaticIntervalDetector.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD),
             baseNoiseLevelAbsoluteThreshold1.value.toDouble(),
             0.0
         )

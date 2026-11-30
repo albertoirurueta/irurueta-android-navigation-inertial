@@ -71,6 +71,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import java.util.Date
 import kotlin.math.max
+import kotlin.math.sqrt
 
 @RunWith(RobolectricTestRunner::class)
 class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator2Test {
@@ -536,7 +537,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator2Test {
         )
         val baseNoiseLevel1 = calibrator.baseNoiseLevelAbsoluteThresholdAsMeasurement
         assertEquals(
-            calibrator.baseNoiseLevelAbsoluteThreshold,
+            sqrt(calibrator.baseNoiseLevelAbsoluteThreshold),
             baseNoiseLevel1.value.toDouble(),
             0.0
         )
@@ -552,7 +553,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator2Test {
         val magnetometerBaseNoiseLevel1 =
             calibrator.magnetometerBaseNoiseLevelAbsoluteThresholdAsMeasurement
         assertEquals(
-            calibrator.magnetometerBaseNoiseLevelAbsoluteThreshold,
+            sqrt(calibrator.magnetometerBaseNoiseLevelAbsoluteThreshold),
             magnetometerBaseNoiseLevel1.value.toDouble(),
             0.0
         )
@@ -1033,7 +1034,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator2Test {
         )
         val baseNoiseLevel1 = calibrator.baseNoiseLevelAbsoluteThresholdAsMeasurement
         assertEquals(
-            calibrator.baseNoiseLevelAbsoluteThreshold,
+            sqrt(calibrator.baseNoiseLevelAbsoluteThreshold),
             baseNoiseLevel1.value.toDouble(),
             0.0
         )
@@ -1049,7 +1050,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator2Test {
         val magnetometerBaseNoiseLevel1 =
             calibrator.magnetometerBaseNoiseLevelAbsoluteThresholdAsMeasurement
         assertEquals(
-            calibrator.magnetometerBaseNoiseLevelAbsoluteThreshold,
+            sqrt(calibrator.magnetometerBaseNoiseLevelAbsoluteThreshold),
             magnetometerBaseNoiseLevel1.value.toDouble(),
             0.0
         )
@@ -6610,7 +6611,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator2Test {
         // check default value
         val value1 = calibrator.baseNoiseLevelAbsoluteThresholdAsMeasurement
         assertEquals(
-            TriadStaticIntervalDetector.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD,
+            sqrt(TriadStaticIntervalDetector.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD),
             value1.value.toDouble(),
             0.0
         )
@@ -6682,7 +6683,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator2Test {
         calibrator.getBaseNoiseLevelAbsoluteThresholdAsMeasurement(value1)
 
         assertEquals(
-            TriadStaticIntervalDetector.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD,
+            sqrt(TriadStaticIntervalDetector.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD),
             value1.value.toDouble(),
             0.0
         )
@@ -11962,7 +11963,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator2Test {
         // check default value
         val value1 = calibrator.magnetometerBaseNoiseLevelAbsoluteThresholdAsMeasurement
         assertEquals(
-            TriadStaticIntervalDetector.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD,
+            sqrt(TriadStaticIntervalDetector.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD),
             value1.value.toDouble(),
             0.0
         )
@@ -11988,7 +11989,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator2Test {
         val value1 = MagneticFluxDensity(0.0, MagneticFluxDensityUnit.TESLA)
         calibrator.getMagnetometerBaseNoiseLevelAbsoluteThresholdAsMeasurement(value1)
         assertEquals(
-            TriadStaticIntervalDetector.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD,
+            sqrt(TriadStaticIntervalDetector.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD),
             value1.value.toDouble(),
             0.0
         )

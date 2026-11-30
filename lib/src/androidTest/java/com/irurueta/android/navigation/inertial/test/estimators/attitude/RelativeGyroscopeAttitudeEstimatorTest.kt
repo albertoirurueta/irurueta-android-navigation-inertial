@@ -22,13 +22,18 @@ import com.irurueta.android.navigation.inertial.ThreadSyncHelper
 import com.irurueta.android.navigation.inertial.collectors.measurements.GyroscopeSensorType
 import com.irurueta.android.navigation.inertial.estimators.attitude.RelativeGyroscopeAttitudeEstimator
 import com.irurueta.android.navigation.inertial.test.LocationActivity
+import com.irurueta.android.testutils.ConditionalIgnoreRule
 import com.irurueta.android.testutils.RequiresRealDevice
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 
 class RelativeGyroscopeAttitudeEstimatorTest {
+
+    @get:Rule
+    val conditionalIgnoreRule = ConditionalIgnoreRule()
 
     private val syncHelper = ThreadSyncHelper()
 

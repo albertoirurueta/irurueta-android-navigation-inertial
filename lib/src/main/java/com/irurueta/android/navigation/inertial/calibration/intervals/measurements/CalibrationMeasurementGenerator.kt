@@ -150,8 +150,13 @@ abstract class CalibrationMeasurementGenerator<I, P : CalibrationMeasurementGene
     /**
      * Gets or sets overall absolute threshold to determine whether there has been excessive motion
      * during the whole initialization phase. Failure will be detected if estimated base noise level
-     * exceeds this threshold when initialization completes. This threshold is expressed in meters
-     * per squared second (m/s^2).
+     * exceeds this threshold when initialization completes.
+     *
+     * This raw value is variance based, like the base noise level it is compared with: the norm of the
+     * per-axis variances, `sqrt(varX^2 + varY^2 + varZ^2)`, over the initial static samples (in the
+     * squared sensor unit, e.g. (m/s^2)^2 for acceleration). It defaults to
+     * `TriadStaticIntervalDetector.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD` (`Double.MAX_VALUE`),
+     * i.e. no limit.
      *
      * @throws IllegalArgumentException if provided value is zero or negative.
      * @throws IllegalStateException if detector is currently running.
@@ -169,6 +174,11 @@ abstract class CalibrationMeasurementGenerator<I, P : CalibrationMeasurementGene
      * during the whole initialization phase. Failure will be detected if estimated base noise level
      * exceeds this threshold when initialization completes.
      *
+     * The measurement is the square root of the raw `baseNoiseLevelAbsoluteThreshold`, expressed in
+     * the sensor unit (for example m/s^2 for acceleration), so by default it reads
+     * `sqrt(Double.MAX_VALUE)`.
+     * Setting it stores the square of the provided value as the raw threshold.
+     *
      * @throws IllegalArgumentException if provided value is zero or negative.
      * @throws IllegalStateException if detector is currently running.
      */
@@ -184,6 +194,10 @@ abstract class CalibrationMeasurementGenerator<I, P : CalibrationMeasurementGene
      * Gets overall absolute threshold to determine whether there has been excessive motion during
      * the whole initialization phase. Failure will be detected if estimated base noise level
      * exceeds this threshold when initialization completes.
+     *
+     * The measurement is the square root of the raw `baseNoiseLevelAbsoluteThreshold`, expressed in
+     * the sensor unit (for example m/s^2 for acceleration), so by default it reads
+     * `sqrt(Double.MAX_VALUE)`.
      *
      * @param result instance where result will be stored.
      */

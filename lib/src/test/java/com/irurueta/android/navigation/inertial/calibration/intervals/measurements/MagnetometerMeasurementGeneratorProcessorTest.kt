@@ -59,6 +59,7 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import kotlin.math.sqrt
 
 class MagnetometerMeasurementGeneratorProcessorTest {
 
@@ -162,7 +163,7 @@ class MagnetometerMeasurementGeneratorProcessorTest {
         val baseNoiseLevelAbsoluteThreshold1 =
             processor.baseNoiseLevelAbsoluteThresholdAsMeasurement
         assertEquals(
-            processor.baseNoiseLevelAbsoluteThreshold,
+            sqrt(processor.baseNoiseLevelAbsoluteThreshold),
             baseNoiseLevelAbsoluteThreshold1.value.toDouble(),
             0.0
         )
@@ -266,7 +267,7 @@ class MagnetometerMeasurementGeneratorProcessorTest {
         val baseNoiseLevelAbsoluteThreshold1 =
             processor.baseNoiseLevelAbsoluteThresholdAsMeasurement
         assertEquals(
-            processor.baseNoiseLevelAbsoluteThreshold,
+            sqrt(processor.baseNoiseLevelAbsoluteThreshold),
             baseNoiseLevelAbsoluteThreshold1.value.toDouble(),
             0.0
         )
@@ -663,7 +664,7 @@ class MagnetometerMeasurementGeneratorProcessorTest {
         val baseNoiseLevelAbsoluteThreshold1 =
             processor.baseNoiseLevelAbsoluteThresholdAsMeasurement
         assertEquals(
-            TriadStaticIntervalDetector.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD,
+            sqrt(TriadStaticIntervalDetector.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD),
             baseNoiseLevelAbsoluteThreshold1.value.toDouble(),
             0.0
         )

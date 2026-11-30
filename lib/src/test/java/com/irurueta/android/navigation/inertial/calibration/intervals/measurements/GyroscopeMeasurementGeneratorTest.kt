@@ -54,6 +54,7 @@ import io.mockk.verify
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
+import kotlin.math.sqrt
 
 class GyroscopeMeasurementGeneratorTest {
 
@@ -194,7 +195,7 @@ class GyroscopeMeasurementGeneratorTest {
         val baseNoiseLevelAbsoluteThreshold1 =
             generator.baseNoiseLevelAbsoluteThresholdAsMeasurement
         assertEquals(
-            generator.baseNoiseLevelAbsoluteThreshold,
+            sqrt(generator.baseNoiseLevelAbsoluteThreshold),
             baseNoiseLevelAbsoluteThreshold1.value.toDouble(),
             0.0
         )
@@ -330,7 +331,7 @@ class GyroscopeMeasurementGeneratorTest {
         val baseNoiseLevelAbsoluteThreshold1 =
             generator.baseNoiseLevelAbsoluteThresholdAsMeasurement
         assertEquals(
-            generator.baseNoiseLevelAbsoluteThreshold,
+            sqrt(generator.baseNoiseLevelAbsoluteThreshold),
             baseNoiseLevelAbsoluteThreshold1.value.toDouble(),
             0.0
         )

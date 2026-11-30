@@ -267,8 +267,7 @@ class AccelerometerGyroscopeAndMagnetometerMeasurementGeneratorProcessor(
     /**
      * Gets or sets overall absolute threshold to determine whether there has been excessive motion
      * during the whole initialization phase. Failure will be detected if estimated base noise level
-     * exceeds this threshold when initialization completes. This threshold is expressed in meters
-     * per squared second (m/s^2).
+     * exceeds this threshold when initialization completes.
      *
      * @throws IllegalArgumentException if provided value is zero or negative.
      */

@@ -76,6 +76,9 @@ Because the library is experimental, pin an exact version and expect API changes
 
 ### Building from source
 
+Run Gradle with JDK 21: the pure-Java irurueta dependencies are published as Java 21 class files. The library itself
+still targets JVM 17.
+
 ```bash
 git clone https://github.com/albertoirurueta/irurueta-android-navigation-inertial.git
 cd irurueta-android-navigation-inertial

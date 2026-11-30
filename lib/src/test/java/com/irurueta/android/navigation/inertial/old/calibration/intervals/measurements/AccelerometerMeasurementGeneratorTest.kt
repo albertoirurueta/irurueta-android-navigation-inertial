@@ -60,6 +60,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import kotlin.math.sqrt
 
 @RunWith(RobolectricTestRunner::class)
 class AccelerometerMeasurementGeneratorTest {
@@ -165,7 +166,7 @@ class AccelerometerMeasurementGeneratorTest {
         val baseNoiseLevelAbsoluteThreshold1 =
             generator.baseNoiseLevelAbsoluteThresholdAsMeasurement
         assertEquals(
-            generator.baseNoiseLevelAbsoluteThreshold,
+            sqrt(generator.baseNoiseLevelAbsoluteThreshold),
             baseNoiseLevelAbsoluteThreshold1.value.toDouble(),
             0.0
         )
@@ -256,7 +257,7 @@ class AccelerometerMeasurementGeneratorTest {
         val baseNoiseLevelAbsoluteThreshold1 =
             generator.baseNoiseLevelAbsoluteThresholdAsMeasurement
         assertEquals(
-            generator.baseNoiseLevelAbsoluteThreshold,
+            sqrt(generator.baseNoiseLevelAbsoluteThreshold),
             baseNoiseLevelAbsoluteThreshold1.value.toDouble(),
             0.0
         )
@@ -348,7 +349,7 @@ class AccelerometerMeasurementGeneratorTest {
         val baseNoiseLevelAbsoluteThreshold1 =
             generator.baseNoiseLevelAbsoluteThresholdAsMeasurement
         assertEquals(
-            generator.baseNoiseLevelAbsoluteThreshold,
+            sqrt(generator.baseNoiseLevelAbsoluteThreshold),
             baseNoiseLevelAbsoluteThreshold1.value.toDouble(),
             0.0
         )
@@ -441,7 +442,7 @@ class AccelerometerMeasurementGeneratorTest {
         val baseNoiseLevelAbsoluteThreshold1 =
             generator.baseNoiseLevelAbsoluteThresholdAsMeasurement
         assertEquals(
-            generator.baseNoiseLevelAbsoluteThreshold,
+            sqrt(generator.baseNoiseLevelAbsoluteThreshold),
             baseNoiseLevelAbsoluteThreshold1.value.toDouble(),
             0.0
         )
@@ -535,7 +536,7 @@ class AccelerometerMeasurementGeneratorTest {
         val baseNoiseLevelAbsoluteThreshold1 =
             generator.baseNoiseLevelAbsoluteThresholdAsMeasurement
         assertEquals(
-            generator.baseNoiseLevelAbsoluteThreshold,
+            sqrt(generator.baseNoiseLevelAbsoluteThreshold),
             baseNoiseLevelAbsoluteThreshold1.value.toDouble(),
             0.0
         )
@@ -630,7 +631,7 @@ class AccelerometerMeasurementGeneratorTest {
         val baseNoiseLevelAbsoluteThreshold1 =
             generator.baseNoiseLevelAbsoluteThresholdAsMeasurement
         assertEquals(
-            generator.baseNoiseLevelAbsoluteThreshold,
+            sqrt(generator.baseNoiseLevelAbsoluteThreshold),
             baseNoiseLevelAbsoluteThreshold1.value.toDouble(),
             0.0
         )
@@ -726,7 +727,7 @@ class AccelerometerMeasurementGeneratorTest {
         val baseNoiseLevelAbsoluteThreshold1 =
             generator.baseNoiseLevelAbsoluteThresholdAsMeasurement
         assertEquals(
-            generator.baseNoiseLevelAbsoluteThreshold,
+            sqrt(generator.baseNoiseLevelAbsoluteThreshold),
             baseNoiseLevelAbsoluteThreshold1.value.toDouble(),
             0.0
         )
@@ -823,7 +824,7 @@ class AccelerometerMeasurementGeneratorTest {
         val baseNoiseLevelAbsoluteThreshold1 =
             generator.baseNoiseLevelAbsoluteThresholdAsMeasurement
         assertEquals(
-            generator.baseNoiseLevelAbsoluteThreshold,
+            sqrt(generator.baseNoiseLevelAbsoluteThreshold),
             baseNoiseLevelAbsoluteThreshold1.value.toDouble(),
             0.0
         )
@@ -921,7 +922,7 @@ class AccelerometerMeasurementGeneratorTest {
         val baseNoiseLevelAbsoluteThreshold1 =
             generator.baseNoiseLevelAbsoluteThresholdAsMeasurement
         assertEquals(
-            generator.baseNoiseLevelAbsoluteThreshold,
+            sqrt(generator.baseNoiseLevelAbsoluteThreshold),
             baseNoiseLevelAbsoluteThreshold1.value.toDouble(),
             0.0
         )
@@ -1020,7 +1021,7 @@ class AccelerometerMeasurementGeneratorTest {
         val baseNoiseLevelAbsoluteThreshold1 =
             generator.baseNoiseLevelAbsoluteThresholdAsMeasurement
         assertEquals(
-            generator.baseNoiseLevelAbsoluteThreshold,
+            sqrt(generator.baseNoiseLevelAbsoluteThreshold),
             baseNoiseLevelAbsoluteThreshold1.value.toDouble(),
             0.0
         )
@@ -1120,7 +1121,7 @@ class AccelerometerMeasurementGeneratorTest {
         val baseNoiseLevelAbsoluteThreshold1 =
             generator.baseNoiseLevelAbsoluteThresholdAsMeasurement
         assertEquals(
-            generator.baseNoiseLevelAbsoluteThreshold,
+            sqrt(generator.baseNoiseLevelAbsoluteThreshold),
             baseNoiseLevelAbsoluteThreshold1.value.toDouble(),
             0.0
         )
@@ -1221,7 +1222,7 @@ class AccelerometerMeasurementGeneratorTest {
         val baseNoiseLevelAbsoluteThreshold1 =
             generator.baseNoiseLevelAbsoluteThresholdAsMeasurement
         assertEquals(
-            generator.baseNoiseLevelAbsoluteThreshold,
+            sqrt(generator.baseNoiseLevelAbsoluteThreshold),
             baseNoiseLevelAbsoluteThreshold1.value.toDouble(),
             0.0
         )
@@ -1323,7 +1324,7 @@ class AccelerometerMeasurementGeneratorTest {
         val baseNoiseLevelAbsoluteThreshold1 =
             generator.baseNoiseLevelAbsoluteThresholdAsMeasurement
         assertEquals(
-            generator.baseNoiseLevelAbsoluteThreshold,
+            sqrt(generator.baseNoiseLevelAbsoluteThreshold),
             baseNoiseLevelAbsoluteThreshold1.value.toDouble(),
             0.0
         )
@@ -1426,7 +1427,7 @@ class AccelerometerMeasurementGeneratorTest {
         val baseNoiseLevelAbsoluteThreshold1 =
             generator.baseNoiseLevelAbsoluteThresholdAsMeasurement
         assertEquals(
-            generator.baseNoiseLevelAbsoluteThreshold,
+            sqrt(generator.baseNoiseLevelAbsoluteThreshold),
             baseNoiseLevelAbsoluteThreshold1.value.toDouble(),
             0.0
         )
@@ -1984,7 +1985,7 @@ class AccelerometerMeasurementGeneratorTest {
         val baseNoiseLevelAbsoluteThreshold1 =
             generator.baseNoiseLevelAbsoluteThresholdAsMeasurement
         assertEquals(
-            TriadStaticIntervalDetector.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD,
+            sqrt(TriadStaticIntervalDetector.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD),
             baseNoiseLevelAbsoluteThreshold1.value.toDouble(),
             0.0
         )
