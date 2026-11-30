@@ -166,3 +166,11 @@ mavenPublishing {
         }
     }
 }
+
+dokka {
+    dokkaSourceSets {
+        named("main") {
+            includes.from("module.md")
+        }
+    }
+}

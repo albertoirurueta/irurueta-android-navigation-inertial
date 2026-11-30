@@ -266,8 +266,8 @@ class MagnetometerMeasurementGeneratorProcessor(
     ) {
         // convert from device ENU coordinates to local plane NED coordinates
         measurement.toNed(nedAccelerometerMeasurement)
-        // convert to triad taking into account measurement bias if available
-        nedAccelerometerMeasurement.toTriad(accelerationTriad)
+        // convert to triad using raw (uncompensated) values, since calibration estimates the bias
+        nedAccelerometerMeasurement.toRawTriad(accelerationTriad)
 
         // set accelerometer information (gyroscope information is filled on the corresponding
         // gyroscope processing method)
@@ -303,7 +303,7 @@ class MagnetometerMeasurementGeneratorProcessor(
         measurement: MagnetometerSensorMeasurement
     ) {
         measurement.toNed(nedMagnetometerMeasurement)
-        nedMagnetometerMeasurement.toTriad(magneticFluxDensityTriad)
+        nedMagnetometerMeasurement.toRawTriad(magneticFluxDensityTriad)
 
         magneticFluxDensity.setCoordinates(magneticFluxDensityTriad)
 

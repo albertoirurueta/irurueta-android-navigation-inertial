@@ -24,6 +24,8 @@ import java.util.Objects
 
 /**
  * Gyroscope sensor measurement.
+ * Android defines uncalibrated = calibrated + bias, so a compensated value is obtained as
+ * uncalibrated - bias.
  *
  * @property wx angular speed around device x-axis expressed in radians per second (rad/s) and
  * in ENU coordinates system.
@@ -113,7 +115,7 @@ class GyroscopeSensorMeasurement(
     }
 
     /**
-     * Converts this measurement to East-North-Up (ENU) coordinates system.
+     * Converts this measurement to North-East-Down (NED) coordinates system.
      *
      * @return a new instance containing converted measurement.
      * @throws IllegalArgumentException if current coordinate system is not supported.
@@ -196,11 +198,11 @@ class GyroscopeSensorMeasurement(
     }
 
     /**
-     * Converts this measurement into a triad and returns a new instance containing the result.
-     * Conversion keeps into account any available sensor bias data, and preserves coordinates
-     * system.
+     * Converts this measurement into a triad and stores the result in the provided instance.
+     * Conversion keeps into account any available sensor bias data (uncalibrated = calibrated +
+     * bias, so bias is subtracted), and preserves coordinates system.
      *
-     * @return a new instance containing converted measurement.
+     * @param result instance where converted measurement will be stored.
      */
     override fun toTriad(result: AngularSpeedTriad) {
         GyroscopeSensorMeasurementTriadConverter.convert(this, result)
@@ -208,8 +210,8 @@ class GyroscopeSensorMeasurement(
 
     /**
      * Converts this measurement into a triad and returns a new instance containing the result.
-     * Conversion keeps into account any available sensor bias data, and preserves coordinates
-     * system.
+     * Conversion keeps into account any available sensor bias data (uncalibrated = calibrated +
+     * bias, so bias is subtracted), and preserves coordinates system.
      *
      * @return a new instance containing converted measurement.
      */
@@ -220,8 +222,28 @@ class GyroscopeSensorMeasurement(
     }
 
     /**
+     * Converts this measurement into a raw triad (ignoring any bias) and stores the result in
+     * the provided instance.
+     *
+     * @param result instance where converted raw measurement will be stored.
+     */
+    fun toRawTriad(result: AngularSpeedTriad) {
+        GyroscopeSensorMeasurementTriadConverter.convertRaw(this, result)
+    }
+
+    /**
+     * Converts this measurement into a raw triad (ignoring any bias) and returns a new instance
+     * containing the result.
+     *
+     * @return a new instance containing converted raw measurement.
+     */
+    fun toRawTriad(): AngularSpeedTriad {
+        return GyroscopeSensorMeasurementTriadConverter.convertRaw(this)
+    }
+
+    /**
      * Converts this measurement into its norm value.
-     * Conversion takes into account any available sensor bias data.
+     * Conversion takes into account any available sensor bias data (bias is subtracted).
      *
      * @return norm value.
      */

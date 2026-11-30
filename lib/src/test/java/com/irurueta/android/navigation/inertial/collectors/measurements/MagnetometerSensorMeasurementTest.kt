@@ -876,9 +876,24 @@ class MagnetometerSensorMeasurementTest {
         measurement.toTriad(triad2)
 
         // check
-        assertEquals(bx.toDouble() + hardIronX.toDouble(), triad1.valueX, 0.0)
-        assertEquals(by.toDouble() + hardIronY.toDouble(), triad1.valueY, 0.0)
-        assertEquals(bz + hardIronZ.toDouble(), triad1.valueZ, 0.0)
+        assertEquals(bx.toDouble() - hardIronX.toDouble(), triad1.valueX, 0.0)
+        assertEquals(by.toDouble() - hardIronY.toDouble(), triad1.valueY, 0.0)
+        assertEquals(bz - hardIronZ.toDouble(), triad1.valueZ, 0.0)
+        assertEquals(MagneticFluxDensityUnit.MICROTESLA, triad1.unit)
+        assertEquals(triad1, triad2)
+    }
+
+    @Test
+    fun toRawTriad_whenHardIron_ignoresHardIron() {
+        val measurement = MagnetometerSensorMeasurement(30.0f, -20.0f, 10.0f, 5.0f, -4.0f, 2.0f)
+
+        val triad1 = measurement.toRawTriad()
+        val triad2 = MagneticFluxDensityTriad()
+        measurement.toRawTriad(triad2)
+
+        assertEquals(30.0, triad1.valueX, 0.0)
+        assertEquals(-20.0, triad1.valueY, 0.0)
+        assertEquals(10.0, triad1.valueZ, 0.0)
         assertEquals(MagneticFluxDensityUnit.MICROTESLA, triad1.unit)
         assertEquals(triad1, triad2)
     }
@@ -943,9 +958,9 @@ class MagnetometerSensorMeasurementTest {
         val norm = measurement.toNorm()
 
         // check
-        val x = bx.toDouble() + hardIronX.toDouble()
-        val y = by.toDouble() + hardIronY.toDouble()
-        val z = bz.toDouble() + hardIronZ.toDouble()
+        val x = bx.toDouble() - hardIronX.toDouble()
+        val y = by.toDouble() - hardIronY.toDouble()
+        val z = bz.toDouble() - hardIronZ.toDouble()
         val expected = sqrt(x * x + y * y + z * z)
         assertEquals(expected, norm, 0.0)
     }

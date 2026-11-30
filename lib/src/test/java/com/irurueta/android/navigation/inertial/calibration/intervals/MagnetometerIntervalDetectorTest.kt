@@ -2787,9 +2787,9 @@ class MagnetometerIntervalDetectorTest {
         val slot = slot<MagneticFluxDensityTriad>()
         verify { internalDetector.process(capture(slot)) }
         val triad = slot.captured
-        assertEquals(by.toDouble() + hardIronY.toDouble(), triad.valueX, 0.0)
-        assertEquals(bx.toDouble() + hardIronX.toDouble(), triad.valueY, 0.0)
-        assertEquals(-bz.toDouble() - hardIronZ.toDouble(), triad.valueZ, 0.0)
+        assertEquals(by.toDouble() - hardIronY.toDouble(), triad.valueX, 0.0)
+        assertEquals(bx.toDouble() - hardIronX.toDouble(), triad.valueY, 0.0)
+        assertEquals(-bz.toDouble() + hardIronZ.toDouble(), triad.valueZ, 0.0)
 
         assertEquals(1, detector.numberOfProcessedMeasurements)
     }
@@ -2850,9 +2850,9 @@ class MagnetometerIntervalDetectorTest {
         val slot = slot<MagneticFluxDensityTriad>()
         verify { internalDetector.process(capture(slot)) }
         val triad = slot.captured
-        assertEquals(by.toDouble() + hardIronY.toDouble(), triad.valueX, 0.0)
-        assertEquals(bx.toDouble() + hardIronX.toDouble(), triad.valueY, 0.0)
-        assertEquals(-bz.toDouble() - hardIronZ.toDouble(), triad.valueZ, 0.0)
+        assertEquals(by.toDouble() - hardIronY.toDouble(), triad.valueX, 0.0)
+        assertEquals(bx.toDouble() - hardIronX.toDouble(), triad.valueY, 0.0)
+        assertEquals(-bz.toDouble() + hardIronZ.toDouble(), triad.valueZ, 0.0)
 
         assertEquals(2, detector.numberOfProcessedMeasurements)
     }
@@ -2913,9 +2913,9 @@ class MagnetometerIntervalDetectorTest {
         val slot = slot<MagneticFluxDensityTriad>()
         verify { internalDetector.process(capture(slot)) }
         val triad = slot.captured
-        assertEquals(by.toDouble() + hardIronY.toDouble(), triad.valueX, 0.0)
-        assertEquals(bx.toDouble() + hardIronX.toDouble(), triad.valueY, 0.0)
-        assertEquals(-bz.toDouble() - hardIronZ.toDouble(), triad.valueZ, 0.0)
+        assertEquals(by.toDouble() - hardIronY.toDouble(), triad.valueX, 0.0)
+        assertEquals(bx.toDouble() - hardIronX.toDouble(), triad.valueY, 0.0)
+        assertEquals(-bz.toDouble() + hardIronZ.toDouble(), triad.valueZ, 0.0)
 
         assertEquals(1, detector.numberOfProcessedMeasurements)
         verify(exactly = 1) { internalDetector.timeInterval = averageTimeInterval }

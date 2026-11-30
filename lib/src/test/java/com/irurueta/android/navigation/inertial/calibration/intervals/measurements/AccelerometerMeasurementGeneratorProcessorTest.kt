@@ -1756,15 +1756,15 @@ class AccelerometerMeasurementGeneratorProcessorTest {
 
         val bodyKinematics = slot.captured
         assertEquals(
-            ay.toDouble() + by.toDouble(), bodyKinematics.fx,
+            ay.toDouble(), bodyKinematics.fx,
             0.0
         )
         assertEquals(
-            ax.toDouble() + bx.toDouble(), bodyKinematics.fy,
+            ax.toDouble(), bodyKinematics.fy,
             0.0
         )
         assertEquals(
-            -az.toDouble() - bz.toDouble(), bodyKinematics.fz,
+            -az.toDouble(), bodyKinematics.fz,
             0.0
         )
         assertEquals(0.0, bodyKinematics.angularRateX, 0.0)
@@ -1844,11 +1844,11 @@ class AccelerometerMeasurementGeneratorProcessorTest {
         verify(exactly = 1) { measurementsGeneratorSpy.process(capture(slot)) }
 
         val bodyKinematics = slot.captured
-        assertEquals(ay.toDouble() + by.toDouble(), bodyKinematics.fx,
+        assertEquals(ay.toDouble(), bodyKinematics.fx,
             0.0)
-        assertEquals(ax.toDouble() + bx.toDouble(), bodyKinematics.fy,
+        assertEquals(ax.toDouble(), bodyKinematics.fy,
             0.0)
-        assertEquals(-az.toDouble() - bz.toDouble(), bodyKinematics.fz,
+        assertEquals(-az.toDouble(), bodyKinematics.fz,
             0.0)
         assertEquals(0.0, bodyKinematics.angularRateX, 0.0)
         assertEquals(0.0, bodyKinematics.angularRateY, 0.0)
@@ -1914,11 +1914,11 @@ class AccelerometerMeasurementGeneratorProcessorTest {
         verify(exactly = 1) { measurementsGeneratorSpy.process(capture(slot)) }
 
         val bodyKinematics = slot.captured
-        assertEquals(ay.toDouble() + by.toDouble(), bodyKinematics.fx,
+        assertEquals(ay.toDouble(), bodyKinematics.fx,
             0.0)
-        assertEquals(ax.toDouble() + bx.toDouble(), bodyKinematics.fy,
+        assertEquals(ax.toDouble(), bodyKinematics.fy,
             0.0)
-        assertEquals(-az.toDouble() - bz.toDouble(), bodyKinematics.fz,
+        assertEquals(-az.toDouble(), bodyKinematics.fz,
             0.0)
         assertEquals(0.0, bodyKinematics.angularRateX, 0.0)
         assertEquals(0.0, bodyKinematics.angularRateY, 0.0)
@@ -1993,11 +1993,11 @@ class AccelerometerMeasurementGeneratorProcessorTest {
         verify(exactly = 1) { measurementsGeneratorSpy.process(capture(slot)) }
 
         val bodyKinematics = slot.captured
-        assertEquals(ay.toDouble() + by.toDouble(), bodyKinematics.fx,
+        assertEquals(ay.toDouble(), bodyKinematics.fx,
             0.0)
-        assertEquals(ax.toDouble() + bx.toDouble(), bodyKinematics.fy,
+        assertEquals(ax.toDouble(), bodyKinematics.fy,
             0.0)
-        assertEquals(-az.toDouble() - bz.toDouble(), bodyKinematics.fz,
+        assertEquals(-az.toDouble(), bodyKinematics.fz,
             0.0)
         assertEquals(0.0, bodyKinematics.angularRateX, 0.0)
         assertEquals(0.0, bodyKinematics.angularRateY, 0.0)
@@ -2072,11 +2072,11 @@ class AccelerometerMeasurementGeneratorProcessorTest {
         verify(exactly = 1) { measurementsGeneratorSpy.process(capture(slot)) }
 
         val bodyKinematics = slot.captured
-        assertEquals(ay.toDouble() + by.toDouble(), bodyKinematics.fx,
+        assertEquals(ay.toDouble(), bodyKinematics.fx,
             0.0)
-        assertEquals(ax.toDouble() + bx.toDouble(), bodyKinematics.fy,
+        assertEquals(ax.toDouble(), bodyKinematics.fy,
             0.0)
-        assertEquals(-az.toDouble() - bz.toDouble(), bodyKinematics.fz,
+        assertEquals(-az.toDouble(), bodyKinematics.fz,
             0.0)
         assertEquals(0.0, bodyKinematics.angularRateX, 0.0)
         assertEquals(0.0, bodyKinematics.angularRateY, 0.0)
@@ -2152,11 +2152,11 @@ class AccelerometerMeasurementGeneratorProcessorTest {
         verify(exactly = 1) { measurementsGeneratorSpy.process(capture(slot)) }
 
         val bodyKinematics = slot.captured
-        assertEquals(ay.toDouble() + by.toDouble(), bodyKinematics.fx,
+        assertEquals(ay.toDouble(), bodyKinematics.fx,
             0.0)
-        assertEquals(ax.toDouble() + bx.toDouble(), bodyKinematics.fy,
+        assertEquals(ax.toDouble(), bodyKinematics.fy,
             0.0)
-        assertEquals(-az.toDouble() - bz.toDouble(), bodyKinematics.fz,
+        assertEquals(-az.toDouble(), bodyKinematics.fz,
             0.0)
         assertEquals(0.0, bodyKinematics.angularRateX, 0.0)
         assertEquals(0.0, bodyKinematics.angularRateY, 0.0)
@@ -2573,6 +2573,39 @@ class AccelerometerMeasurementGeneratorProcessorTest {
         measurementsGeneratorListener.onReset(internalGenerator)
 
         verify(exactly = 1) { resetListener.onReset(processor) }
+    }
+
+    @Test
+    fun processAccelerometerMeasurement_whenBiasPresent_usesRawSpecificForce() {
+        val processor = AccelerometerMeasurementGeneratorProcessor()
+
+        val measurementsGenerator: AccelerometerMeasurementsGenerator? =
+            processor.getPrivateProperty("measurementsGenerator")
+        requireNotNull(measurementsGenerator)
+        val measurementsGeneratorSpy = spyk(measurementsGenerator)
+        processor.setPrivateProperty("measurementsGenerator", measurementsGeneratorSpy)
+
+        val ax = 1.5f
+        val ay = 2.5f
+        val az = 9.5f
+        // bias is different from zero and must not be subtracted from calibration measurements
+        val bx = 0.1f
+        val by = 0.2f
+        val bz = 0.3f
+        val measurement = AccelerometerSensorMeasurement(
+            ax, ay, az, bx, by, bz, System.nanoTime(),
+            SensorAccuracy.HIGH, AccelerometerSensorType.ACCELEROMETER_UNCALIBRATED
+        )
+        processor.processAccelerometerMeasurement(measurement)
+
+        val slot = slot<BodyKinematics>()
+        verify(exactly = 1) { measurementsGeneratorSpy.process(capture(slot)) }
+
+        // ENU to NED: x and y are swapped and z is negated
+        val bodyKinematics = slot.captured
+        assertEquals(ay.toDouble(), bodyKinematics.fx, 0.0)
+        assertEquals(ax.toDouble(), bodyKinematics.fy, 0.0)
+        assertEquals(-az.toDouble(), bodyKinematics.fz, 0.0)
     }
 
     private companion object {

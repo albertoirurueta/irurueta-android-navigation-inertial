@@ -54,10 +54,18 @@ class MagnetometerSensorMeasurementNormConverterTest {
 
         val norm = MagnetometerSensorMeasurementNormConverter.convert(measurement)
 
-        val x = bx.toDouble() + hardIronX.toDouble()
-        val y = by.toDouble() + hardIronY.toDouble()
-        val z = bz.toDouble() + hardIronZ.toDouble()
+        val x = bx.toDouble() - hardIronX.toDouble()
+        val y = by.toDouble() - hardIronY.toDouble()
+        val z = bz.toDouble() - hardIronZ.toDouble()
         val expectedNorm = sqrt(x * x + y * y + z * z)
         assertEquals(expectedNorm, norm, 0.0)
+    }
+
+    @Test
+    fun convert_whenKnownPair_subtractsHardIron() {
+        val measurement = MagnetometerSensorMeasurement(4.0f, 6.0f, 3.0f, 1.0f, 2.0f, 3.0f)
+
+        // (3, 4, 0) -> norm 5
+        assertEquals(5.0, MagnetometerSensorMeasurementNormConverter.convert(measurement), 1e-12)
     }
 }

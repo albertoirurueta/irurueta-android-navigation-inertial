@@ -1868,15 +1868,15 @@ class AccelerometerGyroscopeAndMagnetometerMeasurementGeneratorProcessorTest {
 
         val timedBodyKinematicsAndMagneticFluxDensity = slot.captured
         assertEquals(
-            ay.toDouble() + by.toDouble(), timedBodyKinematicsAndMagneticFluxDensity.kinematics.fx,
+            ay.toDouble(), timedBodyKinematicsAndMagneticFluxDensity.kinematics.fx,
             0.0
         )
         assertEquals(
-            ax.toDouble() + bx.toDouble(), timedBodyKinematicsAndMagneticFluxDensity.kinematics.fy,
+            ax.toDouble(), timedBodyKinematicsAndMagneticFluxDensity.kinematics.fy,
             0.0
         )
         assertEquals(
-            -az.toDouble() - bz.toDouble(), timedBodyKinematicsAndMagneticFluxDensity.kinematics.fz,
+            -az.toDouble(), timedBodyKinematicsAndMagneticFluxDensity.kinematics.fz,
             0.0
         )
         assertEquals(
@@ -1993,17 +1993,17 @@ class AccelerometerGyroscopeAndMagnetometerMeasurementGeneratorProcessorTest {
 
         val timedBodyKinematicsAndMagneticFluxDensity = slot.captured
         assertEquals(
-            ay.toDouble() + by.toDouble(),
+            ay.toDouble(),
             timedBodyKinematicsAndMagneticFluxDensity.kinematics.fx,
             0.0
         )
         assertEquals(
-            ax.toDouble() + bx.toDouble(),
+            ax.toDouble(),
             timedBodyKinematicsAndMagneticFluxDensity.kinematics.fy,
             0.0
         )
         assertEquals(
-            -az.toDouble() - bz.toDouble(),
+            -az.toDouble(),
             timedBodyKinematicsAndMagneticFluxDensity.kinematics.fz,
             0.0
         )
@@ -2108,17 +2108,17 @@ class AccelerometerGyroscopeAndMagnetometerMeasurementGeneratorProcessorTest {
 
         val timedBodyKinematicsAndMagneticFluxDensity = slot.captured
         assertEquals(
-            ay.toDouble() + by.toDouble(),
+            ay.toDouble(),
             timedBodyKinematicsAndMagneticFluxDensity.kinematics.fx,
             0.0
         )
         assertEquals(
-            ax.toDouble() + bx.toDouble(),
+            ax.toDouble(),
             timedBodyKinematicsAndMagneticFluxDensity.kinematics.fy,
             0.0
         )
         assertEquals(
-            -az.toDouble() - bz.toDouble(),
+            -az.toDouble(),
             timedBodyKinematicsAndMagneticFluxDensity.kinematics.fz,
             0.0
         )
@@ -2234,17 +2234,17 @@ class AccelerometerGyroscopeAndMagnetometerMeasurementGeneratorProcessorTest {
 
         val timedBodyKinematicsAndMagneticFluxDensity = slot.captured
         assertEquals(
-            ay.toDouble() + by.toDouble(),
+            ay.toDouble(),
             timedBodyKinematicsAndMagneticFluxDensity.kinematics.fx,
             0.0
         )
         assertEquals(
-            ax.toDouble() + bx.toDouble(),
+            ax.toDouble(),
             timedBodyKinematicsAndMagneticFluxDensity.kinematics.fy,
             0.0
         )
         assertEquals(
-            -az.toDouble() - bz.toDouble(),
+            -az.toDouble(),
             timedBodyKinematicsAndMagneticFluxDensity.kinematics.fz,
             0.0
         )
@@ -2360,17 +2360,17 @@ class AccelerometerGyroscopeAndMagnetometerMeasurementGeneratorProcessorTest {
 
         val timedBodyKinematicsAndMagneticFluxDensity = slot.captured
         assertEquals(
-            ay.toDouble() + by.toDouble(),
+            ay.toDouble(),
             timedBodyKinematicsAndMagneticFluxDensity.kinematics.fx,
             0.0
         )
         assertEquals(
-            ax.toDouble() + bx.toDouble(),
+            ax.toDouble(),
             timedBodyKinematicsAndMagneticFluxDensity.kinematics.fy,
             0.0
         )
         assertEquals(
-            -az.toDouble() - bz.toDouble(),
+            -az.toDouble(),
             timedBodyKinematicsAndMagneticFluxDensity.kinematics.fz,
             0.0
         )
@@ -2486,17 +2486,17 @@ class AccelerometerGyroscopeAndMagnetometerMeasurementGeneratorProcessorTest {
 
         val timedBodyKinematicsAndMagneticFluxDensity = slot.captured
         assertEquals(
-            ay.toDouble() + by.toDouble(),
+            ay.toDouble(),
             timedBodyKinematicsAndMagneticFluxDensity.kinematics.fx,
             0.0
         )
         assertEquals(
-            ax.toDouble() + bx.toDouble(),
+            ax.toDouble(),
             timedBodyKinematicsAndMagneticFluxDensity.kinematics.fy,
             0.0
         )
         assertEquals(
-            -az.toDouble() - bz.toDouble(),
+            -az.toDouble(),
             timedBodyKinematicsAndMagneticFluxDensity.kinematics.fz,
             0.0
         )
@@ -3090,9 +3090,9 @@ class AccelerometerGyroscopeAndMagnetometerMeasurementGeneratorProcessorTest {
         processor.processGyroscopeMeasurement(measurement)
 
         // check
-        assertEquals(wy.toDouble() + by.toDouble(), kinematics.angularRateX, 0.0)
-        assertEquals(wx.toDouble() + bx.toDouble(), kinematics.angularRateY, 0.0)
-        assertEquals(-wz.toDouble() - bz.toDouble(), kinematics.angularRateZ, 0.0)
+        assertEquals(wy.toDouble(), kinematics.angularRateX, 0.0)
+        assertEquals(wx.toDouble(), kinematics.angularRateY, 0.0)
+        assertEquals(-wz.toDouble(), kinematics.angularRateZ, 0.0)
         assertEquals(1, processor.numberOfProcessedGyroscopeMeasurements)
     }
 
@@ -3153,9 +3153,9 @@ class AccelerometerGyroscopeAndMagnetometerMeasurementGeneratorProcessorTest {
         processor.processGyroscopeMeasurement(measurement)
 
         // check
-        assertEquals(wy.toDouble() + by.toDouble(), kinematics.angularRateX, 0.0)
-        assertEquals(wx.toDouble() + bx.toDouble(), kinematics.angularRateY, 0.0)
-        assertEquals(-wz.toDouble() - bz.toDouble(), kinematics.angularRateZ, 0.0)
+        assertEquals(wy.toDouble(), kinematics.angularRateX, 0.0)
+        assertEquals(wx.toDouble(), kinematics.angularRateY, 0.0)
+        assertEquals(-wz.toDouble(), kinematics.angularRateZ, 0.0)
         assertEquals(1, processor.numberOfProcessedGyroscopeMeasurements)
 
         verify(exactly = 1) {
@@ -3228,9 +3228,9 @@ class AccelerometerGyroscopeAndMagnetometerMeasurementGeneratorProcessorTest {
         processor.processGyroscopeMeasurement(measurement)
 
         // check
-        assertEquals(wy.toDouble() + by.toDouble(), kinematics.angularRateX, 0.0)
-        assertEquals(wx.toDouble() + bx.toDouble(), kinematics.angularRateY, 0.0)
-        assertEquals(-wz.toDouble() - bz.toDouble(), kinematics.angularRateZ, 0.0)
+        assertEquals(wy.toDouble(), kinematics.angularRateX, 0.0)
+        assertEquals(wx.toDouble(), kinematics.angularRateY, 0.0)
+        assertEquals(-wz.toDouble(), kinematics.angularRateZ, 0.0)
         assertEquals(1, processor.numberOfProcessedGyroscopeMeasurements)
 
         verify(exactly = 1) {
@@ -3303,9 +3303,9 @@ class AccelerometerGyroscopeAndMagnetometerMeasurementGeneratorProcessorTest {
         processor.processGyroscopeMeasurement(measurement)
 
         // check
-        assertEquals(wy.toDouble() + by.toDouble(), kinematics.angularRateX, 0.0)
-        assertEquals(wx.toDouble() + bx.toDouble(), kinematics.angularRateY, 0.0)
-        assertEquals(-wz.toDouble() - bz.toDouble(), kinematics.angularRateZ, 0.0)
+        assertEquals(wy.toDouble(), kinematics.angularRateX, 0.0)
+        assertEquals(wx.toDouble(), kinematics.angularRateY, 0.0)
+        assertEquals(-wz.toDouble(), kinematics.angularRateZ, 0.0)
         assertEquals(1, processor.numberOfProcessedGyroscopeMeasurements)
 
         verify(exactly = 1) {
@@ -3378,9 +3378,9 @@ class AccelerometerGyroscopeAndMagnetometerMeasurementGeneratorProcessorTest {
         processor.processGyroscopeMeasurement(measurement)
 
         // check
-        assertEquals(wy.toDouble() + by.toDouble(), kinematics.angularRateX, 0.0)
-        assertEquals(wx.toDouble() + bx.toDouble(), kinematics.angularRateY, 0.0)
-        assertEquals(-wz.toDouble() - bz.toDouble(), kinematics.angularRateZ, 0.0)
+        assertEquals(wy.toDouble(), kinematics.angularRateX, 0.0)
+        assertEquals(wx.toDouble(), kinematics.angularRateY, 0.0)
+        assertEquals(-wz.toDouble(), kinematics.angularRateZ, 0.0)
         assertEquals(1, processor.numberOfProcessedGyroscopeMeasurements)
 
         verify(exactly = 0) {
@@ -3438,13 +3438,12 @@ class AccelerometerGyroscopeAndMagnetometerMeasurementGeneratorProcessorTest {
 
         // check
         assertEquals(MagneticFluxDensityConverter.microTeslaToTesla(
-            by.toDouble() + hardIronY.toDouble()), magneticFluxDensity.bx,
+            by.toDouble()), magneticFluxDensity.bx,
             0.0)
         assertEquals(MagneticFluxDensityConverter.microTeslaToTesla(
-            bx.toDouble() + hardIronX.toDouble()), magneticFluxDensity.by,
+            bx.toDouble()), magneticFluxDensity.by,
             0.0)
-        assertEquals(MagneticFluxDensityConverter.microTeslaToTesla(
-            -bz.toDouble() - hardIronZ.toDouble()), magneticFluxDensity.bz,
+        assertEquals(MagneticFluxDensityConverter.microTeslaToTesla(-bz.toDouble()), magneticFluxDensity.bz,
             0.0)
         assertEquals(1, processor.numberOfProcessedMagnetometerMeasurements)
     }
@@ -3513,13 +3512,12 @@ class AccelerometerGyroscopeAndMagnetometerMeasurementGeneratorProcessorTest {
 
         // check
         assertEquals(MagneticFluxDensityConverter.microTeslaToTesla(
-            by.toDouble() + hardIronY.toDouble()), magneticFluxDensity.bx,
+            by.toDouble()), magneticFluxDensity.bx,
             0.0)
         assertEquals(MagneticFluxDensityConverter.microTeslaToTesla(
-            bx.toDouble() + hardIronX.toDouble()), magneticFluxDensity.by,
+            bx.toDouble()), magneticFluxDensity.by,
             0.0)
-        assertEquals(MagneticFluxDensityConverter.microTeslaToTesla(
-            -bz.toDouble() - hardIronZ.toDouble()), magneticFluxDensity.bz,
+        assertEquals(MagneticFluxDensityConverter.microTeslaToTesla(-bz.toDouble()), magneticFluxDensity.bz,
             0.0)
         assertEquals(1, processor.numberOfProcessedMagnetometerMeasurements)
 
@@ -3618,13 +3616,12 @@ class AccelerometerGyroscopeAndMagnetometerMeasurementGeneratorProcessorTest {
 
         // check
         assertEquals(MagneticFluxDensityConverter.microTeslaToTesla(
-            by.toDouble() + hardIronY.toDouble()), magneticFluxDensity.bx,
+            by.toDouble()), magneticFluxDensity.bx,
             0.0)
         assertEquals(MagneticFluxDensityConverter.microTeslaToTesla(
-            bx.toDouble() + hardIronX.toDouble()), magneticFluxDensity.by,
+            bx.toDouble()), magneticFluxDensity.by,
             0.0)
-        assertEquals(MagneticFluxDensityConverter.microTeslaToTesla(
-            -bz.toDouble() - hardIronZ.toDouble()), magneticFluxDensity.bz,
+        assertEquals(MagneticFluxDensityConverter.microTeslaToTesla(-bz.toDouble()), magneticFluxDensity.bz,
             0.0)
         assertEquals(1, processor.numberOfProcessedMagnetometerMeasurements)
 
@@ -3722,13 +3719,12 @@ class AccelerometerGyroscopeAndMagnetometerMeasurementGeneratorProcessorTest {
 
         // check
         assertEquals(MagneticFluxDensityConverter.microTeslaToTesla(
-            by.toDouble() + hardIronY.toDouble()), magneticFluxDensity.bx,
+            by.toDouble()), magneticFluxDensity.bx,
             0.0)
         assertEquals(MagneticFluxDensityConverter.microTeslaToTesla(
-            bx.toDouble() + hardIronX.toDouble()), magneticFluxDensity.by,
+            bx.toDouble()), magneticFluxDensity.by,
             0.0)
-        assertEquals(MagneticFluxDensityConverter.microTeslaToTesla(
-            -bz.toDouble() - hardIronZ.toDouble()), magneticFluxDensity.bz,
+        assertEquals(MagneticFluxDensityConverter.microTeslaToTesla(-bz.toDouble()), magneticFluxDensity.bz,
             0.0)
         assertEquals(1, processor.numberOfProcessedMagnetometerMeasurements)
 
@@ -3825,13 +3821,12 @@ class AccelerometerGyroscopeAndMagnetometerMeasurementGeneratorProcessorTest {
 
         // check
         assertEquals(MagneticFluxDensityConverter.microTeslaToTesla(
-            by.toDouble() + hardIronY.toDouble()), magneticFluxDensity.bx,
+            by.toDouble()), magneticFluxDensity.bx,
             0.0)
         assertEquals(MagneticFluxDensityConverter.microTeslaToTesla(
-            bx.toDouble() + hardIronX.toDouble()), magneticFluxDensity.by,
+            bx.toDouble()), magneticFluxDensity.by,
             0.0)
-        assertEquals(MagneticFluxDensityConverter.microTeslaToTesla(
-            -bz.toDouble() - hardIronZ.toDouble()), magneticFluxDensity.bz,
+        assertEquals(MagneticFluxDensityConverter.microTeslaToTesla(-bz.toDouble()), magneticFluxDensity.bz,
             0.0)
         assertEquals(1, processor.numberOfProcessedMagnetometerMeasurements)
 

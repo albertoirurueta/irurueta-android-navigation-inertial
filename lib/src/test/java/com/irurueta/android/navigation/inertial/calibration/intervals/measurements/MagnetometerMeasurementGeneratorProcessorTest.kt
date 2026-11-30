@@ -1806,17 +1806,17 @@ class MagnetometerMeasurementGeneratorProcessorTest {
 
         val bodyKinematicsAndMagneticFluxDensity = slot.captured
         assertEquals(
-            ay.toDouble() + by.toDouble(),
+            ay.toDouble(),
             bodyKinematicsAndMagneticFluxDensity.kinematics.fx,
             0.0
         )
         assertEquals(
-            ax.toDouble() + bx.toDouble(),
+            ax.toDouble(),
             bodyKinematicsAndMagneticFluxDensity.kinematics.fy,
             0.0
         )
         assertEquals(
-            -az.toDouble() - bz.toDouble(),
+            -az.toDouble(),
             bodyKinematicsAndMagneticFluxDensity.kinematics.fz,
             0.0
         )
@@ -1919,17 +1919,17 @@ class MagnetometerMeasurementGeneratorProcessorTest {
 
         val bodyKinematicsAndMagneticFluxDensity = slot.captured
         assertEquals(
-            ay.toDouble() + by.toDouble(),
+            ay.toDouble(),
             bodyKinematicsAndMagneticFluxDensity.kinematics.fx,
             0.0
         )
         assertEquals(
-            ax.toDouble() + bx.toDouble(),
+            ax.toDouble(),
             bodyKinematicsAndMagneticFluxDensity.kinematics.fy,
             0.0
         )
         assertEquals(
-            -az.toDouble() - bz.toDouble(),
+            -az.toDouble(),
             bodyKinematicsAndMagneticFluxDensity.kinematics.fz,
             0.0
         )
@@ -2019,17 +2019,17 @@ class MagnetometerMeasurementGeneratorProcessorTest {
 
         val bodyKinematicsAndMagneticFluxDensity = slot.captured
         assertEquals(
-            ay.toDouble() + by.toDouble(),
+            ay.toDouble(),
             bodyKinematicsAndMagneticFluxDensity.kinematics.fx,
             0.0
         )
         assertEquals(
-            ax.toDouble() + bx.toDouble(),
+            ax.toDouble(),
             bodyKinematicsAndMagneticFluxDensity.kinematics.fy,
             0.0
         )
         assertEquals(
-            -az.toDouble() - bz.toDouble(),
+            -az.toDouble(),
             bodyKinematicsAndMagneticFluxDensity.kinematics.fz,
             0.0
         )
@@ -2130,17 +2130,17 @@ class MagnetometerMeasurementGeneratorProcessorTest {
 
         val bodyKinematicsAndMagneticFluxDensity = slot.captured
         assertEquals(
-            ay.toDouble() + by.toDouble(),
+            ay.toDouble(),
             bodyKinematicsAndMagneticFluxDensity.kinematics.fx,
             0.0
         )
         assertEquals(
-            ax.toDouble() + bx.toDouble(),
+            ax.toDouble(),
             bodyKinematicsAndMagneticFluxDensity.kinematics.fy,
             0.0
         )
         assertEquals(
-            -az.toDouble() - bz.toDouble(),
+            -az.toDouble(),
             bodyKinematicsAndMagneticFluxDensity.kinematics.fz,
             0.0
         )
@@ -2241,17 +2241,17 @@ class MagnetometerMeasurementGeneratorProcessorTest {
 
         val bodyKinematicsAndMagneticFluxDensity = slot.captured
         assertEquals(
-            ay.toDouble() + by.toDouble(),
+            ay.toDouble(),
             bodyKinematicsAndMagneticFluxDensity.kinematics.fx,
             0.0
         )
         assertEquals(
-            ax.toDouble() + bx.toDouble(),
+            ax.toDouble(),
             bodyKinematicsAndMagneticFluxDensity.kinematics.fy,
             0.0
         )
         assertEquals(
-            -az.toDouble() - bz.toDouble(),
+            -az.toDouble(),
             bodyKinematicsAndMagneticFluxDensity.kinematics.fz,
             0.0
         )
@@ -2353,17 +2353,17 @@ class MagnetometerMeasurementGeneratorProcessorTest {
 
         val bodyKinematicsAndMagneticFluxDensity = slot.captured
         assertEquals(
-            ay.toDouble() + by.toDouble(),
+            ay.toDouble(),
             bodyKinematicsAndMagneticFluxDensity.kinematics.fx,
             0.0
         )
         assertEquals(
-            ax.toDouble() + bx.toDouble(),
+            ax.toDouble(),
             bodyKinematicsAndMagneticFluxDensity.kinematics.fy,
             0.0
         )
         assertEquals(
-            -az.toDouble() - bz.toDouble(),
+            -az.toDouble(),
             bodyKinematicsAndMagneticFluxDensity.kinematics.fz,
             0.0
         )
@@ -2839,13 +2839,12 @@ class MagnetometerMeasurementGeneratorProcessorTest {
 
         // check
         assertEquals(MagneticFluxDensityConverter.microTeslaToTesla(
-            by.toDouble() + hardIronY.toDouble()), magneticFluxDensity.bx,
+            by.toDouble()), magneticFluxDensity.bx,
             0.0)
         assertEquals(MagneticFluxDensityConverter.microTeslaToTesla(
-            bx.toDouble() + hardIronX.toDouble()), magneticFluxDensity.by,
+            bx.toDouble()), magneticFluxDensity.by,
             0.0)
-        assertEquals(MagneticFluxDensityConverter.microTeslaToTesla(
-            -bz.toDouble() - hardIronZ.toDouble()), magneticFluxDensity.bz,
+        assertEquals(MagneticFluxDensityConverter.microTeslaToTesla(-bz.toDouble()), magneticFluxDensity.bz,
             0.0)
         assertEquals(1, processor.numberOfProcessedMagnetometerMeasurements)
     }
@@ -2914,13 +2913,12 @@ class MagnetometerMeasurementGeneratorProcessorTest {
 
         // check
         assertEquals(MagneticFluxDensityConverter.microTeslaToTesla(
-            by.toDouble() + hardIronY.toDouble()), magneticFluxDensity.bx,
+            by.toDouble()), magneticFluxDensity.bx,
             0.0)
         assertEquals(MagneticFluxDensityConverter.microTeslaToTesla(
-            bx.toDouble() + hardIronX.toDouble()), magneticFluxDensity.by,
+            bx.toDouble()), magneticFluxDensity.by,
             0.0)
-        assertEquals(MagneticFluxDensityConverter.microTeslaToTesla(
-            -bz.toDouble() - hardIronZ.toDouble()), magneticFluxDensity.bz,
+        assertEquals(MagneticFluxDensityConverter.microTeslaToTesla(-bz.toDouble()), magneticFluxDensity.bz,
             0.0)
         assertEquals(1, processor.numberOfProcessedMagnetometerMeasurements)
 
@@ -3019,13 +3017,12 @@ class MagnetometerMeasurementGeneratorProcessorTest {
 
         // check
         assertEquals(MagneticFluxDensityConverter.microTeslaToTesla(
-            by.toDouble() + hardIronY.toDouble()), magneticFluxDensity.bx,
+            by.toDouble()), magneticFluxDensity.bx,
             0.0)
         assertEquals(MagneticFluxDensityConverter.microTeslaToTesla(
-            bx.toDouble() + hardIronX.toDouble()), magneticFluxDensity.by,
+            bx.toDouble()), magneticFluxDensity.by,
             0.0)
-        assertEquals(MagneticFluxDensityConverter.microTeslaToTesla(
-            -bz.toDouble() - hardIronZ.toDouble()), magneticFluxDensity.bz,
+        assertEquals(MagneticFluxDensityConverter.microTeslaToTesla(-bz.toDouble()), magneticFluxDensity.bz,
             0.0)
         assertEquals(1, processor.numberOfProcessedMagnetometerMeasurements)
 
@@ -3123,13 +3120,12 @@ class MagnetometerMeasurementGeneratorProcessorTest {
 
         // check
         assertEquals(MagneticFluxDensityConverter.microTeslaToTesla(
-            by.toDouble() + hardIronY.toDouble()), magneticFluxDensity.bx,
+            by.toDouble()), magneticFluxDensity.bx,
             0.0)
         assertEquals(MagneticFluxDensityConverter.microTeslaToTesla(
-            bx.toDouble() + hardIronX.toDouble()), magneticFluxDensity.by,
+            bx.toDouble()), magneticFluxDensity.by,
             0.0)
-        assertEquals(MagneticFluxDensityConverter.microTeslaToTesla(
-            -bz.toDouble() - hardIronZ.toDouble()), magneticFluxDensity.bz,
+        assertEquals(MagneticFluxDensityConverter.microTeslaToTesla(-bz.toDouble()), magneticFluxDensity.bz,
             0.0)
         assertEquals(1, processor.numberOfProcessedMagnetometerMeasurements)
 
@@ -3226,13 +3222,12 @@ class MagnetometerMeasurementGeneratorProcessorTest {
 
         // check
         assertEquals(MagneticFluxDensityConverter.microTeslaToTesla(
-            by.toDouble() + hardIronY.toDouble()), magneticFluxDensity.bx,
+            by.toDouble()), magneticFluxDensity.bx,
             0.0)
         assertEquals(MagneticFluxDensityConverter.microTeslaToTesla(
-            bx.toDouble() + hardIronX.toDouble()), magneticFluxDensity.by,
+            bx.toDouble()), magneticFluxDensity.by,
             0.0)
-        assertEquals(MagneticFluxDensityConverter.microTeslaToTesla(
-            -bz.toDouble() - hardIronZ.toDouble()), magneticFluxDensity.bz,
+        assertEquals(MagneticFluxDensityConverter.microTeslaToTesla(-bz.toDouble()), magneticFluxDensity.bz,
             0.0)
         assertEquals(1, processor.numberOfProcessedMagnetometerMeasurements)
 
@@ -3263,6 +3258,37 @@ class MagnetometerMeasurementGeneratorProcessorTest {
         assertTrue(processor.getInitialMagneticFluxDensityNormAsMeasurement(
             magneticFluxDensity5))
         assertEquals(magneticFluxDensity4, magneticFluxDensity5)
+    }
+
+    @Test
+    fun processMagnetometerMeasurement_whenHardIronPresent_usesRawMagneticFluxDensity() {
+        val processor = MagnetometerMeasurementGeneratorProcessor()
+
+        val magneticFluxDensity: BodyMagneticFluxDensity? = processor.getPrivateProperty(
+            "magneticFluxDensity")
+        requireNotNull(magneticFluxDensity)
+
+        val bx = 20.0f
+        val by = 30.0f
+        val bz = 40.0f
+        // hard iron is different from zero and must not be subtracted from calibration
+        // measurements
+        val hardIronX = 1.0f
+        val hardIronY = 2.0f
+        val hardIronZ = 3.0f
+        val measurement = MagnetometerSensorMeasurement(
+            bx, by, bz, hardIronX, hardIronY, hardIronZ, System.nanoTime(),
+            SensorAccuracy.HIGH, MagnetometerSensorType.MAGNETOMETER_UNCALIBRATED
+        )
+        processor.processMagnetometerMeasurement(measurement)
+
+        // ENU to NED: x and y are swapped and z is negated
+        assertEquals(MagneticFluxDensityConverter.microTeslaToTesla(by.toDouble()),
+            magneticFluxDensity.bx, 0.0)
+        assertEquals(MagneticFluxDensityConverter.microTeslaToTesla(bx.toDouble()),
+            magneticFluxDensity.by, 0.0)
+        assertEquals(MagneticFluxDensityConverter.microTeslaToTesla(-bz.toDouble()),
+            magneticFluxDensity.bz, 0.0)
     }
 
     private companion object {

@@ -828,9 +828,24 @@ class GyroscopeSensorMeasurementTest {
         measurement.toTriad(triad2)
 
         // check
-        assertEquals(wx.toDouble() + bx.toDouble(), triad1.valueX, 0.0)
-        assertEquals(wy.toDouble() + by.toDouble(), triad1.valueY, 0.0)
-        assertEquals(wz.toDouble() + bz.toDouble(), triad1.valueZ, 0.0)
+        assertEquals(wx.toDouble() - bx.toDouble(), triad1.valueX, 0.0)
+        assertEquals(wy.toDouble() - by.toDouble(), triad1.valueY, 0.0)
+        assertEquals(wz.toDouble() - bz.toDouble(), triad1.valueZ, 0.0)
+        assertEquals(AngularSpeedUnit.RADIANS_PER_SECOND, triad1.unit)
+        assertEquals(triad1, triad2)
+    }
+
+    @Test
+    fun toRawTriad_ignoresBias() {
+        val measurement = GyroscopeSensorMeasurement(1.0f, 2.0f, 3.0f, 0.25f, 0.5f, 1.0f)
+
+        val triad1 = measurement.toRawTriad()
+        val triad2 = AngularSpeedTriad()
+        measurement.toRawTriad(triad2)
+
+        assertEquals(1.0, triad1.valueX, 0.0)
+        assertEquals(2.0, triad1.valueY, 0.0)
+        assertEquals(3.0, triad1.valueZ, 0.0)
         assertEquals(AngularSpeedUnit.RADIANS_PER_SECOND, triad1.unit)
         assertEquals(triad1, triad2)
     }
@@ -893,9 +908,9 @@ class GyroscopeSensorMeasurementTest {
         val norm = measurement.toNorm()
 
         // check
-        val x = wx.toDouble() + bx.toDouble()
-        val y = wy.toDouble() + by.toDouble()
-        val z = wz.toDouble() + bz.toDouble()
+        val x = wx.toDouble() - bx.toDouble()
+        val y = wy.toDouble() - by.toDouble()
+        val z = wz.toDouble() - bz.toDouble()
         val expected = sqrt(x * x + y * y + z * z)
         assertEquals(expected, norm, 0.0)
     }

@@ -2777,9 +2777,9 @@ class AccelerometerIntervalDetectorTest {
         val slot = slot<AccelerationTriad>()
         verify { internalDetector.process(capture(slot)) }
         val triad = slot.captured
-        assertEquals(ay.toDouble() + by.toDouble(), triad.valueX, 0.0)
-        assertEquals(ax.toDouble() + bx.toDouble(), triad.valueY, 0.0)
-        assertEquals(-az.toDouble() - bz.toDouble(), triad.valueZ, 0.0)
+        assertEquals(ay.toDouble() - by.toDouble(), triad.valueX, 0.0)
+        assertEquals(ax.toDouble() - bx.toDouble(), triad.valueY, 0.0)
+        assertEquals(-az.toDouble() + bz.toDouble(), triad.valueZ, 0.0)
 
         assertEquals(1, detector.numberOfProcessedMeasurements)
     }
@@ -2838,9 +2838,9 @@ class AccelerometerIntervalDetectorTest {
         val slot = slot<AccelerationTriad>()
         verify { internalDetector.process(capture(slot)) }
         val triad = slot.captured
-        assertEquals(ay.toDouble() + by.toDouble(), triad.valueX, 0.0)
-        assertEquals(ax.toDouble() + bx.toDouble(), triad.valueY, 0.0)
-        assertEquals(-az.toDouble() - bz.toDouble(), triad.valueZ, 0.0)
+        assertEquals(ay.toDouble() - by.toDouble(), triad.valueX, 0.0)
+        assertEquals(ax.toDouble() - bx.toDouble(), triad.valueY, 0.0)
+        assertEquals(-az.toDouble() + bz.toDouble(), triad.valueZ, 0.0)
 
         assertEquals(2, detector.numberOfProcessedMeasurements)
     }
@@ -2900,9 +2900,9 @@ class AccelerometerIntervalDetectorTest {
         val slot = slot<AccelerationTriad>()
         verify { internalDetector.process(capture(slot)) }
         val triad = slot.captured
-        assertEquals(ay.toDouble() + by.toDouble(), triad.valueX, 0.0)
-        assertEquals(ax.toDouble() + bx.toDouble(), triad.valueY, 0.0)
-        assertEquals(-az.toDouble() - bz.toDouble(), triad.valueZ, 0.0)
+        assertEquals(ay.toDouble() - by.toDouble(), triad.valueX, 0.0)
+        assertEquals(ax.toDouble() - bx.toDouble(), triad.valueY, 0.0)
+        assertEquals(-az.toDouble() + bz.toDouble(), triad.valueZ, 0.0)
 
         assertEquals(1, detector.numberOfProcessedMeasurements)
         verify(exactly = 1) { internalDetector.timeInterval = averageTimeInterval }

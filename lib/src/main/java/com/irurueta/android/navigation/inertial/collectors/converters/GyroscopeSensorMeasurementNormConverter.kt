@@ -21,13 +21,16 @@ import kotlin.math.sqrt
 
 /**
  * Converts a [com.irurueta.android.navigation.inertial.collectors.measurements.GyroscopeSensorMeasurement] into its norm value.
- * Conversion takes into account any available sensor bias data.
+ * Conversion takes into account any available sensor bias data: Android defines
+ * uncalibrated = calibrated + bias, so bias is subtracted (compensated = uncalibrated - bias)
+ * before computing the norm.
  */
 object GyroscopeSensorMeasurementNormConverter:
     SensorMeasurementNormConverter<GyroscopeSensorMeasurement> {
 
     /**
-     * Converts provided sensor measurement into its norm value.
+     * Converts provided sensor measurement into its norm value, after subtracting any
+     * available bias.
      *
      * @param input input measurement to be converted.
      * @return norm value.
@@ -40,9 +43,9 @@ object GyroscopeSensorMeasurementNormConverter:
         val by = input.by?.toDouble()
         val bz = input.bz?.toDouble()
 
-        val x = if (bx != null) wx + bx else wx
-        val y = if (by != null) wy + by else wy
-        val z = if (bz != null) wz + bz else wz
+        val x = if (bx != null) wx - bx else wx
+        val y = if (by != null) wy - by else wy
+        val z = if (bz != null) wz - bz else wz
 
         return sqrt(x * x + y * y + z * z)
     }
