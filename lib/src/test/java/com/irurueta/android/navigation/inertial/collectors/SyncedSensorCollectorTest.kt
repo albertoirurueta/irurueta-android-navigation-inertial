@@ -373,14 +373,153 @@ class SyncedSensorCollectorTest {
         assertEquals(1, stalledChanges.size)
 
         // same situation after restart produces a new transition
-        listener.onSensorChanged(accelerometerEvent(0L))
-        timestamp = 0L
-        repeat(100) {
-            timestamp += GYROSCOPE_PERIOD
-            listener.onSensorChanged(gyroscopeEvent(timestamp))
+        assertTrue(collector.start())
+        try {
+            listener.onSensorChanged(accelerometerEvent(0L))
+            timestamp = 0L
+            repeat(100) {
+                timestamp += GYROSCOPE_PERIOD
+                listener.onSensorChanged(gyroscopeEvent(timestamp))
+            }
+            assertEquals(2, stalledChanges.size)
+            assertTrue(stalledChanges.all { it.second })
+        } finally {
+            collector.stop()
         }
-        assertEquals(2, stalledChanges.size)
-        assertTrue(stalledChanges.all { it.second })
+    }
+
+    @Test
+    fun onSensorChanged_whenStopped_ignoresEventsUntilStartedAgain() {
+        val collector = createCollector()
+        val listener = eventListenerOf(collector)
+
+        assertTrue(collector.start())
+        listener.onSensorChanged(accelerometerEvent(1L * MS))
+        listener.onSensorChanged(gyroscopeEvent(2L * MS))
+        assertEquals(1, emissions.size)
+        collector.stop()
+        emissions.clear()
+
+        // events still in flight after stop are ignored
+        listener.onSensorChanged(accelerometerEvent(3L * MS))
+        listener.onSensorChanged(gyroscopeEvent(4L * MS))
+
+        assertTrue(emissions.isEmpty())
+        assertTrue(collector.bufferOf(ACCELEROMETER_TYPE).isEmpty())
+        assertTrue(collector.bufferOf(GYROSCOPE_TYPE).isEmpty())
+        assertEquals(0L, collector.numberOfProcessedMeasurements)
+        assertEquals(0L, collector.mostRecentTimestamp)
+
+        // and accepted again once restarted
+        assertTrue(collector.start())
+        try {
+            listener.onSensorChanged(accelerometerEvent(5L * MS))
+            listener.onSensorChanged(gyroscopeEvent(6L * MS))
+            assertEquals(1, emissions.size)
+        } finally {
+            collector.stop()
+        }
+    }
+
+    @Test
+    fun onSensorChanged_whenDeliveredOnThreadOfPreviousRun_ignoresEvent() {
+        val collector = createCollector()
+        val listener = eventListenerOf(collector)
+        val handlerSlot = slot<Handler>()
+        every {
+            sensorManager.registerListener(any(), gyroscopeSensor, any(), capture(handlerSlot))
+        }.returns(true)
+
+        assertTrue(collector.start())
+        val previousHandler = handlerSlot.captured
+        val release = CountDownLatch(1)
+        val delivered = CountDownLatch(1)
+        val accelerometerEvent = accelerometerEvent(1L * MS)
+        val gyroscopeEvent = gyroscopeEvent(2L * MS)
+        // an event of the first run that is delivered late, once the collector was restarted
+        previousHandler.post {
+            release.await(5, TimeUnit.SECONDS)
+            listener.onSensorChanged(accelerometerEvent)
+            listener.onSensorChanged(gyroscopeEvent)
+            delivered.countDown()
+        }
+
+        collector.stop()
+        assertTrue(collector.start())
+        try {
+            assertNotSame(previousHandler, handlerSlot.captured)
+            release.countDown()
+            assertTrue(delivered.await(5, TimeUnit.SECONDS))
+
+            assertTrue(emissions.isEmpty())
+            assertTrue(collector.bufferOf(ACCELEROMETER_TYPE).isEmpty())
+            assertTrue(collector.bufferOf(GYROSCOPE_TYPE).isEmpty())
+            assertEquals(0L, collector.numberOfProcessedMeasurements)
+        } finally {
+            collector.stop()
+        }
+    }
+
+    @Test
+    fun onSensorChanged_whenLateSampleNewerThanHeldOne_keepsItInsteadOfDiscarding() {
+        val collector = createCollector(windowNanoseconds = 100L * MS)
+        val listener = eventListenerOf(collector)
+
+        listener.onSensorChanged(accelerometerEvent(100L * MS))
+        listener.onSensorChanged(gyroscopeEvent(1_000L * MS))
+        // more than one window behind the gyroscope, but newer than the held accelerometer sample
+        listener.onSensorChanged(accelerometerEvent(500L * MS))
+
+        assertEquals(0L, collector.numberOfDiscardedMeasurements)
+        listener.onSensorChanged(gyroscopeEvent(1_001L * MS))
+        val last = emissions.last()
+        assertEquals(valueAt(500L * MS), last.ax, TOLERANCE)
+        assertEquals(501L * MS, last.accelerometerAge)
+
+        // a sample older than the window and than the held one is still discarded
+        listener.onSensorChanged(accelerometerEvent(400L * MS))
+        assertEquals(1L, collector.numberOfDiscardedMeasurements)
+    }
+
+    @Test
+    fun holdLast_whenOnlyLaterSampleOfOtherSensor_exposesNegativeAge() {
+        val collector = createCollector()
+        val listener = eventListenerOf(collector)
+
+        listener.onSensorChanged(gyroscopeEvent(1_000L * MS))
+        assertTrue(emissions.isEmpty())
+        listener.onSensorChanged(accelerometerEvent(1_050L * MS))
+        // out of order primary sample, earlier than the only accelerometer sample
+        listener.onSensorChanged(gyroscopeEvent(1_040L * MS))
+
+        assertEquals(1, emissions.size)
+        assertEquals(1_040L * MS, emissions[0].timestamp)
+        assertEquals(-10L * MS, emissions[0].accelerometerAge)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun maxEmissionDelayNanoseconds_whenGreaterThanWindow_throwsIllegalArgumentException() {
+        createCollector().maxEmissionDelayNanoseconds = WINDOW + 1L
+    }
+
+    @Test
+    fun onAccuracyChanged_whenListenerHandlerSet_notifiesOnHandler() {
+        val collector = createCollector()
+        collector.listenerHandler = Handler(Looper.getMainLooper())
+        val accuracies = mutableListOf<SensorType>()
+        collector.accuracyChangedListener =
+            SyncedSensorCollector.OnAccuracyChangedListener { _, sensorType, _ ->
+                accuracies.add(sensorType)
+            }
+        val listener = eventListenerOf(collector)
+
+        listener.onAccuracyChanged(accelerometerSensor, SensorManager.SENSOR_STATUS_ACCURACY_HIGH)
+
+        // nothing is notified until the handler runs
+        assertTrue(accuracies.isEmpty())
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(listOf(SensorType.ACCELEROMETER_UNCALIBRATED), accuracies)
     }
 
     @Test

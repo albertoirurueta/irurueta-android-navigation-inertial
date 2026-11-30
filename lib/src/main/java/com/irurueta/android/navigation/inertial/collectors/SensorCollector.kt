@@ -67,6 +67,11 @@ abstract class SensorCollector<M: SensorMeasurement<M>, C: SensorCollector<M, C>
                 return
             }
 
+            // ignore events still in flight after stop, or from the thread of a previous run
+            if (!acceptingEvents || callbackThread.isCurrentThreadStale()) {
+                return
+            }
+
             if (updateMeasurementWithSensorEvent(measurement, event)) {
 
                 mostRecentTimestamp = measurement.timestamp
@@ -98,14 +103,20 @@ abstract class SensorCollector<M: SensorMeasurement<M>, C: SensorCollector<M, C>
     private val lock = Any()
 
     /**
+     * Indicates whether sensor events are accepted. It becomes false when [stop] is called and
+     * true again when [start] is called, so events still in flight after [stop] are ignored.
+     */
+    @Volatile
+    private var acceptingEvents = true
+
+    /**
      * Handler where [measurementListener] notifications are posted, or null (default) to notify
      * directly on the collector thread.
      * When set, a copy of the measurement is posted for every notification (which allocates), so
      * the notified instance is never rewritten by the collector thread while it is being read.
      * When null, the notified measurement is reused between consecutive notifications and must
      * not be retained nor accessed from other threads.
-     * It only applies to measurement notifications; [accuracyChangedListener] is always notified
-     * on the collector thread.
+     * It applies to measurement and accuracy notifications.
      */
     @Volatile
     var listenerHandler: Handler? = null
@@ -177,13 +188,14 @@ abstract class SensorCollector<M: SensorMeasurement<M>, C: SensorCollector<M, C>
      * be started or is already running.
      */
     fun start(startTimestamp: Long = SystemClock.elapsedRealtimeNanos()): Boolean {
-        synchronized(lock) {
+        val registered = synchronized(lock) {
             if (running) return false
 
             val sensor = this.sensor ?: return false
             val sensorManager = this.sensorManager ?: return false
             this.startTimestamp = startTimestamp
 
+            acceptingEvents = true
             callbackThread.start()
             val registered = sensorManager.registerListener(
                 sensorEventListener,
@@ -193,11 +205,15 @@ abstract class SensorCollector<M: SensorMeasurement<M>, C: SensorCollector<M, C>
             )
             if (!registered) {
                 sensorManager.unregisterListener(sensorEventListener, sensor)
-                callbackThread.stop()
+                acceptingEvents = false
             }
             running = registered
-            return registered
+            registered
         }
+        if (!registered) {
+            callbackThread.stop()
+        }
+        return registered
     }
 
     /**
@@ -213,11 +229,32 @@ abstract class SensorCollector<M: SensorMeasurement<M>, C: SensorCollector<M, C>
             } else {
                 sensorManager?.unregisterListener(sensorEventListener)
             }
-            callbackThread.stop()
 
+            acceptingEvents = false
             numberOfProcessedMeasurements = 0
             mostRecentTimestamp = 0L
             running = false
+        }
+        callbackThread.stop()
+    }
+
+    /**
+     * Notifies an accuracy change to [accuracyChangedListener], either directly or posting it to
+     * [listenerHandler] when set.
+     *
+     * @param accuracy new accuracy, or null if unknown.
+     */
+    @Suppress("UNCHECKED_CAST")
+    protected fun notifyAccuracyChanged(accuracy: SensorAccuracy?) {
+        val listener = accuracyChangedListener ?: return
+        val collector = this as C
+        val handler = listenerHandler
+        if (handler == null) {
+            listener.onAccuracyChanged(collector, accuracy)
+        } else {
+            SensorCallbackThread.post(handler) {
+                Runnable { listener.onAccuracyChanged(collector, accuracy) }
+            }
         }
     }
 

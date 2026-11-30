@@ -43,6 +43,8 @@ import com.irurueta.units.AccelerationUnit
 
 class LocalPoseEstimatorActivity : AppCompatActivity() {
 
+    private val uiUpdates = UiThreadCoalescer()
+
     private var cubeView: CubeTextureView? = null
 
     private var rollView: AppCompatTextView? = null
@@ -231,8 +233,9 @@ class LocalPoseEstimatorActivity : AppCompatActivity() {
             estimatePoseTransformation = true,
             poseAvailableListener = { _, _, _, _, timestamp, initialTransformationSource ->
                 val initialTransformation = initialTransformationSource?.let { it.deepCopy() }
-                // Listeners run on the collector thread; marshal copies to the UI thread.
-                runOnUiThread {
+                // Listeners run on the collector thread; marshal copies to the UI thread, keeping only
+                // the latest update since sensors run faster than the display.
+                uiUpdates.post {
 
                     if (!initialAttitudeAvailable) {
                         previousTimestamp = timestamp

@@ -114,36 +114,64 @@ abstract class SensorMeasurementInterpolator<T : SensorMeasurement<T>> {
 
     /**
      * Finds the measurement closest to desired timestamp, copies it into result (keeping its own
-     * timestamp) and returns its age.
+     * timestamp) and returns its age, without allocating intermediate objects other than the
+     * iterator of the collection.
      *
      * @param measurements a collection or buffer of measurements where the search is performed.
      * @param targetNanoSeconds the target timestamp expressed in nanoseconds.
      * @param result instance where the closest measurement is copied.
-     * @return age in nanoseconds: 0 when the closest measurement is not older than the target,
-     * target minus measurement timestamp when it is held from the past, or
-     * [SyncedSensorMeasurement.AGE_NOT_AVAILABLE] when there are no measurements.
+     * @return age in nanoseconds, computed as target minus measurement timestamp: 0 when the
+     * closest measurement is exactly at the target, positive when it is held from the past,
+     * negative when it is later than the target, or [SyncedSensorMeasurement.AGE_NOT_AVAILABLE]
+     * when there are no measurements.
      */
     fun findClosestWithAge(
         measurements: Collection<T>,
         targetNanoSeconds: Long,
         result: T
     ): Long {
-        val closest = findClosest(measurements, targetNanoSeconds)
-            ?: return SyncedSensorMeasurement.AGE_NOT_AVAILABLE
+        var previous: T? = null
+        var next: T? = null
+        var previousTimestamp = Long.MIN_VALUE
+        var nextTimestamp = Long.MAX_VALUE
+
+        for (s in measurements) {
+            if (s.timestamp in previousTimestamp..targetNanoSeconds) {
+                previous = s
+                previousTimestamp = s.timestamp
+            }
+            if (s.timestamp in targetNanoSeconds..nextTimestamp) {
+                next = s
+                nextTimestamp = s.timestamp
+            }
+        }
+
+        // same choice as findClosest: the previous one only when strictly closer
+        val closest = if (previous != null && next != null) {
+            if (abs(targetNanoSeconds - previousTimestamp) < abs(targetNanoSeconds - nextTimestamp)) {
+                previous
+            } else {
+                next
+            }
+        } else {
+            next ?: previous ?: return SyncedSensorMeasurement.AGE_NOT_AVAILABLE
+        }
         closest.copyTo(result)
-        return maxOf(0L, targetNanoSeconds - closest.timestamp)
+        return targetNanoSeconds - closest.timestamp
     }
 
     /**
      * Interpolates buffered sensor measurements like [interpolate] and returns the age of the
-     * data used, without allocating intermediate objects.
+     * data used, without allocating intermediate objects other than the iterator of the
+     * collection.
      *
      * @param measurements a collection or buffer of measurements where the search is performed.
      * @param targetNanoSeconds the target timestamp expressed in nanoseconds.
      * @param result the resulting sensor measurement.
-     * @return age in nanoseconds: 0 when interpolated, exact, or only a later sample exists and
-     * is used; target minus sample timestamp when held from the past; or
-     * [SyncedSensorMeasurement.AGE_NOT_AVAILABLE] when there are no measurements.
+     * @return age in nanoseconds: 0 when interpolated or exact; target minus sample timestamp
+     * (positive) when held from the past; target minus sample timestamp (negative) when only a
+     * later sample exists and is used; or [SyncedSensorMeasurement.AGE_NOT_AVAILABLE] when there
+     * are no measurements.
      */
     fun interpolateWithAge(
         measurements: Collection<T>,
@@ -179,7 +207,7 @@ abstract class SensorMeasurementInterpolator<T : SensorMeasurement<T>> {
         if (next != null) {
             next.copyTo(result)
             result.timestamp = targetNanoSeconds
-            return 0L
+            return targetNanoSeconds - nextTimestamp
         }
         if (previous != null) {
             previous.copyTo(result)

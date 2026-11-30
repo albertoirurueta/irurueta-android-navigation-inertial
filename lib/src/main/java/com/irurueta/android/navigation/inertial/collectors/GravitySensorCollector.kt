@@ -85,6 +85,6 @@ class GravitySensorCollector (
         }
 
         val sensorAccuracy = SensorAccuracy.from(accuracy)
-        accuracyChangedListener?.onAccuracyChanged(this, sensorAccuracy)
+        notifyAccuracyChanged(sensorAccuracy)
     }
 }

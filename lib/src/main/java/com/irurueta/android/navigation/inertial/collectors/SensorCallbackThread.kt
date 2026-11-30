@@ -29,6 +29,7 @@ import android.os.HandlerThread
  */
 internal class SensorCallbackThread(private val name: String) {
 
+    @Volatile
     private var thread: HandlerThread? = null
 
     /**
@@ -52,7 +53,7 @@ internal class SensorCallbackThread(private val name: String) {
         if (thread != null) {
             return
         }
-        val newThread = HandlerThread("$name-sensors")
+        val newThread = OwnedThread("$name-sensors", this)
         newThread.start()
         thread = newThread
         handler = Handler(newThread.looper)
@@ -78,6 +79,27 @@ internal class SensorCallbackThread(private val name: String) {
             Thread.currentThread().interrupt()
         }
     }
+
+    /**
+     * Indicates whether the calling thread is a callback thread that this instance owned in a
+     * previous run (i.e. it was replaced by [stop], or by [stop] followed by [start]).
+     * Work still running on such a thread belongs to a finished run and must be ignored.
+     * Threads not created by this instance (e.g. a caller's own thread) are never stale.
+     *
+     * @return true if the calling thread is a former callback thread of this instance.
+     */
+    fun isCurrentThreadStale(): Boolean {
+        val current = Thread.currentThread()
+        return current is OwnedThread && current.owner === this && current !== thread
+    }
+
+    /**
+     * Handler thread tagged with the instance that created it.
+     *
+     * @param name thread name.
+     * @property owner instance that created this thread.
+     */
+    private class OwnedThread(name: String, val owner: SensorCallbackThread) : HandlerThread(name)
 
     companion object {
         /**

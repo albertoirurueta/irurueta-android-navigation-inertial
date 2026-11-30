@@ -62,7 +62,9 @@ import java.util.Queue
  * [start] and terminated by [stop]. By default listeners are notified on that thread, while the
  * internal lock is held, with a measurement instance that is reused between calls. Set
  * [listenerHandler] to be notified on another thread (e.g. the main thread), in which case a copy
- * of the measurement is posted for each notification.
+ * of the measurement is posted for each notification. Events still being delivered when [stop]
+ * is called, or that belong to a previous run, are ignored, so no listener is notified once
+ * [stop] has returned (unless a notification was already posted to [listenerHandler]).
  *
  * @property context Android context.
  * @property windowNanoseconds amount of time to keep measurements buffered expressed in nanoseconds.
@@ -129,6 +131,12 @@ abstract class SyncedSensorCollector<M : SyncedSensorMeasurement<M>, C : SyncedS
     private val lock = Any()
 
     /**
+     * Indicates whether sensor events are accepted. It becomes false when [stop] is called and
+     * true again when [start] is called, so events still in flight after [stop] are ignored.
+     */
+    private var acceptingEvents = true
+
+    /**
      * Internal listener to handle sensor events.
      */
     private val sensorEventListener = object : SensorEventListener {
@@ -139,6 +147,10 @@ abstract class SyncedSensorCollector<M : SyncedSensorMeasurement<M>, C : SyncedS
             }
 
             synchronized(lock) {
+                // ignore events still in flight after stop, or from the thread of a previous run
+                if (!acceptingEvents || callbackThread.isCurrentThreadStale()) {
+                    return
+                }
                 processSensorEvent(event)
             }
         }
@@ -192,15 +204,21 @@ abstract class SyncedSensorCollector<M : SyncedSensorMeasurement<M>, C : SyncedS
     /**
      * Maximum time, expressed in nanoseconds of sensor timestamps, that a primary sample is
      * delayed waiting for other sensors when [syncPolicy] is [SyncPolicy.DELAY_AND_INTERPOLATE].
-     * It is equal to [windowNanoseconds] by default. It cannot be changed while running.
+     * It is equal to [windowNanoseconds] by default, which is also its maximum: samples older
+     * than the window are not buffered, so a primary sample cannot be delayed any longer. It
+     * cannot be changed while running.
      *
      * @throws IllegalStateException if set while running.
-     * @throws IllegalArgumentException if set to a negative value.
+     * @throws IllegalArgumentException if set to a negative value or to a value greater than
+     * [windowNanoseconds].
      */
     var maxEmissionDelayNanoseconds: Long = windowNanoseconds
         set(value) {
             check(!running) { "Maximum emission delay cannot be changed while running" }
             require(value >= 0L) { "Maximum emission delay must not be negative" }
+            require(value <= windowNanoseconds) {
+                "Maximum emission delay must not exceed the buffered window"
+            }
             field = value
         }
 
@@ -228,8 +246,7 @@ abstract class SyncedSensorCollector<M : SyncedSensorMeasurement<M>, C : SyncedS
      * the notified instance is never rewritten by the collector thread while it is being read.
      * When null, the notified measurement is reused between consecutive notifications and must
      * not be retained nor accessed from other threads.
-     * It applies to measurement and stalled sensor notifications; [accuracyChangedListener] is
-     * always notified on the collector thread.
+     * It applies to measurement, stalled sensor and accuracy notifications.
      */
     @Volatile
     var listenerHandler: Handler? = null
@@ -258,7 +275,7 @@ abstract class SyncedSensorCollector<M : SyncedSensorMeasurement<M>, C : SyncedS
 
     /**
      * Gets number of events discarded since this collector started because they were older than
-     * the buffered window.
+     * the buffered window and also older than the newest sample held for their sensor.
      */
     @Volatile
     var numberOfDiscardedMeasurements: Long = 0
@@ -286,7 +303,7 @@ abstract class SyncedSensorCollector<M : SyncedSensorMeasurement<M>, C : SyncedS
      * not be started or are already running.
      */
     fun start(startTimestamp: Long = elapsedRealtimeNanos()): Boolean {
-        synchronized(lock) {
+        val registered = synchronized(lock) {
             if (running) return false
 
             val sensors = this.sensors ?: return false
@@ -298,6 +315,7 @@ abstract class SyncedSensorCollector<M : SyncedSensorMeasurement<M>, C : SyncedS
                 stateFor(sensor.type)
             }
 
+            acceptingEvents = true
             callbackThread.start()
             val handler = callbackThread.handler
             var registered = true
@@ -316,19 +334,26 @@ abstract class SyncedSensorCollector<M : SyncedSensorMeasurement<M>, C : SyncedS
                 for (sensor in sensors) {
                     sensorManager.unregisterListener(sensorEventListener, sensor)
                 }
-                callbackThread.stop()
+                acceptingEvents = false
                 resetState()
             }
             running = registered
-            return registered
+            registered
         }
+        if (!registered) {
+            // outside the lock, so that an event being delivered cannot delay termination
+            callbackThread.stop()
+        }
+        return registered
     }
 
     /**
      * Stops collecting sensor measurements.
      * Sensors are always unregistered, the buffer, pending samples, sample ages and stalled flags
      * are cleared, counters are reset and the callback thread is terminated, so this method can
-     * be safely called several times.
+     * be safely called several times. Events still being delivered are ignored afterwards.
+     * The callback thread is terminated without holding the internal lock, so an event being
+     * delivered at that moment cannot make this method wait.
      */
     fun stop() {
         synchronized(lock) {
@@ -340,11 +365,12 @@ abstract class SyncedSensorCollector<M : SyncedSensorMeasurement<M>, C : SyncedS
             } else {
                 sensorManager?.unregisterListener(sensorEventListener)
             }
-            callbackThread.stop()
 
+            acceptingEvents = false
             resetState()
             running = false
         }
+        callbackThread.stop()
     }
 
     /**
@@ -451,8 +477,17 @@ abstract class SyncedSensorCollector<M : SyncedSensorMeasurement<M>, C : SyncedS
 
         val sensorAccuracy = SensorAccuracy.from(accuracy) ?: return
         val sensorType = SensorType.from(sensor.type) ?: return
+        val listener = accuracyChangedListener ?: return
         @Suppress("UNCHECKED_CAST")
-        accuracyChangedListener?.onAccuracyChanged(this as C, sensorType, sensorAccuracy)
+        val collector = this as C
+        val handler = listenerHandler
+        if (handler == null) {
+            listener.onAccuracyChanged(collector, sensorType, sensorAccuracy)
+        } else {
+            SensorCallbackThread.post(handler) {
+                Runnable { listener.onAccuracyChanged(collector, sensorType, sensorAccuracy) }
+            }
+        }
     }
 
     /**
@@ -478,8 +513,13 @@ abstract class SyncedSensorCollector<M : SyncedSensorMeasurement<M>, C : SyncedS
         val timestamp = sensorMeasurement.timestamp
         val queue = queueOf(currentState)
 
-        // discard events older than the window, unless it is the only data of the sensor
-        if (queue.isNotEmpty() && timestamp < mostRecentTimestamp - windowNanoseconds) {
+        // discard events older than the window only when the sensor already holds newer data.
+        // A late sample that is newer than everything held for its sensor is kept, otherwise a
+        // sensor delivering more than one window behind the others would be ignored forever
+        val newest = queue.peekLast()
+        if (newest != null && timestamp < newest.timestamp &&
+            timestamp < mostRecentTimestamp - windowNanoseconds
+        ) {
             numberOfDiscardedMeasurements += 1
             currentState.free.addLast(sensorMeasurement)
             return

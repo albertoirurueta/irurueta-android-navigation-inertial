@@ -40,6 +40,8 @@ import kotlin.math.sqrt
 
 class KalmanAbsoluteAttitudeActivity : AppCompatActivity() {
 
+    private val uiUpdates = UiThreadCoalescer()
+
     private var cubeView: CubeTextureView? = null
 
     private var rollView: AppCompatTextView? = null
@@ -213,8 +215,9 @@ class KalmanAbsoluteAttitudeActivity : AppCompatActivity() {
             attitudeAvailableListener = { _, attitudeSource, timestamp, roll, pitch, yaw, _, _, covarianceSource ->
                 val attitude = Quaternion(attitudeSource)
                 val covariance = covarianceSource?.let { Matrix(it) }
-                // Listeners run on the collector thread; marshal copies to the UI thread.
-                runOnUiThread {
+                // Listeners run on the collector thread; marshal copies to the UI thread, keeping only
+                // the latest update since sensors run faster than the display.
+                uiUpdates.post {
                     if (!initialAttitudeAvailable) {
                         previousTimestamp = timestamp
 

@@ -24,7 +24,7 @@ Every estimator activity renders the estimated attitude on a 3D cube (`CubeTextu
 library's `LocationService`.
 
 Because estimator listeners run on the collector background thread, the activities copy the received attitude or pose
-and update the cube and text views inside `runOnUiThread`.
+and update the cube and text views on the UI thread through `UiThreadCoalescer`, which keeps only the latest update because sensors run faster than the display.
 
 [cols="2,2",options="header"]
 |===

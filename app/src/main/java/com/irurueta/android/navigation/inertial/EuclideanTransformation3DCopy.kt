@@ -23,6 +23,10 @@ import com.irurueta.geometry.Quaternion
  *
  * Estimator listeners run on the collector thread and receive instances that are reused by the
  * estimator, so they must be copied before being handed over to the UI thread.
+ *
+ * TODO: remove this extension function once the irurueta-geometry library provides deep copy
+ *  functionality in its entities (e.g. `copyTo` / `copyFrom` methods in
+ *  [EuclideanTransformation3D]), and use the library methods at the call sites instead.
  */
 internal fun EuclideanTransformation3D.deepCopy(): EuclideanTransformation3D {
     val rotationCopy = Quaternion()

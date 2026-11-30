@@ -41,8 +41,9 @@ abstract class SyncedSensorMeasurement<T: SyncedSensorMeasurement<T>>(
      *
      * @param sensorType sensor type to query.
      * @return 0 for an exact or properly interpolated sample, a positive value in nanoseconds
-     * for a sample held from the past, or [AGE_NOT_AVAILABLE] if the sensor is not part of this
-     * measurement or the age is unknown.
+     * for a sample held from the past, a negative value in nanoseconds when the only sample
+     * available was measured after the timestamp of this measurement, or [AGE_NOT_AVAILABLE] if
+     * the sensor is not part of this measurement or the age is unknown.
      */
     fun sampleAgeNanoseconds(sensorType: SensorType): Long {
         return sampleAges[sensorType.ordinal]

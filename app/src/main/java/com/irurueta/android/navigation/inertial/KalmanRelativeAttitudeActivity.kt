@@ -34,6 +34,8 @@ import kotlin.math.sqrt
 
 class KalmanRelativeAttitudeActivity : AppCompatActivity() {
 
+    private val uiUpdates = UiThreadCoalescer()
+
     private var cubeView: CubeTextureView? = null
 
     private var rollView: AppCompatTextView? = null
@@ -109,8 +111,9 @@ class KalmanRelativeAttitudeActivity : AppCompatActivity() {
             attitudeAvailableListener = { _, attitudeSource, _, roll, pitch, yaw, _, _, covarianceSource ->
                 val attitude = Quaternion(attitudeSource)
                 val covariance = covarianceSource?.let { Matrix(it) }
-                // Listeners run on the collector thread; marshal copies to the UI thread.
-                runOnUiThread {
+                // Listeners run on the collector thread; marshal copies to the UI thread, keeping only
+                // the latest update since sensors run faster than the display.
+                uiUpdates.post {
                     attitude.toQuaternion(rotation)
 
                     rollView?.text = getString(

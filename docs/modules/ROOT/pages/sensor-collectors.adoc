@@ -128,8 +128,10 @@ navigation solution and are a trade-off between latency and staleness (see Grove
 
 The age of every sample used is exposed with `measurement.sampleAgeNanoseconds(sensorType)`:
 
-* `0` for an exact or properly interpolated sample (also when only a later sample exists and it is used).
+* `0` for an exact or properly interpolated sample.
 * A positive value, in nanoseconds, for a sample held from the past.
+* A negative value, in nanoseconds, when the only sample available was measured after the target timestamp (for
+  example right after start, before the sensor delivered anything earlier).
 * `SyncedSensorMeasurement.AGE_NOT_AVAILABLE` when the sensor is not part of the measurement.
 
 `syncPolicy` selects when a synced measurement is emitted:
@@ -147,7 +149,8 @@ their age is reported.
 |Delays a primary sample until every other sensor has a sample at or after it, so values are interpolated and the age
 is `0`. The delay is bounded by `maxEmissionDelayNanoseconds` (default equal to `windowNanoseconds`, measured with
 sensor timestamps): when exceeded the measurement is emitted with held samples and a positive age. The latency added
-is therefore at most `maxEmissionDelayNanoseconds`.
+is therefore at most `maxEmissionDelayNanoseconds`, which cannot exceed `windowNanoseconds` (`IllegalArgumentException`
+otherwise) because samples older than the window are no longer buffered.
 |===
 
 Both options can only be changed while the collector is not running (`IllegalStateException` otherwise). A primary
@@ -158,8 +161,10 @@ sample is never dropped in either policy.
 Samples older than `windowNanoseconds` with respect to the newest event of any sensor are removed, with one rule:
 a queue is never emptied. The newest sample of each sensor and the newest one at or before the start of the window are
 always kept. A slow sensor (for example 5 Hz next to a 400 Hz gyroscope) therefore produces a large, visible age
-instead of starving the primary sensor. Events older than the window are discarded and counted in
-`numberOfDiscardedMeasurements`; out-of-order events inside the window are inserted in timestamp order.
+instead of starving the primary sensor. An event is discarded, and counted in `numberOfDiscardedMeasurements`, only
+when it is older than the window and also older than the newest sample held for its sensor; a late event that is
+newer than everything held for its sensor is kept, so a sensor that delivers more than one window behind the others
+is still used. Out-of-order events inside the window are inserted in timestamp order.
 
 === Stalled sensors
 
@@ -175,15 +180,17 @@ Each collector owns a `HandlerThread` created by `start()` and quit by `stop()`;
 `Handler`. Listeners are notified on that thread, not on the main thread, with a measurement instance that is
 reused (it must not be retained nor read from other threads). Set `listenerHandler` (for example
 `Handler(Looper.getMainLooper())`) to be notified on another thread: the collector then posts a copy of the
-measurement per notification, which allocates. `accuracyChangedListener` is always notified on the collector thread.
-Estimators built on collectors inherit this behaviour.
+measurement per notification, which allocates. Accuracy and stalled-sensor notifications are posted to the same
+handler. Estimators built on collectors inherit this behaviour.
 
 === Lifecycle
 
 * `start()` does nothing and returns `false` when already running, clears any buffered data, and when a sensor cannot
   be registered it unregisters those already registered, stops the thread and leaves the collector not running.
 * `stop()` always unregisters the sensors, stops the thread, clears the buffer, pending emissions, ages and stalled
-  flags, and resets the counters.
+  flags, and resets the counters. Events still being delivered when `stop()` is called, or left over from a previous
+  run, are ignored, so no listener is notified directly after `stop()` returns. The thread is stopped without holding
+  the collector lock, so `stop()` does not wait for an event that is being delivered.
 * `numberOfProcessedMeasurements` counts emitted synced measurements and `mostRecentTimestamp` is the newest timestamp
   of any accepted event.
 * `startTimestamp` is informational and is not used to discard events.

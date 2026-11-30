@@ -671,6 +671,68 @@ class AccelerometerSensorCollectorTest {
         }
     }
 
+    @Test
+    fun onAccuracyChanged_whenListenerHandler_notifiesOnHandler() {
+        val collector = AccelerometerSensorCollector(
+            context,
+            accuracyChangedListener = accuracyChangedListener
+        )
+        collector.listenerHandler = Handler(Looper.getMainLooper())
+
+        val sensorEventListener: SensorEventListener? =
+            getPrivateProperty(SensorCollector::class, collector, "sensorEventListener")
+        requireNotNull(sensorEventListener)
+
+        every { sensor.type }.returns(AccelerometerSensorType.ACCELEROMETER_UNCALIBRATED.value)
+        sensorEventListener.onAccuracyChanged(sensor, SensorAccuracy.HIGH.value)
+
+        // nothing is notified until the handler runs
+        verify(exactly = 0) { accuracyChangedListener.onAccuracyChanged(any(), any()) }
+        shadowOf(Looper.getMainLooper()).idle()
+
+        verify(exactly = 1) {
+            accuracyChangedListener.onAccuracyChanged(collector, SensorAccuracy.HIGH)
+        }
+    }
+
+    @Test
+    fun onSensorChanged_whenStopped_ignoresEventsUntilStartedAgain() {
+        setUpRegistration()
+        every {
+            sensorManager.registerListener(any(), any<Sensor>(), any(), any<Handler>())
+        }.returns(true)
+        justRun { sensorManager.unregisterListener(any(), any<Sensor>()) }
+
+        val collector = AccelerometerSensorCollector(context, measurementListener = measurementListener)
+        val sensorEventListener: SensorEventListener? =
+            getPrivateProperty(SensorCollector::class, collector, "sensorEventListener")
+        requireNotNull(sensorEventListener)
+
+        assertTrue(collector.start())
+        setUpValidEvent(100L)
+        sensorEventListener.onSensorChanged(event)
+        assertEquals(1L, collector.numberOfProcessedMeasurements)
+        collector.stop()
+
+        // an event still in flight after stop is ignored
+        setUpValidEvent(200L)
+        sensorEventListener.onSensorChanged(event)
+        assertEquals(0L, collector.numberOfProcessedMeasurements)
+        assertEquals(0L, collector.mostRecentTimestamp)
+        verify(exactly = 1) { measurementListener.onMeasurement(collector, any()) }
+
+        // and accepted again once restarted
+        assertTrue(collector.start())
+        try {
+            setUpValidEvent(300L)
+            sensorEventListener.onSensorChanged(event)
+            assertEquals(1L, collector.numberOfProcessedMeasurements)
+            verify(exactly = 2) { measurementListener.onMeasurement(collector, any()) }
+        } finally {
+            collector.stop()
+        }
+    }
+
     private fun setUpValidEvent(timestamp: Long) {
         every { sensor.type }.returns(Sensor.TYPE_ACCELEROMETER_UNCALIBRATED)
         event.sensor = sensor

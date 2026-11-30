@@ -12,8 +12,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `SyncPolicy` (`HOLD_LAST` default, `DELAY_AND_INTERPOLATE`) with `maxEmissionDelayNanoseconds` on synced sensor
   collectors, and `SyncedSensorMeasurement.sampleAgeNanoseconds(sensorType)` to expose how stale each sample is.
 - `OnSensorStalledListener`, `stalledSensorListener` and `stalledSensorTimeoutNanoseconds` to report stalled sensors.
-- `listenerHandler` on sensor collectors to be notified on a chosen `Handler` with copies of the measurements.
+- `listenerHandler` on sensor collectors to be notified on a chosen `Handler` with copies of the measurements. Accuracy and
+  stalled-sensor notifications are posted to the same handler.
 - `numberOfDiscardedMeasurements` counter on synced sensor collectors.
+- `sampleAgeNanoseconds` is negative when the only sample available is later than the measurement timestamp.
 - Zero-velocity update (ZUPT) support in the pose estimators and processors, backed by new per-sensor measurement
   interfaces (`WithAccelerometerSensorMeasurement`, `WithAttitudeSensorMeasurement`, `WithGravitySensorMeasurement`,
   `WithGyroscopeSensorMeasurement`, `WithMagnetometerSensorMeasurement`) implemented by the synced sensor measurements.

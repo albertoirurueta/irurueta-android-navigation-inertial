@@ -34,6 +34,8 @@ import com.irurueta.geometry.Rotation3D
 
 class AttitudeEstimatorActivity : AppCompatActivity() {
 
+    private val uiUpdates = UiThreadCoalescer()
+
     private var cubeView: CubeTextureView? = null
 
     private var rollView: AppCompatTextView? = null
@@ -90,8 +92,9 @@ class AttitudeEstimatorActivity : AppCompatActivity() {
             estimateEulerAngles = true,
             attitudeAvailableListener = { _, attitudeSource, _, headingAccuracy, roll, pitch, yaw, _ ->
                 val attitude = Quaternion(attitudeSource)
-                // Listeners run on the collector thread; marshal copies to the UI thread.
-                runOnUiThread {
+                // Listeners run on the collector thread; marshal copies to the UI thread, keeping only
+                // the latest update since sensors run faster than the display.
+                uiUpdates.post {
                     attitude.toQuaternion(rotation)
 
                     rollView?.text = getString(

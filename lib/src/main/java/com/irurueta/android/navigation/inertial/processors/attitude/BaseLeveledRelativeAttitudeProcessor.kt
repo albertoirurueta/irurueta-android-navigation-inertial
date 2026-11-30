@@ -414,6 +414,8 @@ abstract class BaseLeveledRelativeAttitudeProcessor<M : SensorMeasurement<M>,
      */
     private fun processLeveling(attitude: Quaternion) {
         attitude.copyTo(levelingAttitude)
+        // dotProduct no longer normalizes its arguments, and slerp expects unit quaternions
+        levelingAttitude.normalize()
 
         // set yaw angle into leveled attitude
         levelingAttitude.toEulerAngles(eulerAngles)
