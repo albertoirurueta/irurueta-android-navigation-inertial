@@ -584,7 +584,7 @@ class AccelerometerFusedGeomagneticAttitudeProcessorTest {
 
         // check default value
         assertEquals(
-            com.irurueta.android.navigation.inertial.old.processors.attitude.BaseFusedGeomagneticAttitudeProcessor.DEFAULT_OUTLIER_THRESHOLD,
+            com.irurueta.android.navigation.inertial.processors.attitude.BaseFusedGeomagneticAttitudeProcessor.DEFAULT_OUTLIER_THRESHOLD,
             processor.outlierThreshold,
             0.0
         )
@@ -645,7 +645,7 @@ class AccelerometerFusedGeomagneticAttitudeProcessorTest {
 
         // check default value
         assertEquals(
-            com.irurueta.android.navigation.inertial.old.processors.attitude.BaseFusedGeomagneticAttitudeProcessor.DEFAULT_OUTLIER_PANIC_THRESHOLD,
+            com.irurueta.android.navigation.inertial.processors.attitude.BaseFusedGeomagneticAttitudeProcessor.DEFAULT_OUTLIER_PANIC_THRESHOLD,
             processor.outlierPanicThreshold,
             0.0
         )
@@ -674,7 +674,7 @@ class AccelerometerFusedGeomagneticAttitudeProcessorTest {
 
         // check default value
         assertEquals(
-            com.irurueta.android.navigation.inertial.old.processors.attitude.BaseFusedGeomagneticAttitudeProcessor.DEFAULT_PANIC_COUNTER_THRESHOLD,
+            com.irurueta.android.navigation.inertial.processors.attitude.BaseFusedGeomagneticAttitudeProcessor.DEFAULT_PANIC_COUNTER_THRESHOLD,
             processor.panicCounterThreshold
         )
 

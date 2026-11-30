@@ -25,6 +25,7 @@ import android.os.SystemClock
 import com.irurueta.android.navigation.inertial.collectors.measurements.GyroscopeSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.GyroscopeSensorType
 import com.irurueta.android.navigation.inertial.collectors.measurements.SensorAccuracy
+import com.irurueta.android.navigation.inertial.collectors.measurements.SensorCoordinateSystem
 import com.irurueta.android.testutils.getPrivateProperty
 import com.irurueta.android.testutils.setPrivateProperty
 import com.irurueta.statistics.UniformRandomizer
@@ -563,6 +564,7 @@ class GyroscopeSensorCollectorTest {
         assertEquals(event.timestamp, measurement.timestamp)
         assertEquals(SensorAccuracy.HIGH, measurement.accuracy)
         assertEquals(GyroscopeSensorType.GYROSCOPE_UNCALIBRATED, measurement.sensorType)
+        assertEquals(SensorCoordinateSystem.ENU, measurement.sensorCoordinateSystem)
 
         assertEquals(1, collector.numberOfProcessedMeasurements)
         assertEquals(measurement.timestamp, collector.mostRecentTimestamp)

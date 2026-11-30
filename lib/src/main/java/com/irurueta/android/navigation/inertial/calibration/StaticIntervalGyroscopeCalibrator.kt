@@ -2377,7 +2377,7 @@ class StaticIntervalGyroscopeCalibrator private constructor(
             true
         } catch (e: NavigationException) {
             Log.e(
-                com.irurueta.android.navigation.inertial.old.calibration.StaticIntervalGyroscopeCalibrator::class.qualifiedName,
+                StaticIntervalGyroscopeCalibrator::class.qualifiedName,
                 "Calibration estimation failed",
                 e
             )

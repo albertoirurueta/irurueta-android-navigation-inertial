@@ -16,6 +16,7 @@
 
 package com.irurueta.android.navigation.inertial.collectors.converters
 
+import com.irurueta.android.navigation.inertial.ENUtoNEDConverter
 import com.irurueta.android.navigation.inertial.collectors.measurements.AttitudeSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.AttitudeSensorType
 import com.irurueta.android.navigation.inertial.collectors.measurements.SensorAccuracy
@@ -51,7 +52,7 @@ class AttitudeSensorMeasurementCoordinateSystemConverterTest {
         )
 
         // check
-        val nedQ = QuaternionCoordinateSystemConverter.convertAndReturnNew(enuQ)
+        val nedQ = ENUtoNEDConverter.convertAndReturnNew(enuQ)
         assertEquals(nedQ, nedMeasurement1.attitude)
         assertNull(nedMeasurement1.headingAccuracy)
         assertEquals(enuMeasurement.timestamp, nedMeasurement1.timestamp)
@@ -91,7 +92,7 @@ class AttitudeSensorMeasurementCoordinateSystemConverterTest {
         )
 
         // check
-        val nedQ = QuaternionCoordinateSystemConverter.convertAndReturnNew(enuQ)
+        val nedQ = ENUtoNEDConverter.convertAndReturnNew(enuQ)
         assertEquals(nedQ, nedMeasurement1.attitude)
         assertEquals(HEADING_ACCURACY, nedMeasurement1.headingAccuracy)
         assertEquals(enuMeasurement.timestamp, nedMeasurement1.timestamp)
@@ -146,7 +147,7 @@ class AttitudeSensorMeasurementCoordinateSystemConverterTest {
         )
 
         // check
-        val enuQ = QuaternionCoordinateSystemConverter.convertAndReturnNew(nedQ)
+        val enuQ = ENUtoNEDConverter.convertAndReturnNew(nedQ)
         assertEquals(enuQ, enuMeasurement1.attitude)
         assertNull(enuMeasurement1.headingAccuracy)
         assertEquals(nedMeasurement.timestamp, enuMeasurement1.timestamp)
@@ -186,7 +187,7 @@ class AttitudeSensorMeasurementCoordinateSystemConverterTest {
         )
 
         // check
-        val enuQ = QuaternionCoordinateSystemConverter.convertAndReturnNew(nedQ)
+        val enuQ = ENUtoNEDConverter.convertAndReturnNew(nedQ)
         assertEquals(enuQ, enuMeasurement1.attitude)
         assertEquals(HEADING_ACCURACY, enuMeasurement1.headingAccuracy)
         assertEquals(nedMeasurement.timestamp, enuMeasurement1.timestamp)
@@ -271,7 +272,7 @@ class AttitudeSensorMeasurementCoordinateSystemConverterTest {
         )
 
         // check
-        val nedQ = QuaternionCoordinateSystemConverter.convertAndReturnNew(enuQ)
+        val nedQ = ENUtoNEDConverter.convertAndReturnNew(enuQ)
         assertEquals(nedQ, nedMeasurement1.attitude)
         assertEquals(HEADING_ACCURACY, nedMeasurement1.headingAccuracy)
         assertEquals(enuMeasurement.timestamp, nedMeasurement1.timestamp)
@@ -339,7 +340,7 @@ class AttitudeSensorMeasurementCoordinateSystemConverterTest {
         )
 
         // check
-        val enuQ = QuaternionCoordinateSystemConverter.convertAndReturnNew(nedQ)
+        val enuQ = ENUtoNEDConverter.convertAndReturnNew(nedQ)
         assertEquals(enuQ, enuMeasurement1.attitude)
         assertEquals(HEADING_ACCURACY, enuMeasurement1.headingAccuracy)
         assertEquals(nedMeasurement.timestamp, enuMeasurement1.timestamp)

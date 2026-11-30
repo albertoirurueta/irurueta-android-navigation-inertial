@@ -16,6 +16,7 @@
 
 package com.irurueta.android.navigation.inertial.collectors.converters
 
+import com.irurueta.android.navigation.inertial.ENUtoNEDConverter
 import com.irurueta.android.navigation.inertial.collectors.measurements.AttitudeSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.SensorCoordinateSystem
 import com.irurueta.android.navigation.inertial.collectors.measurements.SensorMeasurementCoordinateSystemConverterRequirements
@@ -186,7 +187,7 @@ object AttitudeSensorMeasurementCoordinateSystemConverter :
         input: AttitudeSensorMeasurement,
         output: AttitudeSensorMeasurement
     ) {
-        QuaternionCoordinateSystemConverter.convert(input.attitude, output.attitude)
+        ENUtoNEDConverter.convert(input.attitude, output.attitude)
         output.timestamp = input.timestamp
         output.accuracy = input.accuracy
         output.headingAccuracy = input.headingAccuracy

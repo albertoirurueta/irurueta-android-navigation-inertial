@@ -37,6 +37,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   (previously the raw value), and the measurement generator processors default `thresholdFactor` to
   `TriadStaticIntervalDetector.DEFAULT_THRESHOLD_FACTOR` (4.0, previously 9.0). Unit tests reference the upstream
   constants instead of literals.
+- The gyroscope and magnetometer collectors now set `sensorCoordinateSystem` on the measurements they produce.
 
 ### Fixed
 
@@ -48,5 +49,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Removed
 
+- The legacy `old` packages (`old.collectors`, `old.calibration`, `old.processors` and `old.estimators`), which were
+  never part of the supported API.
+- Features of `old` intentionally not ported: buffered collectors and syncers, direct and quadratic interpolators,
+  `GravityEstimator`, `KalmanAbsoluteAttitudeProcessor3/4/6`, `KalmanRelativeAttitudeProcessor2`, the `*2` estimator
+  and calibrator variants and `KalmanFilter.java`.
+- `BatteryTemperatureService` and `QuaternionCoordinateSystemConverter`.
 - Numerical utilities (factorial, matrix exponential, Pade approximant, quaternion step integrators and quadrature
   integrators) that are now provided by the `irurueta-numerical` and `irurueta-navigation-inertial` libraries.

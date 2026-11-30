@@ -22,7 +22,7 @@ import android.hardware.SensorEvent
 import com.irurueta.android.navigation.inertial.collectors.measurements.MagnetometerSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.MagnetometerSensorType
 import com.irurueta.android.navigation.inertial.collectors.measurements.SensorAccuracy
-import com.irurueta.android.navigation.inertial.old.collectors.MagnetometerSensorMeasurementConverter
+import com.irurueta.android.navigation.inertial.collectors.converters.MagnetometerSensorEventMeasurementConverter
 
 /**
  * Manages and collects magnetometer sensor measurements.
@@ -70,7 +70,7 @@ class MagnetometerSensorCollector(
         measurement: MagnetometerSensorMeasurement,
         event: SensorEvent?
     ): Boolean {
-        return MagnetometerSensorMeasurementConverter.convert(event, measurement)
+        return MagnetometerSensorEventMeasurementConverter.convert(event, measurement)
     }
 
     /**

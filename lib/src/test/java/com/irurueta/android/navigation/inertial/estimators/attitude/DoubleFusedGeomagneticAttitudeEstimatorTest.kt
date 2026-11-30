@@ -671,7 +671,7 @@ class DoubleFusedGeomagneticAttitudeEstimatorTest {
         val estimator = DoubleFusedGeomagneticAttitudeEstimator(context)
 
         assertEquals(
-            com.irurueta.android.navigation.inertial.old.processors.attitude.BaseDoubleFusedGeomagneticAttitudeProcessor.DEFAULT_INTERPOLATION_VALUE,
+            com.irurueta.android.navigation.inertial.processors.attitude.BaseDoubleFusedGeomagneticAttitudeProcessor.DEFAULT_INTERPOLATION_VALUE,
             estimator.interpolationValue,
             0.0
         )

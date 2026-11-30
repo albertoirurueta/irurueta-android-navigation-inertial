@@ -17,7 +17,6 @@
 package com.irurueta.android.navigation.inertial.processors.attitude.kalman
 
 import com.irurueta.algebra.Matrix
-import com.irurueta.android.navigation.inertial.old.processors.attitude.ProcessNoiseCovarianceIntegrator
 import com.irurueta.android.navigation.inertial.processors.attitude.PhiMatrixMethod
 
 /**
@@ -36,7 +35,7 @@ abstract class PhiMatrixEstimator(a: Matrix?) {
         set(value) {
             if (value != null) {
                 require(value.rows == ProcessNoiseCovarianceIntegrator.N_ROWS)
-                require(value.columns == com.irurueta.android.navigation.inertial.processors.attitude.kalman.ProcessNoiseCovarianceIntegrator.Companion.N_COLUMNS)
+                require(value.columns == ProcessNoiseCovarianceIntegrator.N_COLUMNS)
             }
 
             field = value

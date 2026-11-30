@@ -1451,7 +1451,7 @@ class LocalPoseEstimatorTest {
 
         // check default value
         assertEquals(
-            com.irurueta.android.navigation.inertial.old.processors.attitude.BaseFusedGeomagneticAttitudeProcessor.DEFAULT_INDIRECT_INTERPOLATION_WEIGHT,
+            com.irurueta.android.navigation.inertial.processors.attitude.BaseFusedGeomagneticAttitudeProcessor.DEFAULT_INDIRECT_INTERPOLATION_WEIGHT,
             estimator.attitudeIndirectInterpolationWeight,
             0.0
         )
@@ -1631,7 +1631,7 @@ class LocalPoseEstimatorTest {
 
         // check default value
         assertEquals(
-            com.irurueta.android.navigation.inertial.old.processors.attitude.BaseFusedGeomagneticAttitudeProcessor.DEFAULT_OUTLIER_PANIC_THRESHOLD,
+            com.irurueta.android.navigation.inertial.processors.attitude.BaseFusedGeomagneticAttitudeProcessor.DEFAULT_OUTLIER_PANIC_THRESHOLD,
             estimator.attitudeOutlierPanicThreshold,
             0.0
         )

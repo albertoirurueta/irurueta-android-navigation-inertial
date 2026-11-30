@@ -30,7 +30,7 @@ attitude and pose estimators on them in real time.
   xref:pose-estimators.adoc[Pose estimators].
 * *ZUPT (Zero Velocity Update)* -- detection of stationary periods to limit velocity drift in pose estimation. See
   xref:zupt.adoc[ZUPT].
-* *Helpers and services* -- location, location permissions, sensor availability, battery temperature, gravity at a
+* *Helpers and services* -- location, location permissions, sensor availability, gravity at a
   location, ENU/NED conversion and quaternion helpers. See xref:architecture.adoc[Architecture].
 
 == Core concept

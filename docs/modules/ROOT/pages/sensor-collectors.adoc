@@ -106,8 +106,8 @@ Measurements keep the raw values, the optional bias reported by uncalibrated sen
 The `collectors.converters` package provides, per sensor type:
 
 * `*SensorEventMeasurementConverter` -- `SensorEvent` to measurement.
-* `*SensorMeasurementCoordinateSystemConverter` -- ENU to NED and back (also `QuaternionCoordinateSystemConverter`
-  for attitudes).
+* `*SensorMeasurementCoordinateSystemConverter` -- ENU to NED and back. The attitude one delegates to
+  the root-package `ENUtoNEDConverter`, which also converts triads, points and transformations.
 * `*SensorMeasurementTriadConverter` -- measurement to a `Triad` of the navigation library, taking any available
   bias into account.
 * `*SensorMeasurementNormConverter` -- measurement to its norm.

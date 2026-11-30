@@ -900,15 +900,15 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
         assertFalse(calibrator.isMagnetometerCommonAxisUsed)
         assertFalse(calibrator.isGDependentCrossBiasesEstimated)
         assertEquals(
-            com.irurueta.android.navigation.inertial.old.calibration.StaticIntervalAccelerometerCalibrator.ACCELEROMETER_KNOWN_BIAS_MINIMUM_MEASUREMENTS_GENERAL,
+            com.irurueta.android.navigation.inertial.calibration.StaticIntervalAccelerometerCalibrator.ACCELEROMETER_KNOWN_BIAS_MINIMUM_MEASUREMENTS_GENERAL,
             calibrator.minimumRequiredAccelerometerMeasurements
         )
         assertEquals(
-            com.irurueta.android.navigation.inertial.old.calibration.StaticIntervalGyroscopeCalibrator.GYROSCOPE_KNOWN_BIAS_MINIMUM_SEQUENCES_GENERAL,
+            com.irurueta.android.navigation.inertial.calibration.StaticIntervalGyroscopeCalibrator.GYROSCOPE_KNOWN_BIAS_MINIMUM_SEQUENCES_GENERAL,
             calibrator.minimumRequiredGyroscopeMeasurements
         )
         assertEquals(
-            com.irurueta.android.navigation.inertial.old.calibration.StaticIntervalMagnetometerCalibrator.MAGNETOMETER_KNOWN_HARD_IRON_MINIMUM_MEASUREMENTS_GENERAL,
+            com.irurueta.android.navigation.inertial.calibration.StaticIntervalMagnetometerCalibrator.MAGNETOMETER_KNOWN_HARD_IRON_MINIMUM_MEASUREMENTS_GENERAL,
             calibrator.minimumRequiredMagnetometerMeasurements
         )
         assertEquals(
@@ -930,12 +930,12 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
         assertNull(calibrator.gravityRootPsd)
         assertNull(calibrator.accelerometerRobustMethod)
         assertEquals(
-            com.irurueta.android.navigation.inertial.old.calibration.StaticIntervalAccelerometerCalibrator.ROBUST_DEFAULT_CONFIDENCE,
+            com.irurueta.android.navigation.inertial.calibration.StaticIntervalAccelerometerCalibrator.ROBUST_DEFAULT_CONFIDENCE,
             calibrator.accelerometerRobustConfidence,
             0.0
         )
         assertEquals(
-            com.irurueta.android.navigation.inertial.old.calibration.StaticIntervalAccelerometerCalibrator.ROBUST_DEFAULT_MAX_ITERATIONS,
+            com.irurueta.android.navigation.inertial.calibration.StaticIntervalAccelerometerCalibrator.ROBUST_DEFAULT_MAX_ITERATIONS,
             calibrator.accelerometerRobustMaxIterations
         )
         assertEquals(
@@ -944,23 +944,23 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
         )
         assertNull(calibrator.accelerometerRobustThreshold)
         assertEquals(
-            com.irurueta.android.navigation.inertial.old.calibration.StaticIntervalAccelerometerCalibrator.DEFAULT_ROBUST_THRESHOLD_FACTOR,
+            com.irurueta.android.navigation.inertial.calibration.StaticIntervalAccelerometerCalibrator.DEFAULT_ROBUST_THRESHOLD_FACTOR,
             calibrator.accelerometerRobustThresholdFactor,
             0.0
         )
         assertEquals(
-            com.irurueta.android.navigation.inertial.old.calibration.StaticIntervalAccelerometerCalibrator.DEFAULT_ROBUST_STOP_THRESHOLD_FACTOR,
+            com.irurueta.android.navigation.inertial.calibration.StaticIntervalAccelerometerCalibrator.DEFAULT_ROBUST_STOP_THRESHOLD_FACTOR,
             calibrator.accelerometerRobustStopThresholdFactor,
             0.0
         )
         assertNull(calibrator.gyroscopeRobustMethod)
         assertEquals(
-            com.irurueta.android.navigation.inertial.old.calibration.StaticIntervalGyroscopeCalibrator.ROBUST_DEFAULT_CONFIDENCE,
+            com.irurueta.android.navigation.inertial.calibration.StaticIntervalGyroscopeCalibrator.ROBUST_DEFAULT_CONFIDENCE,
             calibrator.gyroscopeRobustConfidence,
             0.0
         )
         assertEquals(
-            com.irurueta.android.navigation.inertial.old.calibration.StaticIntervalGyroscopeCalibrator.ROBUST_DEFAULT_MAX_ITERATIONS,
+            com.irurueta.android.navigation.inertial.calibration.StaticIntervalGyroscopeCalibrator.ROBUST_DEFAULT_MAX_ITERATIONS,
             calibrator.gyroscopeRobustMaxIterations
         )
         assertEquals(
@@ -969,37 +969,37 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
         )
         assertNull(calibrator.gyroscopeRobustThreshold)
         assertEquals(
-            com.irurueta.android.navigation.inertial.old.calibration.StaticIntervalGyroscopeCalibrator.DEFAULT_ROBUST_THRESHOLD_FACTOR,
+            com.irurueta.android.navigation.inertial.calibration.StaticIntervalGyroscopeCalibrator.DEFAULT_ROBUST_THRESHOLD_FACTOR,
             calibrator.gyroscopeRobustThresholdFactor,
             0.0
         )
         assertEquals(
-            com.irurueta.android.navigation.inertial.old.calibration.StaticIntervalGyroscopeCalibrator.DEFAULT_ROBUST_STOP_THRESHOLD_FACTOR,
+            com.irurueta.android.navigation.inertial.calibration.StaticIntervalGyroscopeCalibrator.DEFAULT_ROBUST_STOP_THRESHOLD_FACTOR,
             calibrator.gyroscopeRobustStopThresholdFactor,
             0.0
         )
         assertNull(calibrator.magnetometerRobustMethod)
         assertEquals(
-            com.irurueta.android.navigation.inertial.old.calibration.SingleSensorStaticIntervalMagnetometerCalibrator.ROBUST_DEFAULT_CONFIDENCE,
+            com.irurueta.android.navigation.inertial.calibration.SingleSensorStaticIntervalMagnetometerCalibrator.ROBUST_DEFAULT_CONFIDENCE,
             calibrator.magnetometerRobustConfidence,
             0.0
         )
         assertEquals(
-            com.irurueta.android.navigation.inertial.old.calibration.SingleSensorStaticIntervalMagnetometerCalibrator.ROBUST_DEFAULT_MAX_ITERATIONS,
+            com.irurueta.android.navigation.inertial.calibration.SingleSensorStaticIntervalMagnetometerCalibrator.ROBUST_DEFAULT_MAX_ITERATIONS,
             calibrator.magnetometerRobustMaxIterations
         )
         assertEquals(
-            com.irurueta.android.navigation.inertial.old.calibration.SingleSensorStaticIntervalMagnetometerCalibrator.KNOWN_HARD_IRON_MINIMUM_MEASUREMENTS_GENERAL,
+            com.irurueta.android.navigation.inertial.calibration.SingleSensorStaticIntervalMagnetometerCalibrator.KNOWN_HARD_IRON_MINIMUM_MEASUREMENTS_GENERAL,
             calibrator.magnetometerRobustPreliminarySubsetSize
         )
         assertNull(calibrator.magnetometerRobustThreshold)
         assertEquals(
-            com.irurueta.android.navigation.inertial.old.calibration.SingleSensorStaticIntervalMagnetometerCalibrator.DEFAULT_ROBUST_THRESHOLD_FACTOR,
+            com.irurueta.android.navigation.inertial.calibration.SingleSensorStaticIntervalMagnetometerCalibrator.DEFAULT_ROBUST_THRESHOLD_FACTOR,
             calibrator.magnetometerRobustThresholdFactor,
             0.0
         )
         assertEquals(
-            com.irurueta.android.navigation.inertial.old.calibration.SingleSensorStaticIntervalMagnetometerCalibrator.DEFAULT_ROBUST_STOP_THRESHOLD_FACTOR,
+            com.irurueta.android.navigation.inertial.calibration.SingleSensorStaticIntervalMagnetometerCalibrator.DEFAULT_ROBUST_STOP_THRESHOLD_FACTOR,
             calibrator.magnetometerRobustStopThresholdFactor,
             0.0
         )
@@ -1145,7 +1145,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
         assertNull(calibrator.accelerometerTimeIntervalStandardDeviationAsTime)
         assertFalse(calibrator.getAccelerometerTimeIntervalStandardDeviationAsTime(time))
         assertEquals(
-            com.irurueta.android.navigation.inertial.old.calibration.StaticIntervalGyroscopeCalibrator.GYROSCOPE_KNOWN_BIAS_MINIMUM_SEQUENCES_GENERAL,
+            com.irurueta.android.navigation.inertial.calibration.StaticIntervalGyroscopeCalibrator.GYROSCOPE_KNOWN_BIAS_MINIMUM_SEQUENCES_GENERAL,
             calibrator.requiredMeasurements
         )
         assertEquals(0, calibrator.numberOfProcessedAccelerometerMeasurements)
