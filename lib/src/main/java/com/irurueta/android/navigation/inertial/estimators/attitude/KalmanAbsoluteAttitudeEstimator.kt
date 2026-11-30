@@ -38,6 +38,13 @@ import kotlin.math.abs
 /**
  * Estimates absolute attitude.
  *
+ * Threading: estimators are driven by sensor collectors, which deliver events on their own
+ * background thread, so listeners are notified on that thread and not on the main thread. Marshal
+ * to the UI thread when updating views. Listeners and the running flag are safe to replace from
+ * other threads, but live-tunable setters of the underlying processors (gains, noise values,
+ * filters, ...) are not synchronised against the processor and take effect on a best effort
+ * basis.
+ *
  * @property context Android context.
  * @param location Current device location.
  * @property sensorDelay Delay of sensors between samples.
@@ -84,8 +91,8 @@ class KalmanAbsoluteAttitudeEstimator(
     val magnetometerNoiseStandardDeviation: Double =
         KalmanAbsoluteAttitudeProcessor.DEFAULT_MAGNETOMETER_NOISE_STANDARD_DEVIATION,
     val minimumUnreliableDurationSeconds: Double = DEFAULT_MINIMUM_UNRELIABLE_DURATION_SECONDS,
-    var attitudeAvailableListener: OnAttitudeAvailableListener? = null,
-    var accuracyChangedListener: OnAccuracyChangedListener? = null
+    @Volatile var attitudeAvailableListener: OnAttitudeAvailableListener? = null,
+    @Volatile var accuracyChangedListener: OnAccuracyChangedListener? = null
 ) {
     /**
      * Gets flag indicating whether covariances of estimated attitude must be processed or not.
@@ -102,16 +109,19 @@ class KalmanAbsoluteAttitudeEstimator(
     /**
      * Indicates whether sensor estimation is unreliable or not.
      */
+    @Volatile
     private var unreliable = false
 
     /**
      * Timestamp of last processed measurement.
      */
+    @Volatile
     private var lastTimestamp: Long = -1
 
     /**
      * Timestamp when an unreliable measurement was found.
      */
+    @Volatile
     private var unreliableTimestamp: Long = -1
 
     /**
@@ -149,6 +159,7 @@ class KalmanAbsoluteAttitudeEstimator(
     /**
      * Current sensor accuracy.
      */
+    @Volatile
     private var sensorAccuracy: SensorAccuracy? = null
 
     private val collector = AccelerometerGyroscopeAndMagnetometerSyncedSensorCollector(
@@ -179,6 +190,7 @@ class KalmanAbsoluteAttitudeEstimator(
     /**
      * Indicates whether this estimator is running or not.
      */
+    @Volatile
     var running: Boolean = false
         private set
 

@@ -2643,7 +2643,9 @@ class LocalPoseEstimatorTest {
         estimator.setPrivateProperty("attitudeCollector", attitudeCollectorSpy)
 
         // stop
+        estimator.setPrivateProperty("running", true)
         estimator.stop()
+        assertFalse(estimator.running)
 
         verify(exactly = 1) { fusedSyncerSpy.stop() }
         verify(exactly = 1) { accelerometerFusedCollectorSpy.stop() }

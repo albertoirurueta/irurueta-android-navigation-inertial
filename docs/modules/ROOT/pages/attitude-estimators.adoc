@@ -14,6 +14,8 @@ the same pattern:
   `SystemClock.elapsedRealtimeNanos()`), and optionally Euler angles in radians (`estimateEulerAngles`, enabled by
   default) and a `CoordinateTransformation` (`estimateCoordinateTransformation`, disabled by default);
 * sensor accuracy changes are notified through `OnAccuracyChangedListener`.
+* listeners are invoked on the collector background thread, not on the main thread, with instances that are reused:
+  copy the values and marshal to the UI thread before updating views (see xref:sensor-collectors.adoc#threading[Threading]).
 
 == Choosing an estimator
 

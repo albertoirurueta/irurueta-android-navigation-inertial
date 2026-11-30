@@ -17,6 +17,7 @@
 package com.irurueta.android.navigation.inertial.collectors.interpolators
 
 import com.irurueta.android.navigation.inertial.collectors.measurements.SensorMeasurement
+import com.irurueta.android.navigation.inertial.collectors.measurements.SyncedSensorMeasurement
 import kotlin.math.abs
 
 /**
@@ -109,6 +110,83 @@ abstract class SensorMeasurementInterpolator<T : SensorMeasurement<T>> {
         } else {
             return false
         }
+    }
+
+    /**
+     * Finds the measurement closest to desired timestamp, copies it into result (keeping its own
+     * timestamp) and returns its age.
+     *
+     * @param measurements a collection or buffer of measurements where the search is performed.
+     * @param targetNanoSeconds the target timestamp expressed in nanoseconds.
+     * @param result instance where the closest measurement is copied.
+     * @return age in nanoseconds: 0 when the closest measurement is not older than the target,
+     * target minus measurement timestamp when it is held from the past, or
+     * [SyncedSensorMeasurement.AGE_NOT_AVAILABLE] when there are no measurements.
+     */
+    fun findClosestWithAge(
+        measurements: Collection<T>,
+        targetNanoSeconds: Long,
+        result: T
+    ): Long {
+        val closest = findClosest(measurements, targetNanoSeconds)
+            ?: return SyncedSensorMeasurement.AGE_NOT_AVAILABLE
+        closest.copyTo(result)
+        return maxOf(0L, targetNanoSeconds - closest.timestamp)
+    }
+
+    /**
+     * Interpolates buffered sensor measurements like [interpolate] and returns the age of the
+     * data used, without allocating intermediate objects.
+     *
+     * @param measurements a collection or buffer of measurements where the search is performed.
+     * @param targetNanoSeconds the target timestamp expressed in nanoseconds.
+     * @param result the resulting sensor measurement.
+     * @return age in nanoseconds: 0 when interpolated, exact, or only a later sample exists and
+     * is used; target minus sample timestamp when held from the past; or
+     * [SyncedSensorMeasurement.AGE_NOT_AVAILABLE] when there are no measurements.
+     */
+    fun interpolateWithAge(
+        measurements: Collection<T>,
+        targetNanoSeconds: Long,
+        result: T
+    ): Long {
+        var previous: T? = null
+        var next: T? = null
+        var previousTimestamp = Long.MIN_VALUE
+        var nextTimestamp = Long.MAX_VALUE
+
+        for (s in measurements) {
+            if (s.timestamp in previousTimestamp..targetNanoSeconds) {
+                previous = s
+                previousTimestamp = s.timestamp
+            }
+            if (s.timestamp in targetNanoSeconds..nextTimestamp) {
+                next = s
+                nextTimestamp = s.timestamp
+            }
+        }
+
+        if (previous != null && next != null) {
+            val alpha = if (nextTimestamp == previousTimestamp) {
+                0.0f
+            } else {
+                (targetNanoSeconds - previousTimestamp).toFloat() /
+                        (nextTimestamp - previousTimestamp).toFloat()
+            }
+            interpolate(previous, next, alpha, targetNanoSeconds, result)
+            return 0L
+        }
+        if (next != null) {
+            next.copyTo(result)
+            result.timestamp = targetNanoSeconds
+            return 0L
+        }
+        if (previous != null) {
+            previous.copyTo(result)
+            result.timestamp = targetNanoSeconds
+            return targetNanoSeconds - previousTimestamp
+        }
+        return SyncedSensorMeasurement.AGE_NOT_AVAILABLE
     }
 
     /**

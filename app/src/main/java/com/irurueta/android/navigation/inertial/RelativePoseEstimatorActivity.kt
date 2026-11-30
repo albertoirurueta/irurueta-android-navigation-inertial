@@ -15,6 +15,7 @@
  */
 package com.irurueta.android.navigation.inertial
 
+import com.irurueta.geometry.EuclideanTransformation3D
 import android.annotation.SuppressLint
 import android.location.Location
 import android.os.Build
@@ -209,12 +210,15 @@ class RelativePoseEstimatorActivity : AppCompatActivity() {
                 gyroscopeSensorType = gyroscopeSensorType,
                 accelerometerAveragingFilter = accelerometerAveragingFilter,
                 location = location,
-                poseAvailableListener = { _, timestamp, poseTransformation ->
+                poseAvailableListener = { _, timestamp, poseTransformationSource ->
+                    val poseTransformation = poseTransformationSource.deepCopy()
+                    // Listeners run on the collector thread; marshal copies to the UI thread.
+                    runOnUiThread {
 
-                    if (!initialAttitudeAvailable) {
-                        previousTimestamp = timestamp
+                        if (!initialAttitudeAvailable) {
+                            previousTimestamp = timestamp
 
-                        initialAttitudeAvailable = true
+                            initialAttitudeAvailable = true
                     }
 
                     // refresh only as much as display allows even though sensors might run at higher refresh rates
@@ -246,6 +250,7 @@ class RelativePoseEstimatorActivity : AppCompatActivity() {
                         poseTransformation.transform(initialCamera, camera)
 
                         cubeView?.camera = camera
+                    }
                     }
                 },
                 zuptSettings = ZuptSettings(processorType = ZuptProcessorType.SOFT)

@@ -43,6 +43,13 @@ import com.irurueta.units.AccelerationUnit
 /**
  * Estimates relative pose with 6DOF (Degrees of Freedom) containing relative attitude and position.
  *
+ * Threading: estimators are driven by sensor collectors, which deliver events on their own
+ * background thread, so listeners are notified on that thread and not on the main thread. Marshal
+ * to the UI thread when updating views. Listeners and the running flag are safe to replace from
+ * other threads, but live-tunable setters of the underlying processors (gains, noise values,
+ * filters, ...) are not synchronised against the processor and take effect on a best effort
+ * basis.
+ *
  * @property context Android context.
  * @param initialSpeed initial velocity of device expressed in NED coordinates.
  * @property sensorDelay Delay of sensors between samples.
@@ -78,8 +85,8 @@ class RelativePoseEstimator(
     val accelerometerAveragingFilter: AveragingFilter<AccelerationUnit, Acceleration, AccelerationTriad> = LowPassAveragingFilter(),
     val gyroscopeSensorType: GyroscopeSensorType = GyroscopeSensorType.GYROSCOPE_UNCALIBRATED,
     useAccurateRelativeGyroscopeAttitudeProcessor: Boolean = true,
-    var poseAvailableListener: OnPoseAvailableListener? = null,
-    var accuracyChangedListener: OnAccuracyChangedListener? = null,
+    @Volatile var poseAvailableListener: OnPoseAvailableListener? = null,
+    @Volatile var accuracyChangedListener: OnAccuracyChangedListener? = null,
     location: Location? = null,
     adjustGravityNorm: Boolean = true,
     val zuptSettings: ZuptSettings = ZuptSettings()
@@ -335,6 +342,7 @@ class RelativePoseEstimator(
     /**
      * Indicates whether this estimator is running or not.
      */
+    @Volatile
     var running: Boolean = false
         private set
 
@@ -374,6 +382,7 @@ class RelativePoseEstimator(
         fusedCollector.stop()
         accelerometerFusedCollector.stop()
         attitudeCollector.stop()
+        running = false
     }
 
     /**

@@ -370,4 +370,39 @@ class AttitudeSensorMeasurementCoordinateSystemConverterTest {
             return Quaternion(roll, pitch, yaw)
         }
     }
+
+    @Test
+    fun toNedAndToEnu_whenInputAndOutputAreSameInstance_returnsSameValuesAsDistinctOutput() {
+        val randomizer = UniformRandomizer()
+        val enu = AttitudeSensorMeasurement(Quaternion(0.5, 0.5, 0.5, 0.5), 0.1f, System.nanoTime(), SensorAccuracy.HIGH, AttitudeSensorType.ABSOLUTE_ATTITUDE, SensorCoordinateSystem.ENU)
+
+        // expected values using distinct output
+        val expectedNed = AttitudeSensorMeasurementCoordinateSystemConverter.toNed(enu)
+
+        // convert in place
+        val inPlace = enu.copy()
+        AttitudeSensorMeasurementCoordinateSystemConverter.toNed(inPlace, inPlace)
+        assertEquals(expectedNed, inPlace)
+        assertEquals(SensorCoordinateSystem.NED, inPlace.sensorCoordinateSystem)
+
+        // convert back in place restores original
+        AttitudeSensorMeasurementCoordinateSystemConverter.toEnu(inPlace, inPlace)
+        assertEquals(enu, inPlace)
+        assertEquals(SensorCoordinateSystem.ENU, inPlace.sensorCoordinateSystem)
+    }
+
+    @Test
+    fun toNedOrThrowAndToEnuOrThrow_whenInputAndOutputAreSameInstance_returnsSameValuesAsDistinctOutput() {
+        val randomizer = UniformRandomizer()
+        val enu = AttitudeSensorMeasurement(Quaternion(0.5, 0.5, 0.5, 0.5), 0.1f, System.nanoTime(), SensorAccuracy.HIGH, AttitudeSensorType.ABSOLUTE_ATTITUDE, SensorCoordinateSystem.ENU)
+
+        val expectedNed = AttitudeSensorMeasurementCoordinateSystemConverter.toNedOrThrow(enu)
+
+        val inPlace = enu.copy()
+        AttitudeSensorMeasurementCoordinateSystemConverter.toNedOrThrow(inPlace, inPlace)
+        assertEquals(expectedNed, inPlace)
+
+        AttitudeSensorMeasurementCoordinateSystemConverter.toEnuOrThrow(inPlace, inPlace)
+        assertEquals(enu, inPlace)
+    }
 }

@@ -29,8 +29,8 @@ import com.irurueta.android.navigation.inertial.collectors.measurements.SensorMe
  *
  * The conversion is performed by swapping x and y coordinates and negating z coordinate.
  *
- * For example, given a measurement (ax, ay, az) in ENU coordinates system, the corresponding
- * measurement in NED coordinates system would be (ay, ax, -az).
+ * For example, given a measurement (gx, gy, gz) in ENU coordinates system, the corresponding
+ * measurement in NED coordinates system would be (gy, gx, -gz).
  */
 object GravitySensorMeasurementCoordinateSystemConverter :
     SensorMeasurementCoordinateSystemConverter<GravitySensorMeasurement> {
@@ -61,7 +61,7 @@ object GravitySensorMeasurementCoordinateSystemConverter :
      * new instance containing the result.
      *
      * @param input input gravity measurement to be converted.
-     * @return a new instance gravity converted accelerometer measurement.
+     * @return a new instance containing converted gravity measurement.
      * @throws IllegalArgumentException if input measurements is not expressed in ENU coordinates
      * system.
      */
@@ -191,9 +191,14 @@ object GravitySensorMeasurementCoordinateSystemConverter :
         input: GravitySensorMeasurement,
         output: GravitySensorMeasurement
     ) {
-        output.gx = input.gy
-        output.gy = input.gx
-        output.gz = -input.gz
+        // read all input values before writing so that input and output can be the same instance
+        val gx = input.gx
+        val gy = input.gy
+        val gz = input.gz
+
+        output.gx = gy
+        output.gy = gx
+        output.gz = -gz
 
         output.timestamp = input.timestamp
         output.accuracy = input.accuracy

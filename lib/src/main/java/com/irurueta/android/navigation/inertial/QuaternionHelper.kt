@@ -19,24 +19,33 @@ import com.irurueta.geometry.Quaternion
 import kotlin.math.sqrt
 
 /**
- * Helper related to quaternion operations.
+ * Helper functions for quaternion operations used by the attitude processors: normalized dot
+ * product between attitudes, and squared norm and norm of quaternions.
  */
 object QuaternionHelper {
 
     /**
-     * Computes dot product of two quaternions.
+     * Computes dot product of two quaternions after normalizing them.
+     * Provided quaternions are not modified: normalization is applied implicitly by dividing
+     * by their norms.
      *
      * @param q1 1st quaternion.
      * @param q2 2nd quaternion.
-     * @return dot product.
+     * @return dot product of normalized quaternions (cosine of half the rotation angle between
+     * them), or 0.0 if any of the quaternions has zero norm.
      */
     fun dotProduct(q1: Quaternion, q2: Quaternion): Double {
-        q1.normalize()
-        q2.normalize()
-        return q1.a * q2.a +
+        val norm1 = norm(q1)
+        val norm2 = norm(q2)
+        val denominator = norm1 * norm2
+        if (denominator == 0.0) {
+            return 0.0
+        }
+        val dot = q1.a * q2.a +
                 q1.b * q2.b +
                 q1.c * q2.c +
                 q1.d * q2.d
+        return dot / denominator
     }
 
     /**

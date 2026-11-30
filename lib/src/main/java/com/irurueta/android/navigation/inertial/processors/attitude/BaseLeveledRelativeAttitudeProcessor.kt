@@ -28,6 +28,27 @@ import com.irurueta.navigation.inertial.calibration.AccelerationTriad
 import kotlin.math.abs
 import kotlin.math.min
 
+/**
+ * Base class that estimates a leveled relative attitude by fusing two attitude sources:
+ * a relative attitude obtained by integrating gyroscope measurements, and a leveling attitude
+ * obtained from the gravity direction sensed by an accelerometer or gravity sensor.
+ *
+ * Gyroscope integration tracks fast rotations smoothly but drifts over time, while the leveling
+ * attitude is drift-free but noisy and perturbed by linear accelerations. For each processed
+ * sample, the fused attitude is first rotated by the gyroscope delta rotation. If the leveling
+ * attitude has not diverged from it, the fused attitude is interpolated towards the leveling
+ * attitude using spherical linear interpolation (slerp), taking roll and pitch from leveling and
+ * yaw from the relative attitude. When leveling diverges, only the gyroscope-based attitude is
+ * kept, and after enough consecutive divergent samples the fused attitude is reset to leveling.
+ *
+ * Subclasses provide the gravity processor used to estimate gravity from accelerometer or gravity
+ * sensor measurements.
+ *
+ * @param M type of accelerometer or gravity sensor measurement.
+ * @param S type of synced sensor measurement.
+ * @property processorListener listener notified each time a new leveled relative attitude is
+ * processed, or null if no notification is required.
+ */
 abstract class BaseLeveledRelativeAttitudeProcessor<M : SensorMeasurement<M>,
         S : SyncedSensorMeasurement<S>>(
     var processorListener: OnProcessedListener<M, S>?
@@ -126,16 +147,17 @@ abstract class BaseLeveledRelativeAttitudeProcessor<M : SensorMeasurement<M>,
     /**
      * Updates provided triad to contain gravity component of specific force expressed in NED
      * coordinates and in meters per squared second (m/s^2).
+     *
+     * @param result instance where gravity component will be stored.
      */
     fun getGravity(result: AccelerationTriad) {
         gravityProcessor.getGravity(result)
     }
 
     /**
-     * Gets or sets device location
-     */
-    /**
-     * Gets or sets device location
+     * Device location, or null if not available. Setting a value also propagates it to the
+     * gravity processor, and a location is required when [useAccurateLevelingProcessor] is
+     * enabled.
      */
     var location: Location? = null
         set(value) {
@@ -387,6 +409,8 @@ abstract class BaseLeveledRelativeAttitudeProcessor<M : SensorMeasurement<M>,
     /**
      * Processes last received leveling attitude to estimate a fused attitude containing
      * leveled relative attitude, where only yaw is kept relative to the start of this processor.
+     *
+     * @param attitude leveling attitude estimated from the last processed gravity measurement.
      */
     private fun processLeveling(attitude: Quaternion) {
         attitude.copyTo(levelingAttitude)
@@ -413,6 +437,9 @@ abstract class BaseLeveledRelativeAttitudeProcessor<M : SensorMeasurement<M>,
 
         // change attitude by the delta obtained from relative attitude (gyroscope)
         Quaternion.product(deltaRelativeAttitude, fusedAttitude, fusedAttitude)
+
+        // dotProduct no longer normalizes its arguments
+        fusedAttitude.normalize()
 
         val absDot = abs(QuaternionHelper.dotProduct(fusedAttitude, levelingAttitude))
 
@@ -466,6 +493,11 @@ abstract class BaseLeveledRelativeAttitudeProcessor<M : SensorMeasurement<M>,
 
     /**
      * Computes factor to be used to compute fusion between relative and leveling attitudes.
+     * If [useIndirectInterpolation] is enabled, the factor is increased proportionally to the
+     * current rotation velocity of the gyroscope relative attitude, and is capped at 1.0.
+     * Otherwise, the factor is simply [interpolationValue].
+     *
+     * @return interpolation factor, between 0.0 and 1.0 (both included).
      */
     private fun getSlerpFactor(): Double {
         return if (useIndirectInterpolation) {

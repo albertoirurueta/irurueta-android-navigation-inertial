@@ -29,7 +29,7 @@ import com.irurueta.android.navigation.inertial.collectors.measurements.Attitude
 import com.irurueta.android.navigation.inertial.collectors.measurements.AttitudeSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.AttitudeSensorType
 import com.irurueta.android.navigation.inertial.collectors.measurements.SensorMeasurement
-import java.util.Queue
+import com.irurueta.android.navigation.inertial.collectors.measurements.SensorType
 
 /**
  * Collector that synchronizes attitude and accelerometer measurements.
@@ -178,80 +178,84 @@ class AttitudeAndAccelerometerSyncedSensorCollector(
         get() = attitudeSensorAvailable && accelerometerSensorAvailable
 
     /**
-     * Creates a new instance of [SensorMeasurement] from provided [SensorEvent].
+     * Creates a new empty measurement for provided sensor type.
      *
-     * @param event event to convert from.
-     * @return new instance of [SensorMeasurement] or null if conversion failed.
+     * @param sensorType sensor type (as in [Sensor.getType]) to create a measurement for.
+     * @return a new measurement, or null if the sensor type is not used by this collector.
      */
-    override fun createSensorMeasurement(event: SensorEvent?): SensorMeasurement<*>? {
-        return when (event?.sensor?.type) {
+    override fun newSensorMeasurement(sensorType: Int): SensorMeasurement<*>? {
+        return when (sensorType) {
+            attitudeSensorType.value -> AttitudeSensorMeasurement()
+            accelerometerSensorType.value -> AccelerometerSensorMeasurement()
+            else -> null
+        }
+    }
+
+    /**
+     * Updates provided measurement with the data of provided event, using the converter of the
+     * sensor that generated the event.
+     *
+     * @param event event containing data to update measurement.
+     * @param measurement measurement to be updated.
+     * @return true if measurement was updated, false if event or measurement is not supported.
+     */
+    override fun updateSensorMeasurement(
+        event: SensorEvent,
+        measurement: SensorMeasurement<*>
+    ): Boolean {
+        return when (event.sensor.type) {
             attitudeSensorType.value -> {
-                AttitudeSensorEventMeasurementConverter.convert(event)
+                measurement is AttitudeSensorMeasurement &&
+                        AttitudeSensorEventMeasurementConverter.convert(event, measurement)
             }
 
             accelerometerSensorType.value -> {
-                AccelerometerSensorEventMeasurementConverter.convert(event)
+                measurement is AccelerometerSensorMeasurement &&
+                        AccelerometerSensorEventMeasurementConverter.convert(event, measurement)
             }
 
-            else -> {
-                null
-            }
+            else -> false
         }
     }
 
     /**
      * Performs interpolation of buffered measurements at a given timestamp when measurement from
-     * primary sensor arrives.
+     * primary sensor arrives, and stores the age of the sample used for each sensor in
+     * [measurement].
      *
      * @param nowNanoSeconds timestamp expressed in nanoseconds from last received measurement in
      * primary sensor.
+     * @return true if every sensor had data and [measurement] was updated, false otherwise.
      */
-    @Suppress("UNCHECKED_CAST")
     override fun processSyncedSample(nowNanoSeconds: Long): Boolean {
-        val hasAttitude = buffer.containsKey(attitudeSensorType.value)
-        val hasAccelerometer = buffer.containsKey(accelerometerSensorType.value)
+        val attitudeQueue =
+            bufferedSamples<AttitudeSensorMeasurement>(attitudeSensorType.value) ?: return false
+        val accelerometerQueue =
+            bufferedSamples<AccelerometerSensorMeasurement>(accelerometerSensorType.value) ?: return false
+
+        val hasAttitude = syncSample(
+            SensorType.from(attitudeSensorType),
+            attitudeQueue,
+            attitudeInterpolator,
+            nowNanoSeconds,
+            attitudeMeasurement
+        )
+        val hasAccelerometer = syncSample(
+            SensorType.from(accelerometerSensorType),
+            accelerometerQueue,
+            accelerometerInterpolator,
+            nowNanoSeconds,
+            accelerometerMeasurement
+        )
+
         if (!hasAttitude || !hasAccelerometer) {
             return false
         }
 
-        val attitudeQueue = buffer[attitudeSensorType.value] as Queue<AttitudeSensorMeasurement>
-        val accelerometerQueue =
-            buffer[accelerometerSensorType.value] as Queue<AccelerometerSensorMeasurement>
-
-        val valid = if (interpolationEnabled) {
-            // interpolate measurements from buffers
-            attitudeInterpolator.interpolate(
-                attitudeQueue,
-                nowNanoSeconds,
-                attitudeMeasurement
-            ) && accelerometerInterpolator.interpolate(
-                accelerometerQueue,
-                nowNanoSeconds,
-                accelerometerMeasurement
-            )
-        } else {
-            // pick closest measurements from buffers
-            val attitudeMeasurement =
-                attitudeInterpolator.findClosest(attitudeQueue, nowNanoSeconds)
-            val accelerometerMeasurement =
-                accelerometerInterpolator.findClosest(accelerometerQueue, nowNanoSeconds)
-            if (attitudeMeasurement != null && accelerometerMeasurement != null) {
-                attitudeMeasurement.copyTo(this.attitudeMeasurement)
-                accelerometerMeasurement.copyTo(this.accelerometerMeasurement)
-                true
-            } else {
-                false
-            }
-        }
-
-        if (valid) {
-            measurement.attitudeMeasurement = attitudeMeasurement
-            measurement.accelerometerMeasurement = accelerometerMeasurement
-            measurement.timestamp = nowNanoSeconds
-            return true
-        }
-
-        return false
+        measurement.attitudeMeasurement = attitudeMeasurement
+        measurement.accelerometerMeasurement = accelerometerMeasurement
+        measurement.timestamp = nowNanoSeconds
+        return true
     }
 
     /**

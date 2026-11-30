@@ -1581,4 +1581,31 @@ class AccelerometerSensorMeasurementTest {
 
         assertNotEquals(measurement1.hashCode(), measurement2.hashCode())
     }
+
+    @Test
+    fun copy_whenNedCoordinateSystem_keepsNedCoordinateSystem() {
+        val measurement = AccelerometerSensorMeasurement()
+        measurement.sensorCoordinateSystem = SensorCoordinateSystem.NED
+
+        assertEquals(SensorCoordinateSystem.NED, measurement.copy().sensorCoordinateSystem)
+
+        val other = AccelerometerSensorMeasurement()
+        other.copyFrom(measurement)
+        assertEquals(SensorCoordinateSystem.NED, other.sensorCoordinateSystem)
+
+        val copy = AccelerometerSensorMeasurement(measurement)
+        assertEquals(SensorCoordinateSystem.NED, copy.sensorCoordinateSystem)
+        assertEquals(measurement, copy)
+    }
+
+    @Test
+    fun equalsAndHashCode_whenDifferentCoordinateSystem_areDifferent() {
+        val measurement1 = AccelerometerSensorMeasurement()
+        measurement1.sensorCoordinateSystem = SensorCoordinateSystem.ENU
+        val measurement2 = AccelerometerSensorMeasurement()
+        measurement2.sensorCoordinateSystem = SensorCoordinateSystem.NED
+
+        assertNotEquals(measurement1, measurement2)
+        assertNotEquals(measurement1.hashCode(), measurement2.hashCode())
+    }
 }

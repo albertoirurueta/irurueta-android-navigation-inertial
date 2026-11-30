@@ -20,6 +20,7 @@ import com.irurueta.android.navigation.inertial.collectors.measurements.Accelero
 import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorType
 import com.irurueta.android.navigation.inertial.collectors.measurements.SensorAccuracy
 import com.irurueta.android.navigation.inertial.collectors.measurements.SensorCoordinateSystem
+import com.irurueta.android.navigation.inertial.collectors.measurements.SyncedSensorMeasurement
 import com.irurueta.statistics.UniformRandomizer
 import io.mockk.Called
 import io.mockk.junit4.MockKRule
@@ -35,6 +36,89 @@ class AccelerometerSensorMeasurementInterpolatorTest {
     val mockkRule = MockKRule(this)
 
     private val interpolator = AccelerometerSensorMeasurementInterpolator()
+
+    @Test
+    fun interpolateWithAge_whenEmpty_returnsAgeNotAvailable() {
+        val result = AccelerometerSensorMeasurement()
+
+        val age = interpolator.interpolateWithAge(emptyList(), 0L, result)
+
+        assertEquals(SyncedSensorMeasurement.AGE_NOT_AVAILABLE, age)
+    }
+
+    @Test
+    fun interpolateWithAge_whenBetweenMeasurements_returnsZeroAge() {
+        val m1 = createMeasurement()
+        val m2 = createMeasurement()
+        m1.timestamp = 1000L
+        m2.timestamp = 2000L
+        val result = AccelerometerSensorMeasurement()
+
+        val age = interpolator.interpolateWithAge(listOf(m1, m2), 1500L, result)
+
+        assertEquals(0L, age)
+        assertEquals(1500L, result.timestamp)
+    }
+
+    @Test
+    fun interpolateWithAge_whenExactTimestamp_returnsZeroAge() {
+        val m1 = createMeasurement()
+        m1.timestamp = 1000L
+        val result = AccelerometerSensorMeasurement()
+
+        val age = interpolator.interpolateWithAge(listOf(m1), 1000L, result)
+
+        assertEquals(0L, age)
+        assertEquals(m1.ax, result.ax, 0.0f)
+    }
+
+    @Test
+    fun interpolateWithAge_whenHeldFromPast_returnsPositiveAge() {
+        val m1 = createMeasurement()
+        m1.timestamp = 1000L
+        val result = AccelerometerSensorMeasurement()
+
+        val age = interpolator.interpolateWithAge(listOf(m1), 1700L, result)
+
+        assertEquals(700L, age)
+        assertEquals(1700L, result.timestamp)
+        assertEquals(m1.ax, result.ax, 0.0f)
+    }
+
+    @Test
+    fun interpolateWithAge_whenOnlyLaterSample_returnsZeroAge() {
+        val m1 = createMeasurement()
+        m1.timestamp = 2000L
+        val result = AccelerometerSensorMeasurement()
+
+        val age = interpolator.interpolateWithAge(listOf(m1), 1000L, result)
+
+        assertEquals(0L, age)
+        assertEquals(1000L, result.timestamp)
+        assertEquals(m1.ax, result.ax, 0.0f)
+    }
+
+    @Test
+    fun findClosestWithAge_whenEmpty_returnsAgeNotAvailable() {
+        val age = interpolator.findClosestWithAge(
+            emptyList(),
+            0L,
+            AccelerometerSensorMeasurement()
+        )
+
+        assertEquals(SyncedSensorMeasurement.AGE_NOT_AVAILABLE, age)
+    }
+
+    @Test
+    fun findClosestWithAge_whenPastAndLater_returnsExpectedAge() {
+        val m1 = createMeasurement()
+        m1.timestamp = 1000L
+        val result = AccelerometerSensorMeasurement()
+
+        assertEquals(300L, interpolator.findClosestWithAge(listOf(m1), 1300L, result))
+        assertEquals(m1.ax, result.ax, 0.0f)
+        assertEquals(0L, interpolator.findClosestWithAge(listOf(m1), 500L, result))
+    }
 
     @Test
     fun findClosest_whenEmptyMeasurements_returnsNull() {

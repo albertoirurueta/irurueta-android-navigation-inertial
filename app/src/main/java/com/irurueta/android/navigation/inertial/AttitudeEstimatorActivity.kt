@@ -88,29 +88,32 @@ class AttitudeEstimatorActivity : AppCompatActivity() {
             attitudeSensorType = attitudeSensorType,
             estimateCoordinateTransformation = false,
             estimateEulerAngles = true,
-            attitudeAvailableListener = { _, attitude, _, headingAccuracy, roll, pitch, yaw, _ ->
-                attitude.toQuaternion(rotation)
+            attitudeAvailableListener = { _, attitudeSource, _, headingAccuracy, roll, pitch, yaw, _ ->
+                val attitude = Quaternion(attitudeSource)
+                // Listeners run on the collector thread; marshal copies to the UI thread.
+                runOnUiThread {
+                    attitude.toQuaternion(rotation)
 
-                rollView?.text = getString(
-                    R.string.roll_degrees,
-                    Math.toDegrees(roll ?: 0.0)
-                )
-                pitchView?.text = getString(
-                    R.string.pitch_degrees,
-                    Math.toDegrees(pitch ?: 0.0)
-                )
-                yawView?.text = getString(
-                    R.string.yaw_degrees,
-                    Math.toDegrees(yaw ?: 0.0)
-                )
-                if (headingAccuracy != null) {
-                    headingAccuracyView?.text = getString(
-                        R.string.heading_accuracy_degrees,
-                        Math.toDegrees(headingAccuracy.toDouble())
+                    rollView?.text = getString(
+                        R.string.roll_degrees,
+                        Math.toDegrees(roll ?: 0.0)
                     )
-                    headingAccuracyView?.visibility = View.VISIBLE
-                } else {
-                    headingAccuracyView?.visibility = View.INVISIBLE
+                    pitchView?.text = getString(
+                        R.string.pitch_degrees,
+                        Math.toDegrees(pitch ?: 0.0)
+                    )
+                    yawView?.text = getString(
+                        R.string.yaw_degrees,
+                        Math.toDegrees(yaw ?: 0.0)
+                    )
+                    if (headingAccuracy != null) {
+                        headingAccuracyView?.text = getString(
+                            R.string.heading_accuracy_degrees,
+                            Math.toDegrees(headingAccuracy.toDouble())
+                        )
+                        headingAccuracyView?.visibility = View.VISIBLE
+                    } else {
+                        headingAccuracyView?.visibility = View.INVISIBLE
                 }
 
                 // rotation refers to pinhole camera point of view, to apply rotation to the cube
@@ -127,6 +130,7 @@ class AttitudeEstimatorActivity : AppCompatActivity() {
                 Quaternion.product(displayOrientation, rotation, rotation)
 
                 cubeView.cubeRotation = rotation
+                }
             }
         )
     }

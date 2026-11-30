@@ -9,6 +9,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- `SyncPolicy` (`HOLD_LAST` default, `DELAY_AND_INTERPOLATE`) with `maxEmissionDelayNanoseconds` on synced sensor
+  collectors, and `SyncedSensorMeasurement.sampleAgeNanoseconds(sensorType)` to expose how stale each sample is.
+- `OnSensorStalledListener`, `stalledSensorListener` and `stalledSensorTimeoutNanoseconds` to report stalled sensors.
+- `listenerHandler` on sensor collectors to be notified on a chosen `Handler` with copies of the measurements.
+- `numberOfDiscardedMeasurements` counter on synced sensor collectors.
 - Zero-velocity update (ZUPT) support in the pose estimators and processors, backed by new per-sensor measurement
   interfaces (`WithAccelerometerSensorMeasurement`, `WithAttitudeSensorMeasurement`, `WithGravitySensorMeasurement`,
   `WithGyroscopeSensorMeasurement`, `WithMagnetometerSensorMeasurement`) implemented by the synced sensor measurements.
@@ -26,6 +31,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Sensor collectors now deliver events on their own background thread: collector and estimator listeners are no longer
+  invoked on the main thread (use `listenerHandler` or marshal to the UI thread).
+- Synced sensor collectors always retain the last sample of each sensor, so a slow sensor yields held samples with a
+  growing age instead of dropping primary samples.
+- `AttitudeSensorMeasurement.copy()` and `copyFrom()` now preserve the coordinate system, which also takes part in
+  `equals` and `hashCode`.
 - The bias of uncalibrated sensors is now subtracted instead of added: `toTriad()` and `toNorm()` return
   `uncalibrated - bias`, as Android defines `uncalibrated = calibrated + bias` (the magnetometer bias is the hard
   iron). Previously the bias was doubled in every attitude, pose, zero-velocity and detection consumer.
@@ -46,6 +57,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Attitude measurement `copy()` lost the coordinate system (NED copies became ENU).
+- In-place ENU/NED conversion (input and output being the same object) corrupted x and y.
+- `numberOfProcessedMeasurements` and `mostRecentTimestamp` of synced collectors never changed.
+- `start()` and `stop()` of collectors leaked registrations and buffered state after a failed start or a stop.
+- Stale `headingAccuracy` was kept when an attitude event without heading accuracy reused a measurement.
+- `QuaternionHelper.dotProduct` normalised its arguments in place.
 - `LocationService.getCurrentLocation` no longer crashes with a `NullPointerException` when the location provider
   reports that no location can be determined (for example on an emulator without a simulated position); the listener
   is simply not called in that case.
@@ -54,6 +71,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Removed
 
+- The `createSensorMeasurement` hook of `SyncedSensorCollector`, replaced by `newSensorMeasurement` and
+  `updateSensorMeasurement` (affects authors of custom subclasses only).
 - The legacy `old` packages (`old.collectors`, `old.calibration`, `old.processors` and `old.estimators`), which were
   never part of the supported API.
 - Features of `old` intentionally not ported: buffered collectors and syncers, direct and quadratic interpolators,

@@ -32,12 +32,40 @@ abstract class SyncedSensorMeasurement<T: SyncedSensorMeasurement<T>>(
     var timestamp: Long
 ) {
     /**
+     * Age of the sample of each sensor type, indexed by [SensorType.ordinal].
+     */
+    private val sampleAges = LongArray(SensorType.values().size) { AGE_NOT_AVAILABLE }
+
+    /**
+     * Gets the age of the sample of provided sensor type used by this synced measurement.
+     *
+     * @param sensorType sensor type to query.
+     * @return 0 for an exact or properly interpolated sample, a positive value in nanoseconds
+     * for a sample held from the past, or [AGE_NOT_AVAILABLE] if the sensor is not part of this
+     * measurement or the age is unknown.
+     */
+    fun sampleAgeNanoseconds(sensorType: SensorType): Long {
+        return sampleAges[sensorType.ordinal]
+    }
+
+    /**
+     * Sets the age of the sample of provided sensor type.
+     *
+     * @param sensorType sensor type to set.
+     * @param ageNanoseconds age in nanoseconds, or [AGE_NOT_AVAILABLE].
+     */
+    internal fun setSampleAgeNanoseconds(sensorType: SensorType, ageNanoseconds: Long) {
+        sampleAges[sensorType.ordinal] = ageNanoseconds
+    }
+
+    /**
      * Copies values from provided synced sensor measurement.
      *
      * @param other other synced measurement to copy from.
      */
     open fun copyFrom(other: T) {
         timestamp = other.timestamp
+        System.arraycopy(other.sampleAges, 0, sampleAges, 0, sampleAges.size)
     }
 
     /**
@@ -149,5 +177,12 @@ abstract class SyncedSensorMeasurement<T: SyncedSensorMeasurement<T>>(
      */
     override fun hashCode(): Int {
         return Objects.hash(timestamp)
+    }
+
+    companion object {
+        /**
+         * Value returned as sample age when it is not available.
+         */
+        const val AGE_NOT_AVAILABLE = Long.MIN_VALUE
     }
 }

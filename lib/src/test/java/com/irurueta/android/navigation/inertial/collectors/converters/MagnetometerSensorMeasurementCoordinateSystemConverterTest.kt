@@ -464,4 +464,39 @@ class MagnetometerSensorMeasurementCoordinateSystemConverterTest {
         )
         assertEquals(enuMeasurement1, enuMeasurement2)
     }
+
+    @Test
+    fun toNedAndToEnu_whenInputAndOutputAreSameInstance_returnsSameValuesAsDistinctOutput() {
+        val randomizer = UniformRandomizer()
+        val enu = MagnetometerSensorMeasurement(randomizer.nextFloat(), randomizer.nextFloat(), randomizer.nextFloat(), randomizer.nextFloat(), randomizer.nextFloat(), randomizer.nextFloat(), System.nanoTime(), SensorAccuracy.HIGH, MagnetometerSensorType.MAGNETOMETER_UNCALIBRATED, SensorCoordinateSystem.ENU)
+
+        // expected values using distinct output
+        val expectedNed = MagnetometerSensorMeasurementCoordinateSystemConverter.toNed(enu)
+
+        // convert in place
+        val inPlace = enu.copy()
+        MagnetometerSensorMeasurementCoordinateSystemConverter.toNed(inPlace, inPlace)
+        assertEquals(expectedNed, inPlace)
+        assertEquals(SensorCoordinateSystem.NED, inPlace.sensorCoordinateSystem)
+
+        // convert back in place restores original
+        MagnetometerSensorMeasurementCoordinateSystemConverter.toEnu(inPlace, inPlace)
+        assertEquals(enu, inPlace)
+        assertEquals(SensorCoordinateSystem.ENU, inPlace.sensorCoordinateSystem)
+    }
+
+    @Test
+    fun toNedOrThrowAndToEnuOrThrow_whenInputAndOutputAreSameInstance_returnsSameValuesAsDistinctOutput() {
+        val randomizer = UniformRandomizer()
+        val enu = MagnetometerSensorMeasurement(randomizer.nextFloat(), randomizer.nextFloat(), randomizer.nextFloat(), randomizer.nextFloat(), randomizer.nextFloat(), randomizer.nextFloat(), System.nanoTime(), SensorAccuracy.HIGH, MagnetometerSensorType.MAGNETOMETER_UNCALIBRATED, SensorCoordinateSystem.ENU)
+
+        val expectedNed = MagnetometerSensorMeasurementCoordinateSystemConverter.toNedOrThrow(enu)
+
+        val inPlace = enu.copy()
+        MagnetometerSensorMeasurementCoordinateSystemConverter.toNedOrThrow(inPlace, inPlace)
+        assertEquals(expectedNed, inPlace)
+
+        MagnetometerSensorMeasurementCoordinateSystemConverter.toEnuOrThrow(inPlace, inPlace)
+        assertEquals(enu, inPlace)
+    }
 }

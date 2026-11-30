@@ -192,14 +192,21 @@ object AccelerometerSensorMeasurementCoordinateSystemConverter :
         input: AccelerometerSensorMeasurement,
         output: AccelerometerSensorMeasurement
     ) {
-        output.ax = input.ay
-        output.ay = input.ax
-        output.az = -input.az
+        // read all input values before writing so that input and output can be the same instance
+        val ax = input.ax
+        val ay = input.ay
+        val az = input.az
+        val bx = input.bx
+        val by = input.by
+        val bz = input.bz
 
-        output.bx = input.by
-        output.by = input.bx
-        val inputBz = input.bz
-        output.bz = if (inputBz != null) -inputBz else null
+        output.ax = ay
+        output.ay = ax
+        output.az = -az
+
+        output.bx = by
+        output.by = bx
+        output.bz = if (bz != null) -bz else null
 
         output.timestamp = input.timestamp
         output.accuracy = input.accuracy

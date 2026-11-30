@@ -15,6 +15,7 @@
  */
 package com.irurueta.android.navigation.inertial
 
+import com.irurueta.geometry.EuclideanTransformation3D
 import android.annotation.SuppressLint
 import android.location.Location
 import android.os.Build
@@ -228,12 +229,15 @@ class PoseEstimatorActivity : AppCompatActivity() {
             useAccurateLevelingProcessor = true,
             useDoubleFusedAttitudeProcessor = true,
             estimatePoseTransformation = true,
-            poseAvailableListener = { _, _, _, _, timestamp, initialTransformation ->
+            poseAvailableListener = { _, _, _, _, timestamp, initialTransformationSource ->
+                val initialTransformation = initialTransformationSource?.let { it.deepCopy() }
+                // Listeners run on the collector thread; marshal copies to the UI thread.
+                runOnUiThread {
 
-                if (!initialAttitudeAvailable) {
-                    previousTimestamp = timestamp
+                    if (!initialAttitudeAvailable) {
+                        previousTimestamp = timestamp
 
-                    initialAttitudeAvailable = true
+                        initialAttitudeAvailable = true
                 }
 
                 // refresh only as much as display allows even though sensors might run at higher refresh rates
@@ -266,6 +270,7 @@ class PoseEstimatorActivity : AppCompatActivity() {
                     initialTransformation?.transform(initialCamera, camera)
 
                     cubeView?.camera = camera
+                }
                 }
             },
             zuptSettings = ZuptSettings(processorType = ZuptProcessorType.SOFT)

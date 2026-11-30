@@ -21,6 +21,7 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.os.Handler
 import android.os.SystemClock
 import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorType
@@ -47,12 +48,16 @@ import io.mockk.mockkStatic
 import io.mockk.slot
 import io.mockk.verify
 import org.junit.Assert.*
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 import java.util.LinkedList
 import java.util.Queue
 
 @Suppress("UNCHECKED_CAST")
+@RunWith(RobolectricTestRunner::class)
 class AttitudeAndAccelerometerSyncedSensorCollectorTest {
 
     @get:Rule
@@ -80,6 +85,14 @@ class AttitudeAndAccelerometerSyncedSensorCollectorTest {
 
     @MockK
     private lateinit var sensorManager: SensorManager
+
+    @Before
+    fun setUp() {
+        every { attitudeSensor.type }.returns(Sensor.TYPE_ROTATION_VECTOR)
+        every { accelerometerSensor.type }.returns(Sensor.TYPE_ACCELEROMETER_UNCALIBRATED)
+        justRun { sensorManager.unregisterListener(any(), any<Sensor>()) }
+        justRun { sensorManager.unregisterListener(any<SensorEventListener>()) }
+    }
 
     @Test
     fun constructor_whenRequiredParameters_setsDefaultValues() {
@@ -578,107 +591,93 @@ class AttitudeAndAccelerometerSyncedSensorCollectorTest {
     }
 
     @Test
-    fun createSensorMeasurement_whenNoEvent_returnsNull() {
-        every { context.getSystemService(Context.SENSOR_SERVICE) }.returns(sensorManager)
-        every { sensorManager.getDefaultSensor(AttitudeSensorType.ABSOLUTE_ATTITUDE.value) }.returns(
-            attitudeSensor
-        )
-        every { sensorManager.getDefaultSensor(AccelerometerSensorType.ACCELEROMETER_UNCALIBRATED.value) }.returns(
-            accelerometerSensor
-        )
-
+    fun newSensorMeasurement_whenUnsupportedSensorType_returnsNull() {
         val collector = AttitudeAndAccelerometerSyncedSensorCollector(context)
 
         val result: SensorMeasurement<*>? =
-            collector.callPrivateFuncWithResult("createSensorMeasurement", null)
+            collector.callPrivateFuncWithResult("newSensorMeasurement", -1)
         assertNull(result)
     }
 
     @Test
-    fun createSensorMeasurement_whenNoEventSensor_returnsNull() {
-        every { context.getSystemService(Context.SENSOR_SERVICE) }.returns(sensorManager)
-        every { sensorManager.getDefaultSensor(AttitudeSensorType.ABSOLUTE_ATTITUDE.value) }.returns(
-            attitudeSensor
-        )
-        every { sensorManager.getDefaultSensor(AccelerometerSensorType.ACCELEROMETER_UNCALIBRATED.value) }.returns(
-            accelerometerSensor
-        )
-
-        event.sensor = null
-
+    fun newSensorMeasurement_whenAttitudeSensorType_returnsAttitudeMeasurement() {
         val collector = AttitudeAndAccelerometerSyncedSensorCollector(context)
 
         val result: SensorMeasurement<*>? =
-            collector.callPrivateFuncWithResult("createSensorMeasurement", event)
-        assertNull(result)
+            collector.callPrivateFuncWithResult("newSensorMeasurement", collector.attitudeSensorType.value)
+        assertTrue(result is AttitudeSensorMeasurement)
     }
 
     @Test
-    fun createSensorMeasurement_whenUnsupportedSensorEventType_returnsNull() {
-        every { context.getSystemService(Context.SENSOR_SERVICE) }.returns(sensorManager)
-        every { sensorManager.getDefaultSensor(AttitudeSensorType.ABSOLUTE_ATTITUDE.value) }.returns(
-            attitudeSensor
-        )
-        every { sensorManager.getDefaultSensor(AccelerometerSensorType.ACCELEROMETER_UNCALIBRATED.value) }.returns(
-            accelerometerSensor
-        )
-
-        event.sensor = accelerometerSensor
-        every { accelerometerSensor.type }.returns(-1)
-
+    fun newSensorMeasurement_whenAccelerometerSensorType_returnsAccelerometerMeasurement() {
         val collector = AttitudeAndAccelerometerSyncedSensorCollector(context)
 
         val result: SensorMeasurement<*>? =
-            collector.callPrivateFuncWithResult("createSensorMeasurement", event)
-        assertNull(result)
+            collector.callPrivateFuncWithResult("newSensorMeasurement", collector.accelerometerSensorType.value)
+        assertTrue(result is AccelerometerSensorMeasurement)
     }
 
     @Test
-    fun createSensorMeasurement_whenAttitudeSensorType_returnsExpectedResult() {
-        every { context.getSystemService(Context.SENSOR_SERVICE) }.returns(sensorManager)
-        every { sensorManager.getDefaultSensor(AttitudeSensorType.ABSOLUTE_ATTITUDE.value) }.returns(
-            attitudeSensor
-        )
-        every { sensorManager.getDefaultSensor(AccelerometerSensorType.ACCELEROMETER_UNCALIBRATED.value) }.returns(
-            accelerometerSensor
-        )
+    fun updateSensorMeasurement_whenUnsupportedSensorEventType_returnsFalse() {
+        val collector = AttitudeAndAccelerometerSyncedSensorCollector(context)
 
+        event.sensor = attitudeSensor
+        every { attitudeSensor.type }.returns(-1)
+
+        val measurement = AttitudeSensorMeasurement()
+        val result: Boolean? =
+            collector.callPrivateFuncWithResult("updateSensorMeasurement", event, measurement)
+        assertEquals(false, result)
+    }
+
+    @Test
+    fun updateSensorMeasurement_whenAttitudeEvent_updatesMeasurementAndReturnsTrue() {
         val collector = AttitudeAndAccelerometerSyncedSensorCollector(context)
 
         setUpAttitudeEvent()
 
-        val result: SensorMeasurement<*>? =
-            collector.callPrivateFuncWithResult("createSensorMeasurement", event)
-        assertNotNull(result)
-        val accelerometerResult = result as AttitudeSensorMeasurement
-        assertEquals(
-            AttitudeSensorType.ABSOLUTE_ATTITUDE,
-            accelerometerResult.sensorType
-        )
+        val measurement = AttitudeSensorMeasurement()
+        val result: Boolean? =
+            collector.callPrivateFuncWithResult("updateSensorMeasurement", event, measurement)
+        assertEquals(true, result)
+        assertEquals(event.timestamp, measurement.timestamp)
     }
 
     @Test
-    fun createSensorMeasurement_whenAccelerometerSensorType_returnsExpectedResult() {
-        every { context.getSystemService(Context.SENSOR_SERVICE) }.returns(sensorManager)
-        every { sensorManager.getDefaultSensor(AttitudeSensorType.ABSOLUTE_ATTITUDE.value) }.returns(
-            attitudeSensor
-        )
-        every { sensorManager.getDefaultSensor(AccelerometerSensorType.ACCELEROMETER_UNCALIBRATED.value) }.returns(
-            accelerometerSensor
-        )
+    fun updateSensorMeasurement_whenAttitudeEventAndMeasurementOfAnotherType_returnsFalse() {
+        val collector = AttitudeAndAccelerometerSyncedSensorCollector(context)
 
+        setUpAttitudeEvent()
+
+        val measurement = AccelerometerSensorMeasurement()
+        val result: Boolean? =
+            collector.callPrivateFuncWithResult("updateSensorMeasurement", event, measurement)
+        assertEquals(false, result)
+    }
+
+    @Test
+    fun updateSensorMeasurement_whenAccelerometerEvent_updatesMeasurementAndReturnsTrue() {
         val collector = AttitudeAndAccelerometerSyncedSensorCollector(context)
 
         setUpAccelerometerEvent()
 
-        val result: SensorMeasurement<*>? =
-            collector.callPrivateFuncWithResult("createSensorMeasurement", event)
-        assertNotNull(result)
-        val accelerometerResult = result as AccelerometerSensorMeasurement
-        assertEquals(
-            AccelerometerSensorType.ACCELEROMETER_UNCALIBRATED,
-            accelerometerResult.sensorType
-        )
+        val measurement = AccelerometerSensorMeasurement()
+        val result: Boolean? =
+            collector.callPrivateFuncWithResult("updateSensorMeasurement", event, measurement)
+        assertEquals(true, result)
+        assertEquals(event.timestamp, measurement.timestamp)
+    }
+
+    @Test
+    fun updateSensorMeasurement_whenAccelerometerEventAndMeasurementOfAnotherType_returnsFalse() {
+        val collector = AttitudeAndAccelerometerSyncedSensorCollector(context)
+
+        setUpAccelerometerEvent()
+
+        val measurement = AttitudeSensorMeasurement()
+        val result: Boolean? =
+            collector.callPrivateFuncWithResult("updateSensorMeasurement", event, measurement)
+        assertEquals(false, result)
     }
 
     @Test
@@ -769,6 +768,14 @@ class AttitudeAndAccelerometerSyncedSensorCollectorTest {
         assertEquals(interpolatedAccelerometerMeasurement, measurement.accelerometerMeasurement)
         assertNotSame(interpolatedAccelerometerMeasurement, measurement.accelerometerMeasurement)
         assertEquals(timestamp, measurement.timestamp)
+        assertEquals(
+            timestamp - attitudeMeasurement.timestamp,
+            measurement.sampleAgeNanoseconds(SensorType.from(collector.attitudeSensorType))
+        )
+        assertEquals(
+            timestamp - accelerometerMeasurement.timestamp,
+            measurement.sampleAgeNanoseconds(SensorType.from(collector.accelerometerSensorType))
+        )
     }
 
     @Test
@@ -883,6 +890,14 @@ class AttitudeAndAccelerometerSyncedSensorCollectorTest {
         assertEquals(accelerometerMeasurement, measurement.accelerometerMeasurement)
         assertNotSame(accelerometerMeasurement, measurement.accelerometerMeasurement)
         assertEquals(timestamp, measurement.timestamp)
+        assertEquals(
+            timestamp - attitudeMeasurement.timestamp,
+            measurement.sampleAgeNanoseconds(SensorType.from(collector.attitudeSensorType))
+        )
+        assertEquals(
+            timestamp - accelerometerMeasurement.timestamp,
+            measurement.sampleAgeNanoseconds(SensorType.from(collector.accelerometerSensorType))
+        )
     }
 
     @Test
@@ -1271,10 +1286,10 @@ class AttitudeAndAccelerometerSyncedSensorCollectorTest {
 
         // check
         assertEquals(2, buffer.size)
-        assertTrue(attitudeQueue.isEmpty())
-        assertEquals(1, accelerometerQueue.size)
+        assertEquals(1, attitudeQueue.size)
+        assertEquals(2, accelerometerQueue.size)
         assertTrue(accelerometerQueue.first() is AccelerometerSensorMeasurement)
-        assertNotEquals(accelerometerMeasurement, accelerometerQueue.first())
+        assertEquals(accelerometerMeasurement, accelerometerQueue.first())
 
         verify { measurementListener wasNot Called }
     }
@@ -1322,12 +1337,12 @@ class AttitudeAndAccelerometerSyncedSensorCollectorTest {
 
         // check
         assertEquals(2, buffer.size)
-        assertEquals(1, attitudeQueue.size)
+        assertEquals(2, attitudeQueue.size)
         assertTrue(attitudeQueue.first() is AttitudeSensorMeasurement)
         // new primary measurement is stored in buffer
-        val primaryAttitudeMeasurement = attitudeQueue.first() as AttitudeSensorMeasurement
-        // and does not match previous measurement
-        assertNotEquals(prevAttitudeMeasurement, attitudeQueue.first())
+        val primaryAttitudeMeasurement = attitudeQueue.last() as AttitudeSensorMeasurement
+        // and the previous (stale) measurement is retained as the first sample
+        assertEquals(prevAttitudeMeasurement, attitudeQueue.first())
         assertEquals(1, accelerometerQueue.size)
         assertTrue(accelerometerQueue.first() is AccelerometerSensorMeasurement)
         assertEquals(prevAccelerometerMeasurement, accelerometerQueue.first())
@@ -1391,11 +1406,11 @@ class AttitudeAndAccelerometerSyncedSensorCollectorTest {
 
         // check
         assertEquals(2, buffer.size)
-        assertEquals(1, attitudeQueue.size)
+        assertEquals(2, attitudeQueue.size)
         assertTrue(attitudeQueue.first() is AttitudeSensorMeasurement)
         // new primary measurement is stored in buffer
-        // and does not match previous measurement
-        assertNotEquals(prevAttitudeMeasurement, attitudeQueue.first())
+        // and the previous (stale) measurement is retained as the first sample
+        assertEquals(prevAttitudeMeasurement, attitudeQueue.first())
         assertEquals(1, accelerometerQueue.size)
         assertTrue(accelerometerQueue.first() is AccelerometerSensorMeasurement)
         assertEquals(prevAccelerometerMeasurement, accelerometerQueue.first())
@@ -1582,10 +1597,10 @@ class AttitudeAndAccelerometerSyncedSensorCollectorTest {
                 accelerometerSensor
             )
 
-            every { sensorManager.registerListener(any(), attitudeSensor, any()) }.returns(
+            every { sensorManager.registerListener(any(), attitudeSensor, any(), any<Handler>()) }.returns(
                 false
             )
-            every { sensorManager.registerListener(any(), accelerometerSensor, any()) }.returns(
+            every { sensorManager.registerListener(any(), accelerometerSensor, any(), any<Handler>()) }.returns(
                 true
             )
 
@@ -1599,7 +1614,8 @@ class AttitudeAndAccelerometerSyncedSensorCollectorTest {
                 sensorManager.registerListener(
                     capture(slot1),
                     attitudeSensor,
-                    collector.attitudeSensorDelay.value
+                    collector.attitudeSensorDelay.value,
+                    any<Handler>()
                 )
             }
             val slot2 = slot<SensorEventListener>()
@@ -1607,7 +1623,8 @@ class AttitudeAndAccelerometerSyncedSensorCollectorTest {
                 sensorManager.registerListener(
                     capture(slot2),
                     accelerometerSensor,
-                    collector.accelerometerSensorDelay.value
+                    collector.accelerometerSensorDelay.value,
+                    any<Handler>()
                 )
             }
 
@@ -1638,10 +1655,10 @@ class AttitudeAndAccelerometerSyncedSensorCollectorTest {
                 accelerometerSensor
             )
 
-            every { sensorManager.registerListener(any(), attitudeSensor, any()) }.returns(
+            every { sensorManager.registerListener(any(), attitudeSensor, any(), any<Handler>()) }.returns(
                 true
             )
-            every { sensorManager.registerListener(any(), accelerometerSensor, any()) }.returns(
+            every { sensorManager.registerListener(any(), accelerometerSensor, any(), any<Handler>()) }.returns(
                 false
             )
 
@@ -1655,7 +1672,8 @@ class AttitudeAndAccelerometerSyncedSensorCollectorTest {
                 sensorManager.registerListener(
                     capture(slot1),
                     attitudeSensor,
-                    collector.attitudeSensorDelay.value
+                    collector.attitudeSensorDelay.value,
+                    any<Handler>()
                 )
             }
             val slot2 = slot<SensorEventListener>()
@@ -1663,7 +1681,8 @@ class AttitudeAndAccelerometerSyncedSensorCollectorTest {
                 sensorManager.registerListener(
                     capture(slot2),
                     accelerometerSensor,
-                    collector.accelerometerSensorDelay.value
+                    collector.accelerometerSensorDelay.value,
+                    any<Handler>()
                 )
             }
 
@@ -1694,10 +1713,10 @@ class AttitudeAndAccelerometerSyncedSensorCollectorTest {
                 accelerometerSensor
             )
 
-            every { sensorManager.registerListener(any(), attitudeSensor, any()) }.returns(
+            every { sensorManager.registerListener(any(), attitudeSensor, any(), any<Handler>()) }.returns(
                 true
             )
-            every { sensorManager.registerListener(any(), accelerometerSensor, any()) }.returns(
+            every { sensorManager.registerListener(any(), accelerometerSensor, any(), any<Handler>()) }.returns(
                 true
             )
 
@@ -1711,7 +1730,8 @@ class AttitudeAndAccelerometerSyncedSensorCollectorTest {
                 sensorManager.registerListener(
                     capture(slot1),
                     attitudeSensor,
-                    collector.attitudeSensorDelay.value
+                    collector.attitudeSensorDelay.value,
+                    any<Handler>()
                 )
             }
             val slot2 = slot<SensorEventListener>()
@@ -1719,7 +1739,8 @@ class AttitudeAndAccelerometerSyncedSensorCollectorTest {
                 sensorManager.registerListener(
                     capture(slot2),
                     accelerometerSensor,
-                    collector.accelerometerSensorDelay.value
+                    collector.accelerometerSensorDelay.value,
+                    any<Handler>()
                 )
             }
 
@@ -1750,10 +1771,10 @@ class AttitudeAndAccelerometerSyncedSensorCollectorTest {
                 accelerometerSensor
             )
 
-            every { sensorManager.registerListener(any(), attitudeSensor, any()) }.returns(
+            every { sensorManager.registerListener(any(), attitudeSensor, any(), any<Handler>()) }.returns(
                 true
             )
-            every { sensorManager.registerListener(any(), accelerometerSensor, any()) }.returns(
+            every { sensorManager.registerListener(any(), accelerometerSensor, any(), any<Handler>()) }.returns(
                 true
             )
 
@@ -1767,7 +1788,8 @@ class AttitudeAndAccelerometerSyncedSensorCollectorTest {
                 sensorManager.registerListener(
                     capture(slot1),
                     attitudeSensor,
-                    collector.attitudeSensorDelay.value
+                    collector.attitudeSensorDelay.value,
+                    any<Handler>()
                 )
             }
             val slot2 = slot<SensorEventListener>()
@@ -1775,7 +1797,8 @@ class AttitudeAndAccelerometerSyncedSensorCollectorTest {
                 sensorManager.registerListener(
                     capture(slot2),
                     accelerometerSensor,
-                    collector.accelerometerSensorDelay.value
+                    collector.accelerometerSensorDelay.value,
+                    any<Handler>()
                 )
             }
 
@@ -1793,7 +1816,7 @@ class AttitudeAndAccelerometerSyncedSensorCollectorTest {
     }
 
     @Test
-    fun stop_whenNoSensorManager_makesNoAction() {
+    fun stop_whenNoSensorManager_resetsParameters() {
         every { context.getSystemService(Context.SENSOR_SERVICE) }.returns(null)
 
         val collector = AttitudeAndAccelerometerSyncedSensorCollector(context)
@@ -1821,9 +1844,9 @@ class AttitudeAndAccelerometerSyncedSensorCollectorTest {
 
         collector.stop()
 
-        assertEquals(1L, collector.numberOfProcessedMeasurements)
-        assertEquals(2L, collector.mostRecentTimestamp)
-        assertTrue(collector.running)
+        assertEquals(0L, collector.numberOfProcessedMeasurements)
+        assertEquals(0L, collector.mostRecentTimestamp)
+        assertFalse(collector.running)
     }
 
     @Test

@@ -58,6 +58,8 @@ accelerometers and gyroscopes for pose estimation, although the uncalibrated typ
   containing position, velocity and attitude, and `poseTransformation` is an optional `EuclideanTransformation3D`
   with the leveled attitude and translation since start, in ENU coordinates (enabled with
   `estimatePoseTransformation`).
+* Pose listeners are invoked on the collector background thread with reused instances; copy them and marshal to the UI
+  thread before updating views (see xref:sensor-collectors.adoc#threading[Threading]).
 * `RelativePoseEstimator` notifies `onPoseAvailable(estimator, timestamp, poseTransformation)` with an
   `EuclideanTransformation3D`.
 

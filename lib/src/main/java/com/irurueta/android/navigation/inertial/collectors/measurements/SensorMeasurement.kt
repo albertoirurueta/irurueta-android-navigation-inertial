@@ -21,6 +21,7 @@ import java.util.Objects
 /**
  * Base class for sensor measurements.
  *
+ * @param T type of the concrete sensor measurement extending this class.
  * @property timestamp relative timestamp in nanoseconds at which the measurement was made. Each
  * measurement will be monotonically increasing using the same time base as
  * [android.os.SystemClock.elapsedRealtimeNanos].
@@ -41,6 +42,7 @@ abstract class SensorMeasurement<T : SensorMeasurement<T>>(
     open fun copyFrom(other: T) {
         timestamp = other.timestamp
         accuracy = other.accuracy
+        sensorCoordinateSystem = other.sensorCoordinateSystem
     }
 
     /**
@@ -135,7 +137,9 @@ abstract class SensorMeasurement<T : SensorMeasurement<T>>(
      */
     abstract fun toEnu(): T
 
-    /** Checks whether this measurement is equal to the provided one.
+    /**
+     * Checks whether this measurement is equal to the provided one.
+     * Two measurements are equal when they have the same timestamp and accuracy.
      *
      * @param other other measurement to check against.
      * @return true if both measurements are equal, false otherwise.

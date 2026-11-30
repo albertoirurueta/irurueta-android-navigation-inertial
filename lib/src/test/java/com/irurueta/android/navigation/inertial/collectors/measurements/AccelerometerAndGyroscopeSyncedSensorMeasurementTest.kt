@@ -23,6 +23,35 @@ import org.junit.Test
 class AccelerometerAndGyroscopeSyncedSensorMeasurementTest {
 
     @Test
+    fun sampleAgeNanoseconds_whenDefault_returnsNotAvailable() {
+        val syncedMeasurement = AccelerometerAndGyroscopeSyncedSensorMeasurement()
+
+        for (type in SensorType.entries) {
+            assertEquals(
+                SyncedSensorMeasurement.AGE_NOT_AVAILABLE,
+                syncedMeasurement.sampleAgeNanoseconds(type)
+            )
+        }
+    }
+
+    @Test
+    fun copy_whenAgesSet_preservesAges() {
+        val syncedMeasurement = AccelerometerAndGyroscopeSyncedSensorMeasurement()
+        syncedMeasurement.setSampleAgeNanoseconds(SensorType.ACCELEROMETER, 0L)
+        syncedMeasurement.setSampleAgeNanoseconds(SensorType.GYROSCOPE, 1234L)
+
+        val copy = syncedMeasurement.copy()
+
+        assertEquals(0L, copy.sampleAgeNanoseconds(SensorType.ACCELEROMETER))
+        assertEquals(1234L, copy.sampleAgeNanoseconds(SensorType.GYROSCOPE))
+        assertEquals(
+            SyncedSensorMeasurement.AGE_NOT_AVAILABLE,
+            copy.sampleAgeNanoseconds(SensorType.MAGNETOMETER)
+        )
+        assertEquals(syncedMeasurement, copy)
+    }
+
+    @Test
     fun constructor_whenDefault_setsExpectedValues() {
         val syncedMeasurement = AccelerometerAndGyroscopeSyncedSensorMeasurement()
 
@@ -1490,5 +1519,35 @@ class AccelerometerAndGyroscopeSyncedSensorMeasurementTest {
 
         assertFalse(syncedMeasurement1 == syncedMeasurement2)
         assertNotEquals(syncedMeasurement1.hashCode(), syncedMeasurement2.hashCode())
+    }
+
+    @Test
+    fun toNedAndToEnu_whenResultIsSameInstance_returnsSameValuesAsDistinctResult() {
+        val randomizer = UniformRandomizer()
+        val timestamp = System.nanoTime()
+        val enu = AccelerometerAndGyroscopeSyncedSensorMeasurement(
+            AccelerometerSensorMeasurement(
+                randomizer.nextFloat(), randomizer.nextFloat(), randomizer.nextFloat(),
+                randomizer.nextFloat(), randomizer.nextFloat(), randomizer.nextFloat(),
+                timestamp, SensorAccuracy.HIGH,
+                AccelerometerSensorType.ACCELEROMETER_UNCALIBRATED, SensorCoordinateSystem.ENU
+            ),
+            GyroscopeSensorMeasurement(
+                randomizer.nextFloat(), randomizer.nextFloat(), randomizer.nextFloat(),
+                randomizer.nextFloat(), randomizer.nextFloat(), randomizer.nextFloat(),
+                timestamp, SensorAccuracy.HIGH,
+                GyroscopeSensorType.GYROSCOPE_UNCALIBRATED, SensorCoordinateSystem.ENU
+            ),
+            timestamp
+        )
+
+        val expectedNed = enu.toNed()
+
+        val inPlace = enu.copy()
+        inPlace.toNed(inPlace)
+        assertEquals(expectedNed, inPlace)
+
+        inPlace.toEnu(inPlace)
+        assertEquals(enu, inPlace)
     }
 }

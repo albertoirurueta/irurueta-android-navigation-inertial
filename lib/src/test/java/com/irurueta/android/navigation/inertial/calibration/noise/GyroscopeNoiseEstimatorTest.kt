@@ -19,6 +19,7 @@ package com.irurueta.android.navigation.inertial.calibration.noise
 import android.content.Context
 import android.hardware.Sensor
 import android.hardware.SensorManager
+import android.os.Handler
 import android.os.SystemClock
 import com.irurueta.android.navigation.inertial.collectors.GyroscopeSensorCollector
 import com.irurueta.android.navigation.inertial.collectors.SensorCollector
@@ -50,7 +51,10 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 
+@RunWith(RobolectricTestRunner::class)
 class GyroscopeNoiseEstimatorTest {
 
     @get:Rule
@@ -965,7 +969,8 @@ class GyroscopeNoiseEstimatorTest {
         every {
             sensorManager.registerListener(
                 any(), any<Sensor>(),
-                any()
+                any(),
+                any<Handler>()
             )
         }.returns(true)
         justRun { sensorManager.unregisterListener(any(), any<Sensor>()) }
@@ -2671,7 +2676,8 @@ class GyroscopeNoiseEstimatorTest {
             sensorManager.registerListener(
                 any(),
                 any<Sensor>(),
-                any()
+                any(),
+                any<Handler>()
             )
         }
     }
@@ -2690,9 +2696,12 @@ class GyroscopeNoiseEstimatorTest {
 
         every {
             sensorManager.registerListener(
-                any(), any<Sensor>(), any()
+                any(), any<Sensor>(), any(),
+                any<Handler>()
             )
         }.returns(false)
+
+        justRun { sensorManager.unregisterListener(any(), any<Sensor>()) }
 
         val estimator = GyroscopeNoiseEstimator(context)
 
@@ -2708,7 +2717,8 @@ class GyroscopeNoiseEstimatorTest {
             sensorManager.registerListener(
                 any(),
                 any<Sensor>(),
-                any()
+                any(),
+                any<Handler>()
             )
         }
     }
@@ -2727,7 +2737,8 @@ class GyroscopeNoiseEstimatorTest {
 
         every {
             sensorManager.registerListener(
-                any(), any<Sensor>(), any()
+                any(), any<Sensor>(), any(),
+                any<Handler>()
             )
         }.returns(true)
 
@@ -2745,7 +2756,8 @@ class GyroscopeNoiseEstimatorTest {
             sensorManager.registerListener(
                 any(),
                 sensor,
-                SensorDelay.FASTEST.value
+                SensorDelay.FASTEST.value,
+                any<Handler>()
             )
         }
     }
