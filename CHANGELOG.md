@@ -9,6 +9,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Ground-truth simulation test fixture (test source set of `lib`): analytic trajectories, sensor stream simulator with
+  error model, recording reader/replay, attitude runner and metrics, standard scenarios at 50/200/500 Hz and an
+  `@Ignore`d known-bug scenario. Sample app `SensorRecorderActivity` records raw sensors to CSV for replay. See the
+  "Ground-truth simulation tests" documentation page.
 - `SyncPolicy` (`HOLD_LAST` default, `DELAY_AND_INTERPOLATE`) with `maxEmissionDelayNanoseconds` on synced sensor
   collectors, and `SyncedSensorMeasurement.sampleAgeNanoseconds(sensorType)` to expose how stale each sample is.
 - `OnSensorStalledListener`, `stalledSensorListener` and `stalledSensorTimeoutNanoseconds` to report stalled sensors.

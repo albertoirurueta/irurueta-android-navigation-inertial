@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 400" width="760" height="400" role="img" aria-label="Maximum attitude error with typical phone sensor errors, 200 Hz, 10 s">
+<rect width="760" height="400" fill="#fcfcfb"/>
+<text x="56" y="24" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#0b0b0b">Maximum attitude error with typical phone sensor errors, 200 Hz, 10 s</text>
+<text x="56" y="42" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" fill="#6b6a63">Uncalibrated bias, scale, cross-coupling and noise. Fused error is the magnetometer bias.</text>
+<rect x="56" y="56" width="10" height="10" rx="2" fill="#eb6834"/>
+<text x="71" y="65" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" fill="#0b0b0b">Kalman relative</text>
+<rect x="188" y="56" width="10" height="10" rx="2" fill="#1baf7a"/>
+<text x="203" y="65" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" fill="#0b0b0b">Fused geomagnetic</text>
+<rect x="333.2" y="56" width="10" height="10" rx="2" fill="#eda100"/>
+<text x="348.2" y="65" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" fill="#0b0b0b">Double fused geomagnetic</text>
+<line x1="56" x2="744" y1="352" y2="352" stroke="#e3e2dc" stroke-width="1"/>
+<text x="48" y="356" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#6b6a63">0</text>
+<line x1="56" x2="744" y1="300" y2="300" stroke="#e3e2dc" stroke-width="1"/>
+<text x="48" y="304" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#6b6a63">1.00</text>
+<line x1="56" x2="744" y1="248" y2="248" stroke="#e3e2dc" stroke-width="1"/>
+<text x="48" y="252" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#6b6a63">2.00</text>
+<line x1="56" x2="744" y1="196" y2="196" stroke="#e3e2dc" stroke-width="1"/>
+<text x="48" y="200" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#6b6a63">3.00</text>
+<line x1="56" x2="744" y1="144" y2="144" stroke="#e3e2dc" stroke-width="1"/>
+<text x="48" y="148" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#6b6a63">4.00</text>
+<line x1="56" x2="744" y1="92" y2="92" stroke="#e3e2dc" stroke-width="1"/>
+<text x="48" y="96" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#6b6a63">5.00</text>
+<text x="12" y="82" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" fill="#6b6a63">degrees</text>
+<path d="M183,352 V275.8836 Q183,271.8836 187,271.8836 H207 Q211,271.8836 211,275.8836 V352 Z" fill="#eb6834"><title>Static flat · Kalman relative: 1.54 degrees</title></path>
+<path d="M213,352 V168.1552 Q213,164.1552 217,164.1552 H237 Q241,164.1552 241,168.1552 V352 Z" fill="#1baf7a"><title>Static flat · Fused geomagnetic: 3.61 degrees</title></path>
+<path d="M243,352 V172.70000000000002 Q243,168.70000000000002 247,168.70000000000002 H267 Q271,168.70000000000002 271,172.70000000000002 V352 Z" fill="#eda100"><title>Static flat · Double fused geomagnetic: 3.52 degrees</title></path>
+<text x="228" y="370" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#0b0b0b">Static flat</text>
+<path d="M527,352 V275.4104 Q527,271.4104 531,271.4104 H551 Q555,271.4104 555,275.4104 V352 Z" fill="#eb6834"><title>Hand-held tremor · Kalman relative: 1.55 degrees</title></path>
+<path d="M557,352 V154.552 Q557,150.552 561,150.552 H581 Q585,150.552 585,154.552 V352 Z" fill="#1baf7a"><title>Hand-held tremor · Fused geomagnetic: 3.87 degrees</title></path>
+<path d="M587,352 V170.16240000000002 Q587,166.16240000000002 591,166.16240000000002 H611 Q615,166.16240000000002 615,170.16240000000002 V352 Z" fill="#eda100"><title>Hand-held tremor · Double fused geomagnetic: 3.57 degrees</title></path>
+<text x="572" y="370" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#0b0b0b">Hand-held tremor</text>
+<line x1="56" x2="744" y1="352" y2="352" stroke="#6b6a63" stroke-width="1"/>
+<line x1="56" x2="744" y1="248" y2="248" stroke="#0b0b0b" stroke-width="1" stroke-dasharray="4 3"/>
+<text x="62" y="243" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" fill="#0b0b0b">2° target of issue #14</text>
+</svg>

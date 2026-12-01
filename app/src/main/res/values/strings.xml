@@ -46,6 +46,7 @@
     <string name="double_fused_geomagnetic_attitude_estimator">Double fused geomagnetic attitude estimator:</string>
     <string name="pose_estimator_label">Pose Estimator:</string>
     <string name="pose_estimator_button">Pose Estimator</string>
+    <string name="sensor_recorder_button">Sensor Recorder</string>
     <string name="local_pose_estimator_button">Local Pose Estimator</string>
     <string name="relative_pose_estimator_button">Relative Pose Estimator</string>
     <string name="android_attitude_estimator">Android attitude estimator:</string>

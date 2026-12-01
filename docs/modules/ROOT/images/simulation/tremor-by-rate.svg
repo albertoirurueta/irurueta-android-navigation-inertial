@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 400" width="760" height="400" role="img" aria-label="Hand-held tremor: maximum attitude error against the sample rate">
+<rect width="760" height="400" fill="#fcfcfb"/>
+<text x="56" y="24" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#0b0b0b">Hand-held tremor: maximum attitude error against the sample rate</text>
+<text x="56" y="42" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" fill="#6b6a63">A correct integrator improves with the rate. The relative gyroscope processor stops improving.</text>
+<rect x="56" y="56" width="10" height="10" rx="2" fill="#2a78d6"/>
+<text x="71" y="65" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" fill="#0b0b0b">Relative gyroscope</text>
+<rect x="207.8" y="56" width="10" height="10" rx="2" fill="#e87ba4"/>
+<text x="222.8" y="65" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" fill="#0b0b0b">Reference integrator</text>
+<rect x="372.8" y="56" width="10" height="10" rx="2" fill="#eb6834"/>
+<text x="387.8" y="65" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" fill="#0b0b0b">Kalman relative</text>
+<rect x="504.8" y="56" width="10" height="10" rx="2" fill="#1baf7a"/>
+<text x="519.8" y="65" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" fill="#0b0b0b">Fused geomagnetic</text>
+<line x1="56" x2="744" y1="352" y2="352" stroke="#e3e2dc" stroke-width="1"/>
+<text x="48" y="356" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#6b6a63">0</text>
+<line x1="56" x2="744" y1="300" y2="300" stroke="#e3e2dc" stroke-width="1"/>
+<text x="48" y="304" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#6b6a63">0.400</text>
+<line x1="56" x2="744" y1="248" y2="248" stroke="#e3e2dc" stroke-width="1"/>
+<text x="48" y="252" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#6b6a63">0.800</text>
+<line x1="56" x2="744" y1="196" y2="196" stroke="#e3e2dc" stroke-width="1"/>
+<text x="48" y="200" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#6b6a63">1.20</text>
+<line x1="56" x2="744" y1="144" y2="144" stroke="#e3e2dc" stroke-width="1"/>
+<text x="48" y="148" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#6b6a63">1.60</text>
+<line x1="56" x2="744" y1="92" y2="92" stroke="#e3e2dc" stroke-width="1"/>
+<text x="48" y="96" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#6b6a63">2.00</text>
+<text x="12" y="82" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" fill="#6b6a63">degrees</text>
+<path d="M110.66666666666667,352 V138.302 Q110.66666666666667,134.302 114.66666666666667,134.302 H134.66666666666669 Q138.66666666666669,134.302 138.66666666666669,138.302 V352 Z" fill="#2a78d6"><title>50 Hz · Relative gyroscope: 1.67 degrees</title></path>
+<path d="M140.66666666666669,352 V123.56 Q140.66666666666669,119.56 144.66666666666669,119.56 H164.66666666666669 Q168.66666666666669,119.56 168.66666666666669,123.56 V352 Z" fill="#e87ba4"><title>50 Hz · Reference integrator: 1.79 degrees</title></path>
+<path d="M170.66666666666669,352 V313.932 Q170.66666666666669,309.932 174.66666666666669,309.932 H194.66666666666669 Q198.66666666666669,309.932 198.66666666666669,313.932 V352 Z" fill="#eb6834"><title>50 Hz · Kalman relative: 0.324 degrees</title></path>
+<path d="M200.66666666666669,352 V199.428 Q200.66666666666669,195.428 204.66666666666669,195.428 H224.66666666666669 Q228.66666666666669,195.428 228.66666666666669,199.428 V352 Z" fill="#1baf7a"><title>50 Hz · Fused geomagnetic: 1.20 degrees</title></path>
+<text x="170.66666666666669" y="370" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#0b0b0b">50 Hz</text>
+<path d="M340.00000000000006,352 V272.735 Q340.00000000000006,268.735 344.00000000000006,268.735 H364.00000000000006 Q368.00000000000006,268.735 368.00000000000006,272.735 V352 Z" fill="#2a78d6"><title>200 Hz · Relative gyroscope: 0.640 degrees</title></path>
+<path d="M370.00000000000006,352 V298.514 Q370.00000000000006,294.514 374.00000000000006,294.514 H394.00000000000006 Q398.00000000000006,294.514 398.00000000000006,298.514 V352 Z" fill="#e87ba4"><title>200 Hz · Reference integrator: 0.442 degrees</title></path>
+<path d="M400.00000000000006,352 V352 Q400.00000000000006,350 402.00000000000006,350 H426.00000000000006 Q428.00000000000006,350 428.00000000000006,352 V352 Z" fill="#eb6834"><title>200 Hz · Kalman relative: 0.015 degrees</title></path>
+<path d="M430.00000000000006,352 V301.322 Q430.00000000000006,297.322 434.00000000000006,297.322 H454.00000000000006 Q458.00000000000006,297.322 458.00000000000006,301.322 V352 Z" fill="#1baf7a"><title>200 Hz · Fused geomagnetic: 0.421 degrees</title></path>
+<text x="400.00000000000006" y="370" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#0b0b0b">200 Hz</text>
+<path d="M569.3333333333334,352 V279.742 Q569.3333333333334,275.742 573.3333333333334,275.742 H593.3333333333334 Q597.3333333333334,275.742 597.3333333333334,279.742 V352 Z" fill="#2a78d6"><title>500 Hz · Relative gyroscope: 0.587 degrees</title></path>
+<path d="M599.3333333333334,352 V333.10699999999997 Q599.3333333333334,329.10699999999997 603.3333333333334,329.10699999999997 H623.3333333333334 Q627.3333333333334,329.10699999999997 627.3333333333334,333.10699999999997 V352 Z" fill="#e87ba4"><title>500 Hz · Reference integrator: 0.176 degrees</title></path>
+<path d="M629.3333333333334,352 V352 Q629.3333333333334,350 631.3333333333334,350 H655.3333333333334 Q657.3333333333334,350 657.3333333333334,352 V352 Z" fill="#eb6834"><title>500 Hz · Kalman relative: 0.002 degrees</title></path>
+<path d="M659.3333333333334,352 V334.797 Q659.3333333333334,330.797 663.3333333333334,330.797 H683.3333333333334 Q687.3333333333334,330.797 687.3333333333334,334.797 V352 Z" fill="#1baf7a"><title>500 Hz · Fused geomagnetic: 0.163 degrees</title></path>
+<text x="629.3333333333334" y="370" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#0b0b0b">500 Hz</text>
+<line x1="56" x2="744" y1="352" y2="352" stroke="#6b6a63" stroke-width="1"/>
+</svg>

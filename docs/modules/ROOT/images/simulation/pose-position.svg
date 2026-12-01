@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 400" width="760" height="400" role="img" aria-label="Local pose: position error at the end of the run, ideal sensors">
+<rect width="760" height="400" fill="#fcfcfb"/>
+<text x="56" y="24" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#0b0b0b">Local pose: position error at the end of the run, ideal sensors</text>
+<text x="56" y="42" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" fill="#6b6a63">Static for 5 s; 1 m out and back in 4 s. The truth ends where it started in both.</text>
+<rect x="56" y="56" width="10" height="10" rx="2" fill="#2a78d6"/>
+<text x="71" y="65" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" fill="#0b0b0b">Static</text>
+<rect x="128.6" y="56" width="10" height="10" rx="2" fill="#eb6834"/>
+<text x="143.6" y="65" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" fill="#0b0b0b">Translation and return</text>
+<line x1="56" x2="744" y1="352" y2="352" stroke="#e3e2dc" stroke-width="1"/>
+<text x="48" y="356" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#6b6a63">0</text>
+<line x1="56" x2="744" y1="300" y2="300" stroke="#e3e2dc" stroke-width="1"/>
+<text x="48" y="304" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#6b6a63">0.100</text>
+<line x1="56" x2="744" y1="248" y2="248" stroke="#e3e2dc" stroke-width="1"/>
+<text x="48" y="252" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#6b6a63">0.200</text>
+<line x1="56" x2="744" y1="196" y2="196" stroke="#e3e2dc" stroke-width="1"/>
+<text x="48" y="200" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#6b6a63">0.300</text>
+<line x1="56" x2="744" y1="144" y2="144" stroke="#e3e2dc" stroke-width="1"/>
+<text x="48" y="148" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#6b6a63">0.400</text>
+<line x1="56" x2="744" y1="92" y2="92" stroke="#e3e2dc" stroke-width="1"/>
+<text x="48" y="96" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#6b6a63">0.500</text>
+<text x="12" y="82" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" fill="#6b6a63">meters</text>
+<path d="M140.66666666666669,352 V187.62400000000002 Q140.66666666666669,183.62400000000002 144.66666666666669,183.62400000000002 H164.66666666666669 Q168.66666666666669,183.62400000000002 168.66666666666669,187.62400000000002 V352 Z" fill="#2a78d6"><title>50 Hz · Static: 0.324 meters</title></path>
+<path d="M170.66666666666669,352 V190.01600000000002 Q170.66666666666669,186.01600000000002 174.66666666666669,186.01600000000002 H194.66666666666669 Q198.66666666666669,186.01600000000002 198.66666666666669,190.01600000000002 V352 Z" fill="#eb6834"><title>50 Hz · Translation and return: 0.319 meters</title></path>
+<text x="170.66666666666669" y="370" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#0b0b0b">50 Hz</text>
+<path d="M370.00000000000006,352 V185.596 Q370.00000000000006,181.596 374.00000000000006,181.596 H394.00000000000006 Q398.00000000000006,181.596 398.00000000000006,185.596 V352 Z" fill="#2a78d6"><title>200 Hz · Static: 0.328 meters</title></path>
+<path d="M400.00000000000006,352 V242.328 Q400.00000000000006,238.328 404.00000000000006,238.328 H424.00000000000006 Q428.00000000000006,238.328 428.00000000000006,242.328 V352 Z" fill="#eb6834"><title>200 Hz · Translation and return: 0.219 meters</title></path>
+<text x="400.00000000000006" y="370" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#0b0b0b">200 Hz</text>
+<path d="M599.3333333333334,352 V185.18 Q599.3333333333334,181.18 603.3333333333334,181.18 H623.3333333333334 Q627.3333333333334,181.18 627.3333333333334,185.18 V352 Z" fill="#2a78d6"><title>500 Hz · Static: 0.329 meters</title></path>
+<path d="M629.3333333333334,352 V245.812 Q629.3333333333334,241.812 633.3333333333334,241.812 H653.3333333333334 Q657.3333333333334,241.812 657.3333333333334,245.812 V352 Z" fill="#eb6834"><title>500 Hz · Translation and return: 0.212 meters</title></path>
+<text x="629.3333333333334" y="370" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#0b0b0b">500 Hz</text>
+<line x1="56" x2="744" y1="352" y2="352" stroke="#6b6a63" stroke-width="1"/>
+</svg>

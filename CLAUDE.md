@@ -78,6 +78,12 @@ Unit tests currently verify getters, defaults and wiring, and in places assert t
 behaviour. A passing test is not evidence that an algorithm is right; prefer tests that
 simulate a known trajectory and compare against ground truth.
 
+**Testing.** A ground-truth fixture lives in `lib/src/test/.../simulation`: analytic trajectories,
+`SensorStreamSimulator` + `ImuErrorModel`, recording replay, `AttitudeRunner` and `Metrics`, with
+scenarios at 50/200/500 Hz under `simulation/scenarios` (known bugs are `@Ignore`d tests that
+assert the correct behaviour). Use it for new algorithm tests; see
+`docs/modules/ROOT/pages/simulation-tests.adoc`.
+
 ## Documentation
 
 Every algorithm and public class that remains in the library must be documented with an
