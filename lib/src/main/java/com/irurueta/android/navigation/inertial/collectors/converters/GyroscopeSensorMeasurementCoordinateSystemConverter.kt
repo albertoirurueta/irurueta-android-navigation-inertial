@@ -29,8 +29,8 @@ import com.irurueta.android.navigation.inertial.collectors.measurements.SensorMe
  *
  * The conversion is performed by swapping x and y coordinates and negating z coordinate.
  *
- * For example, given a measurement (ax, ay, az) in ENU coordinates system, the corresponding
- * measurement in NED coordinates system would be (ay, ax, -az).
+ * For example, given a measurement (wx, wy, wz) in ENU coordinates system, the corresponding
+ * measurement in NED coordinates system would be (wy, wx, -wz).
  */
 object GyroscopeSensorMeasurementCoordinateSystemConverter :
     SensorMeasurementCoordinateSystemConverter<GyroscopeSensorMeasurement> {
@@ -170,6 +170,9 @@ object GyroscopeSensorMeasurementCoordinateSystemConverter :
      * instance containing the result.
      * If the measurement is already expressed in ENU coordinates system, a copy of input
      * measurement is returned.
+     *
+     * @param input input measurement to be converted.
+     * @return a new instance containing converted measurement.
      */
     override fun toEnu(input: GyroscopeSensorMeasurement): GyroscopeSensorMeasurement {
         val output = GyroscopeSensorMeasurement()
@@ -188,14 +191,21 @@ object GyroscopeSensorMeasurementCoordinateSystemConverter :
         input: GyroscopeSensorMeasurement,
         output: GyroscopeSensorMeasurement
     ) {
-        output.wx = input.wy
-        output.wy = input.wx
-        output.wz = -input.wz
+        // read all input values before writing so that input and output can be the same instance
+        val wx = input.wx
+        val wy = input.wy
+        val wz = input.wz
+        val bx = input.bx
+        val by = input.by
+        val bz = input.bz
 
-        output.bx = input.by
-        output.by = input.bx
-        val inputBz = input.bz
-        output.bz = if (inputBz != null) -inputBz else null
+        output.wx = wy
+        output.wy = wx
+        output.wz = -wz
+
+        output.bx = by
+        output.by = bx
+        output.bz = if (bz != null) -bz else null
 
         output.timestamp = input.timestamp
         output.accuracy = input.accuracy

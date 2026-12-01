@@ -25,6 +25,13 @@ import com.irurueta.android.navigation.inertial.processors.attitude.AccurateRela
  * Estimates relative attitude respect to start attitude by integrating gyroscope sensor data
  * using Runge-Kutta integration for greater accuracy, and without using any additional sensors.
  *
+ * Threading: estimators are driven by sensor collectors, which deliver events on their own
+ * background thread, so listeners are notified on that thread and not on the main thread. Marshal
+ * to the UI thread when updating views. Listeners and the running flag are safe to replace from
+ * other threads, but live-tunable setters of the underlying processors (gains, noise values,
+ * filters, ...) are not synchronised against the processor and take effect on a best effort
+ * basis.
+ *
  * @property context Android context.
  * @property sensorType One of the supported gyroscope sensor types.
  * @property sensorDelay Delay of gyroscope between samples.

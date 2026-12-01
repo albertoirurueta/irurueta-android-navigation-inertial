@@ -20,6 +20,7 @@ import android.content.Context
 import android.hardware.Sensor
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.os.Handler
 import android.location.Location
 import android.os.SystemClock
 import android.util.Log
@@ -96,11 +97,14 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 import java.lang.reflect.InvocationTargetException
 import java.util.Random
 import kotlin.math.pow
 import kotlin.math.sqrt
 
+@RunWith(RobolectricTestRunner::class)
 class SingleSensorStaticIntervalAccelerometerCalibratorTest {
 
     @get:Rule
@@ -4058,7 +4062,8 @@ class SingleSensorStaticIntervalAccelerometerCalibratorTest {
         every {
             sensorManager.registerListener(
                 any<SensorEventListener>(), any(),
-                any()
+                any(),
+                any<Handler>()
             )
         }.returns(true)
         every {

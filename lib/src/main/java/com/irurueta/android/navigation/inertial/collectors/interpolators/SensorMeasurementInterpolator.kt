@@ -17,6 +17,7 @@
 package com.irurueta.android.navigation.inertial.collectors.interpolators
 
 import com.irurueta.android.navigation.inertial.collectors.measurements.SensorMeasurement
+import com.irurueta.android.navigation.inertial.collectors.measurements.SyncedSensorMeasurement
 import kotlin.math.abs
 
 /**
@@ -109,6 +110,111 @@ abstract class SensorMeasurementInterpolator<T : SensorMeasurement<T>> {
         } else {
             return false
         }
+    }
+
+    /**
+     * Finds the measurement closest to desired timestamp, copies it into result (keeping its own
+     * timestamp) and returns its age, without allocating intermediate objects other than the
+     * iterator of the collection.
+     *
+     * @param measurements a collection or buffer of measurements where the search is performed.
+     * @param targetNanoSeconds the target timestamp expressed in nanoseconds.
+     * @param result instance where the closest measurement is copied.
+     * @return age in nanoseconds, computed as target minus measurement timestamp: 0 when the
+     * closest measurement is exactly at the target, positive when it is held from the past,
+     * negative when it is later than the target, or [SyncedSensorMeasurement.AGE_NOT_AVAILABLE]
+     * when there are no measurements.
+     */
+    fun findClosestWithAge(
+        measurements: Collection<T>,
+        targetNanoSeconds: Long,
+        result: T
+    ): Long {
+        var previous: T? = null
+        var next: T? = null
+        var previousTimestamp = Long.MIN_VALUE
+        var nextTimestamp = Long.MAX_VALUE
+
+        for (s in measurements) {
+            if (s.timestamp in previousTimestamp..targetNanoSeconds) {
+                previous = s
+                previousTimestamp = s.timestamp
+            }
+            if (s.timestamp in targetNanoSeconds..nextTimestamp) {
+                next = s
+                nextTimestamp = s.timestamp
+            }
+        }
+
+        // same choice as findClosest: the previous one only when strictly closer
+        val closest = if (previous != null && next != null) {
+            if (abs(targetNanoSeconds - previousTimestamp) < abs(targetNanoSeconds - nextTimestamp)) {
+                previous
+            } else {
+                next
+            }
+        } else {
+            next ?: previous ?: return SyncedSensorMeasurement.AGE_NOT_AVAILABLE
+        }
+        closest.copyTo(result)
+        return targetNanoSeconds - closest.timestamp
+    }
+
+    /**
+     * Interpolates buffered sensor measurements like [interpolate] and returns the age of the
+     * data used, without allocating intermediate objects other than the iterator of the
+     * collection.
+     *
+     * @param measurements a collection or buffer of measurements where the search is performed.
+     * @param targetNanoSeconds the target timestamp expressed in nanoseconds.
+     * @param result the resulting sensor measurement.
+     * @return age in nanoseconds: 0 when interpolated or exact; target minus sample timestamp
+     * (positive) when held from the past; target minus sample timestamp (negative) when only a
+     * later sample exists and is used; or [SyncedSensorMeasurement.AGE_NOT_AVAILABLE] when there
+     * are no measurements.
+     */
+    fun interpolateWithAge(
+        measurements: Collection<T>,
+        targetNanoSeconds: Long,
+        result: T
+    ): Long {
+        var previous: T? = null
+        var next: T? = null
+        var previousTimestamp = Long.MIN_VALUE
+        var nextTimestamp = Long.MAX_VALUE
+
+        for (s in measurements) {
+            if (s.timestamp in previousTimestamp..targetNanoSeconds) {
+                previous = s
+                previousTimestamp = s.timestamp
+            }
+            if (s.timestamp in targetNanoSeconds..nextTimestamp) {
+                next = s
+                nextTimestamp = s.timestamp
+            }
+        }
+
+        if (previous != null && next != null) {
+            val alpha = if (nextTimestamp == previousTimestamp) {
+                0.0f
+            } else {
+                (targetNanoSeconds - previousTimestamp).toFloat() /
+                        (nextTimestamp - previousTimestamp).toFloat()
+            }
+            interpolate(previous, next, alpha, targetNanoSeconds, result)
+            return 0L
+        }
+        if (next != null) {
+            next.copyTo(result)
+            result.timestamp = targetNanoSeconds
+            return targetNanoSeconds - nextTimestamp
+        }
+        if (previous != null) {
+            previous.copyTo(result)
+            result.timestamp = targetNanoSeconds
+            return targetNanoSeconds - previousTimestamp
+        }
+        return SyncedSensorMeasurement.AGE_NOT_AVAILABLE
     }
 
     /**

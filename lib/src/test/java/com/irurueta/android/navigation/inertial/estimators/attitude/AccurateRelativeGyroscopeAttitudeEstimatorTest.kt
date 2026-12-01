@@ -19,6 +19,7 @@ package com.irurueta.android.navigation.inertial.estimators.attitude
 import android.content.Context
 import android.hardware.Sensor
 import android.hardware.SensorManager
+import android.os.Handler
 import android.os.SystemClock
 import com.irurueta.android.navigation.inertial.collectors.GyroscopeSensorCollector
 import com.irurueta.android.navigation.inertial.collectors.SensorDelay
@@ -44,7 +45,10 @@ import io.mockk.verify
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 
+@RunWith(RobolectricTestRunner::class)
 class AccurateRelativeGyroscopeAttitudeEstimatorTest {
 
     @get:Rule
@@ -180,7 +184,7 @@ class AccurateRelativeGyroscopeAttitudeEstimatorTest {
             every { context.getSystemService(Context.SENSOR_SERVICE) }.returns(sensorManager)
             every { sensorManager.getDefaultSensor(GyroscopeSensorType.GYROSCOPE_UNCALIBRATED.value) }
                 .returns(gyroscopeSensor)
-            every { sensorManager.registerListener(any(), any<Sensor>(), any()) }.returns(true)
+            every { sensorManager.registerListener(any(), any<Sensor>(), any(), any<Handler>()) }.returns(true)
 
             val estimator = AccurateRelativeGyroscopeAttitudeEstimator(context)
 
@@ -246,7 +250,7 @@ class AccurateRelativeGyroscopeAttitudeEstimatorTest {
         every { context.getSystemService(Context.SENSOR_SERVICE) }.returns(sensorManager)
         every { sensorManager.getDefaultSensor(GyroscopeSensorType.GYROSCOPE_UNCALIBRATED.value) }
             .returns(gyroscopeSensor)
-        every { sensorManager.registerListener(any(), any<Sensor>(), any()) }.returns(true)
+        every { sensorManager.registerListener(any(), any<Sensor>(), any(), any<Handler>()) }.returns(true)
         justRun { sensorManager.unregisterListener(any(), any<Sensor>()) }
 
         val estimator = AccurateRelativeGyroscopeAttitudeEstimator(context)

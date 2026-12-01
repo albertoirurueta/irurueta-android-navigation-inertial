@@ -20,6 +20,7 @@ import android.content.Context
 import android.hardware.Sensor
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.os.Handler
 import android.os.SystemClock
 import android.util.Log
 import com.irurueta.algebra.Matrix
@@ -84,10 +85,13 @@ import io.mockk.verify
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 import java.lang.reflect.InvocationTargetException
 import java.util.Random
 import kotlin.math.sqrt
 
+@RunWith(RobolectricTestRunner::class)
 class StaticIntervalGyroscopeCalibratorTest {
 
     @get:Rule
@@ -5534,7 +5538,8 @@ class StaticIntervalGyroscopeCalibratorTest {
             )
             every {
                 sensorManager.registerListener(
-                    any<SensorEventListener>(), any<Sensor>(), any()
+                    any<SensorEventListener>(), any<Sensor>(), any(),
+                    any<Handler>()
                 )
             }.returns(true)
 

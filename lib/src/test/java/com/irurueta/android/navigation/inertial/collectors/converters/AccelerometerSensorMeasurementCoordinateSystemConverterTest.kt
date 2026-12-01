@@ -468,4 +468,39 @@ class AccelerometerSensorMeasurementCoordinateSystemConverterTest {
         )
         assertEquals(enuMeasurement1, enuMeasurement2)
     }
+
+    @Test
+    fun toNedAndToEnu_whenInputAndOutputAreSameInstance_returnsSameValuesAsDistinctOutput() {
+        val randomizer = UniformRandomizer()
+        val enu = AccelerometerSensorMeasurement(randomizer.nextFloat(), randomizer.nextFloat(), randomizer.nextFloat(), randomizer.nextFloat(), randomizer.nextFloat(), randomizer.nextFloat(), System.nanoTime(), SensorAccuracy.HIGH, AccelerometerSensorType.ACCELEROMETER_UNCALIBRATED, SensorCoordinateSystem.ENU)
+
+        // expected values using distinct output
+        val expectedNed = AccelerometerSensorMeasurementCoordinateSystemConverter.toNed(enu)
+
+        // convert in place
+        val inPlace = enu.copy()
+        AccelerometerSensorMeasurementCoordinateSystemConverter.toNed(inPlace, inPlace)
+        assertEquals(expectedNed, inPlace)
+        assertEquals(SensorCoordinateSystem.NED, inPlace.sensorCoordinateSystem)
+
+        // convert back in place restores original
+        AccelerometerSensorMeasurementCoordinateSystemConverter.toEnu(inPlace, inPlace)
+        assertEquals(enu, inPlace)
+        assertEquals(SensorCoordinateSystem.ENU, inPlace.sensorCoordinateSystem)
+    }
+
+    @Test
+    fun toNedOrThrowAndToEnuOrThrow_whenInputAndOutputAreSameInstance_returnsSameValuesAsDistinctOutput() {
+        val randomizer = UniformRandomizer()
+        val enu = AccelerometerSensorMeasurement(randomizer.nextFloat(), randomizer.nextFloat(), randomizer.nextFloat(), randomizer.nextFloat(), randomizer.nextFloat(), randomizer.nextFloat(), System.nanoTime(), SensorAccuracy.HIGH, AccelerometerSensorType.ACCELEROMETER_UNCALIBRATED, SensorCoordinateSystem.ENU)
+
+        val expectedNed = AccelerometerSensorMeasurementCoordinateSystemConverter.toNedOrThrow(enu)
+
+        val inPlace = enu.copy()
+        AccelerometerSensorMeasurementCoordinateSystemConverter.toNedOrThrow(inPlace, inPlace)
+        assertEquals(expectedNed, inPlace)
+
+        AccelerometerSensorMeasurementCoordinateSystemConverter.toEnuOrThrow(inPlace, inPlace)
+        assertEquals(enu, inPlace)
+    }
 }

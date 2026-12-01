@@ -21,6 +21,7 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.os.Handler
 import android.os.SystemClock
 import com.irurueta.android.navigation.inertial.collectors.measurements.SensorAccuracy
 import com.irurueta.android.navigation.inertial.collectors.measurements.SensorMeasurement
@@ -28,6 +29,13 @@ import com.irurueta.android.navigation.inertial.collectors.measurements.SensorMe
 /**
  * Base class for sensor collectors.
  * This collector does not have an internal buffer.
+ *
+ * Sensor events are delivered on a dedicated background thread owned by the collector, which is
+ * created by [start] and terminated by [stop]. Hence, by default [measurementListener] is
+ * notified on that thread, not on the main thread, and the notified measurement instance is
+ * reused between calls for memory efficiency. Set [listenerHandler] to be notified on another
+ * thread (e.g. the main thread); in that case each notification is a copy of the measurement
+ * that can be safely retained.
  *
  * @property context Android context.
  * @property sensorDelay Delay of sensor between samples.
@@ -59,13 +67,17 @@ abstract class SensorCollector<M: SensorMeasurement<M>, C: SensorCollector<M, C>
                 return
             }
 
+            // ignore events still in flight after stop, or from the thread of a previous run
+            if (!acceptingEvents || callbackThread.isCurrentThreadStale()) {
+                return
+            }
+
             if (updateMeasurementWithSensorEvent(measurement, event)) {
 
                 mostRecentTimestamp = measurement.timestamp
-                numberOfProcessedMeasurements++
+                numberOfProcessedMeasurements += 1
 
-                @Suppress("UNCHECKED_CAST")
-                measurementListener?.onMeasurement(this@SensorCollector as C, measurement)
+                notifyMeasurement()
             }
         }
 
@@ -79,6 +91,35 @@ abstract class SensorCollector<M: SensorMeasurement<M>, C: SensorCollector<M, C>
             processAccuracyChanged(sensor, accuracy)
         }
     }
+
+    /**
+     * Owns the thread where sensor events are delivered.
+     */
+    private val callbackThread = SensorCallbackThread(javaClass.simpleName)
+
+    /**
+     * Guards start and stop transitions.
+     */
+    private val lock = Any()
+
+    /**
+     * Indicates whether sensor events are accepted. It becomes false when [stop] is called and
+     * true again when [start] is called, so events still in flight after [stop] are ignored.
+     */
+    @Volatile
+    private var acceptingEvents = true
+
+    /**
+     * Handler where [measurementListener] notifications are posted, or null (default) to notify
+     * directly on the collector thread.
+     * When set, a copy of the measurement is posted for every notification (which allocates), so
+     * the notified instance is never rewritten by the collector thread while it is being read.
+     * When null, the notified measurement is reused between consecutive notifications and must
+     * not be retained nor accessed from other threads.
+     * It applies to measurement and accuracy notifications.
+     */
+    @Volatile
+    var listenerHandler: Handler? = null
 
     /**
      * System sensor manager.
@@ -115,12 +156,14 @@ abstract class SensorCollector<M: SensorMeasurement<M>, C: SensorCollector<M, C>
     /**
      * Indicates whether collector is running and collecting measurements.
      */
+    @Volatile
     var running = false
         private set
 
     /**
      * Gets number of processed measurements since this collector started.
      */
+    @Volatile
     var numberOfProcessedMeasurements: Long = 0
         private set
 
@@ -129,37 +172,109 @@ abstract class SensorCollector<M: SensorMeasurement<M>, C: SensorCollector<M, C>
      * Timestamp is expressed in nanoseconds by a monotonic clock based on
      * [SystemClock.elapsedRealtimeNanos].
      */
+    @Volatile
     var mostRecentTimestamp: Long = 0L
         private set
 
     /**
      * Starts collecting sensor measurements.
+     * Nothing is done if this collector is already running. If the sensor cannot be registered,
+     * nothing remains registered and this collector is not running.
      *
      * @param startTimestamp monotonically increasing timestamp when collector starts. If not
      * provided, system clock is used by default, otherwise, the value can be provided to sync
-     * multiple sensor collector instances.
+     * multiple sensor collector instances. It is informational and not used to discard events.
      * @return true if sensor is available and was successfully enabled, false if sensor could not
      * be started or is already running.
      */
     fun start(startTimestamp: Long = SystemClock.elapsedRealtimeNanos()): Boolean {
-        if (running) return false
+        val registered = synchronized(lock) {
+            if (running) return false
 
-        val sensor = this.sensor ?: return false
-        this.startTimestamp = startTimestamp
-        running = sensorManager?.registerListener(sensorEventListener, sensor, sensorDelay.value)
-            ?: false
-        return running
+            val sensor = this.sensor ?: return false
+            val sensorManager = this.sensorManager ?: return false
+            this.startTimestamp = startTimestamp
+
+            acceptingEvents = true
+            callbackThread.start()
+            val registered = sensorManager.registerListener(
+                sensorEventListener,
+                sensor,
+                sensorDelay.value,
+                callbackThread.handler
+            )
+            if (!registered) {
+                sensorManager.unregisterListener(sensorEventListener, sensor)
+                acceptingEvents = false
+            }
+            running = registered
+            registered
+        }
+        if (!registered) {
+            callbackThread.stop()
+        }
+        return registered
     }
 
     /**
      * Stops collecting sensor measurements.
+     * The listener is always unregistered, counters are reset and the callback thread is
+     * terminated, so this method can be safely called several times.
      */
     fun stop() {
-        sensorManager?.unregisterListener(sensorEventListener, sensor)
+        synchronized(lock) {
+            val sensor = this.sensor
+            if (sensor != null) {
+                sensorManager?.unregisterListener(sensorEventListener, sensor)
+            } else {
+                sensorManager?.unregisterListener(sensorEventListener)
+            }
 
-        numberOfProcessedMeasurements = 0
-        mostRecentTimestamp = 0L
-        running = false
+            acceptingEvents = false
+            numberOfProcessedMeasurements = 0
+            mostRecentTimestamp = 0L
+            running = false
+        }
+        callbackThread.stop()
+    }
+
+    /**
+     * Notifies an accuracy change to [accuracyChangedListener], either directly or posting it to
+     * [listenerHandler] when set.
+     *
+     * @param accuracy new accuracy, or null if unknown.
+     */
+    @Suppress("UNCHECKED_CAST")
+    protected fun notifyAccuracyChanged(accuracy: SensorAccuracy?) {
+        val listener = accuracyChangedListener ?: return
+        val collector = this as C
+        val handler = listenerHandler
+        if (handler == null) {
+            listener.onAccuracyChanged(collector, accuracy)
+        } else {
+            SensorCallbackThread.post(handler) {
+                Runnable { listener.onAccuracyChanged(collector, accuracy) }
+            }
+        }
+    }
+
+    /**
+     * Notifies current measurement to [measurementListener], either directly or posting a copy to
+     * [listenerHandler] when set.
+     */
+    @Suppress("UNCHECKED_CAST")
+    private fun notifyMeasurement() {
+        val listener = measurementListener ?: return
+        val collector = this as C
+        val handler = listenerHandler
+        if (handler == null) {
+            listener.onMeasurement(collector, measurement)
+        } else {
+            SensorCallbackThread.post(handler) {
+                val copy = measurement.copy()
+                Runnable { listener.onMeasurement(collector, copy) }
+            }
+        }
     }
 
     /**

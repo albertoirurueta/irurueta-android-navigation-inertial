@@ -29,7 +29,7 @@ import com.irurueta.android.navigation.inertial.collectors.measurements.Accelero
 import com.irurueta.android.navigation.inertial.collectors.measurements.MagnetometerSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.MagnetometerSensorType
 import com.irurueta.android.navigation.inertial.collectors.measurements.SensorMeasurement
-import java.util.Queue
+import com.irurueta.android.navigation.inertial.collectors.measurements.SensorType
 
 /**
  * Collector that synchronizes accelerometer and magnetometer measurements.
@@ -180,80 +180,84 @@ class AccelerometerAndMagnetometerSyncedSensorCollector(
         get() = accelerometerSensorAvailable && magnetometerSensorAvailable
 
     /**
-     * Creates a new instance of [SensorMeasurement] from provided [SensorEvent].
+     * Creates a new empty measurement for provided sensor type.
      *
-     * @param event event to convert from.
-     * @return new instance of [SensorMeasurement] or null if conversion failed.
+     * @param sensorType sensor type (as in [Sensor.getType]) to create a measurement for.
+     * @return a new measurement, or null if the sensor type is not used by this collector.
      */
-    override fun createSensorMeasurement(event: SensorEvent?): SensorMeasurement<*>? {
-        return when (event?.sensor?.type) {
+    override fun newSensorMeasurement(sensorType: Int): SensorMeasurement<*>? {
+        return when (sensorType) {
+            accelerometerSensorType.value -> AccelerometerSensorMeasurement()
+            magnetometerSensorType.value -> MagnetometerSensorMeasurement()
+            else -> null
+        }
+    }
+
+    /**
+     * Updates provided measurement with the data of provided event, using the converter of the
+     * sensor that generated the event.
+     *
+     * @param event event containing data to update measurement.
+     * @param measurement measurement to be updated.
+     * @return true if measurement was updated, false if event or measurement is not supported.
+     */
+    override fun updateSensorMeasurement(
+        event: SensorEvent,
+        measurement: SensorMeasurement<*>
+    ): Boolean {
+        return when (event.sensor.type) {
             accelerometerSensorType.value -> {
-                AccelerometerSensorEventMeasurementConverter.convert(event)
+                measurement is AccelerometerSensorMeasurement &&
+                        AccelerometerSensorEventMeasurementConverter.convert(event, measurement)
             }
 
             magnetometerSensorType.value -> {
-                MagnetometerSensorEventMeasurementConverter.convert(event)
+                measurement is MagnetometerSensorMeasurement &&
+                        MagnetometerSensorEventMeasurementConverter.convert(event, measurement)
             }
 
-            else -> {
-                null
-            }
+            else -> false
         }
     }
 
     /**
      * Performs interpolation of buffered measurements at a given timestamp when measurement from
-     * primary sensor arrives.
+     * primary sensor arrives, and stores the age of the sample used for each sensor in
+     * [measurement].
      *
      * @param nowNanoSeconds timestamp expressed in nanoseconds from last received measurement in
      * primary sensor.
+     * @return true if every sensor had data and [measurement] was updated, false otherwise.
      */
-    @Suppress("UNCHECKED_CAST")
     override fun processSyncedSample(nowNanoSeconds: Long): Boolean {
-        val hasAccelerometer = buffer.containsKey(accelerometerSensorType.value)
-        val hasMagnetometer = buffer.containsKey(magnetometerSensorType.value)
+        val accelerometerQueue =
+            bufferedSamples<AccelerometerSensorMeasurement>(accelerometerSensorType.value) ?: return false
+        val magnetometerQueue =
+            bufferedSamples<MagnetometerSensorMeasurement>(magnetometerSensorType.value) ?: return false
+
+        val hasAccelerometer = syncSample(
+            SensorType.from(accelerometerSensorType),
+            accelerometerQueue,
+            accelerometerInterpolator,
+            nowNanoSeconds,
+            accelerometerMeasurement
+        )
+        val hasMagnetometer = syncSample(
+            SensorType.from(magnetometerSensorType),
+            magnetometerQueue,
+            magnetometerInterpolator,
+            nowNanoSeconds,
+            magnetometerMeasurement
+        )
+
         if (!hasAccelerometer || !hasMagnetometer) {
             return false
         }
 
-        val accelerometerQueue =
-            buffer[accelerometerSensorType.value] as Queue<AccelerometerSensorMeasurement>
-        val magnetometerQueue = buffer[magnetometerSensorType.value] as Queue<MagnetometerSensorMeasurement>
-
-        val valid = if (interpolationEnabled) {
-            // interpolate measurements from buffers
-            accelerometerInterpolator.interpolate(
-                accelerometerQueue,
-                nowNanoSeconds,
-                accelerometerMeasurement
-            ) && magnetometerInterpolator.interpolate(
-                magnetometerQueue,
-                nowNanoSeconds,
-                magnetometerMeasurement
-            )
-        } else {
-            // pick closest measurements from buffers
-            val accelerometerMeasurement =
-                accelerometerInterpolator.findClosest(accelerometerQueue, nowNanoSeconds)
-            val magnetometerMeasurement =
-                magnetometerInterpolator.findClosest(magnetometerQueue, nowNanoSeconds)
-            if (accelerometerMeasurement != null && magnetometerMeasurement != null) {
-                accelerometerMeasurement.copyTo(this.accelerometerMeasurement)
-                magnetometerMeasurement.copyTo(this.magnetometerMeasurement)
-                true
-            } else {
-                false
-            }
-        }
-
-        if (valid) {
-            measurement.accelerometerMeasurement = accelerometerMeasurement
-            measurement.magnetometerMeasurement = magnetometerMeasurement
-            measurement.timestamp = nowNanoSeconds
-            return true
-        }
-
-        return false
+        measurement.accelerometerMeasurement = accelerometerMeasurement
+        measurement.magnetometerMeasurement = magnetometerMeasurement
+        measurement.timestamp = nowNanoSeconds
+        return true
     }
 
     /**

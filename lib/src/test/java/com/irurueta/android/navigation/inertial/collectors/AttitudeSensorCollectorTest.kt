@@ -21,6 +21,7 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.os.Handler
 import android.os.SystemClock
 import com.irurueta.android.navigation.inertial.collectors.measurements.AttitudeSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.AttitudeSensorType
@@ -39,9 +40,13 @@ import io.mockk.mockkStatic
 import io.mockk.slot
 import io.mockk.verify
 import org.junit.Assert.*
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 
+@RunWith(RobolectricTestRunner::class)
 class AttitudeSensorCollectorTest {
 
     @get:Rule
@@ -66,6 +71,12 @@ class AttitudeSensorCollectorTest {
 
     @MockK
     private lateinit var sensorManager: SensorManager
+
+    @Before
+    fun setUp() {
+        justRun { sensorManager.unregisterListener(any(), any<Sensor>()) }
+        justRun { sensorManager.unregisterListener(any<SensorEventListener>()) }
+    }
 
     @Test
     fun constructor_whenRequiredParameters_setsDefaultValues() {
@@ -258,7 +269,7 @@ class AttitudeSensorCollectorTest {
 
             every { sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR) }
                 .returns(null)
-            every { sensorManager.registerListener(any(), any<Sensor>(), any()) }.returns(true)
+            every { sensorManager.registerListener(any(), any<Sensor>(), any(), any<Handler>()) }.returns(true)
             every { context.getSystemService(Context.SENSOR_SERVICE) }.returns(sensorManager)
 
             val collector = AttitudeSensorCollector(context)
@@ -270,7 +281,8 @@ class AttitudeSensorCollectorTest {
                 sensorManager.registerListener(
                     any(),
                     any<Sensor>(),
-                    collector.sensorDelay.value
+                    collector.sensorDelay.value,
+                    any<Handler>()
                 )
             }
 
@@ -286,7 +298,7 @@ class AttitudeSensorCollectorTest {
 
             every { sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR) }
                 .returns(sensor)
-            every { sensorManager.registerListener(any(), any<Sensor>(), any()) }.returns(false)
+            every { sensorManager.registerListener(any(), any<Sensor>(), any(), any<Handler>()) }.returns(false)
             every { context.getSystemService(Context.SENSOR_SERVICE) }.returns(sensorManager)
 
             val collector = AttitudeSensorCollector(context)
@@ -299,7 +311,8 @@ class AttitudeSensorCollectorTest {
                 sensorManager.registerListener(
                     capture(slot),
                     sensor,
-                    collector.sensorDelay.value
+                    collector.sensorDelay.value,
+                    any<Handler>()
                 )
             }
 
@@ -322,7 +335,7 @@ class AttitudeSensorCollectorTest {
 
             every { sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR) }
                 .returns(sensor)
-            every { sensorManager.registerListener(any(), any<Sensor>(), any()) }.returns(true)
+            every { sensorManager.registerListener(any(), any<Sensor>(), any(), any<Handler>()) }.returns(true)
             every { context.getSystemService(Context.SENSOR_SERVICE) }.returns(sensorManager)
 
             val collector = AttitudeSensorCollector(context)
@@ -335,7 +348,8 @@ class AttitudeSensorCollectorTest {
                 sensorManager.registerListener(
                     capture(slot),
                     sensor,
-                    collector.sensorDelay.value
+                    collector.sensorDelay.value,
+                    any<Handler>()
                 )
             }
 
@@ -355,7 +369,7 @@ class AttitudeSensorCollectorTest {
     fun start_whenStartTimestampProvided_registersListenerAndSetsStartTimestamp() {
         every { sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR) }
             .returns(sensor)
-        every { sensorManager.registerListener(any(), any<Sensor>(), any()) }.returns(true)
+        every { sensorManager.registerListener(any(), any<Sensor>(), any(), any<Handler>()) }.returns(true)
         every { context.getSystemService(Context.SENSOR_SERVICE) }.returns(sensorManager)
 
         val collector = AttitudeSensorCollector(context)
@@ -369,7 +383,8 @@ class AttitudeSensorCollectorTest {
             sensorManager.registerListener(
                 capture(slot),
                 sensor,
-                collector.sensorDelay.value
+                collector.sensorDelay.value,
+                any<Handler>()
             )
         }
 
@@ -497,7 +512,7 @@ class AttitudeSensorCollectorTest {
         every { sensor.type }.returns(Sensor.TYPE_GYROSCOPE)
         every { sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR) }
             .returns(sensor)
-        every { sensorManager.registerListener(any(), any<Sensor>(), any()) }.returns(true)
+        every { sensorManager.registerListener(any(), any<Sensor>(), any(), any<Handler>()) }.returns(true)
         every { context.getSystemService(Context.SENSOR_SERVICE) }.returns(sensorManager)
 
         val collector = AttitudeSensorCollector(
@@ -524,7 +539,7 @@ class AttitudeSensorCollectorTest {
         every { sensor.type }.returns(Sensor.TYPE_ROTATION_VECTOR)
         every { sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR) }
             .returns(sensor)
-        every { sensorManager.registerListener(any(), any<Sensor>(), any()) }.returns(true)
+        every { sensorManager.registerListener(any(), any<Sensor>(), any(), any<Handler>()) }.returns(true)
         every { context.getSystemService(Context.SENSOR_SERVICE) }.returns(sensorManager)
 
         val collector = AttitudeSensorCollector(

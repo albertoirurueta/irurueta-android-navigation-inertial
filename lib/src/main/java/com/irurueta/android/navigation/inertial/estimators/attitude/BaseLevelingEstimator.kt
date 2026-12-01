@@ -42,6 +42,13 @@ import com.irurueta.units.AccelerationUnit
  * Implementations of this estimator does not estimate attitude yaw angle, as either a magnetometer
  * or very accurate gyroscope would be needed.
  *
+ * Threading: estimators are driven by sensor collectors, which deliver events on their own
+ * background thread, so listeners are notified on that thread and not on the main thread. Marshal
+ * to the UI thread when updating views. Listeners and the running flag are safe to replace from
+ * other threads, but live-tunable setters of the underlying processors (gains, noise values,
+ * filters, ...) are not synchronised against the processor and take effect on a best effort
+ * basis.
+ *
  * @property context Android context.
  * @property sensorDelay Delay of accelerometer or gravity sensor between samples.
  * @property useAccelerometer true to use accelerometer sensor, false to use system gravity sensor.

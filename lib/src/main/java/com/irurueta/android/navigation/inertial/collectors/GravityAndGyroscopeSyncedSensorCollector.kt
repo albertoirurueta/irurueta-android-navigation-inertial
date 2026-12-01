@@ -28,7 +28,7 @@ import com.irurueta.android.navigation.inertial.collectors.measurements.GravityS
 import com.irurueta.android.navigation.inertial.collectors.measurements.GyroscopeSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.GyroscopeSensorType
 import com.irurueta.android.navigation.inertial.collectors.measurements.SensorMeasurement
-import java.util.Queue
+import com.irurueta.android.navigation.inertial.collectors.measurements.SensorType
 
 /**
  * Collector that synchronizes gravity and gyroscope measurements.
@@ -173,79 +173,84 @@ class GravityAndGyroscopeSyncedSensorCollector(
         get() = gravitySensorAvailable && gyroscopeSensorAvailable
 
     /**
-     * Creates a new instance of [SensorMeasurement] from provided [SensorEvent].
+     * Creates a new empty measurement for provided sensor type.
      *
-     * @param event event to convert from.
-     * @return new instance of [SensorMeasurement] or null if conversion failed.
+     * @param sensorType sensor type (as in [Sensor.getType]) to create a measurement for.
+     * @return a new measurement, or null if the sensor type is not used by this collector.
      */
-    override fun createSensorMeasurement(event: SensorEvent?): SensorMeasurement<*>? {
-        return when (event?.sensor?.type) {
+    override fun newSensorMeasurement(sensorType: Int): SensorMeasurement<*>? {
+        return when (sensorType) {
+            Sensor.TYPE_GRAVITY -> GravitySensorMeasurement()
+            gyroscopeSensorType.value -> GyroscopeSensorMeasurement()
+            else -> null
+        }
+    }
+
+    /**
+     * Updates provided measurement with the data of provided event, using the converter of the
+     * sensor that generated the event.
+     *
+     * @param event event containing data to update measurement.
+     * @param measurement measurement to be updated.
+     * @return true if measurement was updated, false if event or measurement is not supported.
+     */
+    override fun updateSensorMeasurement(
+        event: SensorEvent,
+        measurement: SensorMeasurement<*>
+    ): Boolean {
+        return when (event.sensor.type) {
             Sensor.TYPE_GRAVITY -> {
-                GravitySensorEventMeasurementConverter.convert(event)
+                measurement is GravitySensorMeasurement &&
+                        GravitySensorEventMeasurementConverter.convert(event, measurement)
             }
 
             gyroscopeSensorType.value -> {
-                GyroscopeSensorEventMeasurementConverter.convert(event)
+                measurement is GyroscopeSensorMeasurement &&
+                        GyroscopeSensorEventMeasurementConverter.convert(event, measurement)
             }
 
-            else -> {
-                null
-            }
+            else -> false
         }
     }
 
     /**
      * Performs interpolation of buffered measurements at a given timestamp when measurement from
-     * primary sensor arrives.
+     * primary sensor arrives, and stores the age of the sample used for each sensor in
+     * [measurement].
      *
      * @param nowNanoSeconds timestamp expressed in nanoseconds from last received measurement in
      * primary sensor.
+     * @return true if every sensor had data and [measurement] was updated, false otherwise.
      */
-    @Suppress("UNCHECKED_CAST")
     override fun processSyncedSample(nowNanoSeconds: Long): Boolean {
-        val hasGravity = buffer.containsKey(Sensor.TYPE_GRAVITY)
-        val hasGyroscope = buffer.containsKey(gyroscopeSensorType.value)
+        val gravityQueue =
+            bufferedSamples<GravitySensorMeasurement>(Sensor.TYPE_GRAVITY) ?: return false
+        val gyroscopeQueue =
+            bufferedSamples<GyroscopeSensorMeasurement>(gyroscopeSensorType.value) ?: return false
+
+        val hasGravity = syncSample(
+            SensorType.GRAVITY,
+            gravityQueue,
+            gravityInterpolator,
+            nowNanoSeconds,
+            gravityMeasurement
+        )
+        val hasGyroscope = syncSample(
+            SensorType.from(gyroscopeSensorType),
+            gyroscopeQueue,
+            gyroscopeInterpolator,
+            nowNanoSeconds,
+            gyroscopeMeasurement
+        )
+
         if (!hasGravity || !hasGyroscope) {
             return false
         }
 
-        val gravityQueue = buffer[Sensor.TYPE_GRAVITY] as Queue<GravitySensorMeasurement>
-        val gyroscopeQueue = buffer[gyroscopeSensorType.value] as Queue<GyroscopeSensorMeasurement>
-
-        val valid = if (interpolationEnabled) {
-            // interpolate measurements from buffers
-            gravityInterpolator.interpolate(
-                gravityQueue,
-                nowNanoSeconds,
-                gravityMeasurement
-            ) && gyroscopeInterpolator.interpolate(
-                gyroscopeQueue,
-                nowNanoSeconds,
-                gyroscopeMeasurement
-            )
-        } else {
-            // pick closest measurements from buffers
-            val gravityMeasurement =
-                gravityInterpolator.findClosest(gravityQueue, nowNanoSeconds)
-            val gyroscopeMeasurement =
-                gyroscopeInterpolator.findClosest(gyroscopeQueue, nowNanoSeconds)
-            if (gravityMeasurement != null && gyroscopeMeasurement != null) {
-                gravityMeasurement.copyTo(this.gravityMeasurement)
-                gyroscopeMeasurement.copyTo(this.gyroscopeMeasurement)
-                true
-            } else {
-                false
-            }
-        }
-
-        if (valid) {
-            measurement.gravityMeasurement = gravityMeasurement
-            measurement.gyroscopeMeasurement = gyroscopeMeasurement
-            measurement.timestamp = nowNanoSeconds
-            return true
-        }
-
-        return false
+        measurement.gravityMeasurement = gravityMeasurement
+        measurement.gyroscopeMeasurement = gyroscopeMeasurement
+        measurement.timestamp = nowNanoSeconds
+        return true
     }
 
     /**

@@ -175,7 +175,8 @@ class AttitudeSensorMeasurement(
         return super.equals(other) && other is AttitudeSensorMeasurement &&
                 attitude == other.attitude &&
                 headingAccuracy == other.headingAccuracy &&
-                sensorType == other.sensorType
+                sensorType == other.sensorType &&
+                sensorCoordinateSystem == other.sensorCoordinateSystem
     }
 
     /**
@@ -184,6 +185,14 @@ class AttitudeSensorMeasurement(
      * @return a hash code value for this object.
      */
     override fun hashCode(): Int {
-        return Objects.hash(super.hashCode(), attitude, headingAccuracy, timestamp, accuracy, sensorType)
+        return Objects.hash(
+            super.hashCode(),
+            attitude,
+            headingAccuracy,
+            timestamp,
+            accuracy,
+            sensorType,
+            sensorCoordinateSystem
+        )
     }
 }

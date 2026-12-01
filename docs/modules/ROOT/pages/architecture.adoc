@@ -26,6 +26,14 @@ flowchart TB
 * *Calibration* classes detect static/dynamic intervals and solve calibration or estimate noise, delegating the
   numerical work to the `irurueta-navigation-inertial` libraries.
 
+== Threading
+
+Collectors own a background `HandlerThread` (created in `start()`, quit in `stop()`), so sensor events, estimator
+processing and listener notifications run off the main thread. Applications must marshal to the UI thread when
+updating views (or set `listenerHandler` on a collector to get copies posted to another `Handler`). Live-tunable
+setters of processors are not synchronised against the processor. See xref:sensor-collectors.adoc#threading[Threading
+in sensor collectors].
+
 == Packages
 
 [cols="2,5",options="header"]

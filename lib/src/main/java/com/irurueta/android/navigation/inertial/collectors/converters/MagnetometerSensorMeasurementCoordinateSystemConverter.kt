@@ -29,8 +29,10 @@ import com.irurueta.android.navigation.inertial.collectors.measurements.SensorMe
  *
  * The conversion is performed by swapping x and y coordinates and negating z coordinate.
  *
- * For example, given a measurement (ax, ay, az) in ENU coordinates system, the corresponding
- * measurement in NED coordinates system would be (ay, ax, -az).
+ * For example, given a measurement (bx, by, bz) in ENU coordinates system, the corresponding
+ * measurement in NED coordinates system would be (by, bx, -bz).
+ *
+ * Hard iron offsets, when available, are converted in the same way.
  */
 object MagnetometerSensorMeasurementCoordinateSystemConverter :
     SensorMeasurementCoordinateSystemConverter<MagnetometerSensorMeasurement> {
@@ -191,14 +193,21 @@ object MagnetometerSensorMeasurementCoordinateSystemConverter :
         input: MagnetometerSensorMeasurement,
         output: MagnetometerSensorMeasurement
     ) {
-        output.bx = input.by
-        output.by = input.bx
-        output.bz = -input.bz
+        // read all input values before writing so that input and output can be the same instance
+        val bx = input.bx
+        val by = input.by
+        val bz = input.bz
+        val hardIronX = input.hardIronX
+        val hardIronY = input.hardIronY
+        val hardIronZ = input.hardIronZ
 
-        output.hardIronX = input.hardIronY
-        output.hardIronY = input.hardIronX
-        val inputHardIronZ = input.hardIronZ
-        output.hardIronZ = if (inputHardIronZ != null) -inputHardIronZ else null
+        output.bx = by
+        output.by = bx
+        output.bz = -bz
+
+        output.hardIronX = hardIronY
+        output.hardIronY = hardIronX
+        output.hardIronZ = if (hardIronZ != null) -hardIronZ else null
 
         output.timestamp = input.timestamp
         output.accuracy = input.accuracy

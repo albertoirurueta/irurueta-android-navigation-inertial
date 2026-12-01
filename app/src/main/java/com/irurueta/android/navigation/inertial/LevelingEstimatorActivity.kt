@@ -15,6 +15,7 @@
  */
 package com.irurueta.android.navigation.inertial
 
+import com.irurueta.geometry.Quaternion
 import android.os.Build
 import android.os.Bundle
 import androidx.appcompat.app.AppCompatActivity
@@ -35,6 +36,8 @@ import com.irurueta.units.Acceleration
 import com.irurueta.units.AccelerationUnit
 
 class LevelingEstimatorActivity : AppCompatActivity() {
+
+    private val uiUpdates = UiThreadCoalescer()
 
     private var cubeView: CubeTextureView? = null
 
@@ -89,32 +92,37 @@ class LevelingEstimatorActivity : AppCompatActivity() {
             accelerometerAveragingFilter = averagingFilter,
             estimateCoordinateTransformation = false,
             estimateEulerAngles = true,
-            levelingAvailableListener = { _, attitude, _, roll, pitch, _ ->
-                attitude.toQuaternion(rotation)
+            levelingAvailableListener = { _, attitudeSource, _, roll, pitch, _ ->
+                val attitude = Quaternion(attitudeSource)
+                // Listeners run on the collector thread; marshal copies to the UI thread, keeping only
+                // the latest update since sensors run faster than the display.
+                uiUpdates.post {
+                    attitude.toQuaternion(rotation)
 
-                rollView?.text = getString(
-                    R.string.roll_degrees,
-                    Math.toDegrees(roll ?: 0.0)
-                )
-                pitchView?.text = getString(
-                    R.string.pitch_degrees,
-                    Math.toDegrees(pitch ?: 0.0)
-                )
+                    rollView?.text = getString(
+                        R.string.roll_degrees,
+                        Math.toDegrees(roll ?: 0.0)
+                    )
+                    pitchView?.text = getString(
+                        R.string.pitch_degrees,
+                        Math.toDegrees(pitch ?: 0.0)
+                    )
 
-                // rotation refers to pinhole camera point of view, to apply rotation to the cube
-                // its inverse must be used.
-                rotation.inverse()
+                    // rotation refers to pinhole camera point of view, to apply rotation to the cube
+                    // its inverse must be used.
+                    rotation.inverse()
 
-                // convert attitude from NED to ENU coordinate system to be displayed using OpenGL
-                ENUtoNEDConverter.convert(rotation, rotation)
+                    // convert attitude from NED to ENU coordinate system to be displayed using OpenGL
+                    ENUtoNEDConverter.convert(rotation, rotation)
 
-                // take into account display orientation
-                val displayRotationRadians =
-                    DisplayOrientationHelper.getDisplayRotationRadians(this)
-                displayOrientation.setFromEulerAngles(0.0, 0.0, displayRotationRadians)
-                Quaternion.product(displayOrientation, rotation, rotation)
+                    // take into account display orientation
+                    val displayRotationRadians =
+                        DisplayOrientationHelper.getDisplayRotationRadians(this)
+                    displayOrientation.setFromEulerAngles(0.0, 0.0, displayRotationRadians)
+                    Quaternion.product(displayOrientation, rotation, rotation)
 
-                cubeView.cubeRotation = rotation
+                    cubeView.cubeRotation = rotation
+                }
             }
         )
     }

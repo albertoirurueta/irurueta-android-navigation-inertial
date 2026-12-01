@@ -30,6 +30,8 @@ object AttitudeSensorEventMeasurementConverter {
     /**
      * Converts [android.hardware.SensorEvent] data into an [com.irurueta.android.navigation.inertial.collectors.measurements.AttitudeSensorMeasurement] by setting proper values
      * into provided [result] parameter.
+     * Android rotation vector values are ordered as (x, y, z, w) and are stored into the quaternion as
+     * (b, c, d, a), then normalized.
      *
      * @param event event to convert from.
      * @param result instance where result of conversion will be stored.
@@ -57,6 +59,8 @@ object AttitudeSensorEventMeasurementConverter {
 
         if (event.values.size > 4) {
             result.headingAccuracy = event.values[4]
+        } else {
+            result.headingAccuracy = null
         }
 
         result.timestamp = timestamp

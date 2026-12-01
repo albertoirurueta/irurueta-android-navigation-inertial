@@ -1054,7 +1054,9 @@ class RelativePoseEstimatorTest {
         estimator.setPrivateProperty("attitudeCollector", attitudeCollectorSpy)
 
         // stop
+        estimator.setPrivateProperty("running", true)
         estimator.stop()
+        assertFalse(estimator.running)
 
         verify(exactly = 1) { fusedCollectorSpy.stop() }
         verify(exactly = 1) { accelerometerFusedCollectorSpy.stop() }

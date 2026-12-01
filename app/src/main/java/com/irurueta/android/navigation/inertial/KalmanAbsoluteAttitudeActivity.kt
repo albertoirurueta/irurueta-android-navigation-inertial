@@ -15,6 +15,7 @@
  */
 package com.irurueta.android.navigation.inertial
 
+import com.irurueta.algebra.Matrix
 import android.annotation.SuppressLint
 import android.location.Location
 import android.os.Build
@@ -38,6 +39,8 @@ import com.irurueta.geometry.Rotation3D
 import kotlin.math.sqrt
 
 class KalmanAbsoluteAttitudeActivity : AppCompatActivity() {
+
+    private val uiUpdates = UiThreadCoalescer()
 
     private var cubeView: CubeTextureView? = null
 
@@ -209,11 +212,16 @@ class KalmanAbsoluteAttitudeActivity : AppCompatActivity() {
             estimateCoordinateTransformation = false,
             estimateEulerAngles = true,
             estimateCovariances = true,
-            attitudeAvailableListener = { _, attitude, timestamp, roll, pitch, yaw, _, _, covariance ->
-                if (!initialAttitudeAvailable) {
-                    previousTimestamp = timestamp
+            attitudeAvailableListener = { _, attitudeSource, timestamp, roll, pitch, yaw, _, _, covarianceSource ->
+                val attitude = Quaternion(attitudeSource)
+                val covariance = covarianceSource?.let { Matrix(it) }
+                // Listeners run on the collector thread; marshal copies to the UI thread, keeping only
+                // the latest update since sensors run faster than the display.
+                uiUpdates.post {
+                    if (!initialAttitudeAvailable) {
+                        previousTimestamp = timestamp
 
-                    initialAttitudeAvailable = true
+                        initialAttitudeAvailable = true
                 }
 
                 // refresh only as much as display allows even though sensors might run at higher refresh rates
@@ -278,6 +286,7 @@ class KalmanAbsoluteAttitudeActivity : AppCompatActivity() {
                     Quaternion.product(displayOrientation, rotation, rotation)
 
                     cubeView?.cubeRotation = rotation
+                }
                 }
             }
         )

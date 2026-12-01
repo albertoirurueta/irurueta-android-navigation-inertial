@@ -468,4 +468,39 @@ class GyroscopeSensorMeasurementCoordinateSystemConverterTest {
         )
         assertEquals(enuMeasurement1, enuMeasurement2)
     }
+
+    @Test
+    fun toNedAndToEnu_whenInputAndOutputAreSameInstance_returnsSameValuesAsDistinctOutput() {
+        val randomizer = UniformRandomizer()
+        val enu = GyroscopeSensorMeasurement(randomizer.nextFloat(), randomizer.nextFloat(), randomizer.nextFloat(), randomizer.nextFloat(), randomizer.nextFloat(), randomizer.nextFloat(), System.nanoTime(), SensorAccuracy.HIGH, GyroscopeSensorType.GYROSCOPE_UNCALIBRATED, SensorCoordinateSystem.ENU)
+
+        // expected values using distinct output
+        val expectedNed = GyroscopeSensorMeasurementCoordinateSystemConverter.toNed(enu)
+
+        // convert in place
+        val inPlace = enu.copy()
+        GyroscopeSensorMeasurementCoordinateSystemConverter.toNed(inPlace, inPlace)
+        assertEquals(expectedNed, inPlace)
+        assertEquals(SensorCoordinateSystem.NED, inPlace.sensorCoordinateSystem)
+
+        // convert back in place restores original
+        GyroscopeSensorMeasurementCoordinateSystemConverter.toEnu(inPlace, inPlace)
+        assertEquals(enu, inPlace)
+        assertEquals(SensorCoordinateSystem.ENU, inPlace.sensorCoordinateSystem)
+    }
+
+    @Test
+    fun toNedOrThrowAndToEnuOrThrow_whenInputAndOutputAreSameInstance_returnsSameValuesAsDistinctOutput() {
+        val randomizer = UniformRandomizer()
+        val enu = GyroscopeSensorMeasurement(randomizer.nextFloat(), randomizer.nextFloat(), randomizer.nextFloat(), randomizer.nextFloat(), randomizer.nextFloat(), randomizer.nextFloat(), System.nanoTime(), SensorAccuracy.HIGH, GyroscopeSensorType.GYROSCOPE_UNCALIBRATED, SensorCoordinateSystem.ENU)
+
+        val expectedNed = GyroscopeSensorMeasurementCoordinateSystemConverter.toNedOrThrow(enu)
+
+        val inPlace = enu.copy()
+        GyroscopeSensorMeasurementCoordinateSystemConverter.toNedOrThrow(inPlace, inPlace)
+        assertEquals(expectedNed, inPlace)
+
+        GyroscopeSensorMeasurementCoordinateSystemConverter.toEnuOrThrow(inPlace, inPlace)
+        assertEquals(enu, inPlace)
+    }
 }

@@ -88,6 +88,6 @@ class MagnetometerSensorCollector(
         }
 
         val sensorAccuracy = SensorAccuracy.from(accuracy)
-        accuracyChangedListener?.onAccuracyChanged(this, sensorAccuracy)
+        notifyAccuracyChanged(sensorAccuracy)
     }
 }

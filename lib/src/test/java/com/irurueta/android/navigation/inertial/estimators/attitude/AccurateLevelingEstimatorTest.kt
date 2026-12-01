@@ -19,6 +19,7 @@ package com.irurueta.android.navigation.inertial.estimators.attitude
 import android.content.Context
 import android.hardware.Sensor
 import android.hardware.SensorManager
+import android.os.Handler
 import android.location.Location
 import android.os.SystemClock
 import com.irurueta.algebra.Matrix
@@ -56,8 +57,11 @@ import io.mockk.verify
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 import kotlin.math.sqrt
 
+@RunWith(RobolectricTestRunner::class)
 class AccurateLevelingEstimatorTest {
 
     @get:Rule
@@ -383,7 +387,7 @@ class AccurateLevelingEstimatorTest {
             every { context.getSystemService(Context.SENSOR_SERVICE) }.returns(sensorManager)
             every { sensorManager.getDefaultSensor(AccelerometerSensorType.ACCELEROMETER_UNCALIBRATED.value) }
                 .returns(accelerometerSensor)
-            every { sensorManager.registerListener(any(), any<Sensor>(), any()) }.returns(true)
+            every { sensorManager.registerListener(any(), any<Sensor>(), any(), any<Handler>()) }.returns(true)
 
             val location = getLocation()
             val estimator = AccurateLevelingEstimator(context, location, useAccelerometer = true)
@@ -437,7 +441,7 @@ class AccurateLevelingEstimatorTest {
             every { context.getSystemService(Context.SENSOR_SERVICE) }.returns(sensorManager)
             every { sensorManager.getDefaultSensor(Sensor.TYPE_GRAVITY) }
                 .returns(gravitySensor)
-            every { sensorManager.registerListener(any(), any<Sensor>(), any()) }.returns(true)
+            every { sensorManager.registerListener(any(), any<Sensor>(), any(), any<Handler>()) }.returns(true)
 
             val location = getLocation()
             val estimator = AccurateLevelingEstimator(context, location, useAccelerometer = false)

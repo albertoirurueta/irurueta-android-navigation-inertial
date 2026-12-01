@@ -36,6 +36,13 @@ import com.irurueta.units.AccelerationUnit
  * location (which requires location permission), at the expense of higher CPU load to estimate
  * leveling values.
  *
+ * Threading: estimators are driven by sensor collectors, which deliver events on their own
+ * background thread, so listeners are notified on that thread and not on the main thread. Marshal
+ * to the UI thread when updating views. Listeners and the running flag are safe to replace from
+ * other threads, but live-tunable setters of the underlying processors (gains, noise values,
+ * filters, ...) are not synchronised against the processor and take effect on a best effort
+ * basis.
+ *
  * @property context Android context.
  * @property location Device location.
  * @property sensorDelay Delay of accelerometer or gravity sensor between samples.

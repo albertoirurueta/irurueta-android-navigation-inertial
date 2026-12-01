@@ -338,6 +338,8 @@ abstract class BaseFusedGeomagneticAttitudeProcessor<M : SensorMeasurement<M>, S
             )
         ) {
             geomagneticProcessor.fusedAttitude.copyTo(geomagneticAttitude)
+            // dotProduct no longer normalizes its arguments, and slerp expects unit quaternions
+            geomagneticAttitude.normalize()
 
             if (relativeGyroscopeProcessor.process(gyroscopeMeasurement, timestamp)) {
                 return processRelativeAttitude(relativeGyroscopeProcessor.attitude)

@@ -1610,4 +1610,31 @@ class MagnetometerSensorMeasurementTest {
         // check
         assertNotEquals(measurement1.hashCode(), measurement2.hashCode())
     }
+
+    @Test
+    fun copy_whenNedCoordinateSystem_keepsNedCoordinateSystem() {
+        val measurement = MagnetometerSensorMeasurement()
+        measurement.sensorCoordinateSystem = SensorCoordinateSystem.NED
+
+        assertEquals(SensorCoordinateSystem.NED, measurement.copy().sensorCoordinateSystem)
+
+        val other = MagnetometerSensorMeasurement()
+        other.copyFrom(measurement)
+        assertEquals(SensorCoordinateSystem.NED, other.sensorCoordinateSystem)
+
+        val copy = MagnetometerSensorMeasurement(measurement)
+        assertEquals(SensorCoordinateSystem.NED, copy.sensorCoordinateSystem)
+        assertEquals(measurement, copy)
+    }
+
+    @Test
+    fun equalsAndHashCode_whenDifferentCoordinateSystem_areDifferent() {
+        val measurement1 = MagnetometerSensorMeasurement()
+        measurement1.sensorCoordinateSystem = SensorCoordinateSystem.ENU
+        val measurement2 = MagnetometerSensorMeasurement()
+        measurement2.sensorCoordinateSystem = SensorCoordinateSystem.NED
+
+        assertNotEquals(measurement1, measurement2)
+        assertNotEquals(measurement1.hashCode(), measurement2.hashCode())
+    }
 }

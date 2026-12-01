@@ -875,6 +875,33 @@ class AttitudeSensorMeasurementTest {
         assertNotEquals(measurement1.hashCode(), measurement2.hashCode())
     }
 
+    @Test
+    fun copy_whenNedCoordinateSystem_keepsNedCoordinateSystem() {
+        val measurement = AttitudeSensorMeasurement()
+        measurement.sensorCoordinateSystem = SensorCoordinateSystem.NED
+
+        assertEquals(SensorCoordinateSystem.NED, measurement.copy().sensorCoordinateSystem)
+
+        val other = AttitudeSensorMeasurement()
+        other.copyFrom(measurement)
+        assertEquals(SensorCoordinateSystem.NED, other.sensorCoordinateSystem)
+
+        val copy = AttitudeSensorMeasurement(measurement)
+        assertEquals(SensorCoordinateSystem.NED, copy.sensorCoordinateSystem)
+        assertEquals(measurement, copy)
+    }
+
+    @Test
+    fun equalsAndHashCode_whenDifferentCoordinateSystem_areDifferent() {
+        val measurement1 = AttitudeSensorMeasurement()
+        measurement1.sensorCoordinateSystem = SensorCoordinateSystem.ENU
+        val measurement2 = AttitudeSensorMeasurement()
+        measurement2.sensorCoordinateSystem = SensorCoordinateSystem.NED
+
+        assertNotEquals(measurement1, measurement2)
+        assertNotEquals(measurement1.hashCode(), measurement2.hashCode())
+    }
+
     private companion object {
         const val MIN_DEGREES = -90.0
 

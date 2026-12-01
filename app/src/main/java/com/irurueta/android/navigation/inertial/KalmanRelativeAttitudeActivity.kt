@@ -15,6 +15,8 @@
  */
 package com.irurueta.android.navigation.inertial
 
+import com.irurueta.geometry.Quaternion
+import com.irurueta.algebra.Matrix
 import android.os.Build
 import android.os.Bundle
 import android.view.View
@@ -31,6 +33,8 @@ import com.irurueta.geometry.*
 import kotlin.math.sqrt
 
 class KalmanRelativeAttitudeActivity : AppCompatActivity() {
+
+    private val uiUpdates = UiThreadCoalescer()
 
     private var cubeView: CubeTextureView? = null
 
@@ -104,49 +108,54 @@ class KalmanRelativeAttitudeActivity : AppCompatActivity() {
             estimateCoordinateTransformation = false,
             estimateEulerAngles = true,
             estimateCovariances = true,
-            attitudeAvailableListener = { _, attitude, _, roll, pitch, yaw, _, _, covariance ->
-                attitude.toQuaternion(rotation)
+            attitudeAvailableListener = { _, attitudeSource, _, roll, pitch, yaw, _, _, covarianceSource ->
+                val attitude = Quaternion(attitudeSource)
+                val covariance = covarianceSource?.let { Matrix(it) }
+                // Listeners run on the collector thread; marshal copies to the UI thread, keeping only
+                // the latest update since sensors run faster than the display.
+                uiUpdates.post {
+                    attitude.toQuaternion(rotation)
 
-                rollView?.text = getString(
-                    R.string.roll_degrees,
-                    Math.toDegrees(roll ?: 0.0)
-                )
-                pitchView?.text = getString(
-                    R.string.pitch_degrees,
-                    Math.toDegrees(pitch ?: 0.0)
-                )
-                yawView?.text = getString(
-                    R.string.yaw_degrees,
-                    Math.toDegrees(yaw ?: 0.0)
-                )
+                    rollView?.text = getString(
+                        R.string.roll_degrees,
+                        Math.toDegrees(roll ?: 0.0)
+                    )
+                    pitchView?.text = getString(
+                        R.string.pitch_degrees,
+                        Math.toDegrees(pitch ?: 0.0)
+                    )
+                    yawView?.text = getString(
+                        R.string.yaw_degrees,
+                        Math.toDegrees(yaw ?: 0.0)
+                    )
 
-                if (covariance != null) {
-                    val rollStd = Math.toDegrees(sqrt(covariance.getElementAt(0, 0)))
-                    val pitchStd = Math.toDegrees(sqrt(covariance.getElementAt(1, 1)))
-                    val yawStd = Math.toDegrees(sqrt(covariance.getElementAt(2, 2)))
+                    if (covariance != null) {
+                        val rollStd = Math.toDegrees(sqrt(covariance.getElementAt(0, 0)))
+                        val pitchStd = Math.toDegrees(sqrt(covariance.getElementAt(1, 1)))
+                        val yawStd = Math.toDegrees(sqrt(covariance.getElementAt(2, 2)))
 
-                    rollStandardDeviationView?.text =
-                        getString(
-                            R.string.roll_accuracy_degrees,
-                            rollStd
-                        )
-                    pitchStandardDeviationView?.text =
-                        getString(
-                            R.string.pitch_accuracy_degrees,
-                            pitchStd
-                        )
-                    yawStandardDeviationView?.text =
-                        getString(
-                            R.string.yaw_accuracy_degrees,
-                            yawStd
-                        )
-                    rollStandardDeviationView?.visibility = View.VISIBLE
-                    pitchStandardDeviationView?.visibility = View.VISIBLE
-                    yawStandardDeviationView?.visibility = View.VISIBLE
-                } else {
-                    rollStandardDeviationView?.visibility = View.INVISIBLE
-                    pitchStandardDeviationView?.visibility = View.INVISIBLE
-                    yawStandardDeviationView?.visibility = View.INVISIBLE
+                        rollStandardDeviationView?.text =
+                            getString(
+                                R.string.roll_accuracy_degrees,
+                                rollStd
+                            )
+                        pitchStandardDeviationView?.text =
+                            getString(
+                                R.string.pitch_accuracy_degrees,
+                                pitchStd
+                            )
+                        yawStandardDeviationView?.text =
+                            getString(
+                                R.string.yaw_accuracy_degrees,
+                                yawStd
+                            )
+                        rollStandardDeviationView?.visibility = View.VISIBLE
+                        pitchStandardDeviationView?.visibility = View.VISIBLE
+                        yawStandardDeviationView?.visibility = View.VISIBLE
+                    } else {
+                        rollStandardDeviationView?.visibility = View.INVISIBLE
+                        pitchStandardDeviationView?.visibility = View.INVISIBLE
+                        yawStandardDeviationView?.visibility = View.INVISIBLE
                 }
 
                 // rotation refers to pinhole camera point of view, to apply rotation to the cube
@@ -163,6 +172,7 @@ class KalmanRelativeAttitudeActivity : AppCompatActivity() {
                 Quaternion.product(displayOrientation, rotation, rotation)
 
                 cubeView.cubeRotation = rotation
+                }
             }
         )
     }

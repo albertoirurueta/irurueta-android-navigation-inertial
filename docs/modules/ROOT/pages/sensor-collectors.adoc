@@ -36,11 +36,13 @@ Common members of `SensorCollector`:
 
 * `sensor` and `sensorAvailable` -- the Android sensor used and whether the device has it.
 * `start(startTimestamp)` -- registers the listener; returns `false` if the collector is already running, the sensor
-  is not available or registration fails.
-* `stop()` -- unregisters the listener.
+  is not available or registration fails (a failed registration leaves nothing registered).
+* `stop()` -- unregisters the listener and stops the callback thread. It is safe to call it more than once.
 * `running`, `numberOfProcessedMeasurements`, `mostRecentTimestamp`.
 * `measurementListener` (`OnMeasurementListener`) and `accuracyChangedListener` (`OnAccuracyChangedListener`).
-  The measurement instance passed to the listener might be reused between consecutive calls.
+  The measurement instance passed to the listener is reused between consecutive calls and is notified on the
+  collector thread (see <<threading>>).
+* `listenerHandler` -- optional `Handler` where listeners are notified, with a copy of the measurement.
 
 The sampling rate is selected with `SensorDelay`: `FASTEST` (default), `GAME`, `UI` and `NORMAL`, mapped to the
 corresponding `SensorManager.SENSOR_DELAY_*` constants.
@@ -99,6 +101,99 @@ val collector = AccelerometerGyroscopeAndMagnetometerSyncedSensorCollector(
 )
 collector.start()
 ----
+
+=== Synchronization policy
+
+Sensors run at different rates and with jitter, so when a sample of the primary sensor arrives at time latexmath:[t]
+the other sensors usually have no sample exactly at that instant. Each sensor keeps its own queue of samples ordered
+by timestamp, and the value of a secondary sensor at the primary timestamp is obtained from the samples
+latexmath:[(t_0, x_0)] and latexmath:[(t_1, x_1)] that surround it, with latexmath:[t_0 \le t \le t_1]. With
+`interpolationEnabled = true` the value is linearly interpolated:
+
+[stem]
+++++
+x(t) = x_0 + \frac{t - t_0}{t_1 - t_0} (x_1 - x_0)
+++++
+
+When no sample at or after latexmath:[t] exists yet (only samples from the past), the most recent one is *held*
+(zero-order hold), which is stale by:
+
+[stem]
+++++
+age = t - t_0
+++++
+
+With `interpolationEnabled = false` the closest sample is used instead. Time synchronization errors degrade the
+navigation solution and are a trade-off between latency and staleness (see Groves, section 5.5).
+
+The age of every sample used is exposed with `measurement.sampleAgeNanoseconds(sensorType)`:
+
+* `0` for an exact or properly interpolated sample.
+* A positive value, in nanoseconds, for a sample held from the past.
+* A negative value, in nanoseconds, when the only sample available was measured after the target timestamp (for
+  example right after start, before the sensor delivered anything earlier).
+* `SyncedSensorMeasurement.AGE_NOT_AVAILABLE` when the sensor is not part of the measurement.
+
+`syncPolicy` selects when a synced measurement is emitted:
+
+[cols="2,5",options="header"]
+|===
+|Policy
+|Behaviour
+
+|`SyncPolicy.HOLD_LAST` (default)
+|Emits as soon as a primary sample arrives (lowest latency). Secondary sensors without a later sample are held and
+their age is reported.
+
+|`SyncPolicy.DELAY_AND_INTERPOLATE`
+|Delays a primary sample until every other sensor has a sample at or after it, so values are interpolated and the age
+is `0`. The delay is bounded by `maxEmissionDelayNanoseconds` (default equal to `windowNanoseconds`, measured with
+sensor timestamps): when exceeded the measurement is emitted with held samples and a positive age. The latency added
+is therefore at most `maxEmissionDelayNanoseconds`, which cannot exceed `windowNanoseconds` (`IllegalArgumentException`
+otherwise) because samples older than the window are no longer buffered.
+|===
+
+Both options can only be changed while the collector is not running (`IllegalStateException` otherwise). A primary
+sample is never dropped in either policy.
+
+=== Buffer retention
+
+Samples older than `windowNanoseconds` with respect to the newest event of any sensor are removed, with one rule:
+a queue is never emptied. The newest sample of each sensor and the newest one at or before the start of the window are
+always kept. A slow sensor (for example 5 Hz next to a 400 Hz gyroscope) therefore produces a large, visible age
+instead of starving the primary sensor. An event is discarded, and counted in `numberOfDiscardedMeasurements`, only
+when it is older than the window and also older than the newest sample held for its sensor; a late event that is
+newer than everything held for its sensor is kept, so a sensor that delivers more than one window behind the others
+is still used. Out-of-order events inside the window are inserted in timestamp order.
+
+=== Stalled sensors
+
+A sensor is stalled when its newest sample is older than `stalledSensorTimeoutNanoseconds` (default 1 second) at the
+moment any other sensor delivers a sample. `stalledSensorListener` (`OnSensorStalledListener`) is notified with
+`onSensorStalledChanged(collector, sensorType, stalled)` only when a sensor becomes stalled or recovers. Detection
+piggybacks on the events of other sensors, so it cannot fire if every sensor stops.
+
+[[threading]]
+=== Threading
+
+Each collector owns a `HandlerThread` created by `start()` and quit by `stop()`; sensors are registered with its
+`Handler`. Listeners are notified on that thread, not on the main thread, with a measurement instance that is
+reused (it must not be retained nor read from other threads). Set `listenerHandler` (for example
+`Handler(Looper.getMainLooper())`) to be notified on another thread: the collector then posts a copy of the
+measurement per notification, which allocates. Accuracy and stalled-sensor notifications are posted to the same
+handler. Estimators built on collectors inherit this behaviour.
+
+=== Lifecycle
+
+* `start()` does nothing and returns `false` when already running, clears any buffered data, and when a sensor cannot
+  be registered it unregisters those already registered, stops the thread and leaves the collector not running.
+* `stop()` always unregisters the sensors, stops the thread, clears the buffer, pending emissions, ages and stalled
+  flags, and resets the counters. Events still being delivered when `stop()` is called, or left over from a previous
+  run, are ignored, so no listener is notified directly after `stop()` returns. The thread is stopped without holding
+  the collector lock, so `stop()` does not wait for an event that is being delivered.
+* `numberOfProcessedMeasurements` counts emitted synced measurements and `mostRecentTimestamp` is the newest timestamp
+  of any accepted event.
+* `startTimestamp` is informational and is not used to discard events.
 
 == Measurements and converters
 

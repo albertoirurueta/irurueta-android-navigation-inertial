@@ -45,6 +45,13 @@ import java.util.Date
  * Roll and pitch Euler angles are leveled using accelerometer or gravity sensors.
  * Yaw angle is obtained from magnetometer once the leveling is estimated.
  *
+ * Threading: estimators are driven by sensor collectors, which deliver events on their own
+ * background thread, so listeners are notified on that thread and not on the main thread. Marshal
+ * to the UI thread when updating views. Listeners and the running flag are safe to replace from
+ * other threads, but live-tunable setters of the underlying processors (gains, noise values,
+ * filters, ...) are not synchronised against the processor and take effect on a best effort
+ * basis.
+ *
  * @property context Android context.
  * @param location Device location.
  * @property sensorDelay Delay of sensors between samples.
@@ -91,8 +98,8 @@ class GeomagneticAttitudeEstimator(
     useAccurateLevelingEstimation: Boolean = false,
     val estimateCoordinateTransformation: Boolean = false,
     val estimateEulerAngles: Boolean = true,
-    var attitudeAvailableListener: OnAttitudeAvailableListener? = null,
-    var accuracyChangedListener: OnAccuracyChangedListener? = null,
+    @Volatile var attitudeAvailableListener: OnAttitudeAvailableListener? = null,
+    @Volatile var accuracyChangedListener: OnAccuracyChangedListener? = null,
     adjustGravityNorm: Boolean = true
 ) {
     /**
@@ -253,6 +260,7 @@ class GeomagneticAttitudeEstimator(
     /**
      * Indicates whether this estimator is running or not.
      */
+    @Volatile
     var running: Boolean = false
         private set
 

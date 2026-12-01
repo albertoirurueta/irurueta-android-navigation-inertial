@@ -252,6 +252,26 @@ class AttitudeSensorEventMeasurementConverterTest {
     }
 
     @Test
+    fun convert_whenFourValuesAfterFiveValues_resetsHeadingAccuracy() {
+        every { sensor.type }.returns(Sensor.TYPE_ROTATION_VECTOR)
+        event.sensor = sensor
+        event.timestamp = System.nanoTime()
+        event.accuracy = SensorManager.SENSOR_STATUS_ACCURACY_HIGH
+
+        val valuesField = SensorEvent::class.java.getDeclaredField("values")
+        valuesField.isAccessible = true
+        val measurement = AttitudeSensorMeasurement()
+
+        valuesField.set(event, floatArrayOf(0.0f, 0.0f, 0.0f, 1.0f, 0.5f))
+        assertTrue(AttitudeSensorEventMeasurementConverter.convert(event, measurement))
+        assertEquals(0.5f, measurement.headingAccuracy)
+
+        valuesField.set(event, floatArrayOf(0.0f, 0.0f, 0.0f, 1.0f))
+        assertTrue(AttitudeSensorEventMeasurementConverter.convert(event, measurement))
+        assertNull(measurement.headingAccuracy)
+    }
+
+    @Test
     fun convert_whenNoSensorEvent_returnsNull() {
         assertNull(AttitudeSensorEventMeasurementConverter.convert(null))
     }

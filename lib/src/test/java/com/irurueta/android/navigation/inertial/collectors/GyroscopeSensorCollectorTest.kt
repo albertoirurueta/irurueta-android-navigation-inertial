@@ -21,6 +21,8 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import com.irurueta.android.navigation.inertial.collectors.measurements.GyroscopeSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.GyroscopeSensorType
@@ -38,9 +40,14 @@ import io.mockk.mockkStatic
 import io.mockk.slot
 import io.mockk.verify
 import org.junit.Assert.*
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 
+@RunWith(RobolectricTestRunner::class)
 class GyroscopeSensorCollectorTest {
 
     @get:Rule
@@ -65,6 +72,12 @@ class GyroscopeSensorCollectorTest {
 
     @MockK
     private lateinit var sensorManager: SensorManager
+
+    @Before
+    fun setUp() {
+        justRun { sensorManager.unregisterListener(any(), any<Sensor>()) }
+        justRun { sensorManager.unregisterListener(any<SensorEventListener>()) }
+    }
 
     @Test
     fun constructor_whenRequiredParameters_setsDefaultValues() {
@@ -254,7 +267,7 @@ class GyroscopeSensorCollectorTest {
 
             every { sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE_UNCALIBRATED) }
                 .returns(null)
-            every { sensorManager.registerListener(any(), any<Sensor>(), any()) }.returns(true)
+            every { sensorManager.registerListener(any(), any<Sensor>(), any(), any<Handler>()) }.returns(true)
             every { context.getSystemService(Context.SENSOR_SERVICE) }.returns(sensorManager)
 
             val collector = GyroscopeSensorCollector(context)
@@ -266,7 +279,8 @@ class GyroscopeSensorCollectorTest {
                 sensorManager.registerListener(
                     any(),
                     any<Sensor>(),
-                    collector.sensorDelay.value
+                    collector.sensorDelay.value,
+                    any<Handler>()
                 )
             }
 
@@ -282,7 +296,7 @@ class GyroscopeSensorCollectorTest {
 
             every { sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE_UNCALIBRATED) }
                 .returns(sensor)
-            every { sensorManager.registerListener(any(), any<Sensor>(), any()) }.returns(false)
+            every { sensorManager.registerListener(any(), any<Sensor>(), any(), any<Handler>()) }.returns(false)
             every { context.getSystemService(Context.SENSOR_SERVICE) }.returns(sensorManager)
 
             val collector = GyroscopeSensorCollector(context)
@@ -295,7 +309,8 @@ class GyroscopeSensorCollectorTest {
                 sensorManager.registerListener(
                     capture(slot),
                     sensor,
-                    collector.sensorDelay.value
+                    collector.sensorDelay.value,
+                    any<Handler>()
                 )
             }
 
@@ -318,7 +333,7 @@ class GyroscopeSensorCollectorTest {
 
             every { sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE_UNCALIBRATED) }
                 .returns(sensor)
-            every { sensorManager.registerListener(any(), any<Sensor>(), any()) }.returns(true)
+            every { sensorManager.registerListener(any(), any<Sensor>(), any(), any<Handler>()) }.returns(true)
             every { context.getSystemService(Context.SENSOR_SERVICE) }.returns(sensorManager)
 
             val collector = GyroscopeSensorCollector(context)
@@ -331,7 +346,8 @@ class GyroscopeSensorCollectorTest {
                 sensorManager.registerListener(
                     capture(slot),
                     sensor,
-                    collector.sensorDelay.value
+                    collector.sensorDelay.value,
+                    any<Handler>()
                 )
             }
 
@@ -351,7 +367,7 @@ class GyroscopeSensorCollectorTest {
     fun start_whenStartTimestampProvided_registersListenerAndSetsStartTimestamp() {
         every { sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE_UNCALIBRATED) }
             .returns(sensor)
-        every { sensorManager.registerListener(any(), any<Sensor>(), any()) }.returns(true)
+        every { sensorManager.registerListener(any(), any<Sensor>(), any(), any<Handler>()) }.returns(true)
         every { context.getSystemService(Context.SENSOR_SERVICE) }.returns(sensorManager)
 
         val collector = GyroscopeSensorCollector(context)
@@ -365,7 +381,8 @@ class GyroscopeSensorCollectorTest {
             sensorManager.registerListener(
                 capture(slot),
                 sensor,
-                collector.sensorDelay.value
+                collector.sensorDelay.value,
+                any<Handler>()
             )
         }
 
@@ -494,7 +511,7 @@ class GyroscopeSensorCollectorTest {
         every { sensor.type }.returns(Sensor.TYPE_ACCELEROMETER)
         every { sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE_UNCALIBRATED) }
             .returns(sensor)
-        every { sensorManager.registerListener(any(), any<Sensor>(), any()) }.returns(true)
+        every { sensorManager.registerListener(any(), any<Sensor>(), any(), any<Handler>()) }.returns(true)
         every { context.getSystemService(Context.SENSOR_SERVICE) }.returns(sensorManager)
 
         val collector = GyroscopeSensorCollector(
@@ -521,7 +538,7 @@ class GyroscopeSensorCollectorTest {
         every { sensor.type }.returns(Sensor.TYPE_GYROSCOPE_UNCALIBRATED)
         every { sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE_UNCALIBRATED) }
             .returns(sensor)
-        every { sensorManager.registerListener(any(), any<Sensor>(), any()) }.returns(true)
+        every { sensorManager.registerListener(any(), any<Sensor>(), any(), any<Handler>()) }.returns(true)
         every { context.getSystemService(Context.SENSOR_SERVICE) }.returns(sensorManager)
 
         val collector = GyroscopeSensorCollector(
@@ -635,5 +652,184 @@ class GyroscopeSensorCollectorTest {
                 SensorAccuracy.HIGH
             )
         }
+    }
+
+    private fun setUpValidEvent(timestamp: Long) {
+        every { sensor.type }.returns(Sensor.TYPE_GYROSCOPE_UNCALIBRATED)
+        event.sensor = sensor
+        event.timestamp = timestamp
+        event.accuracy = SensorManager.SENSOR_STATUS_ACCURACY_HIGH
+        val valuesField = SensorEvent::class.java.getDeclaredField("values")
+        valuesField.isAccessible = true
+        valuesField.set(event, floatArrayOf(1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f))
+    }
+
+    private fun setUpRegistration() {
+        every { sensor.type }.returns(Sensor.TYPE_GYROSCOPE_UNCALIBRATED)
+        every { sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE_UNCALIBRATED) }.returns(sensor)
+        every { context.getSystemService(Context.SENSOR_SERVICE) }.returns(sensorManager)
+    }
+
+    @Test
+    fun start_whenRegisterListenerSucceeds_registersWithCollectorThreadHandler() {
+        setUpRegistration()
+        every { sensorManager.registerListener(any(), any<Sensor>(), any(), any<Handler>()) }.returns(true)
+
+        val collector = GyroscopeSensorCollector(context)
+        try {
+            assertTrue(collector.start())
+
+            val handlerSlot = slot<Handler>()
+            verify(exactly = 1) {
+                sensorManager.registerListener(any(), sensor, any(), capture(handlerSlot))
+            }
+            // handler belongs to a dedicated thread, not the main one
+            assertNotSame(Looper.getMainLooper(), handlerSlot.captured.looper)
+        } finally {
+            collector.stop()
+        }
+    }
+
+    @Test
+    fun start_whenAlreadyRunning_doesNotRegisterAgain() {
+        setUpRegistration()
+        every { sensorManager.registerListener(any(), any<Sensor>(), any(), any<Handler>()) }.returns(true)
+
+        val collector = GyroscopeSensorCollector(context)
+        try {
+            assertTrue(collector.start())
+            assertFalse(collector.start())
+
+            verify(exactly = 1) {
+                sensorManager.registerListener(any(), any<Sensor>(), any(), any<Handler>())
+            }
+            assertTrue(collector.running)
+        } finally {
+            collector.stop()
+        }
+    }
+
+    @Test
+    fun start_whenRegisterListenerFails_unregistersListenerAndIsNotRunning() {
+        setUpRegistration()
+        every { sensorManager.registerListener(any(), any<Sensor>(), any(), any<Handler>()) }.returns(false)
+
+        val collector = GyroscopeSensorCollector(context)
+        assertFalse(collector.start())
+
+        verify(exactly = 1) { sensorManager.unregisterListener(any(), sensor) }
+        assertFalse(collector.running)
+
+        // can be started again once registration works
+        every { sensorManager.registerListener(any(), any<Sensor>(), any(), any<Handler>()) }.returns(true)
+        try {
+            assertTrue(collector.start())
+        } finally {
+            collector.stop()
+        }
+    }
+
+    @Test
+    fun stop_whenCalledTwice_unregistersEachTimeAndResetsParameters() {
+        setUpRegistration()
+        every { sensorManager.registerListener(any(), any<Sensor>(), any(), any<Handler>()) }.returns(true)
+
+        val collector = GyroscopeSensorCollector(context, measurementListener = measurementListener)
+        assertTrue(collector.start())
+
+        val sensorEventListener: SensorEventListener? =
+            getPrivateProperty(SensorCollector::class, collector, "sensorEventListener")
+        requireNotNull(sensorEventListener)
+        setUpValidEvent(100L)
+        sensorEventListener.onSensorChanged(event)
+        assertEquals(1L, collector.numberOfProcessedMeasurements)
+
+        collector.stop()
+        collector.stop()
+
+        verify(exactly = 2) { sensorManager.unregisterListener(any(), sensor) }
+        assertFalse(collector.running)
+        assertEquals(0L, collector.numberOfProcessedMeasurements)
+        assertEquals(0L, collector.mostRecentTimestamp)
+    }
+
+    @Test
+    fun onSensorChanged_whenSeveralEvents_updatesCounters() {
+        setUpRegistration()
+
+        val collector = GyroscopeSensorCollector(context, measurementListener = measurementListener)
+        val sensorEventListener: SensorEventListener? =
+            getPrivateProperty(SensorCollector::class, collector, "sensorEventListener")
+        requireNotNull(sensorEventListener)
+
+        setUpValidEvent(100L)
+        sensorEventListener.onSensorChanged(event)
+        setUpValidEvent(200L)
+        sensorEventListener.onSensorChanged(event)
+        setUpValidEvent(300L)
+        sensorEventListener.onSensorChanged(event)
+
+        assertEquals(3L, collector.numberOfProcessedMeasurements)
+        assertEquals(300L, collector.mostRecentTimestamp)
+        verify(exactly = 3) { measurementListener.onMeasurement(collector, any()) }
+    }
+
+    @Test
+    fun onSensorChanged_whenNoListenerHandler_notifiesReusedInstanceDirectly() {
+        setUpRegistration()
+
+        val collector = GyroscopeSensorCollector(context, measurementListener = measurementListener)
+        assertNull(collector.listenerHandler)
+        val sensorEventListener: SensorEventListener? =
+            getPrivateProperty(SensorCollector::class, collector, "sensorEventListener")
+        requireNotNull(sensorEventListener)
+
+        val notified = mutableListOf<GyroscopeSensorMeasurement>()
+        collector.measurementListener =
+            SensorCollector.OnMeasurementListener { _, measurement -> notified.add(measurement) }
+
+        setUpValidEvent(100L)
+        sensorEventListener.onSensorChanged(event)
+        setUpValidEvent(200L)
+        sensorEventListener.onSensorChanged(event)
+
+        assertEquals(2, notified.size)
+        // same instance is reused between notifications
+        assertSame(notified[0], notified[1])
+    }
+
+    @Test
+    fun onSensorChanged_whenListenerHandler_notifiesCopiesOnHandler() {
+        setUpRegistration()
+
+        val handler = Handler(Looper.getMainLooper())
+        val collector = GyroscopeSensorCollector(context)
+        collector.listenerHandler = handler
+        val sensorEventListener: SensorEventListener? =
+            getPrivateProperty(SensorCollector::class, collector, "sensorEventListener")
+        requireNotNull(sensorEventListener)
+
+        val notified = mutableListOf<GyroscopeSensorMeasurement>()
+        val threads = mutableListOf<Thread>()
+        collector.measurementListener = SensorCollector.OnMeasurementListener { _, measurement ->
+            notified.add(measurement)
+            threads.add(Thread.currentThread())
+        }
+
+        setUpValidEvent(100L)
+        sensorEventListener.onSensorChanged(event)
+        setUpValidEvent(200L)
+        sensorEventListener.onSensorChanged(event)
+
+        // nothing is notified until the handler runs
+        assertTrue(notified.isEmpty())
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(2, notified.size)
+        assertNotSame(notified[0], notified[1])
+        assertEquals(100L, notified[0].timestamp)
+        assertEquals(200L, notified[1].timestamp)
+        assertEquals(1.0f, notified[0].wx, 0.0f)
+        assertTrue(threads.all { it === Thread.currentThread() })
     }
 }

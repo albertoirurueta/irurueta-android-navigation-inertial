@@ -20,6 +20,7 @@ import android.content.Context
 import android.hardware.Sensor
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.os.Handler
 import android.location.Location
 import android.os.SystemClock
 import android.util.Log
@@ -81,11 +82,14 @@ import io.mockk.verify
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 import java.lang.reflect.InvocationTargetException
 import java.util.Date
 import java.util.GregorianCalendar
 import kotlin.math.sqrt
 
+@RunWith(RobolectricTestRunner::class)
 class StaticIntervalMagnetometerCalibratorTest {
 
     @get:Rule
@@ -3896,7 +3900,8 @@ class StaticIntervalMagnetometerCalibratorTest {
             }.returns(magnetometerSensor)
             every {
                 sensorManager.registerListener(
-                    any<SensorEventListener>(), any<Sensor>(), any()
+                    any<SensorEventListener>(), any<Sensor>(), any(),
+                    any<Handler>()
                 )
             }.returns(true)
 
