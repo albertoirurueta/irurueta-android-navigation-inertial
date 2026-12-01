@@ -1893,6 +1893,11 @@ class MainActivity : AppCompatActivity() {
             startActivity(intent)
         }
 
+        findViewById<AppCompatButton>(com.irurueta.android.navigation.inertial.app.R.id.sensor_recorder_button)
+            ?.setOnClickListener {
+                startActivity(Intent(this@MainActivity, SensorRecorderActivity::class.java))
+            }
+
         poseEstimatorButton =
             findViewById(com.irurueta.android.navigation.inertial.app.R.id.pose_estimator_button)
         poseEstimatorButton?.setOnClickListener {

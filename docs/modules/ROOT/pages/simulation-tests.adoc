@@ -1,0 +1,251 @@
+= Ground-truth simulation tests
+:stem: latexmath
+
+NOTE: This documentation was generated with the assistance of AI. Please report any inaccuracies.
+
+Unit tests that only check getters and wiring cannot tell whether an algorithm is right. The simulation fixture lets a
+test generate sensor streams from a known trajectory, feed them to a real processor and compare the output against the
+ground truth. It also replays streams recorded on a real device through exactly the same code. The fixture lives in the
+test source set of the `lib` module, package `com.irurueta.android.navigation.inertial.simulation`
+(`lib/src/test/java/com/irurueta/android/navigation/inertial/simulation`); it is not part of the published library.
+
+== Data flow
+
+[mermaid]
+....
+flowchart LR
+    T["Trajectory\n(analytic truth)"] --> S["SensorStreamSimulator\n+ ImuErrorModel"]
+    R["Recording CSV\n(device or simulator)"] --> RR["RecordingReader\nRecordingReplay"]
+    S --> F["SensorFrame / SimulatedSample"]
+    RR --> F
+    F --> M["toSynced* helpers\n(SyncedSensorMeasurement)"]
+    M --> P["Processor under test\n(AttitudeRunner adapter)"]
+    P --> E["AttitudeRunResult\nMetrics"]
+    T -. truth .-> E
+....
+
+== Frames and units
+
+* Device frame and ENU world frame follow Android: x right, y up the screen, z out of the screen; east, north, up.
+* Quaternions are Hamilton and body-to-navigation (here device-to-ENU). A body-frame rotation increment multiplies on
+  the right: stem:[q_{k+1} = q_k \otimes \Delta q_{body}].
+* The processors work in NED. `AttitudeRunner` adapters convert the processor output to ENU with `ENUtoNEDConverter`
+  before comparing, so estimate and truth are expressed in the same frames. Relative processors have an arbitrary
+  heading, so their adapters apply a constant world rotation that aligns them with the truth at the first estimate;
+  later error is drift or wrong integration, not a heading offset.
+* Timestamps are nanoseconds, acceleration m/s^2^, angular rate rad/s and magnetic field microtesla (µT). Positions are
+  meters in ENU and trajectory time is in seconds.
+
+== From truth to measurements
+
+For a sample at time stem:[t = k/f_s], with stem:[R] the device-to-ENU rotation of the true attitude, stem:[a_{enu}] the
+true acceleration, stem:[g = 9.80665] m/s^2^ and stem:[B_{enu}] the magnetic field in ENU, the ideal measurements are
+derived directly in ENU and device frames, independently of the converters under test:
+
+[stem]
+++++
+f = R^T (a_{enu} + [0, 0, g]^T), \qquad \omega = \omega_{body}(t), \qquad B = R^T B_{enu}
+++++
+
+A flat static device therefore reads stem:[+g] on its z axis, as Android does. Then the error model of each sensor is
+applied:
+
+[stem]
+++++
+m = b(t) + (I + S + C)\,x + n, \qquad b_k = b_{k-1} + \mathcal{N}(0,\, rw^2 \Delta t), \qquad n \sim \mathcal{N}(0, \sigma^2)
+++++
+
+where stem:[x] is the ideal reading, stem:[b] the bias (constant offset plus optional random walk), stem:[S] the diagonal
+of relative scale-factor errors and stem:[C] the cross-coupling (misalignment) matrix with a zero diagonal. All random
+generators are seeded (`seed`, default 1), so runs are deterministic.
+
+Timestamps start at 1 s and are spaced by stem:[10^9 / f_s] ns, plus optional seeded jitter (`timestampJitterNs`, below a
+quarter of the period so they stay strictly increasing). The gravity sensor reading is stem:[R^T [0, 0, g]^T].
+
+=== Magnetic field
+
+The default field is a constant ENU vector `[-0.4, 24.5, -36.0]` µT (about 44.5 µT, declination about -1° and
+inclination about 55° down, roughly Madrid in 2026). It is *not* taken from `WorldMagneticModel`. Processors that
+use the world magnetic model therefore see a field that differs slightly from the simulated one, which accounts for
+about 0.94° of heading offset in fused processors at rest. Pass `magneticFieldEnuMicroTesla` to `simulate` to use
+another field.
+
+== Error model
+
+`ImuErrorModel` has, for each of accelerometer, gyroscope and magnetometer: `Bias` (3), `ScaleFactor` (3),
+`CrossCoupling` (row-major 3x3), `NoiseStd` and `BiasRandomWalk`. Units are the sensor's own (m/s^2^, rad/s, µT; random
+walk in unit/√s). Two presets exist:
+
+[cols="2,2,2,2",options="header"]
+|===
+|Parameter
+|`NONE`
+|`TYPICAL_PHONE` accelerometer / gyroscope
+|`TYPICAL_PHONE` magnetometer
+
+|Bias
+|0
+|`[0.02, -0.03, 0.04]` m/s^2^ / `[0.002, -0.001, 0.0015]` rad/s
+|`[1.0, -1.5, 0.8]` µT
+
+|Scale factor
+|0
+|`[0.002, -0.001, 0.0015]` / `[0.002, 0.001, -0.002]`
+|`[0.01, -0.01, 0.005]`
+
+|Cross coupling (off-diagonal magnitude)
+|0
+|0.001 / 0.001
+|0.005
+
+|Noise standard deviation
+|0
+|0.01 m/s^2^ / 0.001 rad/s
+|0.15 µT
+
+|Bias random walk
+|0
+|1e-4 / 1e-5
+|1e-3
+|===
+
+`TYPICAL_PHONE` is an order-of-magnitude model of an already factory-calibrated phone, not a measured device.
+
+== Trajectories
+
+`Trajectories` builds analytic `Trajectory` objects (`truthAt`, `angularRateDevice`, `accelerationEnu`):
+`staticAt`, `staticFlat`, `staticUprightPortrait`, `staticYaw(degrees)`, `rotationAboutBodyAxis(axis, rate, start,
+duration)` (stem:[q = q_0 \otimes \exp(\omega t)]), `slowTranslationAndReturn(amplitude, period)` (smooth cosine profile
+that ends at the origin with zero velocity) and `handHeldTremor(seed, amplitude, frequency)` (small attitude wobble, no
+net translation). `TrajectoriesTest` checks that finite differences of attitude and position match the analytic rates.
+
+== Metrics
+
+[cols="2,5",options="header"]
+|===
+|Metric
+|Definition
+
+|`attitudeErrorRad`
+|Rotation angle of stem:[q_{est}^{-1} \otimes q_{true}], computed as stem:[2\,\mathrm{atan2}(\lVert v \rVert, \lvert w \rvert)];
+invariant to the quaternion double cover. Range stem:[[0, \pi]].
+
+|`positionError`
+|Euclidean distance between estimated and true position, in meters.
+
+|`convergenceTimeSeconds`
+|Time from the first sample until the start of the first interval in which the error stays below a threshold for at
+least a hold time, or null if it never does.
+
+|`noiseAtRest`
+|Standard deviation of an error series.
+
+|`rmse`, `maxError`
+|Root mean square and maximum of an error series.
+|===
+
+`AttitudeRunResult` exposes them as `rmse()`, `max()`, `convergenceTime(threshold)` and `restNoise()`.
+
+== Attitude runner
+
+`AttitudeRunner.run(samples, adapter)` feeds each `SimulatedSample` to an `AttitudeRunnerAdapter` (a `fun interface`
+returning the estimated ENU device attitude, or null while there is none) and collects estimates, truth and errors.
+Ready-made adapters wrap `FusedGeomagneticAttitudeProcessor`, `DoubleFusedGeomagneticAttitudeProcessor`,
+`RelativeGyroscopeAttitudeProcessor` and `KalmanRelativeAttitudeProcessor`. Processors log through `android.util.Log`, so
+tests that run them use `RobolectricTestRunner`. `toSynced*` helpers in `SyncedMeasurements.kt` build the real
+`*SyncedSensorMeasurement` instances (float ENU values, `SensorAccuracy.HIGH`) from a sample.
+
+== Scenario catalogue
+
+Scenarios live in `lib/src/test/java/.../simulation/scenarios` and each runs at 50, 200 and 500 Hz.
+
+[cols="2,3,3",options="header"]
+|===
+|Test class
+|Scenarios
+|Processors and assertions
+
+|`AttitudeScenariosTest`
+|Static flat, static upright portrait, static yaw 90°, rotation about each body axis from a start attitude with distinct
+yaw/pitch/roll, slow translation and return, hand-held tremor, gyroscope bias.
+|Relative gyroscope and Kalman relative processors, plus fused processors where the case is valid. Noise-free gyro
+integration must be exact (below 0.01°); static and translation cases stay below 1°, tremor below 2°; with a gyroscope
+bias the error does not exceed stem:[\lvert b \rvert t].
+
+|`PoseScenariosTest`
+|Static and translation-and-return.
+|`FusedLocalPoseProcessor`: only attitude error (below 1°) and finiteness are asserted. Velocity and position are printed
+(`POSE` lines) but not asserted; TODO markers reference #16 and #17.
+
+|`KnownBugScenariosTest`
+|Fused attitude, start yaw 90°, rotation about body y at 45°/s for 2 s at 200 Hz.
+|`@Ignore("fails until #14")`; asserts the correct behaviour (final error below 2°).
+|===
+
+Each run prints a `SCENARIO` line (RMSE, maximum, noise at rest) so the per-scenario table can be pasted in a PR.
+
+Cases that are known to be wrong are documented in the test KDoc and not asserted as correct: fused processors while
+rotating (2° to 30° of error that depends on the rate, issue #14), the same processors returning NaN in the upright
+portrait pose (#14) and about 0.4° to 1.7° of error of the relative gyroscope processor under tremor with noise-free
+data (not yet understood).
+
+=== Known-bug scenario
+
+The plan suggested rotating about body z from a yaw 90° start. That does not reproduce the bug: the body z axis coincides
+with the world vertical, both multiplication orders commute and the error stays at the 0.94° heading offset. A rotation
+about a non-vertical body axis fails with errors of 11° to 31° across the start/axis matrix. The chosen scenario (yaw 90°
+start, body y axis) measured a final error of 23.83° when run without `@Ignore`. The cause is that the fused processor
+left-multiplies the gyroscope increment instead of right-multiplying it, so the rotation is applied about the wrong
+world axis once the heading is not zero.
+
+== Recordings
+
+`RecordingReader` parses, and `RecordingWriter` writes, a UTF-8 CSV format. The sample app recorder
+(xref:ui/screens/SensorRecorderScreen.adoc[Sensor recorder screen]) writes the same format with `SensorRecordingWriter`.
+
+----
+format=1,device=<model>,rateHz=<rate>
+SENSOR_TYPE,timestampNs,v0,v1,v2[,bias0,bias1,bias2]
+----
+
+* The first line is the header. Unknown `format` versions are rejected with `IllegalArgumentException`; commas in the
+  device model are replaced by spaces.
+* Sensor types: `ACCELEROMETER`, `GYROSCOPE`, `MAGNETOMETER`, `GRAVITY` and the `ACCELEROMETER_UNCALIBRATED`,
+  `GYROSCOPE_UNCALIBRATED`, `MAGNETOMETER_UNCALIBRATED` variants. Only uncalibrated types may carry the 3 bias columns
+  (Android `uncalibrated = calibrated + bias`).
+* Values are in Android units (m/s^2^, rad/s, µT) in the device frame. Timestamps are nanoseconds and must be strictly
+  increasing per sensor type; otherwise the reader rejects the file.
+* Blank lines are ignored.
+
+`RecordingReplay.toFrames` produces one `SensorFrame` per gyroscope event, combining it with the latest accelerometer,
+magnetometer and (if recorded) gravity events seen so far, without interpolation, and only once an accelerometer and a
+magnetometer event exist. The same `toSynced*` helpers then build the measurements, so a recording and a simulated stream
+are consumed by identical test code. `src/test/resources/recordings/static_flat_sample.csv` is a few seconds of
+simulator output used by the replay test. A real recording has no ground truth, so it can validate noise, stability and
+consistency (for example attitude noise at rest) but not absolute error unless the pose of the device is known.
+
+== How to add a scenario
+
+. Pick or add a factory in `Trajectories` and cover it in `TrajectoriesTest`.
+. Add a test in `AttitudeScenariosTest` (or a new class under `scenarios`) that runs `SensorStreamSimulator.simulate`
+  for each rate in `ScenarioSupport.RATES_HZ`, then `AttitudeRunner.run` with an adapter, and asserts metrics with
+  tolerances derived from the scenario (never from the current output).
+. Call `ScenarioSupport.report` so the run appears in the printed table.
+. If a processor is currently wrong for the case, do not assert the buggy value: list it in the test KDoc, or add an
+  `@Ignore("fails until #N")` test asserting the correct behaviour.
+
+== How to add a recording
+
+. Record on a device with the sample app Sensor Recorder at the rate you need and copy the CSV from
+  `getExternalFilesDir(null)/recordings/`.
+. Place it under `lib/src/test/resources/recordings/` (keep it small: a few seconds).
+. Load it with `RecordingReader.read(...)` and `RecordingReplay.toFrames(...)` and assert only what a recording can
+  prove.
+
+== Referencing the fixture from later issues
+
+Issues #14 to #17 should state acceptance criteria in terms of the fixture: name the scenario and rate (for example
+"`AttitudeScenariosTest` rotation about body y at 50, 200 and 500 Hz"), the metric (`attitudeErrorRad` maximum or RMSE,
+convergence time, position error) and the threshold, and require the `@Ignore` of the related known-bug scenario to be
+removed and passing. #14 removes the `@Ignore` of `KnownBugScenariosTest` and promotes the table-only fused cases to
+asserted ones; #16 and #17 add position and velocity thresholds to `PoseScenariosTest`.

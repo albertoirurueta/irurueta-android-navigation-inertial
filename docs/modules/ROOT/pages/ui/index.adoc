@@ -36,6 +36,10 @@ xref:sample-app.adoc[Sample app] for the purpose of each screen.
 |`PoseEstimatorActivity`, `LocalPoseEstimatorActivity`, `RelativePoseEstimatorActivity`
 |Pose estimation demos.
 |`MainActivity` buttons
+
+|`SensorRecorderActivity` (`SensorRecorderScreen`, Compose)
+|Records raw sensor streams to CSV for the test fixture. See xref:ui/screens/SensorRecorderScreen.adoc[Sensor recorder screen].
+|`MainActivity` "Sensor Recorder" button
 |===
 
 == Components

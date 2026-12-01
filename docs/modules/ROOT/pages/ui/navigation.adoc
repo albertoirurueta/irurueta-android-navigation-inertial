@@ -12,4 +12,5 @@ flowchart LR
     M --> REL["Relative attitude\nRelativeGyroscope / AccurateRelativeGyroscope\nLeveledRelative / KalmanRelative"]
     M --> ABS["Absolute attitude\nGeomagnetic / Fused / DoubleFused\nAttitudeEstimator / KalmanAbsolute"]
     M --> POSE["Pose\nPoseEstimatorActivity\nLocalPose / RelativePose"]
+    M --> REC["Sensor recorder\nSensorRecorderActivity"]
 ....

@@ -1,0 +1,236 @@
+/*
+ * Copyright (C) 2026 Alberto Irurueta Carro (alberto@irurueta.com)
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *         http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.irurueta.android.navigation.inertial.simulation.scenarios
+
+import com.irurueta.android.navigation.inertial.simulation.AttitudeRunResult
+import com.irurueta.android.navigation.inertial.simulation.AttitudeRunner
+import com.irurueta.android.navigation.inertial.simulation.AttitudeRunnerAdapter
+import com.irurueta.android.navigation.inertial.simulation.ImuErrorModel
+import com.irurueta.android.navigation.inertial.simulation.SensorStreamSimulator
+import com.irurueta.android.navigation.inertial.simulation.Trajectories
+import com.irurueta.android.navigation.inertial.simulation.Trajectory
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+
+/**
+ * Standard ground-truth scenarios for attitude processors, each run at 50, 200 and 500 Hz.
+ *
+ * Streams are synthesised from an analytic trajectory (see [SensorStreamSimulator]) without
+ * sensor errors unless stated, fed to the processors through [AttitudeRunner] and compared with
+ * the truth. Each run prints a `SCENARIO|...` metrics line (attitude error RMSE and maximum,
+ * noise at rest).
+ *
+ * Tolerances are derived from the scenario:
+ * - Gyroscope-only integration of noise-free data must be exact (error below 0.01°).
+ * - Processors that use the accelerometer/gravity, and for which the scenario is valid, must stay
+ *   below 1° (static, translation) or 2° (hand tremor). The magnetic field of the simulator is not
+ *   the one of the processor's world magnetic model, which accounts for the 0.94° heading offset
+ *   of the fused processors at rest, hence the tolerance.
+ * - With a gyroscope bias, the error of the gyro-only processor grows no faster than the bias
+ *   integrates: `error <= |b| t`.
+ *
+ * Cases known to be wrong in the current code are listed here and are NOT asserted (nor is the
+ * buggy value asserted as correct); they appear in the printed table only:
+ * - `FusedGeomagneticAttitudeProcessor` and `DoubleFusedGeomagneticAttitudeProcessor` while
+ *   rotating: error of 2° to 30°, strongly dependent on the sampling rate (gyroscope increment on
+ *   the wrong side and fixed per-sample filter gain, issue #14; see `KnownBugScenariosTest`).
+ * - The same processors return NaN attitudes in the upright portrait pose (issue #14).
+ * - `RelativeGyroscopeAttitudeProcessor` under hand tremor shows 0.4°-1.7° of error with
+ *   noise-free data, not understood yet; left for the follow-up issues.
+ * - Position and velocity are covered by `PoseScenariosTest` (issues #16 and #17).
+ */
+@RunWith(RobolectricTestRunner::class)
+class AttitudeScenariosTest {
+
+    private val axes = mapOf(
+        "x" to doubleArrayOf(1.0, 0.0, 0.0),
+        "y" to doubleArrayOf(0.0, 1.0, 0.0),
+        "z" to doubleArrayOf(0.0, 0.0, 1.0)
+    )
+
+    private fun run(
+        scenario: String,
+        trajectory: Trajectory,
+        rateHz: Int,
+        processor: String,
+        adapter: AttitudeRunnerAdapter,
+        errors: ImuErrorModel = ImuErrorModel.NONE
+    ): AttitudeRunResult {
+        val samples = SensorStreamSimulator.simulate(trajectory, rateHz, errors)
+        val result = AttitudeRunner.run(samples, adapter)
+        ScenarioSupport.report(scenario, rateHz, processor, result)
+        assertTrue("$scenario $processor $rateHz Hz produced no estimate", result.size > 0)
+        return result
+    }
+
+    private fun assertBelow(
+        scenario: String,
+        processor: String,
+        rateHz: Int,
+        result: AttitudeRunResult,
+        thresholdDeg: Double
+    ) {
+        val maxDeg = Math.toDegrees(result.max())
+        assertTrue(
+            "$scenario $processor $rateHz Hz: max error $maxDeg deg >= $thresholdDeg deg",
+            maxDeg < thresholdDeg
+        )
+    }
+
+    /**
+     * Runs the processors that are valid for a scenario in which the device does not rotate
+     * (static, translation): all of them must track the constant attitude.
+     */
+    private fun checkNonRotating(
+        scenario: String,
+        trajectory: Trajectory,
+        includeFused: Boolean
+    ) {
+        for (rate in ScenarioSupport.RATES_HZ) {
+            assertBelow(
+                scenario, "relativeGyroscope", rate,
+                run(scenario, trajectory, rate, "relativeGyroscope", AttitudeRunner.relativeGyroscope()),
+                0.01
+            )
+            assertBelow(
+                scenario, "kalmanRelative", rate,
+                run(scenario, trajectory, rate, "kalmanRelative", AttitudeRunner.kalmanRelative()),
+                1.0
+            )
+            if (includeFused) {
+                assertBelow(
+                    scenario, "fused", rate,
+                    run(scenario, trajectory, rate, "fused", AttitudeRunner.fusedGeomagnetic()),
+                    1.0
+                )
+                assertBelow(
+                    scenario, "doubleFused", rate,
+                    run(
+                        scenario, trajectory, rate, "doubleFused",
+                        AttitudeRunner.doubleFusedGeomagnetic()
+                    ),
+                    1.0
+                )
+            }
+        }
+    }
+
+    @Test
+    fun staticFlat_allProcessorsTrackTruth() {
+        checkNonRotating("staticFlat", Trajectories.staticFlat(5.0), true)
+    }
+
+    @Test
+    fun staticUprightPortrait_validProcessorsTrackTruth() {
+        // fused processors return NaN here (issue #14), so they are not asserted
+        checkNonRotating("staticUpright", Trajectories.staticUprightPortrait(5.0), false)
+    }
+
+    @Test
+    fun staticYaw90_allProcessorsTrackTruth() {
+        checkNonRotating("staticYaw90", Trajectories.staticYaw(90.0, 5.0), true)
+    }
+
+    @Test
+    fun rotationAboutEachBodyAxis_gyroscopeIntegrationIsExactAndKalmanTracks() {
+        for ((name, axis) in axes) {
+            val trajectory = Trajectories.rotationAboutBodyAxis(
+                axis, 1.0, ScenarioSupport.distinctStart(), 3.0
+            )
+            val scenario = "rotation-$name"
+            for (rate in ScenarioSupport.RATES_HZ) {
+                assertBelow(
+                    scenario, "relativeGyroscope", rate,
+                    run(
+                        scenario, trajectory, rate, "relativeGyroscope",
+                        AttitudeRunner.relativeGyroscope()
+                    ),
+                    0.01
+                )
+                assertBelow(
+                    scenario, "kalmanRelative", rate,
+                    run(scenario, trajectory, rate, "kalmanRelative", AttitudeRunner.kalmanRelative()),
+                    1.0
+                )
+                // fused processors: known to be wrong while rotating (issue #14), table only
+                run(scenario, trajectory, rate, "fused", AttitudeRunner.fusedGeomagnetic())
+                run(
+                    scenario, trajectory, rate, "doubleFused",
+                    AttitudeRunner.doubleFusedGeomagnetic()
+                )
+            }
+        }
+    }
+
+    @Test
+    fun gyroscopeBias_relativeGyroscopeErrorGrowsNoFasterThanBiasIntegrates() {
+        val bias = doubleArrayOf(0.002, -0.001, 0.0015)
+        val biasNorm = Math.sqrt(bias.sumOf { it * it })
+        val duration = 10.0
+        val errors = ImuErrorModel(gyroscopeBias = bias)
+        val trajectory = Trajectories.staticAt(ScenarioSupport.distinctStart(), duration)
+        for (rate in ScenarioSupport.RATES_HZ) {
+            val result = run(
+                "gyroBias", trajectory, rate, "relativeGyroscope",
+                AttitudeRunner.relativeGyroscope(), errors
+            )
+            val bound = biasNorm * duration * 1.05 + Math.toRadians(0.05)
+            assertTrue(
+                "gyroBias $rate Hz: error ${result.max()} rad > bound $bound rad",
+                result.max() <= bound
+            )
+            // and the bias is actually visible (the harness measures it)
+            assertTrue(result.max() > 0.5 * biasNorm * duration)
+        }
+    }
+
+    @Test
+    fun slowTranslationAndReturn_attitudeIsConstant() {
+        checkNonRotating(
+            "translation", Trajectories.slowTranslationAndReturn(1.0, 4.0), true
+        )
+    }
+
+    @Test
+    fun handHeldTremor_validProcessorsStayCloseToTruth() {
+        val trajectory = Trajectories.handHeldTremor(1, 0.02, 8.0, duration = 5.0)
+        for (rate in ScenarioSupport.RATES_HZ) {
+            assertBelow(
+                "tremor", "kalmanRelative", rate,
+                run("tremor", trajectory, rate, "kalmanRelative", AttitudeRunner.kalmanRelative()),
+                1.0
+            )
+            assertBelow(
+                "tremor", "fused", rate,
+                run("tremor", trajectory, rate, "fused", AttitudeRunner.fusedGeomagnetic()),
+                2.0
+            )
+            assertBelow(
+                "tremor", "doubleFused", rate,
+                run(
+                    "tremor", trajectory, rate, "doubleFused",
+                    AttitudeRunner.doubleFusedGeomagnetic()
+                ),
+                2.0
+            )
+            // relative gyroscope under tremor is not understood yet, table only
+            run("tremor", trajectory, rate, "relativeGyroscope", AttitudeRunner.relativeGyroscope())
+        }
+    }
+}

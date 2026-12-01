@@ -7,7 +7,10 @@
 ** xref:attitude-estimators.adoc[Attitude estimators]
 ** xref:pose-estimators.adoc[Pose estimators]
 ** xref:zupt.adoc[ZUPT]
+** xref:simulation-tests.adoc[Simulation tests]
 * xref:sample-app.adoc[Sample app]
 * xref:ui/index.adoc[User interface]
 ** xref:ui/navigation.adoc[Navigation flows]
+** Screens
+*** xref:ui/screens/SensorRecorderScreen.adoc[Sensor recorder]
 * xref:reference.adoc[Reference]

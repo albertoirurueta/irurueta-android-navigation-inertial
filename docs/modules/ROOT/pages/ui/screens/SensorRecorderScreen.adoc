@@ -1,0 +1,99 @@
+= Sensor recorder screen
+
+NOTE: This documentation was generated with the assistance of AI. Please report any inaccuracies.
+
+`SensorRecorderScreen` (hosted by `SensorRecorderActivity`) records the raw accelerometer, gyroscope, magnetometer and
+gravity streams to a CSV file that the library tests can replay. See xref:simulation-tests.adoc#_recordings[Recordings] for
+the file format.
+
+== Where it is used
+
+Reached from the *Sensor Recorder* button of `MainActivity` (see xref:ui/navigation.adoc[Navigation flows]).
+
+== Inputs
+
+[cols="2,2,4",options="header"]
+|===
+|Name
+|Type
+|Meaning
+
+|`state`
+|`RecorderUiState`
+|Phase (`IDLE`, `RECORDING`, `STOPPED`), selected rate (default 200 Hz), file name, number of events written and output
+file path.
+|===
+
+== Events
+
+[cols="2,2,4",options="header"]
+|===
+|Name
+|Payload
+|When it fires
+
+|`onRateSelected`
+|rate in Hz (50, 100, 200 or 500)
+|The user picks a sampling rate.
+
+|`onFileNameChange`
+|new file name
+|The user edits the file name.
+
+|`onStartStop`
+|none
+|The user presses Start or Stop.
+|===
+
+The activity registers listeners on a background thread, which also writes the file to
+`getExternalFilesDir(null)/recordings/<name>.csv`; the main thread does no I/O. Recording stops and the file is flushed
+on Stop and when the activity is paused.
+
+== States
+
+=== Idle
+
+[cols="1h,2a,2a",options="header",frame=none,grid=none]
+|===
+| | Light | Dark
+| Left-to-right
+| image::ui/screen/SensorRecorderScreen/idle--ltr--light.png[Sensor recorder screen, idle, left-to-right, light theme]
+| image::ui/screen/SensorRecorderScreen/idle--ltr--dark.png[Sensor recorder screen, idle, left-to-right, dark theme]
+| Right-to-left
+| image::ui/screen/SensorRecorderScreen/idle--rtl--light.png[Sensor recorder screen, idle, right-to-left, light theme]
+| image::ui/screen/SensorRecorderScreen/idle--rtl--dark.png[Sensor recorder screen, idle, right-to-left, dark theme]
+|===
+
+=== Recording
+
+The rate and file name controls are disabled and the status shows the running sample count and the output path.
+
+[cols="1h,2a,2a",options="header",frame=none,grid=none]
+|===
+| | Light | Dark
+| Left-to-right
+| image::ui/screen/SensorRecorderScreen/recording--ltr--light.png[Sensor recorder screen, recording, left-to-right, light theme]
+| image::ui/screen/SensorRecorderScreen/recording--ltr--dark.png[Sensor recorder screen, recording, left-to-right, dark theme]
+| Right-to-left
+| image::ui/screen/SensorRecorderScreen/recording--rtl--light.png[Sensor recorder screen, recording, right-to-left, light theme]
+| image::ui/screen/SensorRecorderScreen/recording--rtl--dark.png[Sensor recorder screen, recording, right-to-left, dark theme]
+|===
+
+=== Stopped
+
+[cols="1h,2a,2a",options="header",frame=none,grid=none]
+|===
+| | Light | Dark
+| Left-to-right
+| image::ui/screen/SensorRecorderScreen/stopped--ltr--light.png[Sensor recorder screen, stopped, left-to-right, light theme]
+| image::ui/screen/SensorRecorderScreen/stopped--ltr--dark.png[Sensor recorder screen, stopped, left-to-right, dark theme]
+| Right-to-left
+| image::ui/screen/SensorRecorderScreen/stopped--rtl--light.png[Sensor recorder screen, stopped, right-to-left, light theme]
+| image::ui/screen/SensorRecorderScreen/stopped--rtl--dark.png[Sensor recorder screen, stopped, right-to-left, dark theme]
+|===
+
+== Accessibility
+
+The file name field ("Recording file name"), the Start/Stop button and the status text ("Recording status") have content
+descriptions. The automated check (level `report`) found no clickable node without a name. No device or screen reader run
+was done.

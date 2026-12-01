@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:tools="http://schemas.android.com/tools"
+    xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Robolectric (used by the Compose UI tests) rejects apps that declare a platform
+         permission. The main manifest declaration is a no-op on a device (reserved permission),
+         so it is removed from debug builds, which are the ones unit tests run against. -->
+    <permission
+        android:name="android.permission.ACCESS_FINE_LOCATION"
+        tools:ignore="ReservedSystemPermission"
+        tools:node="remove" />
+</manifest>
