@@ -936,4 +936,146 @@ class AccelerometerGravityProcessorTest {
         const val MIN_HEIGHT = -100.0
         const val MAX_HEIGHT = 4000.0
     }
+
+    @Test
+    fun process_whenFreeFall_doesNotProduceNaNAndReturnsFalse() {
+        val processor = AccelerometerGravityProcessor(adjustGravityNorm = true)
+        val rest = AccelerometerSensorMeasurement(0.0f, 0.0f, 9.81f, timestamp = 0L)
+        val rest2 = AccelerometerSensorMeasurement(0.0f, 0.0f, 9.81f, timestamp = 10_000_000L)
+        assertFalse(processor.process(rest))
+        assertTrue(processor.process(rest2))
+        val gz = processor.gz
+
+        val freeFall = AccelerometerSensorMeasurement(0.0f, 0.0f, 0.0f, timestamp = 20_000_000L)
+        val noisy = AccelerometerSensorMeasurement(1e-6f, 0.0f, 0.0f, timestamp = 40_000_000L)
+
+        // with a long time constant the filtered value stays large: force a tiny tau
+        processor.tau = 1e-6
+        assertFalse(processor.process(freeFall))
+        assertFalse(processor.process(noisy))
+        assertFalse(processor.gx.isNaN())
+        assertFalse(processor.gy.isNaN())
+        assertFalse(processor.gz.isNaN())
+        assertEquals(gz, processor.gz, 0.0)
+    }
+
+    @Test
+    fun process_whenFirstSample_startsFromSampleInsteadOfZero() {
+        val processor = AccelerometerGravityProcessor(adjustGravityNorm = false)
+
+        val measurement = AccelerometerSensorMeasurement(1.0f, 2.0f, 9.0f, timestamp = 1_000L)
+        // first sample only initialises the filter
+        assertFalse(processor.process(measurement))
+
+        // a second identical sample returns the first sample, not a value blended with zero
+        assertTrue(
+            processor.process(AccelerometerSensorMeasurement(1.0f, 2.0f, 9.0f, timestamp = 20_001_000L))
+        )
+
+        // ENU to NED: (x, y, z) -> (y, x, -z)
+        assertEquals(2.0, processor.gx, 1e-6)
+        assertEquals(1.0, processor.gy, 1e-6)
+        assertEquals(-9.0, processor.gz, 1e-6)
+    }
+
+    @Test
+    fun reset_clearsLowPassState() {
+        val processor = AccelerometerGravityProcessor(adjustGravityNorm = false)
+
+        assertFalse(processor.process(AccelerometerSensorMeasurement(0.0f, 0.0f, 10.0f, timestamp = 0L)))
+        assertTrue(
+            processor.process(
+                AccelerometerSensorMeasurement(0.0f, 0.0f, 10.0f, timestamp = 20_000_000L)
+            )
+        )
+
+        processor.reset()
+
+        // after reset the filter restarts from the first sample, not from the old state
+        assertFalse(
+            processor.process(
+                AccelerometerSensorMeasurement(0.0f, 0.0f, 5.0f, timestamp = 1_000_000_000L)
+            )
+        )
+        assertTrue(
+            processor.process(
+                AccelerometerSensorMeasurement(0.0f, 0.0f, 5.0f, timestamp = 1_020_000_000L)
+            )
+        )
+        assertEquals(-5.0, processor.gz, 1e-6)
+    }
+
+    @Test
+    fun process_whenDifferentRates_outputIsRateIndependent() {
+        val tau = 0.5
+        val duration = 1.0
+        val results = listOf(50, 500).map { rate ->
+            val processor = AccelerometerGravityProcessor(adjustGravityNorm = false)
+            processor.tau = tau
+            val dtNanos = 1_000_000_000L / rate
+            // start at rest then step to a different value
+            processor.process(AccelerometerSensorMeasurement(0.0f, 0.0f, 10.0f, timestamp = 0L))
+            var t = 0L
+            val steps = (duration * rate).toInt()
+            for (i in 1..steps) {
+                t += dtNanos
+                processor.process(AccelerometerSensorMeasurement(0.0f, 0.0f, 20.0f, timestamp = t))
+            }
+            processor.gz
+        }
+
+        val expected = -(20.0 - 10.0 * Math.exp(-duration / tau))
+        assertEquals(expected, results[0], 1e-3)
+        assertEquals(expected, results[1], 1e-3)
+        assertEquals(results[0], results[1], 1e-3)
+    }
+
+    @Test
+    fun tau_whenInvalid_throws() {
+        val processor = AccelerometerGravityProcessor()
+
+        assertEquals(0.5, processor.tau, 0.0)
+        assertThrows(IllegalArgumentException::class.java) { processor.tau = 0.0 }
+        assertThrows(IllegalArgumentException::class.java) { processor.tau = -1.0 }
+    }
+
+    @Test
+    fun accelerationGate_setsIsReliable() {
+        val processor = AccelerometerGravityProcessor(adjustGravityNorm = false)
+
+        assertEquals(0.1 * SensorManager.GRAVITY_EARTH, processor.accelerationGate, 1e-6)
+        assertTrue(processor.isReliable)
+
+        processor.process(AccelerometerSensorMeasurement(0.0f, 0.0f, 9.81f, timestamp = 0L))
+        processor.process(AccelerometerSensorMeasurement(0.0f, 0.0f, 9.81f, timestamp = 10_000_000L))
+        assertTrue(processor.isReliable)
+
+        // linear acceleration of 3 m/s^2 along gravity exceeds gate
+        processor.process(AccelerometerSensorMeasurement(0.0f, 0.0f, 12.81f, timestamp = 20_000_000L))
+        assertFalse(processor.isReliable)
+
+        processor.process(AccelerometerSensorMeasurement(0.0f, 0.0f, 9.9f, timestamp = 40_000_000L))
+        assertTrue(processor.isReliable)
+
+        processor.accelerationGate = 0.0
+        processor.process(AccelerometerSensorMeasurement(0.0f, 0.0f, 9.9f, timestamp = 60_000_000L))
+        assertFalse(processor.isReliable)
+
+        assertThrows(IllegalArgumentException::class.java) { processor.accelerationGate = -1.0 }
+    }
+
+    @Test
+    fun expectedGravityNorm_isCachedUntilLocationChanges() {
+        val processor = AccelerometerGravityProcessor()
+        val first = processor.expectedGravityNorm
+        assertEquals(first, processor.expectedGravityNorm, 0.0)
+
+        processor.location = getLocation()
+        val withLocation = processor.expectedGravityNorm
+        assertNotEquals(first, withLocation, 0.0)
+        assertEquals(withLocation, processor.expectedGravityNorm, 0.0)
+
+        processor.location = null
+        assertEquals(first, processor.expectedGravityNorm, 0.0)
+    }
 }

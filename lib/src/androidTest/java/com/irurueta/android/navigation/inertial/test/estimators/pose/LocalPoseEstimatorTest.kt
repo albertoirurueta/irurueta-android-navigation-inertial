@@ -87,8 +87,6 @@ class LocalPoseEstimatorTest {
             sensorDelay = SensorDelay.FASTEST,
             useAttitudeSensor = true,
             useWorldMagneticModel = true,
-            useAccurateLevelingProcessor = true,
-            useDoubleFusedAttitudeProcessor = true,
             estimatePoseTransformation = true,
             poseAvailableListener = { _, currentEcefFrame, _, initialEcefFrame, timestamp, _ ->
                 if (previousTimestamp < 0) {

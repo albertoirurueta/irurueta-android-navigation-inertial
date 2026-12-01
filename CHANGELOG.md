@@ -9,6 +9,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- `ComplementaryAttitudeProcessor` and `ComplementaryAttitudeEstimator`: one complementary filter (gyroscope increment
+  applied on the right of the body-to-NED quaternion, gains derived from the time constants `tiltTimeConstant` and
+  `headingTimeConstant`, acceleration and magnetometer norm gates) with `TILT_ONLY` and `TILT_AND_HEADING` modes. It
+  replaces the former fused, leveled-relative and double-fused processors and estimators. See the "Complementary attitude
+  filter" documentation page, which also describes the device validation procedure.
+- `StepType` (`EULER`, `RUNGE_KUTTA`) on `RelativeGyroscopeAttitudeProcessor` and `RelativeGyroscopeAttitudeEstimator`.
+- `ROTATION_VECTOR` sensor in the Sensor Recorder and in the recording format, and `DeviceRecordingReplayTest`, which
+  replays a device recording through the complementary filter and is skipped when no recording is present.
 - Ground-truth simulation test fixture (test source set of `lib`): analytic trajectories, sensor stream simulator with
   error model, recording reader/replay, attitude runner and metrics, standard scenarios at 50/200/500 Hz and an
   `@Ignore`d known-bug scenario. Sample app `SensorRecorderActivity` records raw sensors to CSV for replay. See the
@@ -60,6 +68,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   `TriadStaticIntervalDetector.DEFAULT_THRESHOLD_FACTOR` (4.0, previously 9.0). Unit tests reference the upstream
   constants instead of literals.
 - The gyroscope and magnetometer collectors now set `sensorCoordinateSystem` on the measurements they produce.
+- The gyroscope integrators multiply the increment on the right (`q = q ⊗ dq_body`, Groves eq. 5.7) and the first
+  Runge-Kutta step uses the current angular speed as previous one. `RelativeGyroscopeAttitudeProcessor` replaces its
+  accurate variant.
+- `BaseGravityProcessor` no longer returns NaN in free fall (the sample is discarded and `process` returns `false`),
+  clears its low-pass filter in `reset()`, initialises it with the first sample and uses a time constant
+  (`alpha = 1 - exp(-dt / tau)`) so its output does not depend on the sampling rate. It exposes `accelerationGate` and
+  `isReliable`.
+- `GeomagneticAttitudeProcessor` evaluates the World Magnetic Model once per location and date bucket instead of every
+  sample, low-pass filters the magnetometer with `magnetometerTimeConstant`, rejects samples outside
+  `magnetometerNormTolerance` and keeps the heading when the field is parallel to gravity.
+- `accelerometerAveragingFilter` of `GeomagneticAttitudeEstimator` and `LevelingEstimator` is now forwarded to the
+  processor instead of being ignored, and `RelativePoseEstimator` forwards its `location` and `adjustGravityNorm`.
+- The default `SensorDelay` of the fused, complementary, geomagnetic and leveling estimators is `SensorDelay.GAME`.
+- The pose processors `Fused{Local,ECEFAbsolute,Relative}PoseProcessor` use a single `ComplementaryAttitudeProcessor`
+  (`TILT_AND_HEADING` for local and ECEF, `TILT_ONLY` for relative) for both accelerometer and gravity input. They
+  expose `tiltTimeConstant`, `headingTimeConstant`, `stepType` and `accelerationGate` instead of the removed settings.
 
 ### Fixed
 
@@ -87,3 +111,33 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `BatteryTemperatureService` and `QuaternionCoordinateSystemConverter`.
 - Numerical utilities (factorial, matrix exponential, Pade approximant, quaternion step integrators and quadrature
   integrators) that are now provided by the `irurueta-numerical` and `irurueta-navigation-inertial` libraries.
+
+**Breaking changes (attitude and pose API)**
+
+- Removed estimators `FusedGeomagneticAttitudeEstimator`, `DoubleFusedGeomagneticAttitudeEstimator`,
+  `LeveledRelativeAttitudeEstimator`, `AccurateRelativeGyroscopeAttitudeEstimator` and `AccurateLevelingEstimator`. Use
+  `ComplementaryAttitudeEstimator` (mode `TILT_AND_HEADING` replaces the fused ones, `TILT_ONLY` the leveled-relative one),
+  `RelativeGyroscopeAttitudeEstimator` with `stepType` and `LevelingEstimator`.
+- Removed processors `BaseFusedGeomagneticAttitudeProcessor`, `FusedGeomagneticAttitudeProcessor`,
+  `AccelerometerFusedGeomagneticAttitudeProcessor`, `BaseLeveledRelativeAttitudeProcessor`,
+  `LeveledRelativeAttitudeProcessor`, `AccelerometerLeveledRelativeAttitudeProcessor`,
+  `BaseDoubleFusedGeomagneticAttitudeProcessor`, `DoubleFusedGeomagneticAttitudeProcessor`,
+  `AccelerometerDoubleFusedGeomagneticAttitudeProcessor`, `AccurateRelativeGyroscopeAttitudeProcessor` and
+  `AccurateLevelingProcessor`. Use `ComplementaryAttitudeProcessor`.
+- Removed pose processors `BaseDoubleFusedLocalPoseProcessor`, `DoubleFusedLocalPoseProcessor`,
+  `AccelerometerDoubleFusedLocalPoseProcessor`, `BaseDoubleFusedECEFAbsolutePoseProcessor`,
+  `DoubleFusedECEFAbsolutePoseProcessor`, `AccelerometerDoubleFusedECEFAbsolutePoseProcessor` and the
+  `AccelerometerFused{Local,ECEFAbsolute,Relative}PoseProcessor` wrappers (the `Fused*` processors accept accelerometer
+  based synced measurements).
+- Removed pose estimator settings (`LocalPoseEstimator`, `EcefAbsolutePoseEstimator`, `RelativePoseEstimator` and the fused
+  pose processors): `useAccurateRelativeGyroscopeAttitudeProcessor`, `useAccurateLevelingProcessor` and the other
+  `useAccurate*` switches, `useIndirectInterpolation`, `indirectInterpolationWeight`, `interpolationValue` (and their
+  `attitude*` counterparts), `outlierThreshold`, `outlierPanicThreshold` (`outlier*`), `panicCounterThreshold`, and
+  `useDoubleFusedAttitudeProcessor`. They are replaced by `tiltTimeConstant`, `headingTimeConstant`, `stepType` and
+  `accelerationGate`.
+- `adjustGravityNorm` and the gravity getters were removed from `LocalPoseEstimator` and `EcefAbsolutePoseEstimator`.
+- The `useAccurateLevelingProcessor` and `useAccurateLevelingEstimation` options of `GeomagneticAttitudeEstimator` were
+  removed.
+- Removed sample activities `FusedGeomagneticAttitudeEstimatorActivity`, `DoubleFusedGeomagneticAttitudeEstimatorActivity`,
+  `LeveledRelativeAttitudeEstimatorActivity`, `AccurateRelativeGyroscopeAttitudeEstimatorActivity` and
+  `AccurateLevelingEstimatorActivity`; `ComplementaryAttitudeEstimatorActivity` replaces them.

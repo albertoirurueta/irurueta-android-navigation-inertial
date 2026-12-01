@@ -38,3 +38,25 @@ GitHub Pages by the CI workflow.
 |https://github.com/albertoirurueta/irurueta-android-navigation-inertial/blob/main/LICENSE[License]
 |Apache License 2.0.
 |===
+
+== Bibliography
+
+[cols="1,3",options="header"]
+|===
+|Reference
+|Used for
+
+|P. D. Groves, _Principles of GNSS, Inertial, and Multisensor Integrated Navigation Systems_, 2nd ed., Artech House, 2013.
+|Attitude representation and integration (sections 5.2 to 5.4, eq. 5.7), leveling and alignment (5.6), accelerometer
+specific force (eq. 5.100), zero-velocity updates (15.3).
+
+|R. Mahony, T. Hamel, J.-M. Pflimlin, "Nonlinear Complementary Filters on the Special Orthogonal Group", _IEEE
+Transactions on Automatic Control_ 53(5), 2008.
+|Complementary attitude filter with proportional correction of the gyroscope (see
+xref:complementary-attitude.adoc[Complementary attitude filter]).
+
+|S. O. H. Madgwick, A. J. L. Harrison, R. Vaidyanathan, "Estimation of IMU and MARG orientation using a gradient descent
+algorithm", _IEEE ICORR_, 2011; S. Madgwick, "An efficient orientation filter for inertial and inertial/magnetic sensor
+arrays", 2010.
+|Gravity and magnetic field as complementary references of the gyroscope, minimal rotation towards the measurement.
+|===

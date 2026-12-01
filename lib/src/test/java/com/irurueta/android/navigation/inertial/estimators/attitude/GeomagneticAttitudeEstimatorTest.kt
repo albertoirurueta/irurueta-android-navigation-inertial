@@ -31,6 +31,7 @@ import com.irurueta.android.navigation.inertial.collectors.measurements.Magnetom
 import com.irurueta.android.navigation.inertial.collectors.measurements.SensorAccuracy
 import com.irurueta.android.navigation.inertial.collectors.measurements.SensorType
 import com.irurueta.android.navigation.inertial.processors.attitude.AccelerometerGeomagneticAttitudeProcessor
+import com.irurueta.android.navigation.inertial.processors.attitude.AccelerometerGravityProcessor
 import com.irurueta.android.navigation.inertial.processors.attitude.GeomagneticAttitudeProcessor
 import com.irurueta.android.navigation.inertial.processors.filters.LowPassAveragingFilter
 import com.irurueta.android.navigation.inertial.processors.filters.MeanAveragingFilter
@@ -95,7 +96,7 @@ class GeomagneticAttitudeEstimatorTest {
         // check
         assertSame(context, estimator.context)
         assertNull(estimator.location)
-        assertEquals(SensorDelay.FASTEST, estimator.sensorDelay)
+        assertEquals(SensorDelay.GAME, estimator.sensorDelay)
         assertTrue(estimator.useAccelerometer)
         assertEquals(
             AccelerometerSensorType.ACCELEROMETER_UNCALIBRATED,
@@ -111,12 +112,43 @@ class GeomagneticAttitudeEstimatorTest {
         assertFalse(estimator.useWorldMagneticModel)
         assertNull(estimator.timestamp)
         assertFalse(estimator.useWorldMagneticModel)
-        assertFalse(estimator.useAccurateLevelingEstimation)
         assertFalse(estimator.estimateCoordinateTransformation)
         assertTrue(estimator.estimateEulerAngles)
         assertNull(estimator.attitudeAvailableListener)
         assertNull(estimator.accuracyChangedListener)
         assertTrue(estimator.adjustGravityNorm)
+    }
+
+    @Test
+    fun constructor_whenAveragingFilter_forwardsItToAccelerometerGravityProcessor() {
+        val filter = MeanAveragingFilter<AccelerationUnit, Acceleration, AccelerationTriad>()
+        val estimator = GeomagneticAttitudeEstimator(
+            context,
+            accelerometerAveragingFilter = filter
+        )
+
+        val accelerometerProcessor: AccelerometerGeomagneticAttitudeProcessor? =
+            estimator.getPrivateProperty("accelerometerProcessor")
+        requireNotNull(accelerometerProcessor)
+        val gravityProcessor: AccelerometerGravityProcessor? =
+            accelerometerProcessor.getPrivateProperty("gravityProcessor")
+        requireNotNull(gravityProcessor)
+
+        assertSame(filter, gravityProcessor.averagingFilter)
+    }
+
+    @Test
+    fun constructor_whenDefaultAveragingFilter_usesDefaultLowPassFilterInProcessor() {
+        val estimator = GeomagneticAttitudeEstimator(context)
+
+        val accelerometerProcessor: AccelerometerGeomagneticAttitudeProcessor? =
+            estimator.getPrivateProperty("accelerometerProcessor")
+        requireNotNull(accelerometerProcessor)
+        val gravityProcessor: AccelerometerGravityProcessor? =
+            accelerometerProcessor.getPrivateProperty("gravityProcessor")
+        requireNotNull(gravityProcessor)
+
+        assertSame(estimator.accelerometerAveragingFilter, gravityProcessor.averagingFilter)
     }
 
     @Test
@@ -136,7 +168,6 @@ class GeomagneticAttitudeEstimatorTest {
             worldMagneticModel,
             timestamp,
             useWorldMagneticModel = true,
-            useAccurateLevelingEstimation = true,
             estimateCoordinateTransformation = true,
             estimateEulerAngles = false,
             attitudeAvailableListener = attitudeAvailableListener,
@@ -160,19 +191,11 @@ class GeomagneticAttitudeEstimatorTest {
         assertSame(worldMagneticModel, estimator.worldMagneticModel)
         assertEquals(timestamp, estimator.timestamp)
         assertTrue(estimator.useWorldMagneticModel)
-        assertTrue(estimator.useAccurateLevelingEstimation)
         assertTrue(estimator.estimateCoordinateTransformation)
         assertFalse(estimator.estimateEulerAngles)
         assertSame(attitudeAvailableListener, estimator.attitudeAvailableListener)
         assertSame(accuracyChangedListener, estimator.accuracyChangedListener)
         assertTrue(estimator.adjustGravityNorm)
-    }
-
-    @Test
-    fun constructor_whenAccurateLevelingEnabledAndMissingLocation_throwsIllegalStateException() {
-        assertThrows(IllegalStateException::class.java) {
-            GeomagneticAttitudeEstimator(context, useAccurateLevelingEstimation = true)
-        }
     }
 
     @Test
@@ -333,87 +356,6 @@ class GeomagneticAttitudeEstimatorTest {
         assertFalse(estimator.adjustGravityNorm)
         assertFalse(gravityProcessor.adjustGravityNorm)
         assertFalse(accelerometerProcessor.adjustGravityNorm)
-    }
-
-    @Test
-    fun useAccurateLevelingEstimation_whenTrueValueNotRunningAndLocationAvailable_setsExpectedValue() {
-        val location = getLocation()
-        val estimator = GeomagneticAttitudeEstimator(context, location)
-
-        val accelerometerProcessor: AccelerometerGeomagneticAttitudeProcessor? =
-            estimator.getPrivateProperty("accelerometerProcessor")
-        requireNotNull(accelerometerProcessor)
-
-        val gravityProcessor: GeomagneticAttitudeProcessor? =
-            estimator.getPrivateProperty("gravityProcessor")
-        requireNotNull(gravityProcessor)
-
-        // check default value
-        assertFalse(estimator.useAccurateLevelingEstimation)
-        assertFalse(estimator.running)
-        assertSame(location, estimator.location)
-
-        // set new value
-        estimator.useAccurateLevelingEstimation = true
-
-        // check
-        assertTrue(estimator.useAccurateLevelingEstimation)
-        assertTrue(accelerometerProcessor.useAccurateLevelingProcessor)
-        assertTrue(gravityProcessor.useAccurateLevelingProcessor)
-    }
-
-    @Test
-    fun useAccurateLevelingEstimation_whenRunning_throwsIllegalStateException() {
-        val estimator = GeomagneticAttitudeEstimator(context)
-
-        // set as running
-        estimator.setPrivateProperty("running", true)
-        assertTrue(estimator.running)
-
-        assertThrows(IllegalStateException::class.java) {
-            estimator.useAccurateLevelingEstimation = true
-        }
-    }
-
-    @Test
-    fun useAccurateLevelingEstimation_whenNotRunningAndNoLocation_throwsIllegalStateException() {
-        val estimator = GeomagneticAttitudeEstimator(context)
-
-        // check default values
-        assertFalse(estimator.running)
-        assertNull(estimator.location)
-        assertFalse(estimator.useAccurateLevelingEstimation)
-
-        // set new value
-        assertThrows(IllegalStateException::class.java) {
-            estimator.useAccurateLevelingEstimation = true
-        }
-    }
-
-    @Test
-    fun useAccurateLevelingEstimation_whenFalseValueNotRunningAndNoLocation_setsExpectedValue() {
-        val estimator = GeomagneticAttitudeEstimator(context)
-
-        val accelerometerProcessor: AccelerometerGeomagneticAttitudeProcessor? =
-            estimator.getPrivateProperty("accelerometerProcessor")
-        requireNotNull(accelerometerProcessor)
-
-        val gravityProcessor: GeomagneticAttitudeProcessor? =
-            estimator.getPrivateProperty("gravityProcessor")
-        requireNotNull(gravityProcessor)
-
-        // check default values
-        assertFalse(estimator.running)
-        assertNull(estimator.location)
-        assertFalse(estimator.useAccurateLevelingEstimation)
-
-        // set new value
-        estimator.useAccurateLevelingEstimation = false
-
-        // check
-        assertFalse(estimator.useAccurateLevelingEstimation)
-        assertFalse(accelerometerProcessor.useAccurateLevelingProcessor)
-        assertFalse(gravityProcessor.useAccurateLevelingProcessor)
     }
 
     @Test

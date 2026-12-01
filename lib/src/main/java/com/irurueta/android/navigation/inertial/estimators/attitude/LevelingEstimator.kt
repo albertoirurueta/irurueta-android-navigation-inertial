@@ -34,7 +34,7 @@ import com.irurueta.units.AccelerationUnit
  * gyroscope would be needed.
  * When device is placed vertically (pitch values close to 90 degrees), this estimator might become
  * unreliable. If device is expected to be in this orientation, avoid using this estimator and use
- * [AccurateLevelingEstimator] instead.
+ * a complementary attitude estimator (which also uses the gyroscope) instead.
  *
  * Threading: estimators are driven by sensor collectors, which deliver events on their own
  * background thread, so listeners are notified on that thread and not on the main thread. Marshal
@@ -63,7 +63,7 @@ import com.irurueta.units.AccelerationUnit
  */
 class LevelingEstimator(
     context: Context,
-    sensorDelay: SensorDelay = SensorDelay.FASTEST,
+    sensorDelay: SensorDelay = SensorDelay.GAME,
     useAccelerometer: Boolean = true,
     accelerometerSensorType: AccelerometerSensorType = AccelerometerSensorType.ACCELEROMETER_UNCALIBRATED,
     accelerometerAveragingFilter: AveragingFilter<AccelerationUnit, Acceleration, AccelerationTriad> = LowPassAveragingFilter(),

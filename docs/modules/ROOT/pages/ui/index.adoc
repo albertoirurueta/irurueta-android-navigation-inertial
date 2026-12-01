@@ -19,17 +19,16 @@ xref:sample-app.adoc[Sample app] for the purpose of each screen.
 |Launcher listing every estimator configuration as a button.
 |Launcher activity
 
-|`LevelingEstimatorActivity`, `AccurateLevelingEstimatorActivity`
+|`LevelingEstimatorActivity`
 |Leveling (roll and pitch) demos.
 |`MainActivity` buttons
 
-|`RelativeGyroscopeAttitudeEstimatorActivity`, `AccurateRelativeGyroscopeAttitudeEstimatorActivity`,
-`LeveledRelativeAttitudeEstimatorActivity`, `KalmanRelativeAttitudeActivity`
+|`RelativeGyroscopeAttitudeEstimatorActivity`, `KalmanRelativeAttitudeActivity`
 |Relative attitude demos.
 |`MainActivity` buttons
 
-|`GeomagneticAttitudeEstimatorActivity`, `FusedGeomagneticAttitudeEstimatorActivity`,
-`DoubleFusedGeomagneticAttitudeEstimatorActivity`, `AttitudeEstimatorActivity`, `KalmanAbsoluteAttitudeActivity`
+|`GeomagneticAttitudeEstimatorActivity`, `ComplementaryAttitudeEstimatorActivity`,
+`AttitudeEstimatorActivity`, `KalmanAbsoluteAttitudeActivity`
 |Absolute attitude demos.
 |`MainActivity` buttons
 

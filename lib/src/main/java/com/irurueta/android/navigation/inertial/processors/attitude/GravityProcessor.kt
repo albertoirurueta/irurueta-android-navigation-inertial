@@ -18,16 +18,17 @@ package com.irurueta.android.navigation.inertial.processors.attitude
 
 import android.location.Location
 import com.irurueta.android.navigation.inertial.collectors.measurements.GravitySensorMeasurement
+import kotlin.math.sqrt
 
 /**
  * Collects gravity measurements based on android coordinates system (ENU), and converts them to
  * NED coordinates system.
  *
- * @property location current device location.
- * @property adjustGravityNorm indicates whether gravity norm must be adjusted to either Earth
+ * @param location current device location.
+ * @param adjustGravityNorm indicates whether gravity norm must be adjusted to either Earth
  * standard norm, or norm at provided location. If no location is provided, this should only be
  * enabled when device is close to sea level.
- * @property processorListener listener to notify new gravity measurements.
+ * @param processorListener listener to notify new gravity measurements.
  */
 class GravityProcessor(
     location: Location? = null,
@@ -60,7 +61,9 @@ class GravityProcessor(
     ): Boolean {
         measurement.toNed(nedMeasurement)
         nedMeasurement.toTriad(triad)
-        finishProcessingAndNotify(measurement, timestamp)
-        return true
+        val norm = sqrt(
+            triad.valueX * triad.valueX + triad.valueY * triad.valueY + triad.valueZ * triad.valueZ
+        )
+        return finishProcessingAndNotify(measurement, timestamp, norm)
     }
 }

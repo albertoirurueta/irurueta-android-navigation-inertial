@@ -21,7 +21,8 @@ package com.irurueta.android.navigation.inertial.simulation
  * are consumed by identical test code.
  *
  * A frame is emitted for every gyroscope event (the highest-rate and driving sensor), combining it
- * with the latest accelerometer, magnetometer and (when recorded) gravity events seen so far.
+ * with the latest accelerometer, magnetometer and (when recorded) gravity and rotation vector
+ * events seen so far.
  * Events are used as-is (no interpolation). Frames are only emitted once an accelerometer and a
  * magnetometer event have been seen.
  */
@@ -37,6 +38,7 @@ object RecordingReplay {
         var accelerometer: RecordedEvent? = null
         var magnetometer: RecordedEvent? = null
         var gravity: RecordedEvent? = null
+        var rotationVector: RecordedEvent? = null
         val frames = ArrayList<SensorFrame>()
         for (event in recording.events) {
             when (event.sensorType) {
@@ -47,6 +49,8 @@ object RecordingReplay {
                 RecordedSensorType.MAGNETOMETER_UNCALIBRATED -> magnetometer = event
 
                 RecordedSensorType.GRAVITY -> gravity = event
+
+                RecordedSensorType.ROTATION_VECTOR -> rotationVector = event
 
                 RecordedSensorType.GYROSCOPE,
                 RecordedSensorType.GYROSCOPE_UNCALIBRATED -> {
@@ -62,7 +66,8 @@ object RecordingReplay {
                                 gravity?.values,
                                 acc.bias,
                                 event.bias,
-                                mag.bias
+                                mag.bias,
+                                rotationVector?.values
                             )
                         )
                     }

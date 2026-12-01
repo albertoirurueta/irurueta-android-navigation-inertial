@@ -34,26 +34,15 @@ and update the cube and text views on the UI thread through `UiThreadCoalescer`,
 |`LevelingEstimatorActivity`
 |`LevelingEstimator`
 
-|`AccurateLevelingEstimatorActivity`
-|`AccurateLevelingEstimator`
-
 |`RelativeGyroscopeAttitudeEstimatorActivity`
 |`RelativeGyroscopeAttitudeEstimator`
-
-|`AccurateRelativeGyroscopeAttitudeEstimatorActivity`
-|`AccurateRelativeGyroscopeAttitudeEstimator`
-
-|`LeveledRelativeAttitudeEstimatorActivity`
-|`LeveledRelativeAttitudeEstimator`
 
 |`GeomagneticAttitudeEstimatorActivity`
 |`GeomagneticAttitudeEstimator`
 
-|`FusedGeomagneticAttitudeEstimatorActivity`
-|`FusedGeomagneticAttitudeEstimator`
-
-|`DoubleFusedGeomagneticAttitudeEstimatorActivity`
-|`DoubleFusedGeomagneticAttitudeEstimator`
+|`ComplementaryAttitudeEstimatorActivity`
+|`ComplementaryAttitudeEstimator` (mode, accelerometer or gravity and World Magnetic Model selectable); see
+xref:complementary-attitude.adoc[Complementary attitude filter]
 
 |`AttitudeEstimatorActivity`
 |`AttitudeEstimator`
@@ -77,3 +66,6 @@ and update the cube and text views on the UI thread through `UiThreadCoalescer`,
 The activity sources in `app/src/main/java/com/irurueta/android/navigation/inertial/` are a good reference for
 wiring an estimator, its listeners and the location lookup in a real `Activity`. See also
 xref:ui/index.adoc[User interface].
+
+The Sensor Recorder (`SensorRecorderActivity`) records the data needed by the
+xref:complementary-attitude.adoc#device-validation[device validation procedure], including the Android rotation vector.

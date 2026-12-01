@@ -75,61 +75,6 @@
             <androidx.appcompat.widget.AppCompatTextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="@string/accurate_leveling_estimator"
-                android:layout_marginStart="24dp"
-                android:layout_marginEnd="24dp"/>
-            <androidx.appcompat.widget.AppCompatButton
-                android:id="@+id/gravity_accurate_leveling_button"
-                android:text="@string/gravity_accurate_leveling"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_horizontal"
-                android:layout_margin="24dp" />
-            <androidx.appcompat.widget.AppCompatButton
-                android:id="@+id/accelerometer_low_pass_filter_accurate_leveling_button"
-                android:text="@string/accelerometer_low_pass_filter_accurate_leveling"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_horizontal"
-                android:layout_margin="24dp" />
-            <androidx.appcompat.widget.AppCompatButton
-                android:id="@+id/accelerometer_mean_filter_accurate_leveling_button"
-                android:text="@string/accelerometer_mean_filter_accurate_leveling"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_horizontal"
-                android:layout_margin="24dp" />
-            <androidx.appcompat.widget.AppCompatButton
-                android:id="@+id/accelerometer_median_filter_accurate_leveling_button"
-                android:text="@string/accelerometer_median_filter_accurate_leveling"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_horizontal"
-                android:layout_margin="24dp" />
-            <androidx.appcompat.widget.AppCompatButton
-                android:id="@+id/accelerometer_uncalibrated_low_pass_filter_accurate_leveling_button"
-                android:text="@string/accelerometer_uncalibrated_low_pass_filter_accurate_leveling"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_horizontal"
-                android:layout_margin="24dp" />
-            <androidx.appcompat.widget.AppCompatButton
-                android:id="@+id/accelerometer_uncalibrated_mean_filter_accurate_leveling_button"
-                android:text="@string/accelerometer_uncalibrated_mean_filter_accurate_leveling"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_horizontal"
-                android:layout_margin="24dp" />
-            <androidx.appcompat.widget.AppCompatButton
-                android:id="@+id/accelerometer_uncalibrated_median_filter_accurate_leveling_button"
-                android:text="@string/accelerometer_uncalibrated_median_filter_accurate_leveling"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_horizontal"
-                android:layout_margin="24dp" />
-            <androidx.appcompat.widget.AppCompatTextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
                 android:text="@string/relative_gyroscope_attitude_estimator"
                 android:layout_marginStart="24dp"
                 android:layout_marginEnd="24dp"/>
@@ -147,213 +92,7 @@
                 android:layout_height="wrap_content"
                 android:layout_gravity="center_horizontal"
                 android:layout_margin="24dp" />
-            <androidx.appcompat.widget.AppCompatTextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/accurate_relative_gyroscope_attitude_estimator"
-                android:layout_marginStart="24dp"
-                android:layout_marginEnd="24dp"/>
-            <androidx.appcompat.widget.AppCompatButton
-                android:id="@+id/accurate_relative_gyroscope_attitude_button"
-                android:text="@string/accurate_relative_gyroscope_attitude_estimator_calibrated"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_horizontal"
-                android:layout_margin="24dp" />
-            <androidx.appcompat.widget.AppCompatButton
-                android:id="@+id/accurate_relative_uncalibrated_gyroscope_attitude_button"
-                android:text="@string/accurate_relative_gyroscope_attitude_estimator_uncalibrated"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_horizontal"
-                android:layout_margin="24dp" />
-            <androidx.appcompat.widget.AppCompatTextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/leveled_relative_attitude_estimator"
-                android:layout_marginStart="24dp"
-                android:layout_marginEnd="24dp"/>
-            <androidx.appcompat.widget.AppCompatButton
-                android:id="@+id/leveled_relative_attitude_estimator_gravity_leveling_button"
-                android:text="@string/gravity_leveling"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_horizontal"
-                android:layout_margin="24dp" />
-            <androidx.appcompat.widget.AppCompatButton
-                android:id="@+id/leveled_relative_attitude_estimator_accelerometer_low_pass_filter_leveling_button"
-                android:text="@string/accelerometer_low_pass_filter_leveling"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_horizontal"
-                android:layout_margin="24dp" />
-            <androidx.appcompat.widget.AppCompatButton
-                android:id="@+id/leveled_relative_attitude_estimator_accelerometer_mean_filter_leveling_button"
-                android:text="@string/accelerometer_mean_filter_leveling"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_horizontal"
-                android:layout_margin="24dp" />
-            <androidx.appcompat.widget.AppCompatButton
-                android:id="@+id/leveled_relative_attitude_estimator_accelerometer_median_filter_leveling_button"
-                android:text="@string/accelerometer_median_filter_leveling"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_horizontal"
-                android:layout_margin="24dp" />
-            <androidx.appcompat.widget.AppCompatButton
-                android:id="@+id/leveled_relative_attitude_estimator_accelerometer_uncalibrated_low_pass_filter_leveling_button"
-                android:text="@string/accelerometer_uncalibrated_low_pass_filter_leveling"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_horizontal"
-                android:layout_margin="24dp" />
-            <androidx.appcompat.widget.AppCompatButton
-                android:id="@+id/leveled_relative_attitude_estimator_accelerometer_uncalibrated_mean_filter_leveling_button"
-                android:text="@string/accelerometer_uncalibrated_mean_filter_leveling"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_horizontal"
-                android:layout_margin="24dp" />
-            <androidx.appcompat.widget.AppCompatButton
-                android:id="@+id/leveled_relative_attitude_estimator_accelerometer_uncalibrated_median_filter_leveling_button"
-                android:text="@string/accelerometer_uncalibrated_median_filter_leveling"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_horizontal"
-                android:layout_margin="24dp" />
-            <androidx.appcompat.widget.AppCompatButton
-                android:id="@+id/leveled_relative_attitude_estimator_uncalibrated_gyroscope_button"
-                android:text="@string/relative_gyroscope_attitude_estimator_uncalibrated"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_horizontal"
-                android:layout_margin="24dp" />
-            <androidx.appcompat.widget.AppCompatTextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/leveled_relative_attitude_estimator_with_accurate_leveling"
-                android:layout_marginStart="24dp"
-                android:layout_marginEnd="24dp"/>
-            <androidx.appcompat.widget.AppCompatButton
-                android:id="@+id/leveled_relative_attitude_estimator_gravity_accurate_leveling_button"
-                android:text="@string/gravity_leveling"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_horizontal"
-                android:layout_margin="24dp" />
-            <androidx.appcompat.widget.AppCompatButton
-                android:id="@+id/leveled_relative_attitude_estimator_accelerometer_low_pass_filter_accurate_leveling_button"
-                android:text="@string/accelerometer_low_pass_filter_leveling"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_horizontal"
-                android:layout_margin="24dp" />
-            <androidx.appcompat.widget.AppCompatButton
-                android:id="@+id/leveled_relative_attitude_estimator_accelerometer_mean_filter_accurate_leveling_button"
-                android:text="@string/accelerometer_mean_filter_leveling"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_horizontal"
-                android:layout_margin="24dp" />
-            <androidx.appcompat.widget.AppCompatButton
-                android:id="@+id/leveled_relative_attitude_estimator_accelerometer_median_filter_accurate_leveling_button"
-                android:text="@string/accelerometer_median_filter_leveling"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_horizontal"
-                android:layout_margin="24dp" />
-            <androidx.appcompat.widget.AppCompatButton
-                android:id="@+id/leveled_relative_attitude_estimator_accelerometer_uncalibrated_low_pass_filter_accurate_leveling_button"
-                android:text="@string/accelerometer_uncalibrated_low_pass_filter_leveling"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_horizontal"
-                android:layout_margin="24dp" />
-            <androidx.appcompat.widget.AppCompatButton
-                android:id="@+id/leveled_relative_attitude_estimator_accelerometer_uncalibrated_mean_filter_accurate_leveling_button"
-                android:text="@string/accelerometer_uncalibrated_mean_filter_leveling"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_horizontal"
-                android:layout_margin="24dp" />
-            <androidx.appcompat.widget.AppCompatButton
-                android:id="@+id/leveled_relative_attitude_estimator_accelerometer_uncalibrated_median_filter_accurate_leveling_button"
-                android:text="@string/accelerometer_uncalibrated_median_filter_leveling"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_horizontal"
-                android:layout_margin="24dp" />
-            <androidx.appcompat.widget.AppCompatButton
-                android:id="@+id/leveled_relative_attitude_estimator_uncalibrated_gyroscope_accurate_leveling_button"
-                android:text="@string/relative_gyroscope_attitude_estimator_uncalibrated"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_horizontal"
-                android:layout_margin="24dp" />
 
-            <androidx.appcompat.widget.AppCompatTextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/leveled_relative_attitude_estimator_with_accurate_relative_attitude"
-                android:layout_marginStart="24dp"
-                android:layout_marginEnd="24dp"/>
-            <androidx.appcompat.widget.AppCompatButton
-                android:id="@+id/leveled_relative_attitude_estimator_gravity_accurate_attitude_button"
-                android:text="@string/gravity_leveling"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_horizontal"
-                android:layout_margin="24dp" />
-            <androidx.appcompat.widget.AppCompatButton
-                android:id="@+id/leveled_relative_attitude_estimator_accelerometer_low_pass_filter_accurate_attitude_button"
-                android:text="@string/accelerometer_low_pass_filter_leveling"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_horizontal"
-                android:layout_margin="24dp" />
-            <androidx.appcompat.widget.AppCompatButton
-                android:id="@+id/leveled_relative_attitude_estimator_accelerometer_mean_filter_accurate_attitude_button"
-                android:text="@string/accelerometer_mean_filter_leveling"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_horizontal"
-                android:layout_margin="24dp" />
-            <androidx.appcompat.widget.AppCompatButton
-                android:id="@+id/leveled_relative_attitude_estimator_accelerometer_median_filter_accurate_attitude_button"
-                android:text="@string/accelerometer_median_filter_leveling"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_horizontal"
-                android:layout_margin="24dp" />
-            <androidx.appcompat.widget.AppCompatButton
-                android:id="@+id/leveled_relative_attitude_estimator_accelerometer_uncalibrated_low_pass_filter_accurate_attitude_button"
-                android:text="@string/accelerometer_uncalibrated_low_pass_filter_leveling"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_horizontal"
-                android:layout_margin="24dp" />
-            <androidx.appcompat.widget.AppCompatButton
-                android:id="@+id/leveled_relative_attitude_estimator_accelerometer_uncalibrated_mean_filter_accurate_attitude_button"
-                android:text="@string/accelerometer_uncalibrated_mean_filter_leveling"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_horizontal"
-                android:layout_margin="24dp" />
-            <androidx.appcompat.widget.AppCompatButton
-                android:id="@+id/leveled_relative_attitude_estimator_accelerometer_uncalibrated_median_filter_accurate_attitude_button"
-                android:text="@string/accelerometer_uncalibrated_median_filter_leveling"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_horizontal"
-                android:layout_margin="24dp" />
-            <androidx.appcompat.widget.AppCompatButton
-                android:id="@+id/leveled_relative_attitude_estimator_uncalibrated_gyroscope_accurate_attitude_button"
-                android:text="@string/relative_gyroscope_attitude_estimator_uncalibrated"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_horizontal"
-                android:layout_margin="24dp" />
 
             <androidx.appcompat.widget.AppCompatTextView
                 android:layout_width="wrap_content"
@@ -425,159 +164,7 @@
                 android:layout_gravity="center_horizontal"
                 android:layout_margin="24dp" />
 
-            <androidx.appcompat.widget.AppCompatTextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/fused_geomagnetic_attitude_estimator"
-                android:layout_marginStart="24dp"
-                android:layout_marginEnd="24dp"/>
-            <androidx.appcompat.widget.AppCompatButton
-                android:id="@+id/fused_geomagnetic_attitude_estimator_gravity_button"
-                android:text="@string/gravity_leveling"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_horizontal"
-                android:layout_margin="24dp" />
-            <androidx.appcompat.widget.AppCompatButton
-                android:id="@+id/fused_geomagnetic_attitude_estimator_accelerometer_low_pass_filter_button"
-                android:text="@string/accelerometer_low_pass_filter_leveling"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_horizontal"
-                android:layout_margin="24dp" />
-            <androidx.appcompat.widget.AppCompatButton
-                android:id="@+id/fused_geomagnetic_attitude_estimator_accelerometer_mean_filter_button"
-                android:text="@string/accelerometer_mean_filter_leveling"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_horizontal"
-                android:layout_margin="24dp" />
-            <androidx.appcompat.widget.AppCompatButton
-                android:id="@+id/fused_geomagnetic_attitude_estimator_accelerometer_median_filter_button"
-                android:text="@string/accelerometer_median_filter_leveling"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_horizontal"
-                android:layout_margin="24dp" />
-            <androidx.appcompat.widget.AppCompatButton
-                android:id="@+id/fused_geomagnetic_attitude_estimator_accelerometer_uncalibrated_low_pass_filter_button"
-                android:text="@string/accelerometer_uncalibrated_low_pass_filter_leveling"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_horizontal"
-                android:layout_margin="24dp" />
-            <androidx.appcompat.widget.AppCompatButton
-                android:id="@+id/fused_geomagnetic_attitude_estimator_accelerometer_uncalibrated_mean_filter_button"
-                android:text="@string/accelerometer_uncalibrated_mean_filter_leveling"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_horizontal"
-                android:layout_margin="24dp" />
-            <androidx.appcompat.widget.AppCompatButton
-                android:id="@+id/fused_geomagnetic_attitude_estimator_accelerometer_uncalibrated_median_filter_button"
-                android:text="@string/accelerometer_uncalibrated_median_filter_leveling"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_horizontal"
-                android:layout_margin="24dp" />
-            <androidx.appcompat.widget.AppCompatButton
-                android:id="@+id/fused_geomagnetic_attitude_estimator_uncalibrated_magnetometer_accurate_attitude_button"
-                android:text="@string/uncalibrated_magnetometer"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_horizontal"
-                android:layout_margin="24dp" />
-            <androidx.appcompat.widget.AppCompatButton
-                android:id="@+id/fused_geomagnetic_attitude_estimator_uncalibrated_gyroscope_accurate_attitude_button"
-                android:text="@string/relative_gyroscope_attitude_estimator_uncalibrated"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_horizontal"
-                android:layout_margin="24dp" />
-            <androidx.appcompat.widget.AppCompatButton
-                android:id="@+id/fused_geomagnetic_attitude_estimator_world_magnetic_model_button"
-                android:text="@string/world_magnetic_model"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_horizontal"
-                android:layout_margin="24dp" />
 
-            <androidx.appcompat.widget.AppCompatTextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/double_fused_geomagnetic_attitude_estimator"
-                android:layout_marginStart="24dp"
-                android:layout_marginEnd="24dp"/>
-            <androidx.appcompat.widget.AppCompatButton
-                android:id="@+id/double_fused_geomagnetic_attitude_estimator_gravity_button"
-                android:text="@string/gravity_leveling"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_horizontal"
-                android:layout_margin="24dp" />
-            <androidx.appcompat.widget.AppCompatButton
-                android:id="@+id/double_fused_geomagnetic_attitude_estimator_accelerometer_low_pass_filter_button"
-                android:text="@string/accelerometer_low_pass_filter_leveling"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_horizontal"
-                android:layout_margin="24dp" />
-            <androidx.appcompat.widget.AppCompatButton
-                android:id="@+id/double_fused_geomagnetic_attitude_estimator_accelerometer_mean_filter_button"
-                android:text="@string/accelerometer_mean_filter_leveling"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_horizontal"
-                android:layout_margin="24dp" />
-            <androidx.appcompat.widget.AppCompatButton
-                android:id="@+id/double_fused_geomagnetic_attitude_estimator_accelerometer_median_filter_button"
-                android:text="@string/accelerometer_median_filter_leveling"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_horizontal"
-                android:layout_margin="24dp" />
-            <androidx.appcompat.widget.AppCompatButton
-                android:id="@+id/double_fused_geomagnetic_attitude_estimator_accelerometer_uncalibrated_low_pass_filter_button"
-                android:text="@string/accelerometer_uncalibrated_low_pass_filter_leveling"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_horizontal"
-                android:layout_margin="24dp" />
-            <androidx.appcompat.widget.AppCompatButton
-                android:id="@+id/double_fused_geomagnetic_attitude_estimator_accelerometer_uncalibrated_mean_filter_button"
-                android:text="@string/accelerometer_uncalibrated_mean_filter_leveling"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_horizontal"
-                android:layout_margin="24dp" />
-            <androidx.appcompat.widget.AppCompatButton
-                android:id="@+id/double_fused_geomagnetic_attitude_estimator_accelerometer_uncalibrated_median_filter_button"
-                android:text="@string/accelerometer_uncalibrated_median_filter_leveling"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_horizontal"
-                android:layout_margin="24dp" />
-            <androidx.appcompat.widget.AppCompatButton
-                android:id="@+id/double_fused_geomagnetic_attitude_estimator_uncalibrated_magnetometer_accurate_attitude_button"
-                android:text="@string/uncalibrated_magnetometer"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_horizontal"
-                android:layout_margin="24dp" />
-            <androidx.appcompat.widget.AppCompatButton
-                android:id="@+id/double_fused_geomagnetic_attitude_estimator_uncalibrated_gyroscope_accurate_attitude_button"
-                android:text="@string/relative_gyroscope_attitude_estimator_uncalibrated"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_horizontal"
-                android:layout_margin="24dp" />
-            <androidx.appcompat.widget.AppCompatButton
-                android:id="@+id/double_fused_geomagnetic_attitude_estimator_world_magnetic_model_button"
-                android:text="@string/world_magnetic_model"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_horizontal"
-                android:layout_margin="24dp" />
 
             <androidx.appcompat.widget.AppCompatTextView
                 android:layout_width="wrap_content"
@@ -614,6 +201,47 @@
                 android:layout_gravity="center_horizontal"
                 android:layout_margin="24dp" />
 
+            <androidx.appcompat.widget.AppCompatTextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/complementary_attitude_estimator"
+                android:layout_marginStart="24dp"
+                android:layout_marginEnd="24dp"/>
+            <androidx.appcompat.widget.AppCompatButton
+                android:id="@+id/complementary_gravity_tilt_and_heading_button"
+                android:text="@string/complementary_gravity_tilt_and_heading"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center_horizontal"
+                android:layout_margin="24dp" />
+            <androidx.appcompat.widget.AppCompatButton
+                android:id="@+id/complementary_accelerometer_tilt_and_heading_button"
+                android:text="@string/complementary_accelerometer_tilt_and_heading"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center_horizontal"
+                android:layout_margin="24dp" />
+            <androidx.appcompat.widget.AppCompatButton
+                android:id="@+id/complementary_gravity_tilt_only_button"
+                android:text="@string/complementary_gravity_tilt_only"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center_horizontal"
+                android:layout_margin="24dp" />
+            <androidx.appcompat.widget.AppCompatButton
+                android:id="@+id/complementary_accelerometer_tilt_only_button"
+                android:text="@string/complementary_accelerometer_tilt_only"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center_horizontal"
+                android:layout_margin="24dp" />
+            <androidx.appcompat.widget.AppCompatButton
+                android:id="@+id/complementary_world_magnetic_model_button"
+                android:text="@string/complementary_world_magnetic_model"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center_horizontal"
+                android:layout_margin="24dp" />
             <androidx.appcompat.widget.AppCompatTextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"

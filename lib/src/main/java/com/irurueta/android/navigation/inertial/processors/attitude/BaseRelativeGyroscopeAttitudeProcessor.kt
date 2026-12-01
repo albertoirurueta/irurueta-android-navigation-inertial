@@ -69,7 +69,7 @@ abstract class BaseRelativeGyroscopeAttitudeProcessor(var processorListener: OnP
      * @param measurement gyroscope measurement expressed in ENU android coordinates system to be
      * processed
      * @param timestamp optional timestamp that can be provided to override timestamp associated to
-     * gyroscope measurement. If null, the timestamp from gyroscope measurement is used.
+     * gyroscope measurement. If not set, the timestamp from gyroscope measurement is used.
      * @return true if a new relative attitude is estimated, false otherwise.
      */
     abstract fun process(
@@ -79,8 +79,10 @@ abstract class BaseRelativeGyroscopeAttitudeProcessor(var processorListener: OnP
 
     /**
      * Resets this processor to its initial state.
+     * Subclasses holding additional state must override this method and call the super
+     * implementation.
      */
-    fun reset() {
+    open fun reset() {
         previousTimestamp = -1L
         timeIntervalSeconds = 0.0
 
@@ -102,7 +104,7 @@ abstract class BaseRelativeGyroscopeAttitudeProcessor(var processorListener: OnP
      * Updates current time interval estimation between gyroscope measurements.
      *
      * @param timestamp optional timestamp that can be provided to override timestamp associated to
-     * gyroscope measurement. If null, the timestamp from gyroscope measurement is used.
+     * gyroscope measurement. If not set, the timestamp from gyroscope measurement is used.
      * @return true if it is the 1st measurement by the time interval estimator, false otherwise.
      */
     protected fun updateTimeInterval(timestamp: Long): Boolean {
@@ -118,7 +120,9 @@ abstract class BaseRelativeGyroscopeAttitudeProcessor(var processorListener: OnP
 
     internal companion object {
         /**
-         * Resets provided quaternion to the identity
+         * Resets provided quaternion to the identity.
+         *
+         * @param q quaternion to be reset.
          */
         internal fun resetQuaternion(q: Quaternion) {
             q.a = 1.0

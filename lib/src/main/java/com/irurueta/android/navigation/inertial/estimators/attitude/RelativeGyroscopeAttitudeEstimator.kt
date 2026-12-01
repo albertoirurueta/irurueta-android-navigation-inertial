@@ -20,6 +20,7 @@ import android.content.Context
 import com.irurueta.android.navigation.inertial.collectors.SensorDelay
 import com.irurueta.android.navigation.inertial.collectors.measurements.GyroscopeSensorType
 import com.irurueta.android.navigation.inertial.processors.attitude.RelativeGyroscopeAttitudeProcessor
+import com.irurueta.android.navigation.inertial.processors.attitude.RelativeGyroscopeAttitudeProcessor.StepType
 
 /**
  * Estimates relative attitude respect to start attitude by integrating gyroscope sensor data
@@ -32,16 +33,17 @@ import com.irurueta.android.navigation.inertial.processors.attitude.RelativeGyro
  * filters, ...) are not synchronised against the processor and take effect on a best effort
  * basis.
  *
- * @property context Android context.
- * @property sensorType One of the supported gyroscope sensor types.
- * @property sensorDelay Delay of gyroscope between samples.
- * @property estimateCoordinateTransformation true to estimate coordinate transformation, false
+ * @param context Android context.
+ * @param sensorType One of the supported gyroscope sensor types.
+ * @param sensorDelay Delay of gyroscope between samples.
+ * @param estimateCoordinateTransformation true to estimate coordinate transformation, false
  * otherwise. If not needed, it can be disabled to improve performance and decrease cpu load.
- * @property estimateEulerAngles true to estimate euler angles, false otherwise. If not
+ * @param estimateEulerAngles true to estimate euler angles, false otherwise. If not
  * needed, it can be disabled to improve performance and decrease cpu load.
- * @property attitudeAvailableListener listener to notify when a new attitude measurement is
+ * @param attitudeAvailableListener listener to notify when a new attitude measurement is
  * available.
- * @property accuracyChangedListener listener to notify changes in accuracy.
+ * @param accuracyChangedListener listener to notify changes in accuracy.
+ * @param stepType integration scheme used on each step (Runge-Kutta by default).
  */
 class RelativeGyroscopeAttitudeEstimator(
     context: Context,
@@ -50,7 +52,8 @@ class RelativeGyroscopeAttitudeEstimator(
     estimateCoordinateTransformation: Boolean = false,
     estimateEulerAngles: Boolean = true,
     attitudeAvailableListener: OnAttitudeAvailableListener<RelativeGyroscopeAttitudeEstimator>? = null,
-    accuracyChangedListener: OnAccuracyChangedListener<RelativeGyroscopeAttitudeEstimator>? = null
+    accuracyChangedListener: OnAccuracyChangedListener<RelativeGyroscopeAttitudeEstimator>? = null,
+    stepType: StepType = StepType.RUNGE_KUTTA
 ) : BaseRelativeGyroscopeAttitudeEstimator<RelativeGyroscopeAttitudeEstimator>(
     context,
     sensorType,
@@ -63,5 +66,14 @@ class RelativeGyroscopeAttitudeEstimator(
     /**
      * Internal processor in charge of estimating attitude based on gyroscope measurements.
      */
-    override val processor = RelativeGyroscopeAttitudeProcessor()
+    override val processor = RelativeGyroscopeAttitudeProcessor(stepType = stepType)
+
+    /**
+     * Integration scheme used on each step. Changing it takes effect on the next sample.
+     */
+    var stepType: StepType
+        get() = processor.stepType
+        set(value) {
+            processor.stepType = value
+        }
 }

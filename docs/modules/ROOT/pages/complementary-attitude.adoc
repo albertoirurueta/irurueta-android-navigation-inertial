@@ -1,0 +1,260 @@
+= Complementary attitude filter
+:stem: latexmath
+
+NOTE: This documentation was generated with the assistance of AI. Please report any inaccuracies.
+
+`ComplementaryAttitudeProcessor` (package `processors.attitude`) estimates the attitude of the device by fusing the
+gyroscope with the direction of gravity and, optionally, the Earth magnetic field. It is wrapped by
+`ComplementaryAttitudeEstimator` (package `estimators.attitude`), which collects the sensors, and it is the attitude
+source of the fused pose processors (see xref:pose-estimators.adoc[Pose estimators]).
+
+It replaces the former fused, leveled-relative and double-fused processors. Those applied the gyroscope increment on the
+wrong side of the quaternion, used per-sample gains whose time constant changed tenfold between 50 and 500 Hz, and
+ignored several settings.
+
+== Conventions
+
+* The state is the body-to-NED Hamilton quaternion stem:[q] with rotation matrix stem:[C = C(q)]. Android reports sensors
+  in the device frame with an ENU world frame; the library converts to NED (swap x and y, negate z).
+* The accelerometer measures specific force. At rest it reads the reaction to gravity, which is stem:[-g] on the NED down
+  axis (Groves, eq. 5.100). Some papers model it as stem:[+g]; check the sign when porting formulas.
+* Timestamps are nanoseconds, acceleration m/s^2^, angular speed rad/s; magnetometer values are µT.
+
+== Algorithm
+
+Each sample runs three steps. stem:[\Delta t] is derived from the timestamps; it is never a constant.
+
+=== 1. Prediction
+
+A gyroscope sample is a rotation of the body frame, so the increment multiplies on the *right* (Groves, eq. 5.7, with the
+attitude integration of sections 5.2 to 5.4):
+
+[stem]
+++++
+q_k^- = q_{k-1} \otimes \delta q_{body}(\omega, \Delta t)
+++++
+
+`stepType` selects how stem:[\delta q_{body}] is computed: `EULER` uses the angular speed of the current sample and
+`RUNGE_KUTTA` (default) uses the previous and the current angular speeds, which is exact to second order and much more
+accurate under tremor (see <<Tuning evidence>>).
+
+=== 2. Tilt correction
+
+The predicted direction of the specific force in the body frame is stem:[\hat f = -C^T [0, 0, 1]^T]. If stem:[f] is the
+measured direction (accelerometer, or gravity sensor), the minimal body-frame rotation that moves stem:[\hat f] to
+stem:[f] has axis stem:[\hat f \times f] and angle stem:[\theta = \operatorname{atan2}(\lVert \hat f \times f \rVert, \hat f \cdot f)].
+Only a fraction of it is applied, again on the right, so no Euler angles are involved (no singularity with the phone
+upright):
+
+[stem]
+++++
+q_k = q_k^- \otimes \operatorname{rot}\left(\hat f \times f, \; \alpha_{tilt} \, \theta\right), \qquad
+\alpha = 1 - e^{-\Delta t / \tau}
+++++
+
+with stem:[\tau = ] `tiltTimeConstant`. The correction is skipped when stem:[\left| \lVert f \rVert - g \right| > ] `accelerationGate`,
+that is when linear acceleration or free fall make the measured direction meaningless, and when the norm is almost zero.
+This is the proportional feedback of the complementary filters on SO(3) of Mahony et al. (2008) and the minimal rotation
+towards the measurement of Madgwick (2010), written with time constants.
+
+=== 3. Heading correction (`TILT_AND_HEADING` only)
+
+The measured magnetic field is rotated to the navigation frame with the predicted attitude, stem:[m_n = C m_b]. If the
+estimate is ahead in yaw by stem:[\varepsilon], the horizontal field points at azimuth stem:[D + \varepsilon] instead of the
+declination stem:[D] (zero, or from the World Magnetic Model when `useWorldMagneticModel` is `true`):
+
+[stem]
+++++
+\varepsilon = \operatorname{atan2}(m_e, m_n) - D, \qquad
+q \leftarrow q \otimes \operatorname{rot}\left(C^T [0, 0, 1]^T, \; -\alpha_{heading} \, \varepsilon\right)
+++++
+
+with stem:[\tau = ] `headingTimeConstant`. Samples whose norm differs from the expected field norm by more than
+`magnetometerNormTolerance` (relative) are ignored, and so are samples whose horizontal component is almost zero (field
+parallel to gravity).
+
+=== Initialisation, gaps and start-up
+
+* The first sample sets tilt from the accelerometer and, in heading mode, the heading from the magnetometer (declination
+  included). In `TILT_ONLY` mode the heading is arbitrary.
+* A gap between samples longer than 0.5 s, `reset()` and a mode change restart the filter. Samples with
+  stem:[\Delta t \le 0] are ignored.
+* During start-up the time constants are limited to the elapsed time, so the noise of the single sample that initialised
+  the attitude is averaged out instead of decaying with the nominal time constant.
+
+== Data flow
+
+[mermaid]
+....
+flowchart LR
+    A["Accelerometer or gravity\n(NED, bias compensated)"] --> G{"acceleration gate\n| |f| - g | <= gate"}
+    W["Gyroscope\n(uncalibrated - bias)"] --> P["Prediction\nq ⊗ dq(ω, dt)"]
+    P --> T["Tilt correction\nalpha = 1 - exp(-dt / tau_tilt)"]
+    G -- reliable --> T
+    T --> H["Heading correction\nalpha = 1 - exp(-dt / tau_heading)"]
+    M["Magnetometer"] --> N{"norm gate\n+ declination"}
+    N -- reliable --> H
+    H --> Q["fusedAttitude\nbody-to-NED"]
+    Q -. next sample .-> P
+....
+
+== Parameters
+
+[cols="2,1,1,4",options="header"]
+|===
+|Parameter
+|Default
+|Valid
+|Effect
+
+|`mode`
+|`TILT_AND_HEADING`
+|`TILT_ONLY`, `TILT_AND_HEADING`
+|`TILT_ONLY` needs no magnetometer: roll and pitch are absolute and heading is arbitrary. `TILT_AND_HEADING` also
+corrects the heading, so the attitude is absolute.
+
+|`tiltTimeConstant`
+|1.0 s
+|> 0
+|Larger values trust the gyroscope longer: less noise but slower correction of gyroscope drift and of a wrong initial tilt.
+
+|`headingTimeConstant`
+|4.0 s
+|> 0
+|Same trade-off for yaw. It is larger than the tilt one because the magnetic field is noisier and more easily disturbed.
+
+|`stepType`
+|`RUNGE_KUTTA`
+|`EULER`, `RUNGE_KUTTA`
+|Gyroscope integration scheme.
+
+|`accelerationGate`
+|10 % of g (0.98 m/s^2^)
+|> 0
+|Maximum difference between the specific force norm and standard gravity for the tilt to be corrected.
+
+|`magnetometerNormTolerance`
+|30 %
+|> 0
+|Relative tolerance of the magnetometer norm around the expected norm (World Magnetic Model at the location, or the
+running average without location).
+
+|`location`, `useWorldMagneticModel`, `worldMagneticModel`
+|none, `false`, none
+|
+|Magnetic declination and expected field norm. Without them the declination is zero.
+|===
+
+Every setter rejects values that are not strictly positive and finite with `IllegalArgumentException`.
+`ComplementaryAttitudeEstimator` forwards all of them to the processor, plus the sensor settings (`useAccelerometer`,
+sensor types, `sensorDelay`, default `SensorDelay.GAME`). It takes no `accelerometerAveragingFilter` nor
+`adjustGravityNorm`: the tilt time constant already is the low-pass of the gravity direction and only the direction of the
+sample is used.
+
+== Assumptions and limits
+
+* On average the accelerometer measures gravity. Sustained acceleration (for instance in a vehicle) biases the tilt even
+  with the gate.
+* The magnetic field is the one of the Earth, without persistent disturbance. A constant magnetometer bias becomes a
+  constant heading error that no fusion can remove without calibration.
+* Biases that Android does not remove are not estimated. Gain scheduling by angular speed and outlier counters are
+  intentionally not used.
+* Not a position solution: it only provides attitude. Position from the IMU alone drifts within seconds.
+
+== Tuning evidence
+
+The defaults above are the first values tried and no tuning was needed. Results of the simulation fixture
+(xref:simulation-tests.adoc[Simulation tests]), maximum attitude error in degrees with the same tuning at the three rates:
+
+[cols="3,1,1,1",options="header"]
+|===
+|Scenario |50 Hz |200 Hz |500 Hz
+
+|Static flat, upright, yaw 90° and translation
+|0.000 |0.000 |0.000
+
+|Rotation about each body axis from a distinct start
+|0.000 |0.000 |0.000
+
+|Hand tremor (0.02 rad, 8 Hz), noise-free
+|0.18 |0.012 |0.002
+
+|Typical phone errors, `TILT_AND_HEADING`
+|3.9 |3.8 |3.8
+
+|Typical phone errors, `TILT_ONLY`
+|1.8 |1.7 |1.7
+|===
+
+The typical phone figures are the floor set by the simulated sensor biases: about 3.5° of heading from the magnetometer
+bias (it is what calibration could improve) and the accelerometer and gyroscope biases. Every acceptance scenario is
+below 2° for noise-free sensors.
+
+Noise at rest (standard deviation of the attitude error, degrees) against the measurement-only
+`GeomagneticAttitudeProcessor` reference built from the same stream:
+
+[cols="2,1,1,1",options="header"]
+|===
+|Processor |50 Hz |200 Hz |500 Hz
+
+|`ComplementaryAttitudeProcessor`
+|0.090 |0.095 |0.107
+
+|Measurement-only reference
+|0.132 |0.108 |0.106
+|===
+
+Both are at the floor set by the simulated bias random walk. The step lag test (time to reach 90 % of a 30° step) is at
+most one sample. A disagreement of 63° to 150° between the gyroscope and the accelerometer is corrected, not ignored.
+The comparison against the real Android rotation vector cannot be a unit test; it is the device procedure below.
+
+[#device-validation]
+== Device validation procedure
+
+Phone sensors, filters and vendor firmware differ, so noise and lag against the Android rotation vector must be checked on
+a real device. The test `DeviceRecordingReplayTest`
+(`lib/src/test/java/com/irurueta/android/navigation/inertial/simulation/scenarios`) replays a recording through the
+processor and compares it with the rotation vector recorded at the same time. It is skipped when no recording is present,
+so it never breaks the regular suite.
+
+. Install the sample app and open *Sensor Recorder* (`SensorRecorderActivity`). Choose 200 Hz (or the rate to validate)
+  and start recording. The recorder writes accelerometer, gyroscope, magnetometer, gravity and rotation vector events.
+. Lay the phone still on a table, screen up, away from metal, and keep it undisturbed for at least 60 s.
+. Without stopping, perform a step rotation: turn the phone about 90° about its vertical axis in under half a second
+  and hold it still for another 10 s or more. Stop the recording.
+. Copy the CSV from `getExternalFilesDir(null)/recordings/` (for example with `adb pull`).
+. Run the test pointing at the file:
++
+[source,bash]
+----
+ATTITUDE_RECORDING=/path/to/recording.csv ./gradlew :lib:testDebugUnitTest \
+    --tests '*DeviceRecordingReplayTest' -i
+----
++
+Alternatively copy the file to `lib/src/test/resources/recordings/device_attitude.csv`. If the file does not exist or the
+recording has no rotation vector, the test is skipped.
+. Read the printed line `Device <model>: mean error vs rotation vector ... deg, noise at rest ...`.
+
+The test checks, after a 10 s warm-up, that:
+
+* the output is finite;
+* the mean angle to the rotation vector is below 15° (loose on purpose: the rotation vector has its own error and uses
+  its own declination and gains);
+* the noise at rest, the standard deviation of the angle to the attitude at the end of the warm-up between 10 s and 60 s,
+  is not larger than 1.5 times that of the rotation vector plus 0.05°.
+
+The step lag is read from the same replay: compare the time at which each attitude reaches 90 % of the final heading
+change. A lag comparable to the rotation vector (same order, below about 0.2 s) is expected with the default time
+constants; if the response is slower, decrease `tiltTimeConstant`, if it is noisier, increase it.
+
+The same procedure applies to `ComplementaryAttitudeEstimator` in the sample app, which can be compared by eye with
+`AttitudeEstimatorActivity` (the Android rotation vector) on the same device.
+
+== References
+
+* P. D. Groves, _Principles of GNSS, Inertial, and Multisensor Integrated Navigation Systems_, 2nd ed.: sections 5.2 to
+  5.6 (attitude representation, integration, leveling and alignment), eq. 5.7 (right multiplication) and eq. 5.100
+  (specific force at rest).
+* R. Mahony, T. Hamel, J.-M. Pflimlin, "Nonlinear Complementary Filters on the Special Orthogonal Group", IEEE
+  Transactions on Automatic Control 53(5), 2008.
+* S. Madgwick, "An efficient orientation filter for inertial and inertial/magnetic sensor arrays", 2010.

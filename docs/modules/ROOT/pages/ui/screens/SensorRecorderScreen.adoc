@@ -2,8 +2,8 @@
 
 NOTE: This documentation was generated with the assistance of AI. Please report any inaccuracies.
 
-`SensorRecorderScreen` (hosted by `SensorRecorderActivity`) records the raw accelerometer, gyroscope, magnetometer and
-gravity streams to a CSV file that the library tests can replay. See xref:simulation-tests.adoc#_recordings[Recordings] for
+`SensorRecorderScreen` (hosted by `SensorRecorderActivity`) records the raw accelerometer, gyroscope, magnetometer,
+gravity and Android rotation vector streams to a CSV file that the library tests can replay. See xref:simulation-tests.adoc#_recordings[Recordings] for
 the file format.
 
 == Where it is used

@@ -86,10 +86,6 @@ class RelativePoseEstimatorActivity : AppCompatActivity() {
 
     private var gyroscopeSensorType = GyroscopeSensorType.GYROSCOPE_UNCALIBRATED
 
-    private var useAccurateLevelingEstimator = false
-
-    private var useAccurateRelativeGyroscopeAttitudeEstimator = false
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -112,10 +108,6 @@ class RelativePoseEstimatorActivity : AppCompatActivity() {
             (extras?.getSerializable(GYROSCOPE_SENSOR_TYPE) as GyroscopeSensorType?)
                 ?: GyroscopeSensorType.GYROSCOPE_UNCALIBRATED
         }
-        useAccurateLevelingEstimator =
-            extras?.getBoolean(USE_ACCURATE_LEVELING_ESTIMATOR, false) ?: false
-        useAccurateRelativeGyroscopeAttitudeEstimator =
-            extras?.getBoolean(USE_ACCURATE_RELATIVE_GYROSCOPE_ATTITUDE_ESTIMATOR, false) ?: false
 
         setContentView(R.layout.activity_local_pose_estimator)
         cubeView = findViewById(R.id.cube)
@@ -276,9 +268,6 @@ class RelativePoseEstimatorActivity : AppCompatActivity() {
         const val ACCELEROMETER_SENSOR_TYPE = "accelerometerSensorType"
         const val ACCELEROMETER_AVERAGING_FILTER_TYPE = "accelerometerAveragingFilterType"
         const val GYROSCOPE_SENSOR_TYPE = "gyroscopeSensorType"
-        const val USE_ACCURATE_LEVELING_ESTIMATOR = "useAccurateLevelingEstimator"
-        const val USE_ACCURATE_RELATIVE_GYROSCOPE_ATTITUDE_ESTIMATOR =
-            "useAccurateRelativeGyroscopeAttitudeEstimator"
 
         const val LOW_PASS_AVERAGING_FILTER = "losPassAveragingFilter"
         const val MEAN_AVERAGING_FILTER = "meanAveragingFilter"

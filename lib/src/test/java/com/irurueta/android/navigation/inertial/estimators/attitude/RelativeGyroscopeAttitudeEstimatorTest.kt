@@ -110,6 +110,30 @@ class RelativeGyroscopeAttitudeEstimatorTest {
     }
 
     @Test
+    fun stepType_whenDefault_isRungeKutta() {
+        val estimator = RelativeGyroscopeAttitudeEstimator(context)
+
+        assertEquals(RelativeGyroscopeAttitudeProcessor.StepType.RUNGE_KUTTA, estimator.stepType)
+    }
+
+    @Test
+    fun stepType_whenConstructedAndSet_isForwardedToProcessor() {
+        val estimator = RelativeGyroscopeAttitudeEstimator(
+            context,
+            stepType = RelativeGyroscopeAttitudeProcessor.StepType.EULER
+        )
+        val processor: RelativeGyroscopeAttitudeProcessor? =
+            estimator.getPrivateProperty("processor")
+        requireNotNull(processor)
+        assertEquals(RelativeGyroscopeAttitudeProcessor.StepType.EULER, estimator.stepType)
+        assertEquals(RelativeGyroscopeAttitudeProcessor.StepType.EULER, processor.stepType)
+
+        estimator.stepType = RelativeGyroscopeAttitudeProcessor.StepType.RUNGE_KUTTA
+
+        assertEquals(RelativeGyroscopeAttitudeProcessor.StepType.RUNGE_KUTTA, processor.stepType)
+    }
+
+    @Test
     fun attitudeAvailableListener_setsExpectedValue() {
         val estimator = RelativeGyroscopeAttitudeEstimator(context)
 

@@ -18,6 +18,11 @@ package com.irurueta.android.navigation.inertial.processors.attitude
 
 import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerAndMagnetometerSyncedSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorMeasurement
+import com.irurueta.android.navigation.inertial.processors.filters.AveragingFilter
+import com.irurueta.android.navigation.inertial.processors.filters.LowPassAveragingFilter
+import com.irurueta.navigation.inertial.calibration.AccelerationTriad
+import com.irurueta.units.Acceleration
+import com.irurueta.units.AccelerationUnit
 
 /**
  * Estimates leveled absolute attitude using accelerometer and magnetometer sensors.
@@ -25,16 +30,20 @@ import com.irurueta.android.navigation.inertial.collectors.measurements.Accelero
  * Yaw angle is obtained from magnetometer once the leveling is estimated.
  *
  * @property processorListener listener to notify new leveled absolute attitudes.
+ * @param accelerometerAveragingFilter averaging filter used to obtain the sensed gravity component
+ * of specific force from accelerometer samples.
  */
 class AccelerometerGeomagneticAttitudeProcessor(
-    processorListener: OnProcessedListener<AccelerometerSensorMeasurement, AccelerometerAndMagnetometerSyncedSensorMeasurement>? = null
+    processorListener: OnProcessedListener<AccelerometerSensorMeasurement, AccelerometerAndMagnetometerSyncedSensorMeasurement>? = null,
+    accelerometerAveragingFilter: AveragingFilter<AccelerationUnit, Acceleration, AccelerationTriad> =
+        LowPassAveragingFilter()
 ) : BaseGeomagneticAttitudeProcessor<AccelerometerSensorMeasurement, AccelerometerAndMagnetometerSyncedSensorMeasurement>(
     processorListener
 ) {
     /**
      * Internal processor to estimate gravity from accelerometer sensor measurements.
      */
-    override val gravityProcessor = AccelerometerGravityProcessor()
+    override val gravityProcessor = AccelerometerGravityProcessor(accelerometerAveragingFilter)
 
     /**
      * Processes provided synced measurement to estimate fused leveled absolute attitude.

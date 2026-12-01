@@ -69,7 +69,6 @@ import java.util.Date
  * @param useWorldMagneticModel true so that world magnetic model is taken into account to
  * adjust attitude yaw angle by current magnetic declination based on current World Magnetic
  * Model, location and timestamp, false to ignore declination.
- * @param useAccurateLevelingEstimation true to use accurate leveling, false to use a normal one.
  * @property estimateCoordinateTransformation true to estimate coordinate transformation, false
  * otherwise. If not needed, it can be disabled to improve performance and decrease cpu load.
  * @property estimateEulerAngles true to estimate euler angles, false otherwise. If not
@@ -84,7 +83,7 @@ import java.util.Date
 class GeomagneticAttitudeEstimator(
     val context: Context,
     location: Location? = null,
-    val sensorDelay: SensorDelay = SensorDelay.FASTEST,
+    val sensorDelay: SensorDelay = SensorDelay.GAME,
     val useAccelerometer: Boolean = true,
     val accelerometerSensorType: AccelerometerSensorType =
         AccelerometerSensorType.ACCELEROMETER_UNCALIBRATED,
@@ -95,7 +94,6 @@ class GeomagneticAttitudeEstimator(
     worldMagneticModel: WorldMagneticModel? = null,
     timestamp: Date? = null,
     useWorldMagneticModel: Boolean = false,
-    useAccurateLevelingEstimation: Boolean = false,
     val estimateCoordinateTransformation: Boolean = false,
     val estimateEulerAngles: Boolean = true,
     @Volatile var attitudeAvailableListener: OnAttitudeAvailableListener? = null,
@@ -105,7 +103,10 @@ class GeomagneticAttitudeEstimator(
     /**
      * Processes accelerometer + magnetometer measurements.
      */
-    private val accelerometerProcessor = AccelerometerGeomagneticAttitudeProcessor()
+    private val accelerometerProcessor =
+        AccelerometerGeomagneticAttitudeProcessor(
+            accelerometerAveragingFilter = accelerometerAveragingFilter
+        )
 
     /**
      * Processes gravity + magnetometer measurements.
@@ -197,24 +198,6 @@ class GeomagneticAttitudeEstimator(
         }
 
     /**
-     * Indicates whether accurate leveling must be used or not.
-     *
-     * @throws IllegalStateException if estimator is running.
-     */
-    var useAccurateLevelingEstimation: Boolean = useAccurateLevelingEstimation
-        @Throws(IllegalStateException::class)
-        set(value) {
-            check(!running)
-            if (value) {
-                checkNotNull(location)
-            }
-
-            accelerometerProcessor.useAccurateLevelingProcessor = value
-            gravityProcessor.useAccurateLevelingProcessor = value
-            field = value
-        }
-
-    /**
      * Earth's magnetic model. If null, the default model is used if [useWorldMagneticModel] is
      * true. If [useWorldMagneticModel] is false, this is ignored.
      *
@@ -299,6 +282,9 @@ class GeomagneticAttitudeEstimator(
 
     /**
      * Notifies changes in sensor accuracy.
+     *
+     * @param sensorType sensor that has changed its accuracy.
+     * @param accuracy new accuracy.
      */
     private fun notifyAccuracyChanged(
         sensorType: SensorType,
@@ -355,7 +341,6 @@ class GeomagneticAttitudeEstimator(
         this.worldMagneticModel = worldMagneticModel
         this.timestamp = timestamp
         this.useWorldMagneticModel = useWorldMagneticModel
-        this.useAccurateLevelingEstimation = useAccurateLevelingEstimation
 
         accelerometerProcessor.adjustGravityNorm = adjustGravityNorm
         gravityProcessor.adjustGravityNorm = adjustGravityNorm
