@@ -92,10 +92,6 @@ class LocalPoseEstimatorActivity : AppCompatActivity() {
 
     private var gyroscopeSensorType = GyroscopeSensorType.GYROSCOPE_UNCALIBRATED
 
-    private var useAccurateLevelingEstimator = false
-
-    private var useAccurateRelativeGyroscopeAttitudeEstimator = false
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -126,10 +122,6 @@ class LocalPoseEstimatorActivity : AppCompatActivity() {
             (extras?.getSerializable(GYROSCOPE_SENSOR_TYPE) as GyroscopeSensorType?)
                 ?: GyroscopeSensorType.GYROSCOPE_UNCALIBRATED
         }
-        useAccurateLevelingEstimator =
-            extras?.getBoolean(USE_ACCURATE_LEVELING_ESTIMATOR, false) ?: false
-        useAccurateRelativeGyroscopeAttitudeEstimator =
-            extras?.getBoolean(USE_ACCURATE_RELATIVE_GYROSCOPE_ATTITUDE_ESTIMATOR, false) ?: false
         useWorldMagneticModel =
             extras?.getBoolean(USE_WORLD_MAGNETIC_MODEL, false)
                 ?: false
@@ -228,8 +220,6 @@ class LocalPoseEstimatorActivity : AppCompatActivity() {
             magnetometerSensorType = magnetometerSensorType,
             accelerometerAveragingFilter = accelerometerAveragingFilter,
             useWorldMagneticModel = useWorldMagneticModel,
-            useAccurateLevelingProcessor = true,
-            useDoubleFusedAttitudeProcessor = true,
             estimatePoseTransformation = true,
             poseAvailableListener = { _, _, _, _, timestamp, initialTransformationSource ->
                 val initialTransformation = initialTransformationSource?.let { it.deepCopy() }
@@ -295,9 +285,6 @@ class LocalPoseEstimatorActivity : AppCompatActivity() {
         const val MAGNETOMETER_SENSOR_TYPE = "magnetometerSensorType"
         const val ACCELEROMETER_AVERAGING_FILTER_TYPE = "accelerometerAveragingFilterType"
         const val GYROSCOPE_SENSOR_TYPE = "gyroscopeSensorType"
-        const val USE_ACCURATE_LEVELING_ESTIMATOR = "useAccurateLevelingEstimator"
-        const val USE_ACCURATE_RELATIVE_GYROSCOPE_ATTITUDE_ESTIMATOR =
-            "useAccurateRelativeGyroscopeAttitudeEstimator"
         const val USE_WORLD_MAGNETIC_MODEL = "useWorldMagneticModel"
 
         const val LOW_PASS_AVERAGING_FILTER = "losPassAveragingFilter"

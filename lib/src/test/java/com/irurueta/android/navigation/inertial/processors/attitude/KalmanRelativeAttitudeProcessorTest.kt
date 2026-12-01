@@ -692,7 +692,7 @@ class KalmanRelativeAttitudeProcessorTest {
     }
 
     @Test
-    fun process_whenFreeFall_returnsTrue() {
+    fun process_whenExactZeroAcceleration_returnsFalse() {
         val processor = KalmanRelativeAttitudeProcessor(adjustGravityNorm = false)
 
         val timestamp1 = System.nanoTime()
@@ -723,7 +723,8 @@ class KalmanRelativeAttitudeProcessorTest {
             gyroscopeMeasurement3,
             timestamp3
         )
-        assertTrue(processor.process(measurement3))
+        // gravity processor discards degenerate (zero norm) samples
+        assertFalse(processor.process(measurement3))
 
         val timestamp4 = System.nanoTime()
         val accelerometerMeasurement4 = createZeroAccelerometerMeasurement(timestamp4)
@@ -733,7 +734,7 @@ class KalmanRelativeAttitudeProcessorTest {
             gyroscopeMeasurement4,
             timestamp4
         )
-        assertTrue(processor.process(measurement4))
+        assertFalse(processor.process(measurement4))
     }
 
     @Test

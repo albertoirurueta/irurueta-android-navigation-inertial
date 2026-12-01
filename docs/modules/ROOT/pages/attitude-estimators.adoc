@@ -29,34 +29,18 @@ the same pattern:
 |Accelerometer or gravity
 |Roll and pitch only (no yaw). May become unreliable when the device is vertical (pitch close to 90 degrees).
 
-|`AccurateLevelingEstimator`
-|Accelerometer or gravity
-|Roll and pitch only, more accurate than `LevelingEstimator` by taking device location into account, at the cost of
-higher CPU load.
-
 |`RelativeGyroscopeAttitudeEstimator`
 |Gyroscope
-|Attitude relative to the start attitude, by integrating gyroscope data.
-
-|`AccurateRelativeGyroscopeAttitudeEstimator`
-|Gyroscope
-|Same as above using Runge-Kutta integration for greater accuracy.
-
-|`LeveledRelativeAttitudeEstimator`
-|Accelerometer or gravity + gyroscope
-|Leveled attitude where only yaw is relative to the start instant.
+|Attitude relative to the start attitude, by integrating gyroscope data (Euler or Runge-Kutta step, `stepType`).
 
 |`GeomagneticAttitudeEstimator`
 |Accelerometer or gravity + magnetometer
 |Leveled absolute attitude: roll and pitch from accelerometer/gravity, yaw from the magnetometer. No gyroscope.
 
-|`FusedGeomagneticAttitudeEstimator`
-|Accelerometer or gravity + magnetometer + gyroscope
-|Absolute attitude fusing the geomagnetic attitude with the relative attitude from the gyroscope.
-
-|`DoubleFusedGeomagneticAttitudeEstimator`
-|Accelerometer or gravity + magnetometer + gyroscope
-|Absolute attitude fusing the geomagnetic attitude with the *leveled* relative attitude from the gyroscope.
+|`ComplementaryAttitudeEstimator`
+|Accelerometer or gravity + gyroscope (+ magnetometer in `TILT_AND_HEADING` mode)
+|Attitude from a complementary filter (see xref:complementary-attitude.adoc[Complementary attitude filter]): the gyroscope increment is applied on the right of the attitude quaternion and
+the tilt (and optionally the heading) is corrected with time constants (`tiltTimeConstant`, `headingTimeConstant`).
 
 |`KalmanRelativeAttitudeEstimator`
 |Accelerometer + gyroscope
@@ -87,12 +71,12 @@ otherwise default Earth gravity is used.
 a location it should only be enabled close to sea level.
 `useWorldMagneticModel`, `worldMagneticModel`, `timestamp`:: for geomagnetic estimators, adjust the yaw angle by the
 magnetic declination given by the World Magnetic Model at the provided location and timestamp.
-`useAccurateLevelingEstimation` (geomagnetic), `useAccurateLevelingEstimator` and `useAccurateRelativeGyroscopeAttitudeEstimator` (leveled relative, fused and double fused):: select the accurate variants of
-the internal leveling and gyroscope integration.
+`tiltTimeConstant`, `headingTimeConstant`, `stepType`, `accelerationGate`, `magnetometerNormTolerance`:: tuning of the
+`ComplementaryAttitudeEstimator` (time constants in seconds, gyroscope integration step, gates).
 
-Default sampling rates differ: `LeveledRelativeAttitudeEstimator`, `FusedGeomagneticAttitudeEstimator`,
-`DoubleFusedGeomagneticAttitudeEstimator` and `KalmanAbsoluteAttitudeEstimator` default to `SensorDelay.GAME`; the
-other attitude estimators default to `SensorDelay.FASTEST`.
+Default sampling rate is `SensorDelay.GAME` for `ComplementaryAttitudeEstimator`, `GeomagneticAttitudeEstimator`,
+`LevelingEstimator` and `KalmanAbsoluteAttitudeEstimator`; the other attitude estimators default to
+`SensorDelay.FASTEST`.
 
 == Low-pass averaging filter
 
@@ -123,7 +107,7 @@ xref:calibration.adoc[Calibration]):
 
 [source,kotlin]
 ----
-val estimator = DoubleFusedGeomagneticAttitudeEstimator(
+val estimator = ComplementaryAttitudeEstimator(
     context,
     location = location,                  // optional
     useWorldMagneticModel = true,

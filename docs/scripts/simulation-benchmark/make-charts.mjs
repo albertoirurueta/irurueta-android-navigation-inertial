@@ -17,8 +17,10 @@ const outputDir = process.argv[3] ?? 'modules/ROOT/images/simulation'
 const SERIES = {
   relativeGyroscope: { label: 'Relative gyroscope', color: '#2a78d6' },
   kalmanRelative: { label: 'Kalman relative', color: '#eb6834' },
-  fused: { label: 'Fused geomagnetic', color: '#1baf7a' },
-  doubleFused: { label: 'Double fused geomagnetic', color: '#eda100' },
+  complementaryTILT_AND_HEADING: { label: 'Complementary (heading)', color: '#1baf7a' },
+  complementaryTILT_ONLY: { label: 'Complementary (tilt only)', color: '#eda100' },
+  relativeGyroscopeEULER: { label: 'Relative gyroscope (Euler)', color: '#7a5bd6' },
+  relativeGyroscopeRUNGE_KUTTA: { label: 'Relative gyroscope (Runge-Kutta)', color: '#2a78d6' },
   referenceGyroscope: { label: 'Reference integrator', color: '#e87ba4' },
   poseStatic: { label: 'Static', color: '#2a78d6' },
   poseTranslation: { label: 'Translation and return', color: '#eb6834' }
@@ -151,12 +153,12 @@ function main () {
     console.error(`No SCENARIO or POSE lines found in ${resultsDir}; run the scenario tests first.`)
     process.exit(1)
   }
-  const find = (scenario, rate, series) => rows.find(r => r.scenario === scenario && r.rate === rate && r.series === series)
+  const find = (scenario, rate, series) => rows.find(r => r.scenario === scenario && r.rate === rate && (r.series === series || (series === 'relativeGyroscope' && r.series === 'relativeGyroscopeRUNGE_KUTTA')))
   mkdirSync(outputDir, { recursive: true })
   const tables = []
 
   // 1. ideal sensors, 200 Hz
-  const processors = ['relativeGyroscope', 'kalmanRelative', 'fused', 'doubleFused']
+  const processors = ['relativeGyroscope', 'kalmanRelative', 'complementaryTILT_AND_HEADING', 'complementaryTILT_ONLY']
   const ideal = [
     { key: 'staticFlat', label: 'Static flat' },
     { key: 'staticYaw90', label: 'Static yaw 90°' },
@@ -181,7 +183,7 @@ function main () {
 
   // 2. tremor against the sample rate
   const rates = [50, 200, 500].map(r => ({ key: r, label: `${r} Hz` }))
-  const tremorSeries = ['relativeGyroscope', 'referenceGyroscope', 'kalmanRelative', 'fused']
+  const tremorSeries = ['relativeGyroscopeEULER', 'relativeGyroscopeRUNGE_KUTTA', 'referenceGyroscope', 'kalmanRelative', 'complementaryTILT_AND_HEADING']
   writeFileSync(join(outputDir, 'tremor-by-rate.svg'), barChart({
     title: 'Hand-held tremor: maximum attitude error against the sample rate',
     subtitle: 'A correct integrator improves with the rate. The relative gyroscope processor stops improving.',
@@ -199,10 +201,10 @@ function main () {
     { key: 'typicalStatic', label: 'Static flat' },
     { key: 'typicalTremor', label: 'Hand-held tremor' }
   ]
-  const typicalSeries = ['kalmanRelative', 'fused', 'doubleFused']
+  const typicalSeries = ['kalmanRelative', 'complementaryTILT_AND_HEADING', 'complementaryTILT_ONLY']
   writeFileSync(join(outputDir, 'typical-phone-200hz.svg'), barChart({
     title: 'Maximum attitude error with typical phone sensor errors, 200 Hz, 10 s',
-    subtitle: 'Uncalibrated bias, scale, cross-coupling and noise. Fused error is the magnetometer bias.',
+    subtitle: 'Uncalibrated bias, scale, cross-coupling and noise. The heading mode error is the magnetometer bias.',
     unit: 'degrees',
     groups: typical,
     series: typicalSeries,

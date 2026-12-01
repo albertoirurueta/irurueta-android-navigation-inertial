@@ -36,10 +36,8 @@ accelerometer/gravity, gyroscope and magnetometer to estimate attitude. Most of 
 it is `true`.
 `useAccelerometerForAttitudeEstimation`:: `true` to also use the accelerometer for leveling, `false` (default) to use
 the gravity sensor for leveling. The accelerometer is always used for device motion.
-`useDoubleFusedAttitudeProcessor`:: in absolute estimators, use the double fused geomagnetic attitude (default
-`true`).
-`useAccurateLevelingProcessor`, `useAccurateRelativeGyroscopeAttitudeProcessor`:: select the accurate leveling and
-Runge-Kutta gyroscope integration variants (both `true` by default).
+`tiltTimeConstant`, `headingTimeConstant`, `stepType`, `accelerationGate`, `magnetometerNormTolerance`:: tuning of the
+complementary attitude filter (see xref:attitude-estimators.adoc[attitude estimators]).
 `useWorldMagneticModel`, `worldMagneticModel`, `timestamp`:: magnetic declination correction for absolute
 estimators.
 `accelerometerSensorType`, `gyroscopeSensorType`, `magnetometerSensorType`, `accelerometerAveragingFilter`:: as in
@@ -47,9 +45,12 @@ xref:attitude-estimators.adoc[attitude estimators]. The documentation suggests a
 accelerometers and gyroscopes for pose estimation, although the uncalibrated types are the defaults.
 `zuptSettings`:: ZUPT configuration (see xref:zupt.adoc[ZUPT]); defaults to no ZUPT.
 
-`LocalPoseEstimator` and `EcefAbsolutePoseEstimator` also expose tuning properties for the attitude fusion, such as
-`useIndirectAttitudeInterpolation`, `attitudeInterpolationValue`, `attitudeIndirectInterpolationWeight`,
-`attitudeOutlierThreshold`, `attitudeOutlierPanicThreshold` and `attitudePanicCounterThreshold`.
+When the attitude is fused (`useAttitudeSensor` is `false`) the three estimators use a single
+`ComplementaryAttitudeProcessor` for both the accelerometer and the gravity sensor input: `TILT_AND_HEADING` mode in the
+local and ECEF estimators and `TILT_ONLY` mode (arbitrary heading) in the relative one. Its equations, parameters and
+limits are described in xref:complementary-attitude.adoc[Complementary attitude filter]. The previous interpolation,
+outlier and panic counter settings, the accurate integrator and leveling switches, the double-fused option and the
+`adjustGravityNorm` option of the local and ECEF estimators no longer exist (see the changelog).
 
 == Results
 

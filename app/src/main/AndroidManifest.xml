@@ -18,13 +18,9 @@
             </intent-filter>
         </activity>
         <activity android:name="com.irurueta.android.navigation.inertial.LevelingEstimatorActivity"/>
-        <activity android:name="com.irurueta.android.navigation.inertial.AccurateLevelingEstimatorActivity"/>
         <activity android:name="com.irurueta.android.navigation.inertial.RelativeGyroscopeAttitudeEstimatorActivity"/>
-        <activity android:name="com.irurueta.android.navigation.inertial.AccurateRelativeGyroscopeAttitudeEstimatorActivity"/>
-        <activity android:name="com.irurueta.android.navigation.inertial.LeveledRelativeAttitudeEstimatorActivity"/>
         <activity android:name="com.irurueta.android.navigation.inertial.GeomagneticAttitudeEstimatorActivity"/>
-        <activity android:name="com.irurueta.android.navigation.inertial.FusedGeomagneticAttitudeEstimatorActivity"/>
-        <activity android:name="com.irurueta.android.navigation.inertial.DoubleFusedGeomagneticAttitudeEstimatorActivity"/>
+        <activity android:name="com.irurueta.android.navigation.inertial.ComplementaryAttitudeEstimatorActivity"/>
         <activity android:name="com.irurueta.android.navigation.inertial.PoseEstimatorActivity"/>
         <activity android:name="com.irurueta.android.navigation.inertial.LocalPoseEstimatorActivity"/>
         <activity android:name="com.irurueta.android.navigation.inertial.RelativePoseEstimatorActivity"/>

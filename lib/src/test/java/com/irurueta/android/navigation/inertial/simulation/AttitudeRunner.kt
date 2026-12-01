@@ -17,9 +17,8 @@
 package com.irurueta.android.navigation.inertial.simulation
 
 import com.irurueta.android.navigation.inertial.ENUtoNEDConverter
-import com.irurueta.android.navigation.inertial.processors.attitude.AccelerometerFusedGeomagneticAttitudeProcessor
-import com.irurueta.android.navigation.inertial.processors.attitude.DoubleFusedGeomagneticAttitudeProcessor
-import com.irurueta.android.navigation.inertial.processors.attitude.FusedGeomagneticAttitudeProcessor
+import com.irurueta.android.navigation.inertial.processors.attitude.ComplementaryAttitudeProcessor
+import com.irurueta.android.navigation.inertial.processors.attitude.GeomagneticAttitudeProcessor
 import com.irurueta.android.navigation.inertial.processors.attitude.KalmanRelativeAttitudeProcessor
 import com.irurueta.android.navigation.inertial.processors.attitude.RelativeGyroscopeAttitudeProcessor
 import com.irurueta.geometry.Quaternion
@@ -80,33 +79,16 @@ object AttitudeRunner {
     }
 
     /**
-     * Adapter for [FusedGeomagneticAttitudeProcessor] (gravity + gyroscope + magnetometer).
-     * Output is absolute, so no alignment is needed.
+     * Adapter for [GeomagneticAttitudeProcessor] (gravity + magnetometer, no gyroscope). Output is
+     * absolute, so no alignment is needed.
      *
      * @param processor processor to wrap; configure it before the run.
      * @return adapter.
      */
-    fun fusedGeomagnetic(
-        processor: FusedGeomagneticAttitudeProcessor = FusedGeomagneticAttitudeProcessor()
+    fun geomagnetic(
+        processor: GeomagneticAttitudeProcessor = GeomagneticAttitudeProcessor()
     ) = AttitudeRunnerAdapter { sample ->
-        if (processor.process(sample.toSyncedGravityGyroscopeMagnetometer())) {
-            nedToEnu(processor.fusedAttitude)
-        } else {
-            null
-        }
-    }
-
-    /**
-     * Adapter for [DoubleFusedGeomagneticAttitudeProcessor] (gravity + gyroscope +
-     * magnetometer). Output is absolute, so no alignment is needed.
-     *
-     * @param processor processor to wrap; configure it before the run.
-     * @return adapter.
-     */
-    fun doubleFusedGeomagnetic(
-        processor: DoubleFusedGeomagneticAttitudeProcessor = DoubleFusedGeomagneticAttitudeProcessor()
-    ) = AttitudeRunnerAdapter { sample ->
-        if (processor.process(sample.toSyncedGravityGyroscopeMagnetometer())) {
+        if (processor.process(sample.toSyncedGravityMagnetometer())) {
             nedToEnu(processor.fusedAttitude)
         } else {
             null
@@ -157,21 +139,43 @@ object AttitudeRunner {
     }
 
     /**
-     * Adapter for [AccelerometerFusedGeomagneticAttitudeProcessor], which estimates gravity from
-     * the raw accelerometer instead of the gravity sensor, so linear acceleration and
-     * accelerometer errors reach its leveling.
+     * Adapter for [ComplementaryAttitudeProcessor]. In
+     * [ComplementaryAttitudeProcessor.Mode.TILT_AND_HEADING] the output is absolute and no
+     * alignment is applied. In [ComplementaryAttitudeProcessor.Mode.TILT_ONLY] the heading is
+     * arbitrary, so the output is aligned to the truth at the first estimate.
      *
-     * @param processor processor to drive.
-     * @return adapter returning the fused ENU device attitude.
+     * @param mode filter mode, used only when [processor] is not provided.
+     * @param processor processor to wrap; configure it before the run.
+     * @param useAccelerometer true to feed the raw accelerometer, false to feed the gravity sensor.
+     * @return adapter.
      */
-    fun accelerometerFusedGeomagnetic(
-        processor: AccelerometerFusedGeomagneticAttitudeProcessor =
-            AccelerometerFusedGeomagneticAttitudeProcessor()
-    ) = AttitudeRunnerAdapter { sample ->
-        if (processor.process(sample.toSyncedAccelerometerGyroscopeMagnetometer())) {
-            nedToEnu(processor.fusedAttitude)
-        } else {
-            null
+    fun complementary(
+        mode: ComplementaryAttitudeProcessor.Mode = ComplementaryAttitudeProcessor.Mode.TILT_AND_HEADING,
+        processor: ComplementaryAttitudeProcessor = ComplementaryAttitudeProcessor(mode),
+        useAccelerometer: Boolean = false
+    ): AttitudeRunnerAdapter {
+        val aligner = Aligner()
+        val heading = processor.mode == ComplementaryAttitudeProcessor.Mode.TILT_AND_HEADING
+        return AttitudeRunnerAdapter { sample ->
+            val processed = if (heading) {
+                if (useAccelerometer) {
+                    processor.process(sample.toSyncedAccelerometerGyroscopeMagnetometer())
+                } else {
+                    processor.process(sample.toSyncedGravityGyroscopeMagnetometer())
+                }
+            } else {
+                if (useAccelerometer) {
+                    processor.process(sample.toSyncedAccelerometerGyroscope())
+                } else {
+                    processor.process(sample.toSyncedGravityGyroscope())
+                }
+            }
+            if (processed) {
+                val enu = nedToEnu(processor.fusedAttitude)
+                if (heading) enu else aligner.align(enu, sample)
+            } else {
+                null
+            }
         }
     }
 

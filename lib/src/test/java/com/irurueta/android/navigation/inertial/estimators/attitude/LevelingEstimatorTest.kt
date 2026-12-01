@@ -97,7 +97,7 @@ class LevelingEstimatorTest {
 
         // check
         assertSame(context, estimator.context)
-        assertEquals(SensorDelay.FASTEST, estimator.sensorDelay)
+        assertEquals(SensorDelay.GAME, estimator.sensorDelay)
         assertTrue(estimator.useAccelerometer)
         assertEquals(
             AccelerometerSensorType.ACCELEROMETER_UNCALIBRATED,
@@ -127,6 +127,22 @@ class LevelingEstimatorTest {
         requireNotNull(accelerometerGravityProcessor)
         assertNull(accelerometerGravityProcessor.location)
         assertTrue(accelerometerGravityProcessor.adjustGravityNorm)
+    }
+
+    @Test
+    fun constructor_whenAveragingFilter_forwardsItToAccelerometerGravityProcessor() {
+        every { context.getSystemService(Context.SENSOR_SERVICE) }.returns(sensorManager)
+        every { sensorManager.getDefaultSensor(AccelerometerSensorType.ACCELEROMETER_UNCALIBRATED.value) }
+            .returns(accelerometerSensor)
+
+        val filter = MeanAveragingFilter<AccelerationUnit, Acceleration, AccelerationTriad>()
+        val estimator = LevelingEstimator(context, accelerometerAveragingFilter = filter)
+
+        val gravityProcessor: AccelerometerGravityProcessor? =
+            estimator.getPrivateProperty("accelerometerGravityProcessor")
+        requireNotNull(gravityProcessor)
+
+        assertSame(filter, gravityProcessor.averagingFilter)
     }
 
     @Test

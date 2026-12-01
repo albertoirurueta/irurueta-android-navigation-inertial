@@ -41,8 +41,8 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Sample screen that records the raw accelerometer, gyroscope, magnetometer and gravity streams
- * to a CSV file (see [SensorRecordingWriter]) so they can be replayed in the library tests.
+ * Sample screen that records the raw accelerometer, gyroscope, magnetometer, gravity and Android rotation vector
+ * streams to a CSV file (see [SensorRecordingWriter]) so they can be replayed in the library tests.
  *
  * Sensor callbacks are delivered on a dedicated background thread, which also writes the file,
  * so the main thread never does I/O. The file is flushed on stop and in [onPause] (which also
@@ -180,7 +180,8 @@ class SensorRecorderActivity : AppCompatActivity(), SensorEventListener {
             Sensor.TYPE_ACCELEROMETER to "ACCELEROMETER",
             Sensor.TYPE_GYROSCOPE to "GYROSCOPE",
             Sensor.TYPE_MAGNETIC_FIELD to "MAGNETOMETER",
-            Sensor.TYPE_GRAVITY to "GRAVITY"
+            Sensor.TYPE_GRAVITY to "GRAVITY",
+            Sensor.TYPE_ROTATION_VECTOR to "ROTATION_VECTOR"
         )
     }
 }

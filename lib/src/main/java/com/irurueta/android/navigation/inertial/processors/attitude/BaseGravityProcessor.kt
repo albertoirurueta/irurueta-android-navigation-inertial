@@ -26,24 +26,74 @@ import com.irurueta.navigation.inertial.NEDGravity
 import com.irurueta.navigation.inertial.calibration.AccelerationTriad
 import com.irurueta.navigation.inertial.estimators.NEDGravityEstimator
 import com.irurueta.units.AccelerationUnit
+import kotlin.math.abs
 import kotlin.math.sqrt
 
 /**
  * Base class for a gravity processor.
- * Collects accelerometer or gravity sensor measurements and processed them and converts
+ * Collects accelerometer or gravity sensor measurements and process them and converts
  * them to NED coordinates.
  *
- * @property location current device location.
+ * Samples whose norm is (almost) zero, as happens in free fall, cannot define a gravity direction.
+ * They are discarded: the previous gravity is kept, [process] returns false and listeners are not
+ * notified, so no NaN is ever propagated.
+ *
+ * Samples whose norm differs from the expected gravity norm by more than [accelerationGate]
+ * (i.e. `| |a| - g | > gate`) are dominated by linear acceleration, so the sensed direction is not
+ * the gravity direction. They are still processed, but [isReliable] is set to false so that
+ * attitude fusion filters can reduce the weight of the accelerometer.
+ *
+ * At rest the accelerometer measures specific force, the reaction to gravity, which is `-g` on the
+ * NED down axis (Groves, eq. 5.100), so the gravity direction is obtained from the (low-pass
+ * filtered) measurement. Gravity sensors report the gravity vector directly.
+ *
  * @property adjustGravityNorm indicates whether gravity norm must be adjusted to either Earth
  * standard norm, or norm at provided location. If no location is provided, this should only be
  * enabled when device is close to sea level.
  * @property processorListener listener to notify new gravity measurements.
+ * @param location current device location.
  */
 abstract class BaseGravityProcessor<T : SensorMeasurement<T>>(
-    var location: Location?,
+    location: Location?,
     var adjustGravityNorm: Boolean,
     var processorListener: OnProcessedListener<T>?
 ) {
+
+    /**
+     * Current device location. Setting a new value invalidates the cached [expectedGravityNorm].
+     * If the same instance is modified in place, it must be set again to refresh the cache.
+     */
+    var location: Location? = location
+        set(value) {
+            field = value
+            cachedExpectedGravityNorm = Double.NaN
+        }
+
+    /**
+     * Maximum allowed difference, expressed in meters per squared second (m/s^2), between the norm
+     * of a sample and the expected gravity norm for the sample to be considered reliable.
+     * Default value is 10 % of standard gravity.
+     *
+     * @throws IllegalArgumentException if provided value is negative or NaN.
+     */
+    var accelerationGate: Double = DEFAULT_ACCELERATION_GATE
+        @Throws(IllegalArgumentException::class)
+        set(value) {
+            require(value >= 0.0)
+            field = value
+        }
+
+    /**
+     * Indicates whether the last processed sample is reliable as a gravity measurement, that is,
+     * its norm is within [accelerationGate] of [expectedGravityNorm].
+     */
+    var isReliable: Boolean = true
+        private set
+
+    /**
+     * Cached expected gravity norm for current location. NaN when not computed.
+     */
+    private var cachedExpectedGravityNorm = Double.NaN
 
     /**
      * Gravity expressed in NED coordinates.
@@ -113,6 +163,8 @@ abstract class BaseGravityProcessor<T : SensorMeasurement<T>>(
     /**
      * Updates provided triad to contain gravity component of specific force expressed in NED
      * coordinates and in meters per squared second (m/s^2).
+     *
+     * @param result instance where gravity expressed in NED coordinates will be stored.
      */
     fun getGravity(result: AccelerationTriad) {
         result.setValueCoordinatesAndUnit(
@@ -139,18 +191,22 @@ abstract class BaseGravityProcessor<T : SensorMeasurement<T>>(
     /**
      * Gets expected gravity norm at provided location.
      * If No location is provided, average gravity at sea level is returned instead.
-     * This value will be used to adjust to adjust gravity norm if [adjustGravityNorm] is true.
+     * This value will be used to adjust gravity norm if [adjustGravityNorm] is true.
+     * It is computed once per location and cached.
      */
     val expectedGravityNorm: Double
         get() {
-            val location = this.location
-            return if (location != null) {
-                location.toNEDPosition(nedPosition)
-                NEDGravityEstimator.estimateGravity(nedPosition, nedGravity)
-                nedGravity.norm
-            } else {
-                GRAVITY_EARTH
+            if (cachedExpectedGravityNorm.isNaN()) {
+                val location = this.location
+                cachedExpectedGravityNorm = if (location != null) {
+                    location.toNEDPosition(nedPosition)
+                    NEDGravityEstimator.estimateGravity(nedPosition, nedGravity)
+                    nedGravity.norm
+                } else {
+                    GRAVITY_EARTH
+                }
             }
+            return cachedExpectedGravityNorm
         }
 
     /**
@@ -167,24 +223,32 @@ abstract class BaseGravityProcessor<T : SensorMeasurement<T>>(
 
     /**
      * Resets this processor to its initial values.
+     * Subclasses holding filter state must override this method, call super and reset it.
      */
-    fun reset() {
+    open fun reset() {
         gx = 0.0
         gy = 0.0
         gz = 0.0
         timestamp = 0L
         accuracy = null
+        isReliable = true
+        triad.setValueCoordinatesAndUnit(0.0, 0.0, 0.0, AccelerationUnit.METERS_PER_SQUARED_SECOND)
     }
 
     /**
-     * Adjusts norm (only if [adjustGravityNorm] is true).
+     * Adjusts norm (only if [adjustGravityNorm] is true and norm is not degenerate).
      */
     protected fun adjustNorm() {
         if (!adjustGravityNorm) {
             return
         }
 
-        val factor = expectedGravityNorm / gravityNorm
+        val norm = gravityNorm
+        if (norm < MIN_NORM) {
+            return
+        }
+
+        val factor = expectedGravityNorm / norm
         gx *= factor
         gy *= factor
         gz *= factor
@@ -196,17 +260,34 @@ abstract class BaseGravityProcessor<T : SensorMeasurement<T>>(
      * @param measurement measurement expressed in ENU or NED coordinates system to be processed.
      * @param timestamp optional timestamp that can be provided to override timestamp associated to
      * accelerometer or gravity measurement. If not set, the timestamp from measurement is used.
+     * @param sampleNorm norm of the raw (unfiltered) sample, used to determine [isReliable].
+     * @return true if gravity was updated and listeners notified, false if the sensed gravity
+     * norm is degenerate (e.g. free fall) and the sample was discarded.
      */
-    protected fun finishProcessingAndNotify(measurement: T, timestamp: Long) {
-        gx = triad.valueX
-        gy = triad.valueY
-        gz = triad.valueZ
+    protected fun finishProcessingAndNotify(
+        measurement: T,
+        timestamp: Long,
+        sampleNorm: Double
+    ): Boolean {
+        val x = triad.valueX
+        val y = triad.valueY
+        val z = triad.valueZ
+        if (!(sqrt(x * x + y * y + z * z) >= MIN_NORM)) {
+            return false
+        }
+
+        gx = x
+        gy = y
+        gz = z
+
+        isReliable = abs(sampleNorm - expectedGravityNorm) <= accelerationGate
 
         adjustNorm()
 
         this.timestamp = timestamp
         accuracy = measurement.accuracy
         processorListener?.onProcessed(this, gx, gy, gz, this.timestamp, accuracy)
+        return true
     }
 
     /**
@@ -242,8 +323,18 @@ abstract class BaseGravityProcessor<T : SensorMeasurement<T>>(
     private companion object {
         /**
          * Constant defining average acceleration due to gravity at Earth's sea level.
-         * This is roughly 9.81 m/s¨2.
+         * This is roughly 9.81 m/s^2.
          */
         const val GRAVITY_EARTH = SensorManager.GRAVITY_EARTH.toDouble()
+
+        /**
+         * Default acceleration gate: 10 % of standard gravity, in m/s^2.
+         */
+        const val DEFAULT_ACCELERATION_GATE = 0.1 * GRAVITY_EARTH
+
+        /**
+         * Norms below this value (m/s^2) are considered degenerate (free fall).
+         */
+        const val MIN_NORM = 1e-3
     }
 }

@@ -17,29 +17,33 @@
 package com.irurueta.android.navigation.inertial.processors.pose
 
 import android.location.Location
+import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerGyroscopeAndMagnetometerSyncedSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorMeasurement
+import com.irurueta.android.navigation.inertial.collectors.measurements.GravityGyroscopeAndMagnetometerSyncedSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.GyroscopeSensorMeasurement
-import com.irurueta.android.navigation.inertial.collectors.measurements.MagnetometerSensorMeasurement
-import com.irurueta.android.navigation.inertial.collectors.measurements.SensorMeasurement
-import com.irurueta.android.navigation.inertial.collectors.measurements.SyncedSensorMeasurement
-import com.irurueta.android.navigation.inertial.processors.attitude.BaseFusedGeomagneticAttitudeProcessor
+import com.irurueta.android.navigation.inertial.processors.attitude.ComplementaryAttitudeProcessor
 import com.irurueta.navigation.frames.NEDVelocity
-import com.irurueta.navigation.inertial.calibration.AccelerationTriad
 import com.irurueta.navigation.inertial.wmm.WorldMagneticModel
 import java.util.Date
 
 /**
  * Base class to estimate absolute pose using local plane navigation.
  * This class estimates device attitude by fusing gravity/accelerometer, gyroscope and magnetometer
- * measurements.
+ * measurements with a [ComplementaryAttitudeProcessor] working in
+ * [ComplementaryAttitudeProcessor.Mode.TILT_AND_HEADING] mode.
  * Accelerometer and gyroscope are then taken into account to update device position.
  *
- * @property initialLocation initial device location.
- * @property initialVelocity initial velocity of device expressed in NED coordinates.
- * @property estimatePoseTransformation true to estimate 3D metric pose transformation.
- * @property processorListener listener to notify new poses.
+ * The attitude filter (equations, parameters and limits) is documented in
+ * [ComplementaryAttitudeProcessor]. Position is obtained by integrating the specific force rotated
+ * to the navigation frame after compensating gravity (Groves, sections 5.2-5.4); an IMU alone
+ * drifts quadratically with time, so the position is only meaningful for short intervals.
+ *
+ * @param initialLocation initial device location.
+ * @param initialVelocity initial velocity of device expressed in NED coordinates.
+ * @param estimatePoseTransformation true to estimate 3D metric pose transformation.
+ * @param processorListener listener to notify new poses.
  */
-abstract class BaseFusedLocalPoseProcessor<M : SensorMeasurement<M>, S : SyncedSensorMeasurement<S>>(
+abstract class BaseFusedLocalPoseProcessor(
     initialLocation: Location,
     initialVelocity: NEDVelocity,
     estimatePoseTransformation: Boolean,
@@ -54,43 +58,8 @@ abstract class BaseFusedLocalPoseProcessor<M : SensorMeasurement<M>, S : SyncedS
      * Attitude processor in charge of fusing accelerometer/gravity + gyroscope and magnetometer
      * measurements to estimate current device attitude.
      */
-    protected abstract val attitudeProcessor: BaseFusedGeomagneticAttitudeProcessor<M, *>
-
-    /**
-     * X-coordinates of last sensed gravity component of specific force expressed in NED coordinates
-     * and in meters per squared second (m/s^2).
-     */
-    val gx: Double
-        get() = attitudeProcessor.gx
-
-    /**
-     * Y-coordinate of last sensed gravity component of specific force expressed in NED coordinates
-     * and in meters per squared second (m/s^2).
-     */
-    val gy: Double
-        get() = attitudeProcessor.gy
-
-    /**
-     * Z-coordinate of last sensed gravity component of specific force expressed in NED coordinates
-     * and in meters per squared second (m/s^2).
-     */
-    val gz: Double
-        get() = attitudeProcessor.gz
-
-    /**
-     * Gets a new triad containing gravity component of specific force expressed in NED coordinates
-     * and in meters per squared second (m/s^2).
-     */
-    val gravity: AccelerationTriad
-        get() = attitudeProcessor.gravity
-
-    /**
-     * Updates provided triad to contain gravity component of specific force expressed in NED
-     * coordinates and in meters per squared second (m/s^2).
-     */
-    fun getGravity(result: AccelerationTriad) {
-        attitudeProcessor.getGravity(result)
-    }
+    protected val attitudeProcessor =
+        ComplementaryAttitudeProcessor(ComplementaryAttitudeProcessor.Mode.TILT_AND_HEADING)
 
     /**
      * Timestamp being used when World Magnetic Model is evaluated to obtain current magnetic
@@ -104,22 +73,9 @@ abstract class BaseFusedLocalPoseProcessor<M : SensorMeasurement<M>, S : SyncedS
         }
 
     /**
-     * Indicates whether accurate leveling must be used or not.
-     *
-     * @throws IllegalStateException if set to true and no location is available.
-     */
-    var useAccurateLevelingProcessor: Boolean
-        get() = attitudeProcessor.useAccurateLevelingProcessor
-        @Throws(IllegalStateException::class)
-        set(value) {
-            attitudeProcessor.useAccurateLevelingProcessor = value
-        }
-
-    /**
-     * Indicates whether world magnetic model is taken into account to adjust attitude yaw angle by
-     * current magnetic declination based on current World Magnetic Model, location and timestamp.
-     * If null, the default model is used if [useWorldMagneticModel] is
-     * true. If [useWorldMagneticModel] is false, this is ignored.
+     * World magnetic model used to adjust attitude yaw angle by current magnetic declination.
+     * If null, the default model is used if [useWorldMagneticModel] is true. If
+     * [useWorldMagneticModel] is false, this is ignored.
      */
     var worldMagneticModel: WorldMagneticModel?
         get() = attitudeProcessor.worldMagneticModel
@@ -130,8 +86,6 @@ abstract class BaseFusedLocalPoseProcessor<M : SensorMeasurement<M>, S : SyncedS
     /**
      * Indicates whether world magnetic model is taken into account to adjust attitude yaw angle by
      * current magnetic declination based on current World Magnetic Model, location and timestamp.
-     * If null, the default model is used if [useWorldMagneticModel] is
-     * true. If [useWorldMagneticModel] is false, this is ignored.
      */
     var useWorldMagneticModel: Boolean
         get() = attitudeProcessor.useWorldMagneticModel
@@ -140,112 +94,61 @@ abstract class BaseFusedLocalPoseProcessor<M : SensorMeasurement<M>, S : SyncedS
         }
 
     /**
-     * Indicates whether accurate non-leveled relative attitude processor must be used or not.
-     */
-    var useAccurateRelativeGyroscopeAttitudeProcessor: Boolean
-        get() = attitudeProcessor.useAccurateRelativeGyroscopeAttitudeProcessor
-        set(value) {
-            attitudeProcessor.useAccurateRelativeGyroscopeAttitudeProcessor = value
-        }
-
-    /**
-     * Indicates whether fusion between leveling and relative attitudes occurs based
-     * on changing interpolation value that depends on actual relative attitude rotation
-     * velocity.
-     */
-    var useIndirectAttitudeInterpolation: Boolean
-        get() = attitudeProcessor.useIndirectInterpolation
-        set(value) {
-            attitudeProcessor.useIndirectInterpolation = value
-        }
-
-    /**
-     * Interpolation value to be used to combine both leveling and relative attitudes.
-     * Must be between 0.0 and 1.0 (both included).
-     * The closer to 0.0 this value is, the more resemblance the result will have to a pure
-     * leveling (which feels more jerky). On the contrary, the closer to 1.0 this value is,
-     * the more resemblance the result will have to a pure non-leveled relative attitude (which
-     * feels softer but might have arbitrary roll and pitch Euler angles).
-     *
-     * @throws IllegalArgumentException if value is not between 0.0 and 1.0 (both included).
-     */
-    var attitudeInterpolationValue: Double
-        get() = attitudeProcessor.interpolationValue
-        @Throws(IllegalArgumentException::class)
-        set(value) {
-            attitudeProcessor.interpolationValue = value
-        }
-
-    /**
-     * Factor to take into account when interpolation value is computed and
-     * [useIndirectAttitudeInterpolation] is enabled to determine actual interpolation value based
-     * on current relative attitude rotation velocity.
+     * Time constant, expressed in seconds, of the gravity (tilt) correction of the attitude.
      *
      * @throws IllegalArgumentException if value is zero or negative.
      */
-    var attitudeIndirectInterpolationWeight: Double
-        get() = attitudeProcessor.indirectInterpolationWeight
+    var tiltTimeConstant: Double
+        get() = attitudeProcessor.tiltTimeConstant
         @Throws(IllegalArgumentException::class)
         set(value) {
-            attitudeProcessor.indirectInterpolationWeight = value
+            attitudeProcessor.tiltTimeConstant = value
         }
 
     /**
-     * Time interval expressed in seconds between consecutive gyroscope measurements
-     */
-    val gyroscopeTimeIntervalSeconds
-        get() = attitudeProcessor.gyroscopeTimeIntervalSeconds
-
-    /**
-     * Threshold to determine that current geomagnetic attitude appears to be an outlier respect
-     * to estimated fused attitude.
-     * When geomagnetic attitude and fused attitudes diverge, fusion is not performed, and instead
-     * only gyroscope relative attitude is used for fusion estimation.
+     * Time constant, expressed in seconds, of the magnetic heading correction of the attitude.
      *
-     * @throws IllegalArgumentException if value is not between 0.0 and 1.0 (both included).
+     * @throws IllegalArgumentException if value is zero or negative.
      */
-    var attitudeOutlierThreshold: Double
-        get() = attitudeProcessor.outlierThreshold
+    var headingTimeConstant: Double
+        get() = attitudeProcessor.headingTimeConstant
         @Throws(IllegalArgumentException::class)
         set(value) {
-            attitudeProcessor.outlierThreshold = value
+            attitudeProcessor.headingTimeConstant = value
         }
 
     /**
-     * Threshold to determine that geomagnetic attitude has largely diverged and if situation is not
-     * reverted soon, attitude will be reset to geomagnetic one.
+     * Numerical integration step used to integrate gyroscope measurements.
+     */
+    var stepType: ComplementaryAttitudeProcessor.StepType
+        get() = attitudeProcessor.stepType
+        set(value) {
+            attitudeProcessor.stepType = value
+        }
+
+    /**
+     * Maximum deviation, in m/s^2, between the norm of the measured specific force and the
+     * expected gravity norm for the tilt correction to be applied.
      *
-     * @throws IllegalArgumentException if value is not between 0.0 and 1.0 (both included).
+     * @throws IllegalArgumentException if value is zero or negative.
      */
-    var attitudeOutlierPanicThreshold: Double
-        get() = attitudeProcessor.outlierPanicThreshold
+    var accelerationGate: Double
+        get() = attitudeProcessor.accelerationGate
         @Throws(IllegalArgumentException::class)
         set(value) {
-            attitudeProcessor.outlierPanicThreshold = value
+            attitudeProcessor.accelerationGate = value
         }
 
     /**
-     * Threshold to determine when fused attitude has largely diverged for a given
-     * number of samples and must be reset.
+     * Relative tolerance of the magnetometer norm for the heading correction to be applied.
      *
-     * @throws IllegalArgumentException if provided value is zero or negative.
+     * @throws IllegalArgumentException if value is zero or negative.
      */
-    var attitudePanicCounterThreshold: Int
-        get() = attitudeProcessor.panicCounterThreshold
+    var magnetometerNormTolerance: Double
+        get() = attitudeProcessor.magnetometerNormTolerance
         @Throws(IllegalArgumentException::class)
         set(value) {
-            attitudeProcessor.panicCounterThreshold = value
-        }
-
-    /**
-     * Indicates whether gravity norm must be adjusted to either Earth
-     * standard norm, or norm at provided location. If no location is provided, this should only be
-     * enabled when device is close to sea level.
-     */
-    var adjustGravityNorm: Boolean
-        get() = attitudeProcessor.adjustGravityNorm
-        set(value) {
-            attitudeProcessor.adjustGravityNorm = value
+            attitudeProcessor.magnetometerNormTolerance = value
         }
 
     /**
@@ -257,27 +160,32 @@ abstract class BaseFusedLocalPoseProcessor<M : SensorMeasurement<M>, S : SyncedS
     }
 
     /**
-     * Processes measurements to estimate current attitude.
+     * Processes measurements to estimate current attitude using accelerometer.
      *
-     * @param accelerometerOrGravityMeasurement accelerometer or gravity measurement.
-     * @param gyroscopeMeasurement gyroscope measurement.
-     * @param magnetometerMeasurement magnetometer measurement.
-     * @param timestamp timestamp when all measurements are assume to occur.
+     * @param syncedMeasurement accelerometer, gyroscope and magnetometer synced measurement.
      * @return true if new fused absolute attitude is processed, false otherwise.
      */
     protected fun processAttitude(
-        accelerometerOrGravityMeasurement: M,
-        gyroscopeMeasurement: GyroscopeSensorMeasurement,
-        magnetometerMeasurement: MagnetometerSensorMeasurement,
-        timestamp: Long
+        syncedMeasurement: AccelerometerGyroscopeAndMagnetometerSyncedSensorMeasurement
     ): Boolean {
-        return if (attitudeProcessor.process(
-                accelerometerOrGravityMeasurement,
-                gyroscopeMeasurement,
-                magnetometerMeasurement,
-                timestamp
-            )
-        ) {
+        return if (attitudeProcessor.process(syncedMeasurement)) {
+            attitudeProcessor.fusedAttitude.copyTo(currentAttitude)
+            true
+        } else {
+            false
+        }
+    }
+
+    /**
+     * Processes measurements to estimate current attitude using gravity.
+     *
+     * @param syncedMeasurement gravity, gyroscope and magnetometer synced measurement.
+     * @return true if new fused absolute attitude is processed, false otherwise.
+     */
+    protected fun processAttitude(
+        syncedMeasurement: GravityGyroscopeAndMagnetometerSyncedSensorMeasurement
+    ): Boolean {
+        return if (attitudeProcessor.process(syncedMeasurement)) {
             attitudeProcessor.fusedAttitude.copyTo(currentAttitude)
             true
         } else {

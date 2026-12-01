@@ -23,6 +23,8 @@ import com.irurueta.android.navigation.inertial.simulation.ImuErrorModel
 import com.irurueta.android.navigation.inertial.simulation.SensorStreamSimulator
 import com.irurueta.android.navigation.inertial.simulation.Trajectories
 import com.irurueta.android.navigation.inertial.simulation.Trajectory
+import com.irurueta.android.navigation.inertial.processors.attitude.ComplementaryAttitudeProcessor
+import com.irurueta.android.navigation.inertial.processors.attitude.RelativeGyroscopeAttitudeProcessor
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -47,12 +49,10 @@ import org.robolectric.RobolectricTestRunner
  *
  * Cases known to be wrong in the current code are listed here and are NOT asserted (nor is the
  * buggy value asserted as correct); they appear in the printed table only:
- * - `FusedGeomagneticAttitudeProcessor` and `DoubleFusedGeomagneticAttitudeProcessor` while
- *   rotating: error of 2° to 30°, strongly dependent on the sampling rate (gyroscope increment on
- *   the wrong side and fixed per-sample filter gain, issue #14; see `KnownBugScenariosTest`).
- * - The same processors return NaN attitudes in the upright portrait pose (issue #14).
  * - `RelativeGyroscopeAttitudeProcessor` under hand tremor shows 0.4°-1.7° of error with
  *   noise-free data, not understood yet; left for the follow-up issues.
+ * - `ComplementaryAttitudeProcessor` (which replaced the removed fused processors) runs every scenario in
+ *   both modes below 2° (see `ComplementaryScenariosTest` for the per-item scenarios of issue #14).
  * - Position and velocity are covered by `PoseScenariosTest` (issues #16 and #17).
  */
 @RunWith(RobolectricTestRunner::class)
@@ -99,8 +99,7 @@ class AttitudeScenariosTest {
      */
     private fun checkNonRotating(
         scenario: String,
-        trajectory: Trajectory,
-        includeFused: Boolean
+        trajectory: Trajectory
     ) {
         for (rate in ScenarioSupport.RATES_HZ) {
             assertBelow(
@@ -113,38 +112,22 @@ class AttitudeScenariosTest {
                 run(scenario, trajectory, rate, "kalmanRelative", AttitudeRunner.kalmanRelative()),
                 1.0
             )
-            if (includeFused) {
-                assertBelow(
-                    scenario, "fused", rate,
-                    run(scenario, trajectory, rate, "fused", AttitudeRunner.fusedGeomagnetic()),
-                    1.0
-                )
-                assertBelow(
-                    scenario, "doubleFused", rate,
-                    run(
-                        scenario, trajectory, rate, "doubleFused",
-                        AttitudeRunner.doubleFusedGeomagnetic()
-                    ),
-                    1.0
-                )
-            }
         }
     }
 
     @Test
     fun staticFlat_allProcessorsTrackTruth() {
-        checkNonRotating("staticFlat", Trajectories.staticFlat(5.0), true)
+        checkNonRotating("staticFlat", Trajectories.staticFlat(5.0))
     }
 
     @Test
     fun staticUprightPortrait_validProcessorsTrackTruth() {
-        // fused processors return NaN here (issue #14), so they are not asserted
-        checkNonRotating("staticUpright", Trajectories.staticUprightPortrait(5.0), false)
+        checkNonRotating("staticUpright", Trajectories.staticUprightPortrait(5.0))
     }
 
     @Test
     fun staticYaw90_allProcessorsTrackTruth() {
-        checkNonRotating("staticYaw90", Trajectories.staticYaw(90.0, 5.0), true)
+        checkNonRotating("staticYaw90", Trajectories.staticYaw(90.0, 5.0))
     }
 
     @Test
@@ -167,12 +150,6 @@ class AttitudeScenariosTest {
                     scenario, "kalmanRelative", rate,
                     run(scenario, trajectory, rate, "kalmanRelative", AttitudeRunner.kalmanRelative()),
                     1.0
-                )
-                // fused processors: known to be wrong while rotating (issue #14), table only
-                run(scenario, trajectory, rate, "fused", AttitudeRunner.fusedGeomagnetic())
-                run(
-                    scenario, trajectory, rate, "doubleFused",
-                    AttitudeRunner.doubleFusedGeomagnetic()
                 )
             }
         }
@@ -203,7 +180,7 @@ class AttitudeScenariosTest {
     @Test
     fun slowTranslationAndReturn_attitudeIsConstant() {
         checkNonRotating(
-            "translation", Trajectories.slowTranslationAndReturn(1.0, 4.0), true
+            "translation", Trajectories.slowTranslationAndReturn(1.0, 4.0)
         )
     }
 
@@ -217,29 +194,26 @@ class AttitudeScenariosTest {
                 run("tremor", trajectory, rate, "kalmanRelative", AttitudeRunner.kalmanRelative()),
                 1.0
             )
-            assertBelow(
-                "tremor", "fused", rate,
-                run("tremor", trajectory, rate, "fused", AttitudeRunner.fusedGeomagnetic()),
-                2.0
-            )
-            assertBelow(
-                "tremor", "doubleFused", rate,
-                run(
-                    "tremor", trajectory, rate, "doubleFused",
-                    AttitudeRunner.doubleFusedGeomagnetic()
-                ),
-                2.0
-            )
-            // RelativeGyroscopeAttitudeProcessor applies the increment on the left (issue #14,
-            // point 2), which is only exact for single-axis rotation: table only here, asserted
-            // in KnownBugScenariosTest. The reference integrator below proves the trajectory
-            // and the harness are right; its left-multiplied variant reproduces the processor
-            // (0.5866 deg at 500 Hz for both) and is also table only.
-            run("tremor", trajectory, rate, "relativeGyroscope", AttitudeRunner.relativeGyroscope())
+            // the processor multiplies the increment on the right (issue #14, point 2), so it
+            // must stay close to the right-multiplied reference integrator at every rate
             val reference = run(
                 "tremor", trajectory, rate, "referenceGyroscope",
                 ScenarioSupport.referenceGyroscopeIntegrator()
             )
+            val limitDeg = 1.2 * Math.toDegrees(reference.max())
+            for (stepType in RelativeGyroscopeAttitudeProcessor.StepType.values()) {
+                val name = "relativeGyroscope$stepType"
+                val result = run(
+                    "tremor", trajectory, rate, name,
+                    AttitudeRunner.relativeGyroscope(
+                        RelativeGyroscopeAttitudeProcessor(stepType = stepType)
+                    )
+                )
+                val maxDeg = Math.toDegrees(result.max())
+                assertTrue(
+                    "$name $rate Hz: max error $maxDeg deg > $limitDeg deg", maxDeg <= limitDeg
+                )
+            }
             referenceMaxDeg.add(Math.toDegrees(reference.max()))
             run(
                 "tremor", trajectory, rate, "leftMultipliedGyroscope",
@@ -266,15 +240,15 @@ class AttitudeScenariosTest {
      * field so this offset does not use up their tolerances.
      */
     @Test
-    fun declination_fusedHeadingOffsetEqualsDeclination() {
+    fun declination_complementaryHeadingOffsetEqualsDeclination() {
         val field = doubleArrayOf(-0.4, 24.5, -36.0)
         val declinationDeg = Math.toDegrees(Math.atan2(0.4, 24.5))
         for (rate in ScenarioSupport.RATES_HZ) {
             val samples = SensorStreamSimulator.simulate(
                 Trajectories.staticFlat(5.0), rate, magneticFieldEnuMicroTesla = field
             )
-            val result = AttitudeRunner.run(samples, AttitudeRunner.fusedGeomagnetic())
-            ScenarioSupport.report("declination", rate, "fused", result)
+            val result = AttitudeRunner.run(samples, AttitudeRunner.complementary(ComplementaryAttitudeProcessor.Mode.TILT_AND_HEADING))
+            ScenarioSupport.report("declination", rate, "complementary", result)
             val finalDeg = Math.toDegrees(result.errorsRad.last())
             assertTrue(
                 "declination $rate Hz: error $finalDeg deg, expected $declinationDeg deg",
@@ -293,7 +267,7 @@ class AttitudeScenariosTest {
      * about `tilt / cos(I)`.
      */
     @Test
-    fun accelerometerBias_reachesFusedLeveling() {
+    fun accelerometerBias_reachesComplementaryLeveling() {
         val bias = 0.2
         val field = SensorStreamSimulator.defaultField()
         val inclination = Math.atan2(-field[2], field[1])
@@ -302,8 +276,9 @@ class AttitudeScenariosTest {
         val errors = ImuErrorModel(accelerometerBias = doubleArrayOf(bias, 0.0, 0.0))
         for (rate in ScenarioSupport.RATES_HZ) {
             for ((name, adapter) in listOf(
-                "fused" to AttitudeRunner.fusedGeomagnetic(),
-                "accelerometerFused" to AttitudeRunner.accelerometerFusedGeomagnetic()
+                "complementary" to AttitudeRunner.complementary(
+                    ComplementaryAttitudeProcessor.Mode.TILT_AND_HEADING
+                )
             )) {
                 val result = run(
                     "accelerometerBias", Trajectories.staticFlat(5.0), rate, name, adapter, errors
@@ -337,8 +312,9 @@ class AttitudeScenariosTest {
             for (rate in ScenarioSupport.RATES_HZ) {
                 for ((name, adapter) in listOf(
                     "kalmanRelative" to AttitudeRunner.kalmanRelative(),
-                    "fused" to AttitudeRunner.fusedGeomagnetic(),
-                    "doubleFused" to AttitudeRunner.doubleFusedGeomagnetic()
+                    "complementary" to AttitudeRunner.complementary(
+                        ComplementaryAttitudeProcessor.Mode.TILT_AND_HEADING
+                    )
                 )) {
                     val result =
                         run(scenario, trajectory, rate, name, adapter, ImuErrorModel.TYPICAL_PHONE)
@@ -348,5 +324,72 @@ class AttitudeScenariosTest {
                 }
             }
         }
+    }
+
+    /**
+     * Acceptance scenarios of [ComplementaryAttitudeProcessor] (issue #14): one default tuning,
+     * both modes, every standard scenario at 50, 200 and 500 Hz, final and maximum attitude error
+     * below [COMPLEMENTARY_LIMIT_DEG]. In tilt-only mode the heading is arbitrary, so the adapter
+     * aligns it with the truth at the first estimate.
+     */
+    private fun checkComplementary(scenario: String, trajectory: Trajectory) {
+        for (mode in ComplementaryAttitudeProcessor.Mode.values()) {
+            for (rate in ScenarioSupport.RATES_HZ) {
+                val name = "complementary$mode"
+                val result = run(
+                    scenario, trajectory, rate, name, AttitudeRunner.complementary(mode)
+                )
+                assertBelow(scenario, name, rate, result, COMPLEMENTARY_LIMIT_DEG)
+                val finalDeg = Math.toDegrees(result.errorsRad.last())
+                assertTrue(
+                    "$scenario $name $rate Hz: final error $finalDeg deg",
+                    finalDeg < COMPLEMENTARY_LIMIT_DEG
+                )
+            }
+        }
+    }
+
+    @Test
+    fun complementary_staticFlat_tracksTruth() {
+        checkComplementary("staticFlat", Trajectories.staticFlat(5.0))
+    }
+
+    @Test
+    fun complementary_staticUprightPortrait_tracksTruth() {
+        checkComplementary("staticUpright", Trajectories.staticUprightPortrait(5.0))
+    }
+
+    @Test
+    fun complementary_staticYaw90_tracksTruth() {
+        checkComplementary("staticYaw90", Trajectories.staticYaw(90.0, 5.0))
+    }
+
+    @Test
+    fun complementary_translation_tracksTruth() {
+        checkComplementary("translation", Trajectories.slowTranslationAndReturn(1.0, 4.0))
+    }
+
+    @Test
+    fun complementary_rotationAboutEachBodyAxis_tracksTruth() {
+        for ((name, axis) in axes) {
+            checkComplementary(
+                "rotation-$name",
+                Trajectories.rotationAboutBodyAxis(axis, 1.0, ScenarioSupport.distinctStart(), 3.0)
+            )
+        }
+    }
+
+    @Test
+    fun complementary_handHeldTremor_tracksTruth() {
+        checkComplementary(
+            "tremor", Trajectories.handHeldTremor(1, 0.02, 8.0, duration = 5.0)
+        )
+    }
+
+    private companion object {
+        /**
+         * Acceptance limit of the complementary filter in degrees.
+         */
+        const val COMPLEMENTARY_LIMIT_DEG = 2.0
     }
 }

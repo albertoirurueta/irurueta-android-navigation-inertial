@@ -63,9 +63,8 @@ Timestamps start at 1 s and are spaced by stem:[10^9 / f_s] ns, plus optional se
 quarter of the period so they stay strictly increasing). The gravity sensor reading is stem:[R^T [0, 0, g]^T]
 corrupted with the *accelerometer* error model (same bias, scale factor and cross-coupling, independent noise): Android
 derives gravity from the accelerometer, so it inherits its errors but not the linear acceleration. With
-`ImuErrorModel.NONE` the gravity reading is therefore ideal, and the gravity-based fused adapters see perfect leveling;
-use an error model, or the `accelerometerFusedGeomagnetic` adapter (raw accelerometer, affected by linear acceleration),
-to exercise leveling.
+`ImuErrorModel.NONE` the gravity reading is therefore ideal, and the gravity-based adapters see perfect leveling;
+use an error model to exercise leveling.
 
 === Magnetic field
 
@@ -162,7 +161,7 @@ least a hold time, or null if it never does.
 
 `AttitudeRunner.run(samples, adapter)` feeds each `SimulatedSample` to an `AttitudeRunnerAdapter` (a `fun interface`
 returning the estimated ENU device attitude, or null while there is none) and collects estimates, truth and errors.
-Ready-made adapters wrap `FusedGeomagneticAttitudeProcessor`, `DoubleFusedGeomagneticAttitudeProcessor`,
+Ready-made adapters wrap `ComplementaryAttitudeProcessor`, `GeomagneticAttitudeProcessor`,
 `RelativeGyroscopeAttitudeProcessor` and `KalmanRelativeAttitudeProcessor`. Processors log through `android.util.Log`, so
 tests that run them use `RobolectricTestRunner`. `toSynced*` helpers in `SyncedMeasurements.kt` build the real
 `*SyncedSensorMeasurement` instances (float ENU values, `SensorAccuracy.HIGH`) from a sample.
@@ -181,10 +180,21 @@ Scenarios live in `lib/src/test/java/.../simulation/scenarios` and each runs at 
 |Static flat, static upright portrait, static yaw 90°, rotation about each body axis from a start attitude with distinct
 yaw/pitch/roll, slow translation and return, hand-held tremor, gyroscope bias, accelerometer bias, declination, and
 static and tremor with `TYPICAL_PHONE` errors.
-|Relative gyroscope and Kalman relative processors, plus fused processors where the case is valid. Noise-free gyro
-integration must be exact (below 0.01°); static and translation cases stay below 1°, tremor below 2°; with a gyroscope
-bias the error does not exceed stem:[\lvert b \rvert t]. With `TYPICAL_PHONE` errors the bounds are those of the error
-model (fused below 6°, Kalman relative below 3° in 10 s, noise at rest below 1°).
+|Relative gyroscope (Euler and Runge-Kutta), Kalman relative and `ComplementaryAttitudeProcessor` in both modes.
+Noise-free gyro integration must be exact (below 0.01°); static, translation and rotation cases stay below 1°, tremor
+below 2°; with a gyroscope bias the error does not exceed stem:[\lvert b \rvert t]. With `TYPICAL_PHONE` errors the
+bounds are those of the error model (complementary below 6°, Kalman relative below 3° in 10 s, noise at rest below 1°).
+
+|`ComplementaryScenariosTest`
+|One scenario per audit item fixed by the complementary filter (gyroscope increment on the wrong side from yaw 90° and
+upright starts, Euler singularity with the phone upright, 63° to 150° disagreement between gyroscope and accelerometer,
+free fall and magnetometer spike, `reset()`), plus at-rest noise and step-rotation lag against a measurement-only
+reference.
+|Final errors below 2° for every item; heading-mode noise at rest within 10 % of the measurement-only reference.
+
+|`GeomagneticScenariosTest`
+|Constant magnetic field at yaw 0°, 90° and 180°, magnetometer spike.
+|`GeomagneticAttitudeProcessor`: absolute yaw within 2°; a spike does not move the output.
 
 |`PoseScenariosTest`
 |Static and translation-and-return.
@@ -193,56 +203,55 @@ model (fused below 6°, Kalman relative below 3° in 10 s, noise at rest below 1
 #17.
 
 |`KnownBugScenariosTest`
-|Fused attitude, start yaw 90°, rotation about body y at 45°/s for 2 s at 200 Hz.
-|`@Ignore("fails until #14")`; asserts the correct behaviour (final error below 2°).
+|Complementary attitude from a yaw 90° start rotating about body y at 45°/s for 2 s at 200 Hz; relative gyroscope under
+hand-held tremor at 500 Hz.
+|Both known bugs of issue #14 are fixed, so no test is `@Ignore`d any more: they assert a final error below 2° and an
+error within 1.2 times that of the reference integrator.
 
-|`KnownBugScenariosTest`
-|Relative gyroscope processor, hand-held tremor at 500 Hz.
-|`@Ignore("fails until #14")`; asserts the error is within 1.2 times that of the reference integrator.
+|`DeviceRecordingReplayTest`
+|A device recording with a rotation vector stream, replayed through `ComplementaryAttitudeProcessor`.
+|Skipped when no recording file is present. See
+xref:complementary-attitude.adoc#device-validation[Device validation procedure].
 |===
 
 Each run prints a `SCENARIO` line (RMSE, maximum, noise at rest and convergence time: the first time the error stays below
 1° for one second) and each pose run a `POSE` line (attitude, speed and position error). <<Benchmark results>> is drawn
 from those lines.
 
-Cases that are known to be wrong are documented in the test KDoc and not asserted as correct: fused processors while
-rotating (2° to 30° of error that depends on the rate, issue #14), the same processors returning NaN in the upright
-portrait pose (#14) and the relative gyroscope processor under tremor (#14, see below).
+Cases that are known to be wrong are documented in the test KDoc and not asserted as correct, or listed as an
+`@Ignore("fails until #N")` test asserting the correct behaviour.
 
-=== Known-bug scenario
+=== Fixed known bugs of issue #14
 
-The plan suggested rotating about body z from a yaw 90° start. That does not reproduce the bug: the body z axis coincides
-with the world vertical, both multiplication orders commute and the error does not grow. A rotation
-about a non-vertical body axis fails with errors of 11° to 31° across the start/axis matrix. The chosen scenario (yaw 90°
-start, body y axis) measured a final error of 23.82° when run without `@Ignore`. The cause is that the fused processor
-left-multiplies the gyroscope increment instead of right-multiplying it, so the rotation is applied about the wrong
-world axis once the heading is not zero.
+Two bugs were reproduced before being fixed, and their tests are now active:
 
-=== Gyroscope integration under tremor
+* A rotation about a non-vertical body axis from a start with non-zero heading. The previous fused processors
+  left-multiplied the gyroscope increment instead of right-multiplying it, so the rotation was applied about the wrong
+  world axis once the heading was not zero (final error of 23.82° for rotating about body y from yaw 90°). A rotation
+  about body z does not reproduce it, because the body z axis coincides with the world vertical and both orders commute.
+  `ComplementaryAttitudeProcessor` right-multiplies (Groves eq. 5.7) and its error is below 0.001° there.
+* `RelativeGyroscopeAttitudeProcessor` multiplied the increment on the left, which is only exact when the rotation axis is
+  fixed, so under multi-axis tremor its error stopped shrinking with the sample rate. `ScenarioSupport.referenceGyroscopeIntegrator()`
+  integrates the same samples with the increment on the right and the exact quaternion exponential, and its only error is
+  the half-sample delay of using the rate at the end of each interval. With the fix the processor tracks that reference;
+  the left-multiplied reference reproduces the old behaviour.
 
-`RelativeGyroscopeAttitudeProcessor` multiplies the gyroscope increment on the left, which is only exact when the rotation
-axis is fixed (#14, point 2). The rotation scenarios therefore pass, but under multi-axis tremor its error stops shrinking
-with the sample rate. `ScenarioSupport.referenceGyroscopeIntegrator()` integrates the same samples with the increment on
-the right and the exact quaternion exponential; its only error is the half-sample delay of using the rate at the end of
-each interval, so it is proportional to the sampling period. The tremor scenario asserts that, which validates the
-trajectory and the harness. Maximum error:
+Maximum error under tremor, in degrees:
 
-[cols="1,1,1,1"]
+[cols="1,1,1,1,1,1"]
 |===
-|Rate |Processor |Reference (right) |Reference (left)
+|Rate |Euler step |Runge-Kutta step |Reference (right) |Reference (left) |Kalman relative
 
-|50 Hz |1.67° |1.79° |1.79°
-|200 Hz |0.64° |0.44° |0.65°
-|500 Hz |0.59° |0.18° |0.59°
+|50 Hz |1.83 |0.240 |1.79 |1.79 |0.324
+|200 Hz |0.455 |0.015 |0.442 |0.654 |0.015
+|500 Hz |0.178 |0.002 |0.176 |0.587 |0.002
 |===
-
-The left-multiplied reference reproduces the processor, which confirms the cause. The second test of
-`KnownBugScenariosTest` asserts the correct behaviour and fails without `@Ignore` with 0.587° against a limit of 0.211°.
 
 == Benchmark results
 
-These are the results of the scenarios on the code as it stands in December 2026, before the fixes of issues #14 to #17.
-They are the baseline those issues have to improve. All runs are deterministic (seed 1), so the numbers reproduce exactly.
+These are the results of the scenarios on the code after issue #14 (complementary attitude fusion), December 2026. They
+are the baseline the following issues have to improve. All runs are deterministic (seed 1), so the numbers reproduce
+exactly.
 
 To refresh the charts and tables after an algorithm changes, run the scenarios and the chart script, then paste the tables
 it prints:
@@ -255,62 +264,63 @@ cd docs && node scripts/simulation-benchmark/make-charts.mjs
 
 === Attitude with ideal sensors
 
-With noise-free sensors every processor is exact while the device is still or only translating. The gyroscope-only and
-Kalman relative processors also follow a rotation about any body axis. The two fused processors do not: they are 3° to 20°
-off after rotating for 3 s at 1 rad/s, well above the 2° target of #14.
+With noise-free sensors every processor is exact while the device is still or only translating, and the gyroscope-based
+processors also follow a rotation about any body axis. `ComplementaryAttitudeProcessor` does as well in both modes,
+including the upright portrait pose that produced NaN with the previous fused processors.
 
 image::simulation/attitude-ideal-200hz.svg[Bar chart of the maximum attitude error per scenario and processor at 200 Hz with ideal sensors,760]
 
 .Maximum attitude error with ideal sensors at 200 Hz, in degrees
 [cols="1,1,1,1,1",options="header"]
 |===
-|Scenario |Relative gyroscope |Kalman relative |Fused geomagnetic |Double fused geomagnetic
+|Scenario |Relative gyroscope |Kalman relative |Complementary (heading) |Complementary (tilt only)
 
 |Static flat |0 |0 |0 |0
 |Static yaw 90° |0 |0 |0 |0
 |Translation |0 |0.001 |0 |0
-|Tremor |0.640 |0.015 |0.421 |0.422
-|Rotation x |0 |0.009 |10.7 |20.0
-|Rotation y |0 |0.009 |11.0 |10.5
-|Rotation z |0 |0.002 |6.92 |3.04
+|Tremor |0.015 |0.015 |0.011 |0.012
+|Rotation x |0 |0.009 |0 |0
+|Rotation y |0 |0.010 |0 |0
+|Rotation z |0 |0.002 |0 |0
 |===
-The fused processors return NaN with the device upright in portrait (#14), so that pose is not in the chart.
 
 === Effect of the sample rate
 
 Under hand-held tremor (0.02 rad at about 8 Hz on three axes) the error of a correct integrator is proportional to the
-sampling period. The reference integrator and the Kalman relative processor behave that way. The relative gyroscope
-processor stops improving above 200 Hz because it multiplies the increment on the wrong side (see
-<<Gyroscope integration under tremor>>).
+sampling period (Euler step and reference integrator) or much smaller (Runge-Kutta, Kalman relative and the complementary
+filter, whose gravity correction also bounds the error).
 
 image::simulation/tremor-by-rate.svg[Bar chart of the maximum attitude error under tremor at 50, 200 and 500 Hz,760]
 
 .Maximum attitude error under hand-held tremor, in degrees
-[cols="1,1,1,1,1",options="header"]
+[cols="1,1,1,1,1,1",options="header"]
 |===
-|Rate |Relative gyroscope |Reference integrator |Kalman relative |Fused geomagnetic
+|Rate |Relative gyroscope (Euler) |Relative gyroscope (Runge-Kutta) |Reference integrator |Kalman relative |Complementary (heading)
 
-|50 Hz |1.67 |1.79 |0.324 |1.20
-|200 Hz |0.640 |0.442 |0.015 |0.421
-|500 Hz |0.587 |0.176 |0.002 |0.163
+|50 Hz |1.83 |0.239 |1.79 |0.324 |0.176
+|200 Hz |0.455 |0.015 |0.442 |0.015 |0.011
+|500 Hz |0.178 |0.002 |0.176 |0.002 |0.002
 |===
+
 === Typical phone sensor errors
 
-With `ImuErrorModel.TYPICAL_PHONE` and no calibration, the fused processors settle about 3.5° from the truth. That is the
-heading error of the simulated magnetometer bias (up to 1.5 µT on a 24.5 µT horizontal field), which no fusion can remove
-without calibration: it is the case calibration (#18, #19) has to improve. Their noise at rest is below 0.1° at 200 Hz. The Kalman
-relative processor has no heading reference, so the simulated gyroscope bias makes it drift by about 0.15°/s.
+With `ImuErrorModel.TYPICAL_PHONE` and no calibration, the complementary filter in heading mode settles about 3.8° from
+the truth. That is the heading error of the simulated magnetometer bias (up to 1.5 µT on a 24.5 µT horizontal field),
+which no fusion can remove without calibration: it is the case calibration (#18, #19) has to improve. Without heading
+(tilt only) the error is 1.7°, from the accelerometer and gyroscope biases. Noise at rest is below 0.1° in heading mode.
+The Kalman relative processor has no heading reference, so the simulated gyroscope bias makes it drift by about 0.15°/s.
 
 image::simulation/typical-phone-200hz.svg[Bar chart of the maximum attitude error with typical phone sensor errors at 200 Hz,760]
 
 .Typical phone sensor errors at 200 Hz: maximum error and noise at rest, in degrees
 [cols="1,1,1,1,1,1,1",options="header"]
 |===
-|Scenario |Kalman relative max |Kalman relative noise |Fused geomagnetic max |Fused geomagnetic noise |Double fused geomagnetic max |Double fused geomagnetic noise
+|Scenario |Kalman relative max |Kalman relative noise |Complementary (heading) max |Complementary (heading) noise |Complementary (tilt only) max |Complementary (tilt only) noise
 
-|Static flat |1.54 |0.446 |3.61 |0.035 |3.52 |0.071
-|Hand-held tremor |1.55 |0.447 |3.87 |0.078 |3.57 |0.039
+|Static flat |1.54 |0.446 |3.84 |0.095 |1.71 |0.461
+|Hand-held tremor |1.55 |0.447 |3.84 |0.092 |1.71 |0.461
 |===
+
 === Position
 
 `FusedLocalPoseProcessor` is 0.2 m to 0.3 m away from the truth after 4 s to 5 s, with ideal sensors and a device that
@@ -324,9 +334,9 @@ image::simulation/pose-position.svg[Bar chart of the final position error of the
 |===
 |Rate |Static position |Static speed |Translation and return position |Translation and return speed
 
-|50 Hz |0.324 |0.131 |0.319 |0.115
-|200 Hz |0.328 |0.131 |0.219 |0.106
-|500 Hz |0.329 |0.132 |0.212 |0.105
+|50 Hz |0.329 |0.132 |0.217 |0.105
+|200 Hz |0.329 |0.132 |0.211 |0.105
+|500 Hz |0.329 |0.132 |0.211 |0.105
 |===
 
 == Recordings
@@ -341,19 +351,22 @@ SENSOR_TYPE,timestampNs,v0,v1,v2[,bias0,bias1,bias2]
 
 * The first line is the header. Unknown `format` versions are rejected with `IllegalArgumentException`; commas in the
   device model are replaced by spaces.
-* Sensor types: `ACCELEROMETER`, `GYROSCOPE`, `MAGNETOMETER`, `GRAVITY` and the `ACCELEROMETER_UNCALIBRATED`,
-  `GYROSCOPE_UNCALIBRATED`, `MAGNETOMETER_UNCALIBRATED` variants. Only uncalibrated types may carry the 3 bias columns
+* Sensor types: `ACCELEROMETER`, `GYROSCOPE`, `MAGNETOMETER`, `GRAVITY`, `ROTATION_VECTOR` (Android rotation vector
+  `[x, y, z]`, the device attitude in ENU, with `w` recovered as stem:[\sqrt{1 - x^2 - y^2 - z^2}]) and the
+  `ACCELEROMETER_UNCALIBRATED`, `GYROSCOPE_UNCALIBRATED`, `MAGNETOMETER_UNCALIBRATED` variants. Only uncalibrated types may carry the 3 bias columns
   (Android `uncalibrated = calibrated + bias`).
 * Values are in Android units (m/s^2^, rad/s, µT) in the device frame. Timestamps are nanoseconds and must be strictly
   increasing per sensor type; otherwise the reader rejects the file.
 * Blank lines are ignored.
 
 `RecordingReplay.toFrames` produces one `SensorFrame` per gyroscope event, combining it with the latest accelerometer,
-magnetometer and (if recorded) gravity events seen so far, without interpolation, and only once an accelerometer and a
+magnetometer and (if recorded) gravity and rotation vector events seen so far, without interpolation, and only once an accelerometer and a
 magnetometer event exist. The same `toSynced*` helpers then build the measurements, so a recording and a simulated stream
 are consumed by identical test code. `src/test/resources/recordings/static_flat_sample.csv` is a few seconds of
 simulator output used by the replay test. A real recording has no ground truth, so it can validate noise, stability and
-consistency (for example attitude noise at rest) but not absolute error unless the pose of the device is known.
+consistency (for example attitude noise at rest) but not absolute error unless the pose of the device is known. The
+recorded rotation vector is the reference of `DeviceRecordingReplayTest`, which replays a device recording through
+`ComplementaryAttitudeProcessor` (see xref:complementary-attitude.adoc#device-validation[Device validation procedure]).
 
 == How to add a scenario
 
@@ -375,8 +388,7 @@ consistency (for example attitude noise at rest) but not absolute error unless t
 
 == Referencing the fixture from later issues
 
-Issues #14 to #17 should state acceptance criteria in terms of the fixture: name the scenario and rate (for example
+Issues #15 to #17 should state acceptance criteria in terms of the fixture: name the scenario and rate (for example
 "`AttitudeScenariosTest` rotation about body y at 50, 200 and 500 Hz"), the metric (`attitudeErrorRad` maximum or RMSE,
 convergence time, position error) and the threshold, and require the `@Ignore` of the related known-bug scenario to be
-removed and passing. #14 removes the `@Ignore` of `KnownBugScenariosTest` and promotes the table-only fused cases to
-asserted ones; #16 and #17 add position and velocity thresholds to `PoseScenariosTest`.
+removed and passing. #16 and #17 add position and velocity thresholds to `PoseScenariosTest`.

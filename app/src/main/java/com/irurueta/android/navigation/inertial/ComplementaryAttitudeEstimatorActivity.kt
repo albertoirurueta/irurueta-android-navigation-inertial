@@ -13,9 +13,9 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+
 package com.irurueta.android.navigation.inertial
 
-import com.irurueta.geometry.Quaternion
 import android.annotation.SuppressLint
 import android.location.Location
 import android.os.Build
@@ -25,21 +25,24 @@ import androidx.appcompat.widget.AppCompatTextView
 import com.irurueta.android.gl.cube.CubeRenderer
 import com.irurueta.android.gl.cube.CubeTextureView
 import com.irurueta.android.navigation.inertial.app.R
+import com.irurueta.android.navigation.inertial.collectors.SensorDelay
 import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorType
 import com.irurueta.android.navigation.inertial.collectors.measurements.GyroscopeSensorType
 import com.irurueta.android.navigation.inertial.collectors.measurements.MagnetometerSensorType
-import com.irurueta.android.navigation.inertial.collectors.SensorDelay
-import com.irurueta.android.navigation.inertial.estimators.attitude.DoubleFusedGeomagneticAttitudeEstimator
-import com.irurueta.android.navigation.inertial.processors.filters.AveragingFilter
-import com.irurueta.android.navigation.inertial.processors.filters.LowPassAveragingFilter
-import com.irurueta.android.navigation.inertial.processors.filters.MeanAveragingFilter
-import com.irurueta.android.navigation.inertial.processors.filters.MedianAveragingFilter
-import com.irurueta.geometry.*
-import com.irurueta.navigation.inertial.calibration.AccelerationTriad
-import com.irurueta.units.Acceleration
-import com.irurueta.units.AccelerationUnit
+import com.irurueta.android.navigation.inertial.estimators.attitude.ComplementaryAttitudeEstimator
+import com.irurueta.android.navigation.inertial.processors.attitude.ComplementaryAttitudeProcessor
+import com.irurueta.geometry.PinholeCamera
+import com.irurueta.geometry.PinholeCameraIntrinsicParameters
+import com.irurueta.geometry.Point3D
+import com.irurueta.geometry.Quaternion
+import com.irurueta.geometry.Rotation3D
 
-class DoubleFusedGeomagneticAttitudeEstimatorActivity : AppCompatActivity() {
+/**
+ * Shows the attitude estimated by [ComplementaryAttitudeEstimator] as a rotating cube.
+ * The filter mode (tilt only or tilt and heading), the use of the accelerometer or the gravity
+ * sensor and the sensor types are selected through the intent extras.
+ */
+class ComplementaryAttitudeEstimatorActivity : AppCompatActivity() {
 
     private val uiUpdates = UiThreadCoalescer()
 
@@ -55,7 +58,7 @@ class DoubleFusedGeomagneticAttitudeEstimatorActivity : AppCompatActivity() {
 
     private var camera: PinholeCamera? = null
 
-    private var attitudeEstimator: DoubleFusedGeomagneticAttitudeEstimator? = null
+    private var attitudeEstimator: ComplementaryAttitudeEstimator? = null
 
     private val displayOrientation = Quaternion()
 
@@ -70,7 +73,9 @@ class DoubleFusedGeomagneticAttitudeEstimatorActivity : AppCompatActivity() {
 
     private var locationService: LocationService? = null
 
-    private var useAccelerometer = false
+    private var mode = ComplementaryAttitudeProcessor.Mode.TILT_AND_HEADING
+
+    private var useAccelerometer = true
 
     private var useWorldMagneticModel = false
 
@@ -80,21 +85,16 @@ class DoubleFusedGeomagneticAttitudeEstimatorActivity : AppCompatActivity() {
     private var magnetometerSensorType =
         MagnetometerSensorType.MAGNETOMETER_UNCALIBRATED
 
-    private var accelerometerAveragingFilterType: String? = null
-
     private var gyroscopeSensorType = GyroscopeSensorType.GYROSCOPE_UNCALIBRATED
-
-    private var useAccurateLevelingEstimator = false
-
-    private var useAccurateRelativeGyroscopeAttitudeEstimator = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         val extras = intent.extras
-        useAccelerometer =
-            extras?.getBoolean(USE_ACCELEROMETER, false)
-                ?: false
+        mode = extras?.getString(MODE)?.let {
+            ComplementaryAttitudeProcessor.Mode.valueOf(it)
+        } ?: ComplementaryAttitudeProcessor.Mode.TILT_AND_HEADING
+        useAccelerometer = extras?.getBoolean(USE_ACCELEROMETER, true) ?: true
         accelerometerSensorType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             extras?.getSerializable(ACCELEROMETER_SENSOR_TYPE, AccelerometerSensorType::class.java)
                 ?: AccelerometerSensorType.ACCELEROMETER_UNCALIBRATED
@@ -104,17 +104,13 @@ class DoubleFusedGeomagneticAttitudeEstimatorActivity : AppCompatActivity() {
                 ?: AccelerometerSensorType.ACCELEROMETER_UNCALIBRATED
         }
         magnetometerSensorType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            extras?.getSerializable(
-                GeomagneticAttitudeEstimatorActivity.MAGNETOMETER_SENSOR_TYPE,
-                MagnetometerSensorType::class.java
-            ) ?: MagnetometerSensorType.MAGNETOMETER_UNCALIBRATED
+            extras?.getSerializable(MAGNETOMETER_SENSOR_TYPE, MagnetometerSensorType::class.java)
+                ?: MagnetometerSensorType.MAGNETOMETER_UNCALIBRATED
         } else {
             @Suppress("DEPRECATION")
-            (extras?.getSerializable(GeomagneticAttitudeEstimatorActivity.MAGNETOMETER_SENSOR_TYPE) as MagnetometerSensorType?)
+            (extras?.getSerializable(MAGNETOMETER_SENSOR_TYPE) as MagnetometerSensorType?)
                 ?: MagnetometerSensorType.MAGNETOMETER_UNCALIBRATED
         }
-        accelerometerAveragingFilterType =
-            extras?.getString(ACCELEROMETER_AVERAGING_FILTER_TYPE)
         gyroscopeSensorType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             extras?.getSerializable(GYROSCOPE_SENSOR_TYPE, GyroscopeSensorType::class.java)
                 ?: GyroscopeSensorType.GYROSCOPE_UNCALIBRATED
@@ -123,15 +119,9 @@ class DoubleFusedGeomagneticAttitudeEstimatorActivity : AppCompatActivity() {
             (extras?.getSerializable(GYROSCOPE_SENSOR_TYPE) as GyroscopeSensorType?)
                 ?: GyroscopeSensorType.GYROSCOPE_UNCALIBRATED
         }
-        useAccurateLevelingEstimator =
-            extras?.getBoolean(USE_ACCURATE_LEVELING_ESTIMATOR, false) ?: false
-        useAccurateRelativeGyroscopeAttitudeEstimator =
-            extras?.getBoolean(USE_ACCURATE_RELATIVE_GYROSCOPE_ATTITUDE_ESTIMATOR, false) ?: false
-        useWorldMagneticModel =
-            extras?.getBoolean(GeomagneticAttitudeEstimatorActivity.USE_WORLD_MAGNETIC_MODEL, false)
-                ?: false
+        useWorldMagneticModel = extras?.getBoolean(USE_WORLD_MAGNETIC_MODEL, false) ?: false
 
-        setContentView(R.layout.activity_fused_geomagnetic_attitude_estimator2)
+        setContentView(R.layout.activity_complementary_attitude_estimator)
         cubeView = findViewById(R.id.cube)
         rollView = findViewById(R.id.roll)
         pitchView = findViewById(R.id.pitch)
@@ -147,17 +137,24 @@ class DoubleFusedGeomagneticAttitudeEstimatorActivity : AppCompatActivity() {
             }
         }
 
-        if (locationPermissionService.hasFineLocationPermission()) {
-            hasLocationPermission = true
-        } else {
-            locationPermissionService.requestFineLocationPermission()
+        // location is only needed to evaluate the world magnetic model declination
+        if (needsLocation()) {
+            if (locationPermissionService.hasFineLocationPermission()) {
+                hasLocationPermission = true
+            } else {
+                locationPermissionService.requestFineLocationPermission()
+            }
         }
     }
 
     override fun onResume() {
         super.onResume()
         cubeView?.onResume()
-        checkLocationAndStart()
+        if (needsLocation()) {
+            checkLocationAndStart()
+        } else {
+            buildEstimatorAndStart()
+        }
     }
 
     override fun onPause() {
@@ -165,6 +162,9 @@ class DoubleFusedGeomagneticAttitudeEstimatorActivity : AppCompatActivity() {
         attitudeEstimator?.stop()
         cubeView?.onPause()
     }
+
+    private fun needsLocation() =
+        useWorldMagneticModel && mode == ComplementaryAttitudeProcessor.Mode.TILT_AND_HEADING
 
     @SuppressLint("MissingPermission")
     private fun checkLocationAndStart() {
@@ -184,7 +184,7 @@ class DoubleFusedGeomagneticAttitudeEstimatorActivity : AppCompatActivity() {
                 buildEstimatorAndStart()
             } else {
                 locationService?.getCurrentLocation { currentLocation ->
-                    this@DoubleFusedGeomagneticAttitudeEstimatorActivity.location = currentLocation
+                    this@ComplementaryAttitudeEstimatorActivity.location = currentLocation
                     buildEstimatorAndStart()
                 }
             }
@@ -192,31 +192,28 @@ class DoubleFusedGeomagneticAttitudeEstimatorActivity : AppCompatActivity() {
     }
 
     private fun buildEstimatorAndStart() {
-        val location = this.location ?: return
+        if (needsLocation() && location == null) return
         if (attitudeEstimator?.running == true) return
 
         if (attitudeEstimator != null) {
             attitudeEstimator?.location = location
         } else {
-            val accelerometerAveragingFilter =
-                buildAveragingFilter(accelerometerAveragingFilterType)
-
-            attitudeEstimator = DoubleFusedGeomagneticAttitudeEstimator(
+            attitudeEstimator = ComplementaryAttitudeEstimator(
                 this,
+                mode,
                 location,
                 SensorDelay.GAME,
                 useAccelerometer = useAccelerometer,
                 accelerometerSensorType = accelerometerSensorType,
-                accelerometerAveragingFilter = accelerometerAveragingFilter,
                 magnetometerSensorType = magnetometerSensorType,
                 gyroscopeSensorType = gyroscopeSensorType,
-                useAccurateLevelingEstimator = useAccurateLevelingEstimator,
-                useAccurateRelativeGyroscopeAttitudeEstimator = useAccurateRelativeGyroscopeAttitudeEstimator,
                 useWorldMagneticModel = useWorldMagneticModel,
+                estimateCoordinateTransformation = false,
+                estimateEulerAngles = true,
                 attitudeAvailableListener = { _, attitudeSource, _, roll, pitch, yaw, _ ->
                     val attitude = Quaternion(attitudeSource)
-                    // Listeners run on the collector thread; marshal copies to the UI thread, keeping only
-                // the latest update since sensors run faster than the display.
+                    // Listeners run on the collector thread; marshal copies to the UI thread,
+                    // keeping only the latest update since sensors run faster than the display.
                     uiUpdates.post {
                         attitude.toQuaternion(rotation)
 
@@ -224,21 +221,21 @@ class DoubleFusedGeomagneticAttitudeEstimatorActivity : AppCompatActivity() {
                             R.string.roll_degrees,
                             Math.toDegrees(roll ?: 0.0)
                         )
-                        pitchView?.text =
-                            getString(
-                                R.string.pitch_degrees,
-                                Math.toDegrees(pitch ?: 0.0)
-                            )
+                        pitchView?.text = getString(
+                            R.string.pitch_degrees,
+                            Math.toDegrees(pitch ?: 0.0)
+                        )
                         yawView?.text = getString(
                             R.string.yaw_degrees,
                             Math.toDegrees(yaw ?: 0.0)
                         )
 
-                        // rotation refers to pinhole camera point of view, to apply rotation to the cube
-                        // its inverse must be used.
+                        // rotation refers to pinhole camera point of view, to apply rotation to
+                        // the cube its inverse must be used.
                         rotation.inverse()
 
-                        // convert attitude from NED to ENU coordinate system to be displayed using OpenGL
+                        // convert attitude from NED to ENU coordinate system to be displayed
+                        // using OpenGL
                         ENUtoNEDConverter.convert(rotation, rotation)
 
                         // take into account display orientation
@@ -255,28 +252,13 @@ class DoubleFusedGeomagneticAttitudeEstimatorActivity : AppCompatActivity() {
         attitudeEstimator?.start()
     }
 
-    private fun buildAveragingFilter(averagingFilterType: String?): AveragingFilter<AccelerationUnit, Acceleration, AccelerationTriad> {
-        return when (averagingFilterType) {
-            MEAN_AVERAGING_FILTER -> MeanAveragingFilter()
-            MEDIAN_AVERAGING_FILTER -> MedianAveragingFilter()
-            else -> LowPassAveragingFilter()
-        }
-    }
-
     companion object {
+        const val MODE = "mode"
         const val USE_ACCELEROMETER = "useAccelerometer"
         const val ACCELEROMETER_SENSOR_TYPE = "accelerometerSensorType"
         const val MAGNETOMETER_SENSOR_TYPE = "magnetometerSensorType"
-        const val ACCELEROMETER_AVERAGING_FILTER_TYPE = "accelerometerAveragingFilterType"
         const val GYROSCOPE_SENSOR_TYPE = "gyroscopeSensorType"
-        const val USE_ACCURATE_LEVELING_ESTIMATOR = "useAccurateLevelingEstimator"
-        const val USE_ACCURATE_RELATIVE_GYROSCOPE_ATTITUDE_ESTIMATOR =
-            "useAccurateRelativeGyroscopeAttitudeEstimator"
         const val USE_WORLD_MAGNETIC_MODEL = "useWorldMagneticModel"
-
-        const val LOW_PASS_AVERAGING_FILTER = "losPassAveragingFilter"
-        const val MEAN_AVERAGING_FILTER = "meanAveragingFilter"
-        const val MEDIAN_AVERAGING_FILTER = "medianAveragingFilter"
 
         private const val HORIZONTAL_FOCAL_LENGTH = 2065.920810699463
 

@@ -20,7 +20,6 @@ import com.irurueta.android.navigation.inertial.simulation.AttitudeRunner
 import com.irurueta.android.navigation.inertial.simulation.SensorStreamSimulator
 import com.irurueta.android.navigation.inertial.simulation.Trajectories
 import org.junit.Assert.assertTrue
-import org.junit.Ignore
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -28,12 +27,15 @@ import org.robolectric.RobolectricTestRunner
 /**
  * Scenarios that assert the CORRECT behaviour of code that is known to be wrong today, so they
  * fail until the bug of this milestone is fixed. They are `@Ignore`d to keep CI green; the fixing
- * issue removes the `@Ignore`.
+ * issue removes the `@Ignore`. Both scenarios of issue #14 are fixed, so none is ignored now.
  */
 @RunWith(RobolectricTestRunner::class)
 class KnownBugScenariosTest {
 
     /**
+     * Fixed in #14: the scenario now runs the right-multiplying `ComplementaryAttitudeProcessor`
+     * that replaces the fused processors.
+     *
      * Starting at yaw 90° (flat), rotates the device about its own y axis (a body-frame
      * rotation, i.e. pitching) at 45°/s for 2 s at 200 Hz. The fused attitude must track the
      * truth within 2°.
@@ -48,7 +50,6 @@ class KnownBugScenariosTest {
      * scenario matrix (start attitude x body axis) shows errors of 11° to 31° whenever the
      * rotation axis is not the vertical one.
      */
-    @Ignore("fails until #14")
     @Test
     fun fusedAttitude_rotationFromYaw90Start_tracksTruth() {
         val start = ScenarioSupport.axisAngle(doubleArrayOf(0.0, 0.0, 1.0), Math.PI / 2.0)
@@ -57,7 +58,7 @@ class KnownBugScenariosTest {
         )
         val samples = SensorStreamSimulator.simulate(trajectory, 200)
 
-        val result = AttitudeRunner.run(samples, AttitudeRunner.fusedGeomagnetic())
+        val result = AttitudeRunner.run(samples, AttitudeRunner.complementary())
 
         val finalErrorDeg = Math.toDegrees(result.errorsRad.last())
         assertTrue("final attitude error $finalErrorDeg deg >= 2 deg", finalErrorDeg < 2.0)
@@ -70,9 +71,8 @@ class KnownBugScenariosTest {
      * hand tremor the error stops shrinking with the sample rate (0.64° at 200 Hz, 0.59° at
      * 500 Hz), whereas the right-multiplied reference integrator of [ScenarioSupport] keeps
      * improving (0.44° and 0.18°). The left-multiplied reference reproduces the processor exactly.
-     * Without `@Ignore` this test fails with 0.587° against a limit of 0.211°.
+     * Fixed in #14: the processor now multiplies on the right.
      */
-    @Ignore("fails until #14")
     @Test
     fun relativeGyroscope_handHeldTremorAt500Hz_tracksTruth() {
         val trajectory = Trajectories.handHeldTremor(1, 0.02, 8.0, duration = 5.0)

@@ -16,6 +16,7 @@
 
 package com.irurueta.android.navigation.inertial.simulation
 
+import com.irurueta.android.navigation.inertial.processors.attitude.ComplementaryAttitudeProcessor
 import com.irurueta.geometry.Quaternion
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -92,13 +93,11 @@ class AttitudeRunnerTest {
     fun adapters_processStaticStream() {
         val static = SensorStreamSimulator.simulate(Trajectories.staticFlat(2.0), 50)
 
-        val fused = AttitudeRunner.run(static, AttitudeRunner.fusedGeomagnetic())
-        val doubleFused = AttitudeRunner.run(static, AttitudeRunner.doubleFusedGeomagnetic())
+        val fused = AttitudeRunner.run(static, AttitudeRunner.complementary(ComplementaryAttitudeProcessor.Mode.TILT_AND_HEADING))
         val gyro = AttitudeRunner.run(static, AttitudeRunner.relativeGyroscope())
         val kalman = AttitudeRunner.run(static, AttitudeRunner.kalmanRelative())
 
         assertTrue(fused.size > 0)
-        assertTrue(doubleFused.size > 0)
         assertTrue(gyro.size > 0)
         assertTrue(kalman.size > 0)
         // relative processors are aligned at the first estimate

@@ -8,9 +8,9 @@ carrying the estimator configuration as extras, and the back action returns to `
 [mermaid]
 ....
 flowchart LR
-    M["MainActivity"] --> LEV["Leveling\nLevelingEstimatorActivity\nAccurateLevelingEstimatorActivity"]
-    M --> REL["Relative attitude\nRelativeGyroscope / AccurateRelativeGyroscope\nLeveledRelative / KalmanRelative"]
-    M --> ABS["Absolute attitude\nGeomagnetic / Fused / DoubleFused\nAttitudeEstimator / KalmanAbsolute"]
+    M["MainActivity"] --> LEV["Leveling\nLevelingEstimatorActivity"]
+    M --> REL["Relative attitude\nRelativeGyroscope / KalmanRelative"]
+    M --> ABS["Absolute attitude\nGeomagnetic / Complementary\nAttitudeEstimator / KalmanAbsolute"]
     M --> POSE["Pose\nPoseEstimatorActivity\nLocalPose / RelativePose"]
     M --> REC["Sensor recorder\nSensorRecorderActivity"]
 ....

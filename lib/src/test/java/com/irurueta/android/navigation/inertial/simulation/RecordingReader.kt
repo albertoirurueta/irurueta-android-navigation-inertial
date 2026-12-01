@@ -45,7 +45,13 @@ enum class RecordedSensorType(val id: String, val hasBias: Boolean) {
     MAGNETOMETER("MAGNETOMETER", false),
 
     /** Uncalibrated magnetometer, µT, with hard-iron estimate. */
-    MAGNETOMETER_UNCALIBRATED("MAGNETOMETER_UNCALIBRATED", true);
+    MAGNETOMETER_UNCALIBRATED("MAGNETOMETER_UNCALIBRATED", true),
+
+    /**
+     * Android rotation vector (`TYPE_ROTATION_VECTOR`): first 3 components `[x, y, z]` of the unit
+     * quaternion `[x, y, z, w]` of the device attitude in ENU. `w` is `sqrt(1 - x² - y² - z²)`.
+     */
+    ROTATION_VECTOR("ROTATION_VECTOR", false);
 
     companion object {
         /**

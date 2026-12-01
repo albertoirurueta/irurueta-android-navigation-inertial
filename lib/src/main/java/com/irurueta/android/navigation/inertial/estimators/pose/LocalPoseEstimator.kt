@@ -31,10 +31,8 @@ import com.irurueta.android.navigation.inertial.collectors.measurements.SensorAc
 import com.irurueta.android.navigation.inertial.collectors.measurements.SensorType
 import com.irurueta.android.navigation.inertial.processors.filters.AveragingFilter
 import com.irurueta.android.navigation.inertial.processors.filters.LowPassAveragingFilter
-import com.irurueta.android.navigation.inertial.processors.pose.AccelerometerDoubleFusedLocalPoseProcessor
-import com.irurueta.android.navigation.inertial.processors.pose.AccelerometerFusedLocalPoseProcessor
+import com.irurueta.android.navigation.inertial.processors.attitude.ComplementaryAttitudeProcessor
 import com.irurueta.android.navigation.inertial.processors.pose.AttitudeLocalPoseProcessor
-import com.irurueta.android.navigation.inertial.processors.pose.DoubleFusedLocalPoseProcessor
 import com.irurueta.android.navigation.inertial.processors.pose.FusedLocalPoseProcessor
 import com.irurueta.android.navigation.inertial.processors.pose.zupt.ZuptSettings
 import com.irurueta.geometry.EuclideanTransformation3D
@@ -80,24 +78,27 @@ import java.util.Date
  * @param worldMagneticModel Earth's magnetic model. Null to use default model
  * when [useWorldMagneticModel] is true. If [useWorldMagneticModel] is false, this is ignored. This
  * is ignored if [useAttitudeSensor] is true.
- * @param timestamp Timestamp when World Magnetic Model will be evaluated to obtain current.
- * Only taken into account if [useWorldMagneticModel] is tue. This is ignored if
+ * @param timestamp Timestamp when World Magnetic Model will be evaluated to obtain current magnetic declination.
+ * Only taken into account if [useWorldMagneticModel] is true. This is ignored if
  * [useAttitudeSensor] is true.
  * @param useWorldMagneticModel true so that world magnetic model is taken into account to
  * adjust attitude yaw angle by current magnetic declination based on current World Magnetic
  * Model, location and timestamp, false to ignore declination. This is ignored if
  * [useAttitudeSensor] is true.
- * @param useAccurateLevelingProcessor true to use accurate leveling, false to use a normal one.
- * This is ignored if [useAttitudeSensor] is true.
- * @property useDoubleFusedAttitudeProcessor true to use double fused absolute attitude estimator,
- * false otherwise. This is ignored if [useAttitudeSensor] is true.
+ * @param tiltTimeConstant time constant in seconds of the gravity (tilt) correction of the
+ * fused attitude. This is ignored if [useAttitudeSensor] is true.
+ * @param headingTimeConstant time constant in seconds of the magnetic heading correction of the
+ * fused attitude. This is ignored if [useAttitudeSensor] is true.
+ * @param stepType gyroscope integration scheme. This is ignored if [useAttitudeSensor] is true.
+ * @param accelerationGate maximum difference in m/s^2 between measured specific force norm and
+ * expected gravity for the tilt correction to be applied. This is ignored if [useAttitudeSensor]
+ * is true.
+ * @param magnetometerNormTolerance relative tolerance of the magnetometer norm gate. This is
+ * ignored if [useAttitudeSensor] is true.
  * @param estimatePoseTransformation true to estimate 3D metric pose transformation, false to
  * skip transformation computation.
  * @property poseAvailableListener notifies when a new estimated pose is available.
  * @property accuracyChangedListener listener to notify changes in accuracy.
- * @property adjustGravityNorm indicates whether gravity norm must be adjusted to either Earth
- * standard norm, or norm at provided location. If no location is provided, this should only be
- * enabled when device is close to sea level.
  * @property zuptSettings settings for ZUPT (Zero Velocity Update) evaluation.
  */
 class LocalPoseEstimator(
@@ -116,13 +117,16 @@ class LocalPoseEstimator(
     worldMagneticModel: WorldMagneticModel? = null,
     timestamp: Date? = null,
     useWorldMagneticModel: Boolean = false,
-    useAccurateLevelingProcessor: Boolean = true,
-    useAccurateRelativeGyroscopeAttitudeProcessor: Boolean = true,
-    val useDoubleFusedAttitudeProcessor: Boolean = true,
+    tiltTimeConstant: Double = ComplementaryAttitudeProcessor.DEFAULT_TILT_TIME_CONSTANT,
+    headingTimeConstant: Double = ComplementaryAttitudeProcessor.DEFAULT_HEADING_TIME_CONSTANT,
+    stepType: ComplementaryAttitudeProcessor.StepType =
+        ComplementaryAttitudeProcessor.StepType.RUNGE_KUTTA,
+    accelerationGate: Double = ComplementaryAttitudeProcessor.DEFAULT_ACCELERATION_GATE,
+    magnetometerNormTolerance: Double =
+        ComplementaryAttitudeProcessor.DEFAULT_MAGNETOMETER_NORM_TOLERANCE,
     estimatePoseTransformation: Boolean = false,
     @Volatile var poseAvailableListener: OnPoseAvailableListener? = null,
     @Volatile var accuracyChangedListener: OnAccuracyChangedListener? = null,
-    adjustGravityNorm: Boolean = true,
     val zuptSettings: ZuptSettings = ZuptSettings()
 ) {
     /**
@@ -133,38 +137,6 @@ class LocalPoseEstimator(
             initialLocation, initialVelocity, estimatePoseTransformation,
             zuptSettings = zuptSettings
         )
-
-    /**
-     * Internal processor using fused attitude estimation with accelerometer + pose estimation.
-     */
-    private val accelerometerFusedProcessor = AccelerometerFusedLocalPoseProcessor(
-        initialLocation,
-        initialVelocity,
-        estimatePoseTransformation,
-        zuptSettings = zuptSettings
-    )
-
-    /**
-     * Internal processor using double fused attitude estimation with gravity + pose estimation.
-     */
-    private val doubleFusedProcessor =
-        DoubleFusedLocalPoseProcessor(
-            initialLocation,
-            initialVelocity,
-            estimatePoseTransformation,
-            zuptSettings = zuptSettings
-        )
-
-    /**
-     * Internal processor using double fused attitude estimation with accelerometer + pose
-     * estimation.
-     */
-    private val accelerometerDoubleFusedProcessor = AccelerometerDoubleFusedLocalPoseProcessor(
-        initialLocation,
-        initialVelocity,
-        estimatePoseTransformation,
-        zuptSettings = zuptSettings
-    )
 
     /**
      * Internal processor using attitude sensor + pose estimation.
@@ -193,42 +165,25 @@ class LocalPoseEstimator(
             notifyAccuracyChanged(sensorType, accuracy)
         },
         measurementListener = { _, measurement ->
-            if (useDoubleFusedAttitudeProcessor) {
-                if (doubleFusedProcessor.process(measurement)) {
-                    val poseTransformation = if (estimatePoseTransformation) {
-                        doubleFusedProcessor.poseTransformation
-                    } else {
-                        null
-                    }
-                    notifyPose(
-                        doubleFusedProcessor.currentEcefFrame,
-                        doubleFusedProcessor.previousEcefFrame,
-                        doubleFusedProcessor.initialEcefFrame,
-                        measurement.timestamp,
-                        poseTransformation
-                    )
+            if (fusedProcessor.process(measurement)) {
+                val poseTransformation = if (estimatePoseTransformation) {
+                    fusedProcessor.poseTransformation
+                } else {
+                    null
                 }
-            } else {
-                if (fusedProcessor.process(measurement)) {
-                    val poseTransformation = if (estimatePoseTransformation) {
-                        fusedProcessor.poseTransformation
-                    } else {
-                        null
-                    }
-                    notifyPose(
-                        fusedProcessor.currentEcefFrame,
-                        fusedProcessor.previousEcefFrame,
-                        fusedProcessor.initialEcefFrame,
-                        measurement.timestamp,
-                        poseTransformation
-                    )
-                }
+                notifyPose(
+                    fusedProcessor.currentEcefFrame,
+                    fusedProcessor.previousEcefFrame,
+                    fusedProcessor.initialEcefFrame,
+                    measurement.timestamp,
+                    poseTransformation
+                )
             }
         }
     )
 
     /**
-     * Measurement syncer for internal [accelerometerFusedProcessor].
+     * Measurement syncer for internal [fusedProcessor].
      */
     private val accelerometerFusedCollector =
         AccelerometerGyroscopeAndMagnetometerSyncedSensorCollector(
@@ -243,36 +198,19 @@ class LocalPoseEstimator(
                 notifyAccuracyChanged(sensorType, accuracy)
             },
             measurementListener = { _, measurement ->
-                if (useDoubleFusedAttitudeProcessor) {
-                    if (accelerometerDoubleFusedProcessor.process(measurement)) {
-                        val poseTransformation = if (estimatePoseTransformation) {
-                            accelerometerDoubleFusedProcessor.poseTransformation
-                        } else {
-                            null
-                        }
-                        notifyPose(
-                            accelerometerDoubleFusedProcessor.currentEcefFrame,
-                            accelerometerDoubleFusedProcessor.previousEcefFrame,
-                            accelerometerDoubleFusedProcessor.initialEcefFrame,
-                            measurement.timestamp,
-                            poseTransformation
-                        )
+                if (fusedProcessor.process(measurement)) {
+                    val poseTransformation = if (estimatePoseTransformation) {
+                        fusedProcessor.poseTransformation
+                    } else {
+                        null
                     }
-                } else {
-                    if (accelerometerFusedProcessor.process(measurement)) {
-                        val poseTransformation = if (estimatePoseTransformation) {
-                            accelerometerFusedProcessor.poseTransformation
-                        } else {
-                            null
-                        }
-                        notifyPose(
-                            accelerometerFusedProcessor.currentEcefFrame,
-                            accelerometerFusedProcessor.previousEcefFrame,
-                            accelerometerFusedProcessor.initialEcefFrame,
-                            measurement.timestamp,
-                            poseTransformation
-                        )
-                    }
+                    notifyPose(
+                        fusedProcessor.currentEcefFrame,
+                        fusedProcessor.previousEcefFrame,
+                        fusedProcessor.initialEcefFrame,
+                        measurement.timestamp,
+                        poseTransformation
+                    )
                 }
             }
         )
@@ -316,19 +254,7 @@ class LocalPoseEstimator(
         get() = if (useAttitudeSensor) {
             attitudeProcessor.initialLocation
         } else {
-            if (useDoubleFusedAttitudeProcessor) {
-                if (useAccelerometerForAttitudeEstimation) {
-                    accelerometerDoubleFusedProcessor.initialLocation
-                } else {
-                    doubleFusedProcessor.initialLocation
-                }
-            } else {
-                if (useAccelerometerForAttitudeEstimation) {
-                    accelerometerFusedProcessor.initialLocation
-                } else {
-                    fusedProcessor.initialLocation
-                }
-            }
+            fusedProcessor.initialLocation
         }
 
     /**
@@ -338,19 +264,7 @@ class LocalPoseEstimator(
         get() = if (useAttitudeSensor) {
             attitudeProcessor.initialVelocity
         } else {
-            if (useDoubleFusedAttitudeProcessor) {
-                if (useAccelerometerForAttitudeEstimation) {
-                    accelerometerDoubleFusedProcessor.initialVelocity
-                } else {
-                    doubleFusedProcessor.initialVelocity
-                }
-            } else {
-                if (useAccelerometerForAttitudeEstimation) {
-                    accelerometerFusedProcessor.initialVelocity
-                } else {
-                    fusedProcessor.initialVelocity
-                }
-            }
+            fusedProcessor.initialVelocity
         }
 
     /**
@@ -360,31 +274,7 @@ class LocalPoseEstimator(
         get() = if (useAttitudeSensor) {
             attitudeProcessor.estimatePoseTransformation
         } else {
-            if (useDoubleFusedAttitudeProcessor) {
-                if (useAccelerometerForAttitudeEstimation) {
-                    accelerometerDoubleFusedProcessor.estimatePoseTransformation
-                } else {
-                    doubleFusedProcessor.estimatePoseTransformation
-                }
-            } else {
-                if (useAccelerometerForAttitudeEstimation) {
-                    accelerometerFusedProcessor.estimatePoseTransformation
-                } else {
-                    fusedProcessor.estimatePoseTransformation
-                }
-            }
-        }
-
-    /**
-     * Indicates whether accurate leveling must be used or not.
-     */
-    var useAccurateLevelingProcessor: Boolean = useAccurateLevelingProcessor
-        private set(value) {
-            fusedProcessor.useAccurateLevelingProcessor = value
-            accelerometerFusedProcessor.useAccurateLevelingProcessor = value
-            doubleFusedProcessor.useAccurateLevelingProcessor = value
-            accelerometerDoubleFusedProcessor.useAccurateLevelingProcessor = value
-            field = value
+            fusedProcessor.estimatePoseTransformation
         }
 
     /**
@@ -396,24 +286,17 @@ class LocalPoseEstimator(
     var worldMagneticModel: WorldMagneticModel? = worldMagneticModel
         private set(value) {
             fusedProcessor.worldMagneticModel = value
-            accelerometerFusedProcessor.worldMagneticModel = value
-            doubleFusedProcessor.worldMagneticModel = value
-            accelerometerDoubleFusedProcessor.worldMagneticModel = value
             field = value
         }
 
     /**
-     * Indicates whether world magnetic model is taken into account to adjust attitude yaw angle by
-     * current magnetic declination based on current World Magnetic Model, location and timestamp.
-     * If null, the default model is used if [useWorldMagneticModel] is
-     * true. If [useWorldMagneticModel] is false, this is ignored.
+     * True to take the world magnetic model into account to adjust attitude yaw angle by current
+     * magnetic declination based on current World Magnetic Model, location and timestamp, false to
+     * ignore declination. This is ignored if [useAttitudeSensor] is true.
      */
     var useWorldMagneticModel: Boolean = useWorldMagneticModel
         private set(value) {
             fusedProcessor.useWorldMagneticModel = value
-            accelerometerFusedProcessor.useWorldMagneticModel = value
-            doubleFusedProcessor.useWorldMagneticModel = value
-            accelerometerDoubleFusedProcessor.useWorldMagneticModel = value
             field = value
         }
 
@@ -425,146 +308,19 @@ class LocalPoseEstimator(
     var timestamp: Date? = timestamp
         set(value) {
             fusedProcessor.currentDate = value
-            accelerometerFusedProcessor.currentDate = value
-            doubleFusedProcessor.currentDate = value
-            accelerometerDoubleFusedProcessor.currentDate = value
             field = value
         }
 
     /**
-     * Indicates whether accurate non-leveled relative attitude processor must be used or not.
-     */
-    var useAccurateRelativeGyroscopeAttitudeProcessor: Boolean =
-        useAccurateRelativeGyroscopeAttitudeProcessor
-        private set(value) {
-            fusedProcessor.useAccurateRelativeGyroscopeAttitudeProcessor = value
-            accelerometerFusedProcessor.useAccurateRelativeGyroscopeAttitudeProcessor = value
-            doubleFusedProcessor.useAccurateRelativeGyroscopeAttitudeProcessor = value
-            accelerometerDoubleFusedProcessor.useAccurateRelativeGyroscopeAttitudeProcessor = value
-            field = value
-        }
-
-    /**
-     * Indicates whether fusion between leveling and relative attitudes occurs based
-     * on changing interpolation value that depends on actual relative attitude rotation
-     * velocity.
-     */
-    var useIndirectAttitudeInterpolation: Boolean
-        get() = fusedProcessor.useIndirectAttitudeInterpolation
-        set(value) {
-            fusedProcessor.useIndirectAttitudeInterpolation = value
-            accelerometerFusedProcessor.useIndirectAttitudeInterpolation = value
-            doubleFusedProcessor.useIndirectAttitudeInterpolation = value
-            accelerometerDoubleFusedProcessor.useIndirectAttitudeInterpolation = value
-        }
-
-    /**
-     * Interpolation value to be used to combine both leveling and relative attitudes.
-     * Must be between 0.0 and 1.0 (both included).
-     * The closer to 0.0 this value is, the more resemblance the result will have to a pure
-     * leveling (which feels more jerky). On the contrary, the closer to 1.0 this value is,
-     * the more resemblance the result will have to a pure non-leveled relative attitude (which
-     * feels softer but might have arbitrary roll and pitch Euler angles).
-     *
-     * @throws IllegalArgumentException if value is not between 0.0 and 1.0 (both included).
-     */
-    var attitudeInterpolationValue: Double
-        get() = fusedProcessor.attitudeInterpolationValue
-        @Throws(IllegalArgumentException::class)
-        set(value) {
-            fusedProcessor.attitudeInterpolationValue = value
-            accelerometerFusedProcessor.attitudeInterpolationValue = value
-            doubleFusedProcessor.attitudeInterpolationValue = value
-            accelerometerDoubleFusedProcessor.attitudeInterpolationValue = value
-        }
-
-    /**
-     * Factor to take into account when interpolation value is computed and
-     * [useIndirectAttitudeInterpolation] is enabled to determine actual interpolation value based
-     * on current relative attitude rotation velocity.
-     *
-     * @throws IllegalArgumentException if value is zero or negative.
-     */
-    var attitudeIndirectInterpolationWeight: Double
-        get() = fusedProcessor.attitudeIndirectInterpolationWeight
-        @Throws(IllegalArgumentException::class)
-        set(value) {
-            fusedProcessor.attitudeIndirectInterpolationWeight = value
-            accelerometerFusedProcessor.attitudeIndirectInterpolationWeight = value
-            doubleFusedProcessor.attitudeIndirectInterpolationWeight = value
-            accelerometerDoubleFusedProcessor.attitudeIndirectInterpolationWeight = value
-        }
-
-    /**
-     * Threshold to determine that current geomagnetic attitude appears to be an outlier respect
-     * to estimated fused attitude.
-     * When geomagnetic attitude and fused attitudes diverge, fusion is not performed, and instead
-     * only gyroscope relative attitude is used for fusion estimation.
-     *
-     * @throws IllegalArgumentException if value is not between 0.0 and 1.0 (both included).
-     */
-    var attitudeOutlierThreshold: Double
-        get() = fusedProcessor.attitudeOutlierThreshold
-        @Throws(IllegalArgumentException::class)
-        set(value) {
-            fusedProcessor.attitudeOutlierThreshold = value
-            accelerometerFusedProcessor.attitudeOutlierThreshold = value
-            doubleFusedProcessor.attitudeOutlierThreshold = value
-            accelerometerDoubleFusedProcessor.attitudeOutlierThreshold = value
-        }
-
-    /**
-     * Threshold to determine that geomagnetic attitude has largely diverged and if situation is not
-     * reverted soon, attitude will be reset to geomagnetic one.
-     *
-     * @throws IllegalArgumentException if value is not between 0.0 and 1.0 (both included).
-     */
-    var attitudeOutlierPanicThreshold: Double
-        get() = fusedProcessor.attitudeOutlierPanicThreshold
-        @Throws(IllegalArgumentException::class)
-        set(value) {
-            fusedProcessor.attitudeOutlierPanicThreshold = value
-            accelerometerFusedProcessor.attitudeOutlierPanicThreshold = value
-            doubleFusedProcessor.attitudeOutlierPanicThreshold = value
-            accelerometerDoubleFusedProcessor.attitudeOutlierPanicThreshold = value
-        }
-
-    /**
-     * Threshold to determine when fused attitude has largely diverged for a given
-     * number of samples and must be reset.
-     *
-     * @throws IllegalArgumentException if provided value is zero or negative.
-     */
-    var attitudePanicCounterThreshold: Int
-        get() = fusedProcessor.attitudePanicCounterThreshold
-        @Throws(IllegalArgumentException::class)
-        set(value) {
-            fusedProcessor.attitudePanicCounterThreshold = value
-            accelerometerFusedProcessor.attitudePanicCounterThreshold = value
-            doubleFusedProcessor.attitudePanicCounterThreshold = value
-            accelerometerDoubleFusedProcessor.attitudePanicCounterThreshold = value
-        }
-
-    /**
-     * Time interval expressed in seconds between consecutive measurements
+     * Time interval expressed in seconds between consecutive measurements, or null if
+     * [useAttitudeSensor] is true, since the time interval is not tracked by the attitude sensor
+     * processor.
      */
     val timeIntervalSeconds: Double?
         get() = if (useAttitudeSensor) {
             null
         } else {
-            if (useDoubleFusedAttitudeProcessor) {
-                if (useAccelerometerForAttitudeEstimation) {
-                    accelerometerDoubleFusedProcessor.gyroscopeTimeIntervalSeconds
-                } else {
-                    doubleFusedProcessor.gyroscopeTimeIntervalSeconds
-                }
-            } else {
-                if (useAccelerometerForAttitudeEstimation) {
-                    accelerometerFusedProcessor.gyroscopeTimeIntervalSeconds
-                } else {
-                    fusedProcessor.gyroscopeTimeIntervalSeconds
-                }
-            }
+            fusedProcessor.timeIntervalSeconds
         }
 
     /**
@@ -579,26 +335,65 @@ class LocalPoseEstimator(
             check(!running)
 
             fusedProcessor.useLeveledRelativeAttitudeRespectStart = value
-            accelerometerFusedProcessor.useLeveledRelativeAttitudeRespectStart = value
-            doubleFusedProcessor.useLeveledRelativeAttitudeRespectStart = value
-            accelerometerDoubleFusedProcessor.useLeveledRelativeAttitudeRespectStart = value
             attitudeProcessor.useLeveledRelativeAttitudeRespectStart = value
             field = value
         }
 
     /**
-     * Indicates whether gravity norm must be adjusted to either Earth
-     * standard norm, or norm at provided location. If no location is provided, this should only be
-     * enabled when device is close to sea level.
+     * Time constant in seconds of the gravity (tilt) correction of the fused attitude.
+     *
+     * @throws IllegalArgumentException if value is zero or negative.
      */
-    var adjustGravityNorm: Boolean = adjustGravityNorm
+    var tiltTimeConstant: Double = tiltTimeConstant
+        @Throws(IllegalArgumentException::class)
         set(value) {
-            check(!running)
+            fusedProcessor.tiltTimeConstant = value
+            field = value
+        }
 
-            fusedProcessor.adjustGravityNorm = value
-            accelerometerFusedProcessor.adjustGravityNorm = value
-            doubleFusedProcessor.adjustGravityNorm = value
-            accelerometerDoubleFusedProcessor.adjustGravityNorm = value
+    /**
+     * Time constant in seconds of the magnetic heading correction of the fused attitude.
+     *
+     * @throws IllegalArgumentException if value is zero or negative.
+     */
+    var headingTimeConstant: Double = headingTimeConstant
+        @Throws(IllegalArgumentException::class)
+        set(value) {
+            fusedProcessor.headingTimeConstant = value
+            field = value
+        }
+
+    /**
+     * Gyroscope integration scheme.
+     */
+    var stepType: ComplementaryAttitudeProcessor.StepType = stepType
+        set(value) {
+            fusedProcessor.stepType = value
+            field = value
+        }
+
+    /**
+     * Maximum difference in m/s^2 between measured specific force norm and expected gravity for
+     * the tilt correction to be applied.
+     *
+     * @throws IllegalArgumentException if value is zero or negative.
+     */
+    var accelerationGate: Double = accelerationGate
+        @Throws(IllegalArgumentException::class)
+        set(value) {
+            fusedProcessor.accelerationGate = value
+            field = value
+        }
+
+    /**
+     * Relative tolerance of the magnetometer norm gate.
+     *
+     * @throws IllegalArgumentException if value is zero or negative.
+     */
+    var magnetometerNormTolerance: Double = magnetometerNormTolerance
+        @Throws(IllegalArgumentException::class)
+        set(value) {
+            fusedProcessor.magnetometerNormTolerance = value
             field = value
         }
 
@@ -627,18 +422,10 @@ class LocalPoseEstimator(
             attitudeCollector.start(startTimestamp)
         } else {
             if (useAccelerometerForAttitudeEstimation) {
-                if (useDoubleFusedAttitudeProcessor) {
-                    accelerometerDoubleFusedProcessor.reset()
-                } else {
-                    accelerometerFusedProcessor.reset()
-                }
+                fusedProcessor.reset()
                 accelerometerFusedCollector.start(startTimestamp)
             } else {
-                if (useDoubleFusedAttitudeProcessor) {
-                    doubleFusedProcessor.reset()
-                } else {
-                    fusedProcessor.reset()
-                }
+                fusedProcessor.reset()
                 fusedCollector.start(startTimestamp)
             }
         }
@@ -687,12 +474,14 @@ class LocalPoseEstimator(
     }
 
     init {
-        this.useAccurateLevelingProcessor = useAccurateLevelingProcessor
         this.worldMagneticModel = worldMagneticModel
         this.useWorldMagneticModel = useWorldMagneticModel
         this.timestamp = timestamp
-        this.useAccurateRelativeGyroscopeAttitudeProcessor =
-            useAccurateRelativeGyroscopeAttitudeProcessor
+        this.tiltTimeConstant = tiltTimeConstant
+        this.headingTimeConstant = headingTimeConstant
+        this.stepType = stepType
+        this.accelerationGate = accelerationGate
+        this.magnetometerNormTolerance = magnetometerNormTolerance
     }
 
     /**
@@ -707,7 +496,7 @@ class LocalPoseEstimator(
          * @param previousFrame ECEF frame of previous measurement.
          * @param initialFrame initial ECEF frame when estimator was started.
          * @param timestamp time in nanoseconds at which the measurement was made. Each measurement
-         * wil be monotonically increasing using the same time base as
+         * will be monotonically increasing using the same time base as
          * [SystemClock.elapsedRealtimeNanos].
          * @param poseTransformation 3D metric transformation containing leveled attitude and
          * translation variation since this estimator started expressed in ENU system of

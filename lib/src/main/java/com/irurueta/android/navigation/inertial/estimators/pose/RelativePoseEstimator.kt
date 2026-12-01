@@ -30,7 +30,7 @@ import com.irurueta.android.navigation.inertial.collectors.measurements.SensorAc
 import com.irurueta.android.navigation.inertial.collectors.measurements.SensorType
 import com.irurueta.android.navigation.inertial.processors.filters.AveragingFilter
 import com.irurueta.android.navigation.inertial.processors.filters.LowPassAveragingFilter
-import com.irurueta.android.navigation.inertial.processors.pose.AccelerometerFusedRelativePoseProcessor
+import com.irurueta.android.navigation.inertial.processors.attitude.ComplementaryAttitudeProcessor
 import com.irurueta.android.navigation.inertial.processors.pose.AttitudeRelativePoseProcessor
 import com.irurueta.android.navigation.inertial.processors.pose.FusedRelativePoseProcessor
 import com.irurueta.android.navigation.inertial.processors.pose.zupt.ZuptSettings
@@ -51,7 +51,7 @@ import com.irurueta.units.AccelerationUnit
  * basis.
  *
  * @property context Android context.
- * @param initialSpeed initial velocity of device expressed in NED coordinates.
+ * @param initialSpeed initial device speed in body coordinates.
  * @property sensorDelay Delay of sensors between samples.
  * @property useAttitudeSensor true to use Android system attitude sensor, false to fuse
  * accelerometer/gravity + gyroscope + magnetometer sensors to estimate attitude.
@@ -67,9 +67,16 @@ import com.irurueta.units.AccelerationUnit
  * true.
  * @property gyroscopeSensorType One of the supported gyroscope sensor types. It is suggested to
  * avoid using non-calibrated gyroscopes.
+ * @param tiltTimeConstant time constant in seconds of the gravity (tilt) correction of the fused
+ * attitude.
+ * @param stepType gyroscope integration scheme.
+ * @param accelerationGate maximum difference in m/s^2 between measured specific force norm and
+ * expected gravity for the tilt correction to be applied.
  * @property poseAvailableListener notifies when a new estimated pose is available.
  * @property accuracyChangedListener listener to notify changes in accuracy.
- * @property adjustGravityNorm indicates whether gravity norm must be adjusted to either Earth
+ * @param location initial device location, used to obtain the expected gravity norm. Null if
+ * unknown.
+ * @param adjustGravityNorm indicates whether gravity norm must be adjusted to either Earth
  * standard norm, or norm at provided location. If no location is provided, this should only be
  * enabled when device is close to sea level.
  * @property zuptSettings settings for ZUPT (Zero Velocity Update) evaluation.
@@ -84,7 +91,10 @@ class RelativePoseEstimator(
         AccelerometerSensorType.ACCELEROMETER_UNCALIBRATED,
     val accelerometerAveragingFilter: AveragingFilter<AccelerationUnit, Acceleration, AccelerationTriad> = LowPassAveragingFilter(),
     val gyroscopeSensorType: GyroscopeSensorType = GyroscopeSensorType.GYROSCOPE_UNCALIBRATED,
-    useAccurateRelativeGyroscopeAttitudeProcessor: Boolean = true,
+    tiltTimeConstant: Double = ComplementaryAttitudeProcessor.DEFAULT_TILT_TIME_CONSTANT,
+    stepType: ComplementaryAttitudeProcessor.StepType =
+        ComplementaryAttitudeProcessor.StepType.RUNGE_KUTTA,
+    accelerationGate: Double = ComplementaryAttitudeProcessor.DEFAULT_ACCELERATION_GATE,
     @Volatile var poseAvailableListener: OnPoseAvailableListener? = null,
     @Volatile var accuracyChangedListener: OnAccuracyChangedListener? = null,
     location: Location? = null,
@@ -96,12 +106,6 @@ class RelativePoseEstimator(
      */
     private val fusedProcessor =
         FusedRelativePoseProcessor(initialSpeed, zuptSettings = zuptSettings)
-
-    /**
-     * Internal processor using fused attitude estimation with accelerometer + pose estimation.
-     */
-    private val accelerometerFusedProcessor =
-        AccelerometerFusedRelativePoseProcessor(initialSpeed, zuptSettings = zuptSettings)
 
     /**
      * Internal processor using attitude sensor + pose estimation.
@@ -139,7 +143,7 @@ class RelativePoseEstimator(
     )
 
     /**
-     * Measurement syncer for internal [accelerometerFusedProcessor].
+     * Measurement syncer for internal [fusedProcessor].
      */
     private val accelerometerFusedCollector = AccelerometerAndGyroscopeSyncedSensorCollector(
         context,
@@ -152,8 +156,8 @@ class RelativePoseEstimator(
         },
         measurementListener = { _, measurement ->
 
-            if (accelerometerFusedProcessor.process(measurement)) {
-                val poseTransformation = accelerometerFusedProcessor.poseTransformation
+            if (fusedProcessor.process(measurement)) {
+                val poseTransformation = fusedProcessor.poseTransformation
                 notifyPose(
                     measurement.timestamp,
                     poseTransformation
@@ -186,140 +190,34 @@ class RelativePoseEstimator(
     )
 
     /**
-     * Gets initial device velocity.
+     * Gets initial device speed in body coordinates.
      */
     val initialSpeed: SpeedTriad
         get() = if (useAttitudeSensor) {
             attitudeProcessor.initialSpeed
         } else {
-            if (useAccelerometerForAttitudeEstimation) {
-                accelerometerFusedProcessor.initialSpeed
-            } else {
-                fusedProcessor.initialSpeed
-            }
+            fusedProcessor.initialSpeed
         }
 
     /**
-     * Indicates whether accurate non-leveled relative attitude processor must be used or not.
-     */
-    var useAccurateRelativeGyroscopeAttitudeProcessor: Boolean =
-        useAccurateRelativeGyroscopeAttitudeProcessor
-        private set(value) {
-            fusedProcessor.useAccurateRelativeGyroscopeAttitudeProcessor = value
-            accelerometerFusedProcessor.useAccurateRelativeGyroscopeAttitudeProcessor = value
-            field = value
-        }
-
-    /**
-     * Indicates whether fusion between leveling and relative attitudes occurs based
-     * on changing interpolation value that depends on actual relative attitude rotation
-     * velocity.
-     */
-    var useIndirectAttitudeInterpolation: Boolean
-        get() = fusedProcessor.useIndirectAttitudeInterpolation
-        set(value) {
-            fusedProcessor.useIndirectAttitudeInterpolation = value
-            accelerometerFusedProcessor.useIndirectAttitudeInterpolation = value
-        }
-
-    /**
-     * Interpolation value to be used to combine both leveling and relative attitudes.
-     * Must be between 0.0 and 1.0 (both included).
-     * The closer to 0.0 this value is, the more resemblance the result will have to a pure
-     * leveling (which feels more jerky). On the contrary, the closer to 1.0 this value is,
-     * the more resemblance the result will have to a pure non-leveled relative attitude (which
-     * feels softer but might have arbitrary roll and pitch Euler angles).
-     *
-     * @throws IllegalArgumentException if value is not between 0.0 and 1.0 (both included).
-     */
-    var attitudeInterpolationValue: Double
-        get() = fusedProcessor.attitudeInterpolationValue
-        @Throws(IllegalArgumentException::class)
-        set(value) {
-            fusedProcessor.attitudeInterpolationValue = value
-            accelerometerFusedProcessor.attitudeInterpolationValue = value
-        }
-
-    /**
-     * Factor to take into account when interpolation value is computed and
-     * [useIndirectAttitudeInterpolation] is enabled to determine actual interpolation value based
-     * on current relative attitude rotation velocity.
-     *
-     * @throws IllegalArgumentException if value is zero or negative.
-     */
-    var attitudeIndirectInterpolationWeight: Double
-        get() = fusedProcessor.attitudeIndirectInterpolationWeight
-        @Throws(IllegalArgumentException::class)
-        set(value) {
-            fusedProcessor.attitudeIndirectInterpolationWeight = value
-            accelerometerFusedProcessor.attitudeIndirectInterpolationWeight = value
-        }
-
-    /**
-     * Threshold to determine that current geomagnetic attitude appears to be an outlier respect
-     * to estimated fused attitude.
-     * When geomagnetic attitude and fused attitudes diverge, fusion is not performed, and instead
-     * only gyroscope relative attitude is used for fusion estimation.
-     *
-     * @throws IllegalArgumentException if value is not between 0.0 and 1.0 (both included).
-     */
-    var attitudeOutlierThreshold: Double
-        get() = fusedProcessor.attitudeOutlierThreshold
-        @Throws(IllegalArgumentException::class)
-        set(value) {
-            fusedProcessor.attitudeOutlierThreshold = value
-            accelerometerFusedProcessor.attitudeOutlierThreshold = value
-        }
-
-    /**
-     * Threshold to determine that geomagnetic attitude has largely diverged and if situation is not
-     * reverted soon, attitude will be reset to geomagnetic one.
-     *
-     * @throws IllegalArgumentException if value is not between 0.0 and 1.0 (both included).
-     */
-    var attitudeOutlierPanicThreshold: Double
-        get() = fusedProcessor.attitudeOutlierPanicThreshold
-        @Throws(IllegalArgumentException::class)
-        set(value) {
-            fusedProcessor.attitudeOutlierPanicThreshold = value
-            accelerometerFusedProcessor.attitudeOutlierPanicThreshold = value
-        }
-
-    /**
-     * Threshold to determine when fused attitude has largely diverged for a given
-     * number of samples and must be reset.
-     *
-     * @throws IllegalArgumentException if provided value is zero or negative.
-     */
-    var attitudePanicCounterThreshold: Int
-        get() = fusedProcessor.attitudePanicCounterThreshold
-        @Throws(IllegalArgumentException::class)
-        set(value) {
-            fusedProcessor.attitudePanicCounterThreshold = value
-            accelerometerFusedProcessor.attitudePanicCounterThreshold = value
-        }
-
-    /**
-     * Time interval expressed in seconds between consecutive measurements
+     * Time interval expressed in seconds between consecutive measurements, or null if
+     * [useAttitudeSensor] is true, since the time interval is not tracked by the attitude sensor
+     * processor.
      */
     val timeIntervalSeconds: Double?
         get() = if (useAttitudeSensor) {
             null
         } else {
-            if (useAccelerometerForAttitudeEstimation) {
-                accelerometerFusedProcessor.timeIntervalSeconds
-            } else {
-                fusedProcessor.timeIntervalSeconds
-            }
+            fusedProcessor.timeIntervalSeconds
         }
 
     /**
-     * Gets or sets device location
+     * Gets or sets device location, used to obtain the expected gravity norm when
+     * [adjustGravityNorm] is true. Null if unknown.
      */
     var location: Location? = location
         set(value) {
             fusedProcessor.location = value
-            accelerometerFusedProcessor.location = value
             attitudeProcessor.location = value
             field = value
         }
@@ -334,8 +232,41 @@ class RelativePoseEstimator(
             check(!running)
 
             fusedProcessor.adjustGravityNorm = value
-            accelerometerFusedProcessor.adjustGravityNorm = value
             attitudeProcessor.adjustGravityNorm = value
+            field = value
+        }
+
+    /**
+     * Time constant in seconds of the gravity (tilt) correction of the fused attitude.
+     *
+     * @throws IllegalArgumentException if value is zero or negative.
+     */
+    var tiltTimeConstant: Double = tiltTimeConstant
+        @Throws(IllegalArgumentException::class)
+        set(value) {
+            fusedProcessor.tiltTimeConstant = value
+            field = value
+        }
+
+    /**
+     * Gyroscope integration scheme.
+     */
+    var stepType: ComplementaryAttitudeProcessor.StepType = stepType
+        set(value) {
+            fusedProcessor.stepType = value
+            field = value
+        }
+
+    /**
+     * Maximum difference in m/s^2 between measured specific force norm and expected gravity for
+     * the tilt correction to be applied.
+     *
+     * @throws IllegalArgumentException if value is zero or negative.
+     */
+    var accelerationGate: Double = accelerationGate
+        @Throws(IllegalArgumentException::class)
+        set(value) {
+            fusedProcessor.accelerationGate = value
             field = value
         }
 
@@ -364,7 +295,7 @@ class RelativePoseEstimator(
             attitudeCollector.start(startTimestamp)
         } else {
             if (useAccelerometerForAttitudeEstimation) {
-                accelerometerFusedProcessor.reset()
+                fusedProcessor.reset()
                 accelerometerFusedCollector.start(startTimestamp)
             } else {
                 fusedProcessor.reset()
@@ -410,8 +341,11 @@ class RelativePoseEstimator(
     }
 
     init {
-        this.useAccurateRelativeGyroscopeAttitudeProcessor =
-            useAccurateRelativeGyroscopeAttitudeProcessor
+        this.tiltTimeConstant = tiltTimeConstant
+        this.stepType = stepType
+        this.accelerationGate = accelerationGate
+        this.location = location
+        this.adjustGravityNorm = adjustGravityNorm
     }
 
     /**
@@ -423,7 +357,7 @@ class RelativePoseEstimator(
          *
          * @param estimator pose estimator that raised this event.
          * @param timestamp time in nanoseconds at which the measurement was made. Each measurement
-         * wil be monotonically increasing using the same time base as
+         * will be monotonically increasing using the same time base as
          * [SystemClock.elapsedRealtimeNanos].
          * @param poseTransformation 3D metric transformation containing leveled attitude and
          * translation variation since this estimator started expressed in ENU system of

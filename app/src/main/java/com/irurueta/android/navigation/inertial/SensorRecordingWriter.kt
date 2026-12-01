@@ -24,7 +24,7 @@ import java.io.OutputStream
  *
  * Format (UTF-8): a header line `format=1,device=<model>,rateHz=<rate>` followed by one line per
  * event `sensorType,timestampNs,v0,v1,v2[,bias0,bias1,bias2]`. Sensor type identifiers are
- * `ACCELEROMETER`, `GYROSCOPE`, `MAGNETOMETER` and `GRAVITY` (plus the `_UNCALIBRATED`
+ * `ACCELEROMETER`, `GYROSCOPE`, `MAGNETOMETER`, `GRAVITY` and `ROTATION_VECTOR` (plus the `_UNCALIBRATED`
  * variants, which carry bias columns). Units are m/s², rad/s and µT; timestamps are nanoseconds
  * and must be strictly increasing for each sensor type.
  *

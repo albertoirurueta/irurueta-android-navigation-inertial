@@ -33,10 +33,9 @@ import com.irurueta.android.navigation.inertial.collectors.measurements.Attitude
 import com.irurueta.android.navigation.inertial.collectors.measurements.GyroscopeSensorType
 import com.irurueta.android.navigation.inertial.collectors.measurements.SensorAccuracy
 import com.irurueta.android.navigation.inertial.collectors.measurements.SensorType
-import com.irurueta.android.navigation.inertial.processors.attitude.BaseFusedGeomagneticAttitudeProcessor
 import com.irurueta.android.navigation.inertial.processors.filters.LowPassAveragingFilter
 import com.irurueta.android.navigation.inertial.processors.filters.MedianAveragingFilter
-import com.irurueta.android.navigation.inertial.processors.pose.AccelerometerFusedRelativePoseProcessor
+import com.irurueta.android.navigation.inertial.processors.attitude.ComplementaryAttitudeProcessor
 import com.irurueta.android.navigation.inertial.processors.pose.AttitudeRelativePoseProcessor
 import com.irurueta.android.navigation.inertial.processors.pose.FusedRelativePoseProcessor
 import com.irurueta.android.navigation.inertial.processors.pose.zupt.ZuptSettings
@@ -109,33 +108,18 @@ class RelativePoseEstimatorTest {
         assertNotNull(estimator.accelerometerAveragingFilter)
         assertTrue(estimator.accelerometerAveragingFilter is LowPassAveragingFilter)
         assertEquals(GyroscopeSensorType.GYROSCOPE_UNCALIBRATED, estimator.gyroscopeSensorType)
-        assertTrue(estimator.useAccurateRelativeGyroscopeAttitudeProcessor)
         assertNull(estimator.poseAvailableListener)
         assertNull(estimator.accuracyChangedListener)
-        assertTrue(estimator.useIndirectAttitudeInterpolation)
         assertEquals(
-            BaseFusedGeomagneticAttitudeProcessor.DEFAULT_INTERPOLATION_VALUE,
-            estimator.attitudeInterpolationValue,
+            ComplementaryAttitudeProcessor.DEFAULT_TILT_TIME_CONSTANT,
+            estimator.tiltTimeConstant,
             0.0
         )
+        assertEquals(ComplementaryAttitudeProcessor.StepType.RUNGE_KUTTA, estimator.stepType)
         assertEquals(
-            BaseFusedGeomagneticAttitudeProcessor.DEFAULT_INDIRECT_INTERPOLATION_WEIGHT,
-            estimator.attitudeIndirectInterpolationWeight,
+            ComplementaryAttitudeProcessor.DEFAULT_ACCELERATION_GATE,
+            estimator.accelerationGate,
             0.0
-        )
-        assertEquals(
-            BaseFusedGeomagneticAttitudeProcessor.DEFAULT_OUTLIER_THRESHOLD,
-            estimator.attitudeOutlierThreshold,
-            0.0
-        )
-        assertEquals(
-            BaseFusedGeomagneticAttitudeProcessor.DEFAULT_OUTLIER_PANIC_THRESHOLD,
-            estimator.attitudeOutlierPanicThreshold,
-            0.0
-        )
-        assertEquals(
-            BaseFusedGeomagneticAttitudeProcessor.DEFAULT_PANIC_COUNTER_THRESHOLD,
-            estimator.attitudePanicCounterThreshold,
         )
         assertNull(estimator.timeIntervalSeconds)
         assertFalse(estimator.running)
@@ -158,7 +142,9 @@ class RelativePoseEstimatorTest {
             AccelerometerSensorType.ACCELEROMETER,
             accelerometerAveragingFilter,
             GyroscopeSensorType.GYROSCOPE,
-            useAccurateRelativeGyroscopeAttitudeProcessor = false,
+            tiltTimeConstant = 2.5,
+            stepType = ComplementaryAttitudeProcessor.StepType.EULER,
+            accelerationGate = 0.5,
             poseAvailableListener,
             accuracyChangedListener,
             zuptSettings = zuptSettings
@@ -176,34 +162,11 @@ class RelativePoseEstimatorTest {
         )
         assertSame(accelerometerAveragingFilter, estimator.accelerometerAveragingFilter)
         assertEquals(GyroscopeSensorType.GYROSCOPE, estimator.gyroscopeSensorType)
-        assertFalse(estimator.useAccurateRelativeGyroscopeAttitudeProcessor)
+        assertEquals(2.5, estimator.tiltTimeConstant, 0.0)
+        assertEquals(ComplementaryAttitudeProcessor.StepType.EULER, estimator.stepType)
+        assertEquals(0.5, estimator.accelerationGate, 0.0)
         assertSame(poseAvailableListener, estimator.poseAvailableListener)
         assertSame(accuracyChangedListener, estimator.accuracyChangedListener)
-        assertTrue(estimator.useIndirectAttitudeInterpolation)
-        assertEquals(
-            BaseFusedGeomagneticAttitudeProcessor.DEFAULT_INTERPOLATION_VALUE,
-            estimator.attitudeInterpolationValue,
-            0.0
-        )
-        assertEquals(
-            BaseFusedGeomagneticAttitudeProcessor.DEFAULT_INDIRECT_INTERPOLATION_WEIGHT,
-            estimator.attitudeIndirectInterpolationWeight,
-            0.0
-        )
-        assertEquals(
-            BaseFusedGeomagneticAttitudeProcessor.DEFAULT_OUTLIER_THRESHOLD,
-            estimator.attitudeOutlierThreshold,
-            0.0
-        )
-        assertEquals(
-            BaseFusedGeomagneticAttitudeProcessor.DEFAULT_OUTLIER_PANIC_THRESHOLD,
-            estimator.attitudeOutlierPanicThreshold,
-            0.0
-        )
-        assertEquals(
-            BaseFusedGeomagneticAttitudeProcessor.DEFAULT_PANIC_COUNTER_THRESHOLD,
-            estimator.attitudePanicCounterThreshold,
-        )
         val timeIntervalSeconds = estimator.timeIntervalSeconds
         requireNotNull(timeIntervalSeconds)
         assertEquals(0.0, timeIntervalSeconds, 0.0)
@@ -217,10 +180,7 @@ class RelativePoseEstimatorTest {
         requireNotNull(fusedProcessor)
         assertSame(zuptSettings, fusedProcessor.zuptSettings)
 
-        val accelerometerFusedProcessor: AccelerometerFusedRelativePoseProcessor? =
-            estimator.getPrivateProperty("accelerometerFusedProcessor")
-        requireNotNull(accelerometerFusedProcessor)
-        assertSame(zuptSettings, accelerometerFusedProcessor.zuptSettings)
+        assertSame(zuptSettings, fusedProcessor.zuptSettings)
 
         val attitudeProcessor: AttitudeRelativePoseProcessor? =
             estimator.getPrivateProperty("attitudeProcessor")
@@ -239,12 +199,6 @@ class RelativePoseEstimatorTest {
         val fusedProcessorSpy = spyk(fusedProcessor)
         estimator.setPrivateProperty("fusedProcessor", fusedProcessorSpy)
 
-        val accelerometerFusedProcessor: AccelerometerFusedRelativePoseProcessor? =
-            estimator.getPrivateProperty("accelerometerFusedProcessor")
-        requireNotNull(accelerometerFusedProcessor)
-        val accelerometerFusedProcessorSpy = spyk(accelerometerFusedProcessor)
-        estimator.setPrivateProperty("accelerometerFusedProcessor", accelerometerFusedProcessorSpy)
-
         val attitudeProcessor: AttitudeRelativePoseProcessor? =
             estimator.getPrivateProperty("attitudeProcessor")
         requireNotNull(attitudeProcessor)
@@ -256,11 +210,11 @@ class RelativePoseEstimatorTest {
 
         verify(exactly = 1) { attitudeProcessorSpy.initialSpeed }
         verify { fusedProcessorSpy wasNot Called }
-        verify { accelerometerFusedProcessorSpy wasNot Called }
+        verify { fusedProcessorSpy wasNot Called }
 
         assertSame(initialSpeed, attitudeProcessor.initialSpeed)
         assertSame(initialSpeed, fusedProcessor.initialSpeed)
-        assertSame(initialSpeed, accelerometerFusedProcessor.initialSpeed)
+        assertSame(initialSpeed, fusedProcessor.initialSpeed)
     }
 
     @Test
@@ -279,12 +233,6 @@ class RelativePoseEstimatorTest {
         val fusedProcessorSpy = spyk(fusedProcessor)
         estimator.setPrivateProperty("fusedProcessor", fusedProcessorSpy)
 
-        val accelerometerFusedProcessor: AccelerometerFusedRelativePoseProcessor? =
-            estimator.getPrivateProperty("accelerometerFusedProcessor")
-        requireNotNull(accelerometerFusedProcessor)
-        val accelerometerFusedProcessorSpy = spyk(accelerometerFusedProcessor)
-        estimator.setPrivateProperty("accelerometerFusedProcessor", accelerometerFusedProcessorSpy)
-
         val attitudeProcessor: AttitudeRelativePoseProcessor? =
             estimator.getPrivateProperty("attitudeProcessor")
         requireNotNull(attitudeProcessor)
@@ -294,13 +242,12 @@ class RelativePoseEstimatorTest {
         // check
         assertSame(initialSpeed, estimator.initialSpeed)
 
-        verify(exactly = 1) { accelerometerFusedProcessorSpy.initialSpeed }
-        verify { fusedProcessorSpy wasNot Called }
+        verify(exactly = 1) { fusedProcessorSpy.initialSpeed }
         verify { attitudeProcessorSpy wasNot Called }
 
         assertSame(initialSpeed, attitudeProcessor.initialSpeed)
         assertSame(initialSpeed, fusedProcessor.initialSpeed)
-        assertSame(initialSpeed, accelerometerFusedProcessor.initialSpeed)
+        assertSame(initialSpeed, fusedProcessor.initialSpeed)
     }
 
     @Test
@@ -319,12 +266,6 @@ class RelativePoseEstimatorTest {
         val fusedProcessorSpy = spyk(fusedProcessor)
         estimator.setPrivateProperty("fusedProcessor", fusedProcessorSpy)
 
-        val accelerometerFusedProcessor: AccelerometerFusedRelativePoseProcessor? =
-            estimator.getPrivateProperty("accelerometerFusedProcessor")
-        requireNotNull(accelerometerFusedProcessor)
-        val accelerometerFusedProcessorSpy = spyk(accelerometerFusedProcessor)
-        estimator.setPrivateProperty("accelerometerFusedProcessor", accelerometerFusedProcessorSpy)
-
         val attitudeProcessor: AttitudeRelativePoseProcessor? =
             estimator.getPrivateProperty("attitudeProcessor")
         requireNotNull(attitudeProcessor)
@@ -335,321 +276,11 @@ class RelativePoseEstimatorTest {
         assertSame(initialSpeed, estimator.initialSpeed)
 
         verify(exactly = 1) { fusedProcessorSpy.initialSpeed }
-        verify { accelerometerFusedProcessorSpy wasNot Called }
         verify { attitudeProcessorSpy wasNot Called }
 
         assertSame(initialSpeed, attitudeProcessor.initialSpeed)
         assertSame(initialSpeed, fusedProcessor.initialSpeed)
-        assertSame(initialSpeed, accelerometerFusedProcessor.initialSpeed)
-    }
-
-    @Test
-    fun useAccurateRelativeGyroscopeAttitudeProcessor_returnsExpectedValue() {
-        val estimator = RelativePoseEstimator(context)
-
-        // check default value
-        assertTrue(estimator.useAccurateRelativeGyroscopeAttitudeProcessor)
-
-        val fusedProcessor: FusedRelativePoseProcessor? =
-            estimator.getPrivateProperty("fusedProcessor")
-        requireNotNull(fusedProcessor)
-        assertTrue(fusedProcessor.useAccurateRelativeGyroscopeAttitudeProcessor)
-
-        val accelerometerFusedProcessor: AccelerometerFusedRelativePoseProcessor? =
-            estimator.getPrivateProperty("accelerometerFusedProcessor")
-        requireNotNull(accelerometerFusedProcessor)
-        assertTrue(accelerometerFusedProcessor.useAccurateRelativeGyroscopeAttitudeProcessor)
-    }
-
-    @Test
-    fun useIndirectAttitudeInterpolation_setsExpectedValue() {
-        val estimator = RelativePoseEstimator(context)
-
-        // check default value
-        assertTrue(estimator.useIndirectAttitudeInterpolation)
-
-        val fusedProcessor: FusedRelativePoseProcessor? =
-            estimator.getPrivateProperty("fusedProcessor")
-        requireNotNull(fusedProcessor)
-        val fusedProcessorSpy = spyk(fusedProcessor)
-        estimator.setPrivateProperty("fusedProcessor", fusedProcessorSpy)
-
-        val accelerometerFusedProcessor: AccelerometerFusedRelativePoseProcessor? =
-            estimator.getPrivateProperty("accelerometerFusedProcessor")
-        requireNotNull(accelerometerFusedProcessor)
-        val accelerometerFusedProcessorSpy = spyk(accelerometerFusedProcessor)
-        estimator.setPrivateProperty("accelerometerFusedProcessor", accelerometerFusedProcessorSpy)
-
-        assertTrue(fusedProcessor.useIndirectAttitudeInterpolation)
-        assertTrue(accelerometerFusedProcessor.useIndirectAttitudeInterpolation)
-
-        // set new value
-        estimator.useIndirectAttitudeInterpolation = false
-
-        // check
-        assertFalse(estimator.useIndirectAttitudeInterpolation)
-        verify(exactly = 1) { fusedProcessorSpy.useIndirectAttitudeInterpolation = false }
-        verify(exactly = 1) {
-            accelerometerFusedProcessorSpy.useIndirectAttitudeInterpolation = false
-        }
-    }
-
-    @Test
-    fun attitudeInterpolationValue_setsExpectedValue() {
-        val estimator = RelativePoseEstimator(context)
-
-        // check default value
-        assertEquals(
-            BaseFusedGeomagneticAttitudeProcessor.DEFAULT_INTERPOLATION_VALUE,
-            estimator.attitudeInterpolationValue,
-            0.0
-        )
-
-        val fusedProcessor: FusedRelativePoseProcessor? =
-            estimator.getPrivateProperty("fusedProcessor")
-        requireNotNull(fusedProcessor)
-        val fusedProcessorSpy = spyk(fusedProcessor)
-        estimator.setPrivateProperty("fusedProcessor", fusedProcessorSpy)
-
-        val accelerometerFusedProcessor: AccelerometerFusedRelativePoseProcessor? =
-            estimator.getPrivateProperty("accelerometerFusedProcessor")
-        requireNotNull(accelerometerFusedProcessor)
-        val accelerometerFusedProcessorSpy = spyk(accelerometerFusedProcessor)
-        estimator.setPrivateProperty("accelerometerFusedProcessor", accelerometerFusedProcessorSpy)
-
-        assertEquals(
-            BaseFusedGeomagneticAttitudeProcessor.DEFAULT_INTERPOLATION_VALUE,
-            fusedProcessor.attitudeInterpolationValue,
-            0.0
-        )
-        assertEquals(
-            BaseFusedGeomagneticAttitudeProcessor.DEFAULT_INTERPOLATION_VALUE,
-            accelerometerFusedProcessor.attitudeInterpolationValue,
-            0.0
-        )
-
-        // set new value
-        val randomizer = UniformRandomizer()
-        val attitudeInterpolationValue = randomizer.nextDouble()
-        estimator.attitudeInterpolationValue = attitudeInterpolationValue
-
-        // check
-        assertEquals(attitudeInterpolationValue, estimator.attitudeInterpolationValue, 0.0)
-        verify(exactly = 1) {
-            fusedProcessorSpy.attitudeInterpolationValue = attitudeInterpolationValue
-        }
-        verify(exactly = 1) {
-            accelerometerFusedProcessorSpy.attitudeInterpolationValue = attitudeInterpolationValue
-        }
-    }
-
-    @Test
-    fun attitudeIndirectInterpolationWeight_setsExpectedValue() {
-        val estimator = RelativePoseEstimator(context)
-
-        // check default value
-        assertEquals(
-            BaseFusedGeomagneticAttitudeProcessor.DEFAULT_INDIRECT_INTERPOLATION_WEIGHT,
-            estimator.attitudeIndirectInterpolationWeight,
-            0.0
-        )
-
-        val fusedProcessor: FusedRelativePoseProcessor? =
-            estimator.getPrivateProperty("fusedProcessor")
-        requireNotNull(fusedProcessor)
-        val fusedProcessorSpy = spyk(fusedProcessor)
-        estimator.setPrivateProperty("fusedProcessor", fusedProcessorSpy)
-
-        val accelerometerFusedProcessor: AccelerometerFusedRelativePoseProcessor? =
-            estimator.getPrivateProperty("accelerometerFusedProcessor")
-        requireNotNull(accelerometerFusedProcessor)
-        val accelerometerFusedProcessorSpy = spyk(accelerometerFusedProcessor)
-        estimator.setPrivateProperty("accelerometerFusedProcessor", accelerometerFusedProcessorSpy)
-
-        assertEquals(
-            BaseFusedGeomagneticAttitudeProcessor.DEFAULT_INDIRECT_INTERPOLATION_WEIGHT,
-            fusedProcessor.attitudeIndirectInterpolationWeight,
-            0.0
-        )
-        assertEquals(
-            BaseFusedGeomagneticAttitudeProcessor.DEFAULT_INDIRECT_INTERPOLATION_WEIGHT,
-            accelerometerFusedProcessor.attitudeIndirectInterpolationWeight,
-            0.0
-        )
-
-        // set new value
-        val randomizer = UniformRandomizer()
-        val attitudeIndirectInterpolationWeight = randomizer.nextDouble()
-        estimator.attitudeIndirectInterpolationWeight = attitudeIndirectInterpolationWeight
-
-        // check
-        assertEquals(
-            attitudeIndirectInterpolationWeight,
-            estimator.attitudeIndirectInterpolationWeight,
-            0.0
-        )
-        verify(exactly = 1) {
-            fusedProcessorSpy.attitudeIndirectInterpolationWeight =
-                attitudeIndirectInterpolationWeight
-        }
-        verify(exactly = 1) {
-            accelerometerFusedProcessorSpy.attitudeIndirectInterpolationWeight =
-                attitudeIndirectInterpolationWeight
-        }
-    }
-
-    @Test
-    fun attitudeOutlierThreshold_setsExpectedValue() {
-        val estimator = RelativePoseEstimator(context)
-
-        // check default value
-        assertEquals(
-            BaseFusedGeomagneticAttitudeProcessor.DEFAULT_OUTLIER_THRESHOLD,
-            estimator.attitudeOutlierThreshold,
-            0.0
-        )
-
-        val fusedProcessor: FusedRelativePoseProcessor? =
-            estimator.getPrivateProperty("fusedProcessor")
-        requireNotNull(fusedProcessor)
-        val fusedProcessorSpy = spyk(fusedProcessor)
-        estimator.setPrivateProperty("fusedProcessor", fusedProcessorSpy)
-
-        val accelerometerFusedProcessor: AccelerometerFusedRelativePoseProcessor? =
-            estimator.getPrivateProperty("accelerometerFusedProcessor")
-        requireNotNull(accelerometerFusedProcessor)
-        val accelerometerFusedProcessorSpy = spyk(accelerometerFusedProcessor)
-        estimator.setPrivateProperty("accelerometerFusedProcessor", accelerometerFusedProcessorSpy)
-
-        assertEquals(
-            BaseFusedGeomagneticAttitudeProcessor.DEFAULT_OUTLIER_THRESHOLD,
-            fusedProcessor.attitudeOutlierThreshold,
-            0.0
-        )
-        assertEquals(
-            BaseFusedGeomagneticAttitudeProcessor.DEFAULT_OUTLIER_THRESHOLD,
-            accelerometerFusedProcessor.attitudeOutlierThreshold,
-            0.0
-        )
-
-        // set new value
-        val randomizer = UniformRandomizer()
-        val attitudeOutlierThreshold = randomizer.nextDouble()
-        estimator.attitudeOutlierThreshold = attitudeOutlierThreshold
-
-        // check
-        assertEquals(
-            attitudeOutlierThreshold,
-            estimator.attitudeOutlierThreshold,
-            0.0
-        )
-        verify(exactly = 1) {
-            fusedProcessorSpy.attitudeOutlierThreshold = attitudeOutlierThreshold
-        }
-        verify(exactly = 1) {
-            accelerometerFusedProcessorSpy.attitudeOutlierThreshold = attitudeOutlierThreshold
-        }
-    }
-
-    @Test
-    fun attitudeOutlierPanicThreshold_setsExpectedValue() {
-        val estimator = RelativePoseEstimator(context)
-
-        // check default value
-        assertEquals(
-            BaseFusedGeomagneticAttitudeProcessor.DEFAULT_OUTLIER_PANIC_THRESHOLD,
-            estimator.attitudeOutlierPanicThreshold,
-            0.0
-        )
-
-        val fusedProcessor: FusedRelativePoseProcessor? =
-            estimator.getPrivateProperty("fusedProcessor")
-        requireNotNull(fusedProcessor)
-        val fusedProcessorSpy = spyk(fusedProcessor)
-        estimator.setPrivateProperty("fusedProcessor", fusedProcessorSpy)
-
-        val accelerometerFusedProcessor: AccelerometerFusedRelativePoseProcessor? =
-            estimator.getPrivateProperty("accelerometerFusedProcessor")
-        requireNotNull(accelerometerFusedProcessor)
-        val accelerometerFusedProcessorSpy = spyk(accelerometerFusedProcessor)
-        estimator.setPrivateProperty("accelerometerFusedProcessor", accelerometerFusedProcessorSpy)
-
-        assertEquals(
-            BaseFusedGeomagneticAttitudeProcessor.DEFAULT_OUTLIER_PANIC_THRESHOLD,
-            fusedProcessor.attitudeOutlierPanicThreshold,
-            0.0
-        )
-        assertEquals(
-            BaseFusedGeomagneticAttitudeProcessor.DEFAULT_OUTLIER_PANIC_THRESHOLD,
-            accelerometerFusedProcessor.attitudeOutlierPanicThreshold,
-            0.0
-        )
-
-        // set new value
-        val randomizer = UniformRandomizer()
-        val attitudeOutlierPanicThreshold = randomizer.nextDouble()
-        estimator.attitudeOutlierPanicThreshold = attitudeOutlierPanicThreshold
-
-        // check
-        assertEquals(
-            attitudeOutlierPanicThreshold,
-            estimator.attitudeOutlierPanicThreshold,
-            0.0
-        )
-        verify(exactly = 1) {
-            fusedProcessorSpy.attitudeOutlierPanicThreshold = attitudeOutlierPanicThreshold
-        }
-        verify(exactly = 1) {
-            accelerometerFusedProcessorSpy.attitudeOutlierPanicThreshold =
-                attitudeOutlierPanicThreshold
-        }
-    }
-
-    @Test
-    fun attitudePanicCounterThreshold_setsExpectedValue() {
-        val estimator = RelativePoseEstimator(context)
-
-        // check default value
-        assertEquals(
-            com.irurueta.android.navigation.inertial.processors.attitude.BaseFusedGeomagneticAttitudeProcessor.DEFAULT_PANIC_COUNTER_THRESHOLD,
-            estimator.attitudePanicCounterThreshold,
-        )
-
-        val fusedProcessor: FusedRelativePoseProcessor? =
-            estimator.getPrivateProperty("fusedProcessor")
-        requireNotNull(fusedProcessor)
-        val fusedProcessorSpy = spyk(fusedProcessor)
-        estimator.setPrivateProperty("fusedProcessor", fusedProcessorSpy)
-
-        val accelerometerFusedProcessor: AccelerometerFusedRelativePoseProcessor? =
-            estimator.getPrivateProperty("accelerometerFusedProcessor")
-        requireNotNull(accelerometerFusedProcessor)
-        val accelerometerFusedProcessorSpy = spyk(accelerometerFusedProcessor)
-        estimator.setPrivateProperty("accelerometerFusedProcessor", accelerometerFusedProcessorSpy)
-
-        assertEquals(
-            BaseFusedGeomagneticAttitudeProcessor.DEFAULT_PANIC_COUNTER_THRESHOLD,
-            fusedProcessor.attitudePanicCounterThreshold,
-        )
-        assertEquals(
-            BaseFusedGeomagneticAttitudeProcessor.DEFAULT_PANIC_COUNTER_THRESHOLD,
-            accelerometerFusedProcessor.attitudePanicCounterThreshold,
-        )
-
-        // set new value
-        val randomizer = UniformRandomizer()
-        val attitudePanicCounterThreshold = randomizer.nextInt(1, 100)
-        estimator.attitudePanicCounterThreshold = attitudePanicCounterThreshold
-
-        // check
-        assertEquals(attitudePanicCounterThreshold, estimator.attitudePanicCounterThreshold)
-        verify(exactly = 1) {
-            fusedProcessorSpy.attitudePanicCounterThreshold = attitudePanicCounterThreshold
-        }
-        verify(exactly = 1) {
-            accelerometerFusedProcessorSpy.attitudePanicCounterThreshold =
-                attitudePanicCounterThreshold
-        }
+        assertSame(initialSpeed, fusedProcessor.initialSpeed)
     }
 
     @Test
@@ -662,12 +293,6 @@ class RelativePoseEstimatorTest {
         val fusedProcessorSpy = spyk(fusedProcessor)
         estimator.setPrivateProperty("fusedProcessor", fusedProcessorSpy)
 
-        val accelerometerFusedProcessor: AccelerometerFusedRelativePoseProcessor? =
-            estimator.getPrivateProperty("accelerometerFusedProcessor")
-        requireNotNull(accelerometerFusedProcessor)
-        val accelerometerFusedProcessorSpy = spyk(accelerometerFusedProcessor)
-        estimator.setPrivateProperty("accelerometerFusedProcessor", accelerometerFusedProcessorSpy)
-
         val attitudeProcessor: AttitudeRelativePoseProcessor? =
             estimator.getPrivateProperty("attitudeProcessor")
         requireNotNull(attitudeProcessor)
@@ -677,7 +302,7 @@ class RelativePoseEstimatorTest {
         assertNull(estimator.timeIntervalSeconds)
 
         verify { fusedProcessorSpy wasNot Called }
-        verify { accelerometerFusedProcessorSpy wasNot Called }
+        verify { fusedProcessorSpy wasNot Called }
     }
 
     @Test
@@ -694,12 +319,8 @@ class RelativePoseEstimatorTest {
         val fusedProcessorSpy = spyk(fusedProcessor)
         estimator.setPrivateProperty("fusedProcessor", fusedProcessorSpy)
 
-        val accelerometerFusedProcessor: AccelerometerFusedRelativePoseProcessor? =
-            estimator.getPrivateProperty("accelerometerFusedProcessor")
-        requireNotNull(accelerometerFusedProcessor)
-        val accelerometerFusedProcessorSpy = spyk(accelerometerFusedProcessor)
-        every { accelerometerFusedProcessorSpy.timeIntervalSeconds }.returns(TIME_INTERVAL)
-        estimator.setPrivateProperty("accelerometerFusedProcessor", accelerometerFusedProcessorSpy)
+        every { fusedProcessorSpy.timeIntervalSeconds }.returns(TIME_INTERVAL)
+        estimator.setPrivateProperty("fusedProcessor", fusedProcessorSpy)
 
         val attitudeProcessor: AttitudeRelativePoseProcessor? =
             estimator.getPrivateProperty("attitudeProcessor")
@@ -711,8 +332,7 @@ class RelativePoseEstimatorTest {
         requireNotNull(timeIntervalSeconds)
         assertEquals(TIME_INTERVAL, timeIntervalSeconds, 0.0)
 
-        verify { fusedProcessorSpy wasNot Called }
-        verify(exactly = 1) { accelerometerFusedProcessorSpy.timeIntervalSeconds }
+        verify(exactly = 1) { fusedProcessorSpy.timeIntervalSeconds }
     }
 
     @Test
@@ -730,12 +350,6 @@ class RelativePoseEstimatorTest {
         every { fusedProcessorSpy.timeIntervalSeconds }.returns(TIME_INTERVAL)
         estimator.setPrivateProperty("fusedProcessor", fusedProcessorSpy)
 
-        val accelerometerFusedProcessor: AccelerometerFusedRelativePoseProcessor? =
-            estimator.getPrivateProperty("accelerometerFusedProcessor")
-        requireNotNull(accelerometerFusedProcessor)
-        val accelerometerFusedProcessorSpy = spyk(accelerometerFusedProcessor)
-        estimator.setPrivateProperty("accelerometerFusedProcessor", accelerometerFusedProcessorSpy)
-
         val attitudeProcessor: AttitudeRelativePoseProcessor? =
             estimator.getPrivateProperty("attitudeProcessor")
         requireNotNull(attitudeProcessor)
@@ -746,7 +360,6 @@ class RelativePoseEstimatorTest {
         requireNotNull(timeIntervalSeconds)
         assertEquals(TIME_INTERVAL, timeIntervalSeconds, 0.0)
 
-        verify { accelerometerFusedProcessorSpy wasNot Called }
         verify(exactly = 1) { fusedProcessorSpy.timeIntervalSeconds }
     }
 
@@ -757,9 +370,6 @@ class RelativePoseEstimatorTest {
         val fusedProcessor: FusedRelativePoseProcessor? =
             estimator.getPrivateProperty("fusedProcessor")
         requireNotNull(fusedProcessor)
-        val accelerometerFusedProcessor: AccelerometerFusedRelativePoseProcessor? =
-            estimator.getPrivateProperty("accelerometerFusedProcessor")
-        requireNotNull(accelerometerFusedProcessor)
         val attitudeProcessor: AttitudeRelativePoseProcessor? =
             estimator.getPrivateProperty("attitudeProcessor")
         requireNotNull(attitudeProcessor)
@@ -767,7 +377,7 @@ class RelativePoseEstimatorTest {
         // check default value
         assertNull(estimator.location)
         assertNull(fusedProcessor.location)
-        assertNull(accelerometerFusedProcessor.location)
+        assertNull(fusedProcessor.location)
         assertNull(attitudeProcessor.location)
 
         // set new value
@@ -777,7 +387,7 @@ class RelativePoseEstimatorTest {
         // check
         assertSame(location, estimator.location)
         assertSame(location, fusedProcessor.location)
-        assertSame(location, accelerometerFusedProcessor.location)
+        assertSame(location, fusedProcessor.location)
         assertSame(location, attitudeProcessor.location)
     }
 
@@ -788,9 +398,6 @@ class RelativePoseEstimatorTest {
         val fusedProcessor: FusedRelativePoseProcessor? =
             estimator.getPrivateProperty("fusedProcessor")
         requireNotNull(fusedProcessor)
-        val accelerometerFusedProcessor: AccelerometerFusedRelativePoseProcessor? =
-            estimator.getPrivateProperty("accelerometerFusedProcessor")
-        requireNotNull(accelerometerFusedProcessor)
         val attitudeProcessor: AttitudeRelativePoseProcessor? =
             estimator.getPrivateProperty("attitudeProcessor")
         requireNotNull(attitudeProcessor)
@@ -798,7 +405,7 @@ class RelativePoseEstimatorTest {
         // check default value
         assertTrue(estimator.adjustGravityNorm)
         assertTrue(fusedProcessor.adjustGravityNorm)
-        assertTrue(accelerometerFusedProcessor.adjustGravityNorm)
+        assertTrue(fusedProcessor.adjustGravityNorm)
         assertTrue(attitudeProcessor.adjustGravityNorm)
 
         // set new value
@@ -807,7 +414,57 @@ class RelativePoseEstimatorTest {
         // check
         assertFalse(estimator.adjustGravityNorm)
         assertFalse(fusedProcessor.adjustGravityNorm)
-        assertFalse(accelerometerFusedProcessor.adjustGravityNorm)
+        assertFalse(fusedProcessor.adjustGravityNorm)
+        assertFalse(attitudeProcessor.adjustGravityNorm)
+    }
+
+    @Test
+    fun fusedSettings_setExpectedValuesOnProcessors() {
+        val estimator = RelativePoseEstimator(context)
+
+        val fusedProcessor: FusedRelativePoseProcessor? =
+            estimator.getPrivateProperty("fusedProcessor")
+        requireNotNull(fusedProcessor)
+        estimator.tiltTimeConstant = 2.0
+        estimator.stepType = ComplementaryAttitudeProcessor.StepType.EULER
+        estimator.accelerationGate = 0.4
+
+        assertEquals(2.0, estimator.tiltTimeConstant, 0.0)
+        assertEquals(ComplementaryAttitudeProcessor.StepType.EULER, estimator.stepType)
+        assertEquals(0.4, estimator.accelerationGate, 0.0)
+        for (processor in listOf(fusedProcessor, fusedProcessor)) {
+            assertEquals(2.0, processor.tiltTimeConstant, 0.0)
+            assertEquals(ComplementaryAttitudeProcessor.StepType.EULER, processor.stepType)
+            assertEquals(0.4, processor.accelerationGate, 0.0)
+        }
+
+        assertThrows(IllegalArgumentException::class.java) { estimator.tiltTimeConstant = 0.0 }
+        assertThrows(IllegalArgumentException::class.java) { estimator.accelerationGate = 0.0 }
+    }
+
+    @Test
+    fun constructor_whenLocationAndAdjustGravityNorm_forwardsThemToProcessors() {
+        val location = getLocation()
+        val estimator = RelativePoseEstimator(
+            context,
+            location = location,
+            adjustGravityNorm = false
+        )
+
+        val fusedProcessor: FusedRelativePoseProcessor? =
+            estimator.getPrivateProperty("fusedProcessor")
+        requireNotNull(fusedProcessor)
+        val attitudeProcessor: AttitudeRelativePoseProcessor? =
+            estimator.getPrivateProperty("attitudeProcessor")
+        requireNotNull(attitudeProcessor)
+
+        assertSame(location, estimator.location)
+        assertSame(location, fusedProcessor.location)
+        assertSame(location, fusedProcessor.location)
+        assertSame(location, attitudeProcessor.location)
+        assertFalse(estimator.adjustGravityNorm)
+        assertFalse(fusedProcessor.adjustGravityNorm)
+        assertFalse(fusedProcessor.adjustGravityNorm)
         assertFalse(attitudeProcessor.adjustGravityNorm)
     }
 
@@ -859,12 +516,6 @@ class RelativePoseEstimatorTest {
         val fusedProcessorSpy = spyk(fusedProcessor)
         estimator.setPrivateProperty("fusedProcessor", fusedProcessorSpy)
 
-        val accelerometerFusedProcessor: AccelerometerFusedRelativePoseProcessor? =
-            estimator.getPrivateProperty("accelerometerFusedProcessor")
-        requireNotNull(accelerometerFusedProcessor)
-        val accelerometerFusedProcessorSpy = spyk(accelerometerFusedProcessor)
-        estimator.setPrivateProperty("accelerometerFusedProcessor", accelerometerFusedProcessorSpy)
-
         val attitudeProcessor: AttitudeRelativePoseProcessor? =
             estimator.getPrivateProperty("attitudeProcessor")
         requireNotNull(attitudeProcessor)
@@ -895,7 +546,7 @@ class RelativePoseEstimatorTest {
 
         verify { attitudeProcessorSpy.reset() }
         verify(exactly = 1) { attitudeCollectorSpy.start(startTimestamp) }
-        verify { accelerometerFusedProcessorSpy wasNot Called }
+        verify { fusedProcessorSpy wasNot Called }
         verify { accelerometerFusedCollectorSpy wasNot Called }
         verify { fusedProcessorSpy wasNot Called }
         verify { fusedCollectorSpy wasNot Called }
@@ -916,12 +567,6 @@ class RelativePoseEstimatorTest {
         requireNotNull(fusedProcessor)
         val fusedProcessorSpy = spyk(fusedProcessor)
         estimator.setPrivateProperty("fusedProcessor", fusedProcessorSpy)
-
-        val accelerometerFusedProcessor: AccelerometerFusedRelativePoseProcessor? =
-            estimator.getPrivateProperty("accelerometerFusedProcessor")
-        requireNotNull(accelerometerFusedProcessor)
-        val accelerometerFusedProcessorSpy = spyk(accelerometerFusedProcessor)
-        estimator.setPrivateProperty("accelerometerFusedProcessor", accelerometerFusedProcessorSpy)
 
         val attitudeProcessor: AttitudeRelativePoseProcessor? =
             estimator.getPrivateProperty("attitudeProcessor")
@@ -951,11 +596,10 @@ class RelativePoseEstimatorTest {
         assertTrue(estimator.start(startTimestamp))
         assertTrue(estimator.running)
 
-        verify { accelerometerFusedProcessorSpy.reset() }
+        verify { fusedProcessorSpy.reset() }
         verify(exactly = 1) { accelerometerFusedCollectorSpy.start(startTimestamp) }
         verify { attitudeProcessorSpy wasNot Called }
         verify { attitudeCollectorSpy wasNot Called }
-        verify { fusedProcessorSpy wasNot Called }
         verify { fusedCollectorSpy wasNot Called }
     }
 
@@ -974,12 +618,6 @@ class RelativePoseEstimatorTest {
         requireNotNull(fusedProcessor)
         val fusedProcessorSpy = spyk(fusedProcessor)
         estimator.setPrivateProperty("fusedProcessor", fusedProcessorSpy)
-
-        val accelerometerFusedProcessor: AccelerometerFusedRelativePoseProcessor? =
-            estimator.getPrivateProperty("accelerometerFusedProcessor")
-        requireNotNull(accelerometerFusedProcessor)
-        val accelerometerFusedProcessorSpy = spyk(accelerometerFusedProcessor)
-        estimator.setPrivateProperty("accelerometerFusedProcessor", accelerometerFusedProcessorSpy)
 
         val attitudeProcessor: AttitudeRelativePoseProcessor? =
             estimator.getPrivateProperty("attitudeProcessor")
@@ -1013,7 +651,6 @@ class RelativePoseEstimatorTest {
         verify(exactly = 1) { fusedCollectorSpy.start(startTimestamp) }
         verify { attitudeProcessorSpy wasNot Called }
         verify { attitudeCollectorSpy wasNot Called }
-        verify { accelerometerFusedProcessorSpy wasNot Called }
         verify { accelerometerFusedCollectorSpy wasNot Called }
     }
 
@@ -1120,7 +757,7 @@ class RelativePoseEstimatorTest {
             estimator.getPrivateProperty("fusedProcessor")
         requireNotNull(fusedProcessor)
         val fusedProcessorSpy = spyk(fusedProcessor)
-        every { fusedProcessorSpy.process(any()) }.returns(false)
+        every { fusedProcessorSpy.process(any<AccelerometerGravityAndGyroscopeSyncedSensorMeasurement>()) }.returns(false)
         estimator.setPrivateProperty("fusedProcessor", fusedProcessorSpy)
 
         // notify measurement
@@ -1146,7 +783,7 @@ class RelativePoseEstimatorTest {
             estimator.getPrivateProperty("fusedProcessor")
         requireNotNull(fusedProcessor)
         val fusedProcessorSpy = spyk(fusedProcessor)
-        every { fusedProcessorSpy.process(any()) }.returns(true)
+        every { fusedProcessorSpy.process(any<AccelerometerGravityAndGyroscopeSyncedSensorMeasurement>()) }.returns(true)
         estimator.setPrivateProperty("fusedProcessor", fusedProcessorSpy)
 
         // notify measurement
@@ -1175,7 +812,7 @@ class RelativePoseEstimatorTest {
             estimator.getPrivateProperty("fusedProcessor")
         requireNotNull(fusedProcessor)
         val fusedProcessorSpy = spyk(fusedProcessor)
-        every { fusedProcessorSpy.process(any()) }.returns(true)
+        every { fusedProcessorSpy.process(any<AccelerometerGravityAndGyroscopeSyncedSensorMeasurement>()) }.returns(true)
         val poseTransformation = EuclideanTransformation3D()
         every { fusedProcessorSpy.poseTransformation }.returns(poseTransformation)
         estimator.setPrivateProperty("fusedProcessor", fusedProcessorSpy)
@@ -1259,14 +896,14 @@ class RelativePoseEstimatorTest {
         val listener = accelerometerFusedCollector.measurementListener
         requireNotNull(listener)
 
-        val accelerometerFusedProcessor: AccelerometerFusedRelativePoseProcessor? =
-            estimator.getPrivateProperty("accelerometerFusedProcessor")
-        requireNotNull(accelerometerFusedProcessor)
-        val accelerometerFusedProcessorSpy = spyk(accelerometerFusedProcessor)
-        every { accelerometerFusedProcessorSpy.process(any()) }.returns(false)
+        val fusedProcessor: FusedRelativePoseProcessor? =
+            estimator.getPrivateProperty("fusedProcessor")
+        requireNotNull(fusedProcessor)
+        val fusedProcessorSpy = spyk(fusedProcessor)
+        every { fusedProcessorSpy.process(any<AccelerometerAndGyroscopeSyncedSensorMeasurement>()) }.returns(false)
         estimator.setPrivateProperty(
-            "accelerometerFusedProcessor",
-            accelerometerFusedProcessorSpy
+            "fusedProcessor",
+            fusedProcessorSpy
         )
 
         // notify measurement
@@ -1274,7 +911,7 @@ class RelativePoseEstimatorTest {
         listener.onMeasurement(accelerometerFusedCollector, measurement)
 
         // check
-        verify(exactly = 1) { accelerometerFusedProcessorSpy.process(measurement) }
+        verify(exactly = 1) { fusedProcessorSpy.process(measurement) }
         verify { poseAvailableListener wasNot Called }
     }
 
@@ -1288,20 +925,20 @@ class RelativePoseEstimatorTest {
         val listener = accelerometerFusedCollector.measurementListener
         requireNotNull(listener)
 
-        val accelerometerFusedProcessor: AccelerometerFusedRelativePoseProcessor? =
-            estimator.getPrivateProperty("accelerometerFusedProcessor")
-        requireNotNull(accelerometerFusedProcessor)
-        val accelerometerFusedProcessorSpy = spyk(accelerometerFusedProcessor)
-        every { accelerometerFusedProcessorSpy.process(any()) }.returns(true)
-        estimator.setPrivateProperty("accelerometerFusedProcessor", accelerometerFusedProcessorSpy)
+        val fusedProcessor: FusedRelativePoseProcessor? =
+            estimator.getPrivateProperty("fusedProcessor")
+        requireNotNull(fusedProcessor)
+        val fusedProcessorSpy = spyk(fusedProcessor)
+        every { fusedProcessorSpy.process(any<AccelerometerAndGyroscopeSyncedSensorMeasurement>()) }.returns(true)
+        estimator.setPrivateProperty("fusedProcessor", fusedProcessorSpy)
 
         // notify measurement
         val measurement = AccelerometerAndGyroscopeSyncedSensorMeasurement()
         listener.onMeasurement(accelerometerFusedCollector, measurement)
 
         // check
-        verify(exactly = 1) { accelerometerFusedProcessorSpy.process(measurement) }
-        verify(exactly = 1) { accelerometerFusedProcessorSpy.poseTransformation }
+        verify(exactly = 1) { fusedProcessorSpy.process(measurement) }
+        verify(exactly = 1) { fusedProcessorSpy.poseTransformation }
     }
 
     @Test
@@ -1317,14 +954,14 @@ class RelativePoseEstimatorTest {
         val listener = accelerometerFusedCollector.measurementListener
         requireNotNull(listener)
 
-        val accelerometerFusedProcessor: AccelerometerFusedRelativePoseProcessor? =
-            estimator.getPrivateProperty("accelerometerFusedProcessor")
-        requireNotNull(accelerometerFusedProcessor)
-        val accelerometerFusedProcessorSpy = spyk(accelerometerFusedProcessor)
-        every { accelerometerFusedProcessorSpy.process(any()) }.returns(true)
+        val fusedProcessor: FusedRelativePoseProcessor? =
+            estimator.getPrivateProperty("fusedProcessor")
+        requireNotNull(fusedProcessor)
+        val fusedProcessorSpy = spyk(fusedProcessor)
+        every { fusedProcessorSpy.process(any<AccelerometerAndGyroscopeSyncedSensorMeasurement>()) }.returns(true)
         val poseTransformation = EuclideanTransformation3D()
-        every { accelerometerFusedProcessorSpy.poseTransformation }.returns(poseTransformation)
-        estimator.setPrivateProperty("accelerometerFusedProcessor", accelerometerFusedProcessorSpy)
+        every { fusedProcessorSpy.poseTransformation }.returns(poseTransformation)
+        estimator.setPrivateProperty("fusedProcessor", fusedProcessorSpy)
 
         // notify measurement
         val timestamp = System.nanoTime()
@@ -1333,8 +970,8 @@ class RelativePoseEstimatorTest {
         listener.onMeasurement(accelerometerFusedCollector, measurement)
 
         // check
-        verify(exactly = 1) { accelerometerFusedProcessorSpy.process(measurement) }
-        verify(exactly = 1) { accelerometerFusedProcessorSpy.poseTransformation }
+        verify(exactly = 1) { fusedProcessorSpy.process(measurement) }
+        verify(exactly = 1) { fusedProcessorSpy.poseTransformation }
         verify(exactly = 1) {
             poseAvailableListener.onPoseAvailable(
                 estimator,

@@ -19,13 +19,14 @@ package com.irurueta.android.navigation.inertial.processors.pose
 import android.location.Location
 import com.irurueta.algebra.Utils
 import com.irurueta.android.navigation.inertial.ENUtoNEDConverter
+import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerGyroscopeAndMagnetometerSyncedSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerGravityGyroscopeAndMagnetometerSyncedSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.GravitySensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.GyroscopeSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.MagnetometerSensorMeasurement
-import com.irurueta.android.navigation.inertial.processors.attitude.BaseFusedGeomagneticAttitudeProcessor
-import com.irurueta.android.navigation.inertial.processors.attitude.FusedGeomagneticAttitudeProcessor
+import com.irurueta.android.navigation.inertial.collectors.measurements.GravityGyroscopeAndMagnetometerSyncedSensorMeasurement
+import com.irurueta.android.navigation.inertial.processors.attitude.ComplementaryAttitudeProcessor
 import com.irurueta.android.navigation.inertial.processors.pose.zupt.NoneZuptProcessor
 import com.irurueta.android.navigation.inertial.processors.pose.zupt.ZuptProcessor
 import com.irurueta.android.navigation.inertial.processors.pose.zupt.ZuptSettings
@@ -89,45 +90,30 @@ class FusedLocalPoseProcessorTest {
         assertNotNull(processor.poseTransformation)
         assertTrue(processor.useLeveledRelativeAttitudeRespectStart)
         assertEquals(0.0, processor.timeIntervalSeconds, 0.0)
-        assertEquals(0.0, processor.gx, 0.0)
-        assertEquals(0.0, processor.gy, 0.0)
-        assertEquals(0.0, processor.gz, 0.0)
-        assertEquals(AccelerationTriad(), processor.gravity)
-        val gravity = AccelerationTriad()
-        processor.getGravity(gravity)
-        assertEquals(AccelerationTriad(), gravity)
         assertNull(processor.currentDate)
-        assertFalse(processor.useAccurateLevelingProcessor)
         assertNull(processor.worldMagneticModel)
         assertFalse(processor.useWorldMagneticModel)
-        assertTrue(processor.useAccurateRelativeGyroscopeAttitudeProcessor)
-        assertTrue(processor.useIndirectAttitudeInterpolation)
         assertEquals(
-            BaseFusedGeomagneticAttitudeProcessor.DEFAULT_INTERPOLATION_VALUE,
-            processor.attitudeInterpolationValue,
+            ComplementaryAttitudeProcessor.DEFAULT_TILT_TIME_CONSTANT,
+            processor.tiltTimeConstant,
             0.0
         )
         assertEquals(
-            BaseFusedGeomagneticAttitudeProcessor.DEFAULT_INDIRECT_INTERPOLATION_WEIGHT,
-            processor.attitudeIndirectInterpolationWeight,
+            ComplementaryAttitudeProcessor.DEFAULT_HEADING_TIME_CONSTANT,
+            processor.headingTimeConstant,
             0.0
         )
-        assertEquals(0.0, processor.gyroscopeTimeIntervalSeconds, 0.0)
+        assertEquals(ComplementaryAttitudeProcessor.StepType.RUNGE_KUTTA, processor.stepType)
         assertEquals(
-            BaseFusedGeomagneticAttitudeProcessor.DEFAULT_OUTLIER_THRESHOLD,
-            processor.attitudeOutlierThreshold,
-            0.0
-        )
-        assertEquals(
-            BaseFusedGeomagneticAttitudeProcessor.DEFAULT_OUTLIER_PANIC_THRESHOLD,
-            processor.attitudeOutlierPanicThreshold,
+            ComplementaryAttitudeProcessor.DEFAULT_ACCELERATION_GATE,
+            processor.accelerationGate,
             0.0
         )
         assertEquals(
-            BaseFusedGeomagneticAttitudeProcessor.DEFAULT_PANIC_COUNTER_THRESHOLD,
-            processor.attitudePanicCounterThreshold
+            ComplementaryAttitudeProcessor.DEFAULT_MAGNETOMETER_NORM_TOLERANCE,
+            processor.magnetometerNormTolerance,
+            0.0
         )
-        assertTrue(processor.adjustGravityNorm)
     }
 
     @Test
@@ -158,45 +144,30 @@ class FusedLocalPoseProcessorTest {
         assertNotNull(processor.poseTransformation)
         assertTrue(processor.useLeveledRelativeAttitudeRespectStart)
         assertEquals(0.0, processor.timeIntervalSeconds, 0.0)
-        assertEquals(0.0, processor.gx, 0.0)
-        assertEquals(0.0, processor.gy, 0.0)
-        assertEquals(0.0, processor.gz, 0.0)
-        assertEquals(AccelerationTriad(), processor.gravity)
-        val gravity = AccelerationTriad()
-        processor.getGravity(gravity)
-        assertEquals(AccelerationTriad(), gravity)
         assertNull(processor.currentDate)
-        assertFalse(processor.useAccurateLevelingProcessor)
         assertNull(processor.worldMagneticModel)
         assertFalse(processor.useWorldMagneticModel)
-        assertTrue(processor.useAccurateRelativeGyroscopeAttitudeProcessor)
-        assertTrue(processor.useIndirectAttitudeInterpolation)
         assertEquals(
-            BaseFusedGeomagneticAttitudeProcessor.DEFAULT_INTERPOLATION_VALUE,
-            processor.attitudeInterpolationValue,
+            ComplementaryAttitudeProcessor.DEFAULT_TILT_TIME_CONSTANT,
+            processor.tiltTimeConstant,
             0.0
         )
         assertEquals(
-            BaseFusedGeomagneticAttitudeProcessor.DEFAULT_INDIRECT_INTERPOLATION_WEIGHT,
-            processor.attitudeIndirectInterpolationWeight,
+            ComplementaryAttitudeProcessor.DEFAULT_HEADING_TIME_CONSTANT,
+            processor.headingTimeConstant,
             0.0
         )
-        assertEquals(0.0, processor.gyroscopeTimeIntervalSeconds, 0.0)
+        assertEquals(ComplementaryAttitudeProcessor.StepType.RUNGE_KUTTA, processor.stepType)
         assertEquals(
-            BaseFusedGeomagneticAttitudeProcessor.DEFAULT_OUTLIER_THRESHOLD,
-            processor.attitudeOutlierThreshold,
-            0.0
-        )
-        assertEquals(
-            BaseFusedGeomagneticAttitudeProcessor.DEFAULT_OUTLIER_PANIC_THRESHOLD,
-            processor.attitudeOutlierPanicThreshold,
+            ComplementaryAttitudeProcessor.DEFAULT_ACCELERATION_GATE,
+            processor.accelerationGate,
             0.0
         )
         assertEquals(
-            BaseFusedGeomagneticAttitudeProcessor.DEFAULT_PANIC_COUNTER_THRESHOLD,
-            processor.attitudePanicCounterThreshold
+            ComplementaryAttitudeProcessor.DEFAULT_MAGNETOMETER_NORM_TOLERANCE,
+            processor.magnetometerNormTolerance,
+            0.0
         )
-        assertTrue(processor.adjustGravityNorm)
 
         val zuptProcessor: ZuptProcessor<AccelerometerGravityGyroscopeAndMagnetometerSyncedSensorMeasurement>? =
             processor.getPrivateProperty("zuptProcessor")
@@ -209,7 +180,7 @@ class FusedLocalPoseProcessorTest {
         val initialLocation = getLocation()
         val processor = FusedLocalPoseProcessor(initialLocation)
 
-        val attitudeProcessor: BaseFusedGeomagneticAttitudeProcessor<GravitySensorMeasurement, *>? =
+        val attitudeProcessor: ComplementaryAttitudeProcessor? =
             getPrivateProperty(
                 BaseFusedLocalPoseProcessor::class,
                 processor,
@@ -238,146 +209,22 @@ class FusedLocalPoseProcessorTest {
     }
 
     @Test
-    fun gx_returnsExpectedValue() {
-        val initialLocation = getLocation()
-        val processor = FusedLocalPoseProcessor(initialLocation)
-
-        // setup spy
-        val attitudeProcessor: FusedGeomagneticAttitudeProcessor? =
-            processor.getPrivateProperty(
-                "attitudeProcessor"
-            )
-        requireNotNull(attitudeProcessor)
-        val attitudeProcessorSpy = spyk(attitudeProcessor)
-        val randomizer = UniformRandomizer()
-        val gx = randomizer.nextDouble()
-        every { attitudeProcessorSpy.gx }.returns(gx)
-        processor.setPrivateProperty(
-            "attitudeProcessor",
-            attitudeProcessorSpy
-        )
-
-        assertEquals(gx, processor.gx, 0.0)
-        verify(exactly = 1) { attitudeProcessorSpy.gx }
-    }
-
-    @Test
-    fun gy_returnsExpectedValue() {
-        val initialLocation = getLocation()
-        val processor = FusedLocalPoseProcessor(initialLocation)
-
-        // setup spy
-        val attitudeProcessor: FusedGeomagneticAttitudeProcessor? =
-            processor.getPrivateProperty(
-                "attitudeProcessor"
-            )
-        requireNotNull(attitudeProcessor)
-        val attitudeProcessorSpy = spyk(attitudeProcessor)
-        val randomizer = UniformRandomizer()
-        val gy = randomizer.nextDouble()
-        every { attitudeProcessorSpy.gy }.returns(gy)
-        processor.setPrivateProperty(
-            "attitudeProcessor",
-            attitudeProcessorSpy
-        )
-
-        assertEquals(gy, processor.gy, 0.0)
-        verify(exactly = 1) { attitudeProcessorSpy.gy }
-    }
-
-    @Test
-    fun gz_returnsExpectedValue() {
-        val initialLocation = getLocation()
-        val processor = FusedLocalPoseProcessor(initialLocation)
-
-        // setup spy
-        val attitudeProcessor: FusedGeomagneticAttitudeProcessor? =
-            processor.getPrivateProperty(
-                "attitudeProcessor"
-            )
-        requireNotNull(attitudeProcessor)
-        val attitudeProcessorSpy = spyk(attitudeProcessor)
-        val randomizer = UniformRandomizer()
-        val gz = randomizer.nextDouble()
-        every { attitudeProcessorSpy.gz }.returns(gz)
-        processor.setPrivateProperty(
-            "attitudeProcessor",
-            attitudeProcessorSpy
-        )
-
-        assertEquals(gz, processor.gz, 0.0)
-        verify(exactly = 1) { attitudeProcessorSpy.gz }
-    }
-
-    @Test
-    fun gravity_returnsExpectedValue() {
-        val initialLocation = getLocation()
-        val processor = FusedLocalPoseProcessor(initialLocation)
-
-        // setup spy
-        val attitudeProcessor: FusedGeomagneticAttitudeProcessor? =
-            processor.getPrivateProperty(
-                "attitudeProcessor"
-            )
-        requireNotNull(attitudeProcessor)
-        val attitudeProcessorSpy = spyk(attitudeProcessor)
-        val gravity = AccelerationTriad()
-        every { attitudeProcessorSpy.gravity }.returns(gravity)
-        processor.setPrivateProperty(
-            "attitudeProcessor",
-            attitudeProcessorSpy
-        )
-
-        assertSame(gravity, processor.gravity)
-        verify(exactly = 1) { attitudeProcessorSpy.gravity }
-    }
-
-    @Test
-    fun getGravity_returnsExpectedValue() {
-        val initialLocation = getLocation()
-        val processor = FusedLocalPoseProcessor(initialLocation)
-
-        // setup spy
-        val attitudeProcessor: FusedGeomagneticAttitudeProcessor? =
-            processor.getPrivateProperty(
-                "attitudeProcessor"
-            )
-        requireNotNull(attitudeProcessor)
-        val attitudeProcessorSpy = spyk(attitudeProcessor)
-        val randomizer = UniformRandomizer()
-        val gx = randomizer.nextDouble()
-        val gy = randomizer.nextDouble()
-        val gz = randomizer.nextDouble()
-        every { attitudeProcessorSpy.getGravity(any()) }.answers { answer ->
-            val gravity = answer.invocation.args[0] as AccelerationTriad
-            gravity.setValueCoordinates(gx, gy, gz)
-        }
-        processor.setPrivateProperty(
-            "attitudeProcessor",
-            attitudeProcessorSpy
-        )
-
-        val gravity = AccelerationTriad()
-        processor.getGravity(gravity)
-        assertEquals(gx, gravity.valueX, 0.0)
-        assertEquals(gy, gravity.valueY, 0.0)
-        assertEquals(gz, gravity.valueZ, 0.0)
-        verify(exactly = 1) { attitudeProcessorSpy.getGravity(gravity) }
-    }
-
-    @Test
     fun currentDate_setsExpectedValue() {
         val initialLocation = getLocation()
         val processor = FusedLocalPoseProcessor(initialLocation)
 
         // setup spy
-        val attitudeProcessor: FusedGeomagneticAttitudeProcessor? =
-            processor.getPrivateProperty(
+        val attitudeProcessor: ComplementaryAttitudeProcessor? =
+            getPrivateProperty(
+                BaseFusedLocalPoseProcessor::class,
+                processor,
                 "attitudeProcessor"
             )
         requireNotNull(attitudeProcessor)
         val attitudeProcessorSpy = spyk(attitudeProcessor)
-        processor.setPrivateProperty(
+        setPrivateProperty(
+            BaseFusedLocalPoseProcessor::class,
+            processor,
             "attitudeProcessor",
             attitudeProcessorSpy
         )
@@ -396,47 +243,22 @@ class FusedLocalPoseProcessorTest {
     }
 
     @Test
-    fun useAccurateLevelingProcessor_setsExpectedValue() {
-        val initialLocation = getLocation()
-        val processor = FusedLocalPoseProcessor(initialLocation)
-
-        // setup spy
-        val attitudeProcessor: FusedGeomagneticAttitudeProcessor? =
-            processor.getPrivateProperty(
-                "attitudeProcessor"
-            )
-        requireNotNull(attitudeProcessor)
-        val attitudeProcessorSpy = spyk(attitudeProcessor)
-        processor.setPrivateProperty(
-            "attitudeProcessor",
-            attitudeProcessorSpy
-        )
-
-        // check
-        assertFalse(processor.useAccurateLevelingProcessor)
-        verify(exactly = 1) { attitudeProcessorSpy.useAccurateLevelingProcessor }
-
-        // set new value
-        processor.useAccurateLevelingProcessor = true
-
-        // check
-        assertTrue(processor.useAccurateLevelingProcessor)
-        verify(exactly = 1) { attitudeProcessorSpy.useAccurateLevelingProcessor = true }
-    }
-
-    @Test
     fun worldMagneticModel_setsExpectedValue() {
         val initialLocation = getLocation()
         val processor = FusedLocalPoseProcessor(initialLocation)
 
         // setup spy
-        val attitudeProcessor: FusedGeomagneticAttitudeProcessor? =
-            processor.getPrivateProperty(
+        val attitudeProcessor: ComplementaryAttitudeProcessor? =
+            getPrivateProperty(
+                BaseFusedLocalPoseProcessor::class,
+                processor,
                 "attitudeProcessor"
             )
         requireNotNull(attitudeProcessor)
         val attitudeProcessorSpy = spyk(attitudeProcessor)
-        processor.setPrivateProperty(
+        setPrivateProperty(
+            BaseFusedLocalPoseProcessor::class,
+            processor,
             "attitudeProcessor",
             attitudeProcessorSpy
         )
@@ -460,13 +282,17 @@ class FusedLocalPoseProcessorTest {
         val processor = FusedLocalPoseProcessor(initialLocation)
 
         // setup spy
-        val attitudeProcessor: FusedGeomagneticAttitudeProcessor? =
-            processor.getPrivateProperty(
+        val attitudeProcessor: ComplementaryAttitudeProcessor? =
+            getPrivateProperty(
+                BaseFusedLocalPoseProcessor::class,
+                processor,
                 "attitudeProcessor"
             )
         requireNotNull(attitudeProcessor)
         val attitudeProcessorSpy = spyk(attitudeProcessor)
-        processor.setPrivateProperty(
+        setPrivateProperty(
+            BaseFusedLocalPoseProcessor::class,
+            processor,
             "attitudeProcessor",
             attitudeProcessorSpy
         )
@@ -484,293 +310,116 @@ class FusedLocalPoseProcessorTest {
     }
 
     @Test
-    fun useAccurateRelativeGyroscopeAttitudeProcessor_setsExpectedValue() {
+    fun tiltTimeConstant_setsExpectedValue() {
         val initialLocation = getLocation()
         val processor = FusedLocalPoseProcessor(initialLocation)
 
-        // setup spy
-        val attitudeProcessor: FusedGeomagneticAttitudeProcessor? =
-            processor.getPrivateProperty(
-                "attitudeProcessor"
-            )
-        requireNotNull(attitudeProcessor)
-        val attitudeProcessorSpy = spyk(attitudeProcessor)
-        processor.setPrivateProperty(
-            "attitudeProcessor",
-            attitudeProcessorSpy
+        val attitudeProcessor = attitudeProcessorSpy(processor)
+
+        assertEquals(
+            ComplementaryAttitudeProcessor.DEFAULT_TILT_TIME_CONSTANT,
+            processor.tiltTimeConstant,
+            0.0
         )
+        processor.tiltTimeConstant = 2.0
+        assertEquals(2.0, processor.tiltTimeConstant, 0.0)
+        verify(exactly = 1) { attitudeProcessor.tiltTimeConstant = 2.0 }
 
-        // check
-        assertTrue(processor.useAccurateRelativeGyroscopeAttitudeProcessor)
-        verify { attitudeProcessorSpy.useAccurateRelativeGyroscopeAttitudeProcessor }
+        assertThrows(IllegalArgumentException::class.java) { processor.tiltTimeConstant = 0.0 }
+    }
 
-        // set new value
-        processor.useAccurateRelativeGyroscopeAttitudeProcessor = false
+    @Test
+    fun headingTimeConstant_setsExpectedValue() {
+        val initialLocation = getLocation()
+        val processor = FusedLocalPoseProcessor(initialLocation)
 
-        // check
-        assertFalse(processor.useAccurateRelativeGyroscopeAttitudeProcessor)
+        val attitudeProcessor = attitudeProcessorSpy(processor)
+
+        assertEquals(
+            ComplementaryAttitudeProcessor.DEFAULT_HEADING_TIME_CONSTANT,
+            processor.headingTimeConstant,
+            0.0
+        )
+        processor.headingTimeConstant = 3.0
+        assertEquals(3.0, processor.headingTimeConstant, 0.0)
+        verify(exactly = 1) { attitudeProcessor.headingTimeConstant = 3.0 }
+
+        assertThrows(IllegalArgumentException::class.java) { processor.headingTimeConstant = -1.0 }
+    }
+
+    @Test
+    fun stepType_setsExpectedValue() {
+        val initialLocation = getLocation()
+        val processor = FusedLocalPoseProcessor(initialLocation)
+
+        val attitudeProcessor = attitudeProcessorSpy(processor)
+
+        assertEquals(ComplementaryAttitudeProcessor.StepType.RUNGE_KUTTA, processor.stepType)
+        processor.stepType = ComplementaryAttitudeProcessor.StepType.EULER
+        assertEquals(ComplementaryAttitudeProcessor.StepType.EULER, processor.stepType)
         verify(exactly = 1) {
-            attitudeProcessorSpy.useAccurateRelativeGyroscopeAttitudeProcessor = false
+            attitudeProcessor.stepType = ComplementaryAttitudeProcessor.StepType.EULER
         }
     }
 
     @Test
-    fun useIndirectAttitudeInterpolation_setsExpectedValue() {
+    fun accelerationGate_setsExpectedValue() {
         val initialLocation = getLocation()
         val processor = FusedLocalPoseProcessor(initialLocation)
 
-        // setup spy
-        val attitudeProcessor: FusedGeomagneticAttitudeProcessor? =
-            processor.getPrivateProperty(
-                "attitudeProcessor"
-            )
-        requireNotNull(attitudeProcessor)
-        val attitudeProcessorSpy = spyk(attitudeProcessor)
-        processor.setPrivateProperty(
-            "attitudeProcessor",
-            attitudeProcessorSpy
+        val attitudeProcessor = attitudeProcessorSpy(processor)
+
+        assertEquals(
+            ComplementaryAttitudeProcessor.DEFAULT_ACCELERATION_GATE,
+            processor.accelerationGate,
+            0.0
         )
+        processor.accelerationGate = 0.5
+        assertEquals(0.5, processor.accelerationGate, 0.0)
+        verify(exactly = 1) { attitudeProcessor.accelerationGate = 0.5 }
 
-        // check
-        assertTrue(processor.useIndirectAttitudeInterpolation)
-        verify(exactly = 1) { attitudeProcessorSpy.useIndirectInterpolation }
-
-        // set new value
-        processor.useIndirectAttitudeInterpolation = false
-
-        // check
-        assertFalse(processor.useIndirectAttitudeInterpolation)
-        verify(exactly = 1) { attitudeProcessorSpy.useIndirectInterpolation = false }
+        assertThrows(IllegalArgumentException::class.java) { processor.accelerationGate = 0.0 }
     }
 
     @Test
-    fun attitudeInterpolationValue_setsExpectedValue() {
+    fun magnetometerNormTolerance_setsExpectedValue() {
         val initialLocation = getLocation()
         val processor = FusedLocalPoseProcessor(initialLocation)
 
-        // setup spy
-        val attitudeProcessor: FusedGeomagneticAttitudeProcessor? =
-            processor.getPrivateProperty(
-                "attitudeProcessor"
-            )
-        requireNotNull(attitudeProcessor)
-        val attitudeProcessorSpy = spyk(attitudeProcessor)
-        processor.setPrivateProperty(
-            "attitudeProcessor",
-            attitudeProcessorSpy
-        )
+        val attitudeProcessor = attitudeProcessorSpy(processor)
 
-        // check
         assertEquals(
-            BaseFusedGeomagneticAttitudeProcessor.DEFAULT_INTERPOLATION_VALUE,
-            processor.attitudeInterpolationValue,
+            ComplementaryAttitudeProcessor.DEFAULT_MAGNETOMETER_NORM_TOLERANCE,
+            processor.magnetometerNormTolerance,
             0.0
         )
-        verify(exactly = 1) { attitudeProcessorSpy.interpolationValue }
+        processor.magnetometerNormTolerance = 0.2
+        assertEquals(0.2, processor.magnetometerNormTolerance, 0.0)
+        verify(exactly = 1) { attitudeProcessor.magnetometerNormTolerance = 0.2 }
 
-        // set new value
-        val randomizer = UniformRandomizer()
-        val attitudeInterpolationValue = randomizer.nextDouble()
-        processor.attitudeInterpolationValue = attitudeInterpolationValue
-
-        // check
-        assertEquals(attitudeInterpolationValue, processor.attitudeInterpolationValue, 0.0)
-        verify(exactly = 1) { attitudeProcessorSpy.interpolationValue = attitudeInterpolationValue }
-    }
-
-    @Test
-    fun attitudeIndirectInterpolationWeight_setsExpectedValue() {
-        val initialLocation = getLocation()
-        val processor = FusedLocalPoseProcessor(initialLocation)
-
-        // setup spy
-        val attitudeProcessor: FusedGeomagneticAttitudeProcessor? =
-            processor.getPrivateProperty(
-                "attitudeProcessor"
-            )
-        requireNotNull(attitudeProcessor)
-        val attitudeProcessorSpy = spyk(attitudeProcessor)
-        processor.setPrivateProperty(
-            "attitudeProcessor",
-            attitudeProcessorSpy
-        )
-
-        // check
-        assertEquals(
-            BaseFusedGeomagneticAttitudeProcessor.DEFAULT_INDIRECT_INTERPOLATION_WEIGHT,
-            processor.attitudeIndirectInterpolationWeight,
-            0.0
-        )
-        verify(exactly = 1) { attitudeProcessorSpy.indirectInterpolationWeight }
-
-        // set new value
-        val randomizer = UniformRandomizer()
-        val attitudeIndirectInterpolationWeight = randomizer.nextDouble()
-        processor.attitudeIndirectInterpolationWeight = attitudeIndirectInterpolationWeight
-
-        // check
-        assertEquals(
-            attitudeIndirectInterpolationWeight,
-            processor.attitudeIndirectInterpolationWeight,
-            0.0
-        )
-        verify(exactly = 1) {
-            attitudeProcessorSpy.indirectInterpolationWeight = attitudeIndirectInterpolationWeight
+        assertThrows(IllegalArgumentException::class.java) {
+            processor.magnetometerNormTolerance = 0.0
         }
     }
 
     @Test
-    fun gyroscopeTimeIntervalSeconds_callsInternalAttitudeProcessor() {
+    fun attitudeProcessor_usesTiltAndHeadingMode() {
         val initialLocation = getLocation()
         val processor = FusedLocalPoseProcessor(initialLocation)
 
-        // setup spy
-        val attitudeProcessor: FusedGeomagneticAttitudeProcessor? =
-            processor.getPrivateProperty(
-                "attitudeProcessor"
-            )
+        val attitudeProcessor: ComplementaryAttitudeProcessor? =
+            getPrivateProperty(BaseFusedLocalPoseProcessor::class, processor, "attitudeProcessor")
         requireNotNull(attitudeProcessor)
-        val attitudeProcessorSpy = spyk(attitudeProcessor)
-        every { attitudeProcessorSpy.gyroscopeTimeIntervalSeconds }.returns(
-            TIME_INTERVAL_SECONDS
-        )
-        processor.setPrivateProperty(
-            "attitudeProcessor",
-            attitudeProcessorSpy
-        )
-
-        // check
-        assertEquals(TIME_INTERVAL_SECONDS, processor.gyroscopeTimeIntervalSeconds, 0.0)
-        verify(exactly = 1) { attitudeProcessorSpy.gyroscopeTimeIntervalSeconds }
+        assertEquals(ComplementaryAttitudeProcessor.Mode.TILT_AND_HEADING, attitudeProcessor.mode)
     }
 
-    @Test
-    fun attitudeOutlierThreshold_setsExpectedValue() {
-        val initialLocation = getLocation()
-        val processor = FusedLocalPoseProcessor(initialLocation)
-
-        // setup spy
-        val attitudeProcessor: FusedGeomagneticAttitudeProcessor? =
-            processor.getPrivateProperty(
-                "attitudeProcessor"
-            )
+    private fun attitudeProcessorSpy(processor: FusedLocalPoseProcessor): ComplementaryAttitudeProcessor {
+        val attitudeProcessor: ComplementaryAttitudeProcessor? =
+            getPrivateProperty(BaseFusedLocalPoseProcessor::class, processor, "attitudeProcessor")
         requireNotNull(attitudeProcessor)
-        val attitudeProcessorSpy = spyk(attitudeProcessor)
-        processor.setPrivateProperty(
-            "attitudeProcessor",
-            attitudeProcessorSpy
-        )
-
-        // check
-        assertEquals(
-            BaseFusedGeomagneticAttitudeProcessor.DEFAULT_OUTLIER_THRESHOLD,
-            processor.attitudeOutlierThreshold,
-            0.0
-        )
-        verify(exactly = 1) { attitudeProcessorSpy.outlierThreshold }
-
-        // set new value
-        val randomizer = UniformRandomizer()
-        val attitudeOutlierThreshold = randomizer.nextDouble()
-        processor.attitudeOutlierThreshold = attitudeOutlierThreshold
-
-        // check
-        assertEquals(attitudeOutlierThreshold, processor.attitudeOutlierThreshold, 0.0)
-        verify(exactly = 1) { attitudeProcessorSpy.outlierThreshold = attitudeOutlierThreshold }
-    }
-
-    @Test
-    fun attitudeOutlierPanicThreshold_setsExpectedValue() {
-        val initialLocation = getLocation()
-        val processor = FusedLocalPoseProcessor(initialLocation)
-
-        // setup spy
-        val attitudeProcessor: FusedGeomagneticAttitudeProcessor? =
-            processor.getPrivateProperty(
-                "attitudeProcessor"
-            )
-        requireNotNull(attitudeProcessor)
-        val attitudeProcessorSpy = spyk(attitudeProcessor)
-        processor.setPrivateProperty(
-            "attitudeProcessor",
-            attitudeProcessorSpy
-        )
-
-        // check
-        assertEquals(
-            BaseFusedGeomagneticAttitudeProcessor.DEFAULT_OUTLIER_PANIC_THRESHOLD,
-            processor.attitudeOutlierPanicThreshold,
-            0.0
-        )
-        verify(exactly = 1) { attitudeProcessorSpy.outlierPanicThreshold }
-
-        // set new value
-        val randomizer = UniformRandomizer()
-        val attitudeOutlierPanicThreshold = randomizer.nextDouble()
-        processor.attitudeOutlierPanicThreshold = attitudeOutlierPanicThreshold
-
-        // check
-        assertEquals(attitudeOutlierPanicThreshold, processor.attitudeOutlierPanicThreshold, 0.0)
-        verify(exactly = 1) {
-            attitudeProcessorSpy.outlierPanicThreshold = attitudeOutlierPanicThreshold
-        }
-    }
-
-    @Test
-    fun attitudePanicCounterThreshold_setsExpectedValue() {
-        val initialLocation = getLocation()
-        val processor = FusedLocalPoseProcessor(initialLocation)
-
-        // setup spy
-        val attitudeProcessor: FusedGeomagneticAttitudeProcessor? =
-            processor.getPrivateProperty(
-                "attitudeProcessor"
-            )
-        requireNotNull(attitudeProcessor)
-        val attitudeProcessorSpy = spyk(attitudeProcessor)
-        processor.setPrivateProperty(
-            "attitudeProcessor",
-            attitudeProcessorSpy
-        )
-
-        // check
-        assertEquals(
-            BaseFusedGeomagneticAttitudeProcessor.DEFAULT_PANIC_COUNTER_THRESHOLD,
-            processor.attitudePanicCounterThreshold
-        )
-        verify(exactly = 1) { attitudeProcessorSpy.panicCounterThreshold }
-
-        // set new value
-        val randomizer = UniformRandomizer()
-        val attitudePanicCounterThreshold = randomizer.nextInt(1, 100)
-        processor.attitudePanicCounterThreshold = attitudePanicCounterThreshold
-
-        // check
-        assertEquals(attitudePanicCounterThreshold, processor.attitudePanicCounterThreshold)
-        verify(exactly = 1) {
-            attitudeProcessorSpy.panicCounterThreshold = attitudePanicCounterThreshold
-        }
-    }
-
-    @Test
-    fun adjustGravityNorm_setsExpectedValue() {
-        val initialLocation = getLocation()
-        val processor = FusedLocalPoseProcessor(initialLocation)
-
-        val attitudeProcessor: FusedGeomagneticAttitudeProcessor? =
-            processor.getPrivateProperty("attitudeProcessor")
-        requireNotNull(attitudeProcessor)
-
-        // check default value
-        assertTrue(processor.adjustGravityNorm)
-        assertTrue(attitudeProcessor.adjustGravityNorm)
-
-        // set new value
-        processor.adjustGravityNorm = false
-
-        // check
-        assertFalse(processor.adjustGravityNorm)
-        assertFalse(attitudeProcessor.adjustGravityNorm)
+        val spy = spyk(attitudeProcessor)
+        setPrivateProperty(BaseFusedLocalPoseProcessor::class, processor, "attitudeProcessor", spy)
+        return spy
     }
 
     @Test
@@ -798,13 +447,17 @@ class FusedLocalPoseProcessorTest {
             TIME_INTERVAL_SECONDS
         )
 
-        val attitudeProcessor: FusedGeomagneticAttitudeProcessor? =
-            processor.getPrivateProperty(
+        val attitudeProcessor: ComplementaryAttitudeProcessor? =
+            getPrivateProperty(
+                BaseFusedLocalPoseProcessor::class,
+                processor,
                 "attitudeProcessor"
             )
         requireNotNull(attitudeProcessor)
         val attitudeProcessorSpy = spyk(attitudeProcessor)
-        processor.setPrivateProperty(
+        setPrivateProperty(
+            BaseFusedLocalPoseProcessor::class,
+            processor,
             "attitudeProcessor",
             attitudeProcessorSpy
         )
@@ -948,21 +601,27 @@ class FusedLocalPoseProcessorTest {
                 timestamp
             )
 
-        val attitudeProcessor: FusedGeomagneticAttitudeProcessor? =
-            processor.getPrivateProperty(
+        val attitudeProcessor: ComplementaryAttitudeProcessor? =
+            getPrivateProperty(
+                BaseFusedLocalPoseProcessor::class,
+                processor,
                 "attitudeProcessor"
             )
         requireNotNull(attitudeProcessor)
         val attitudeProcessorSpy = spyk(attitudeProcessor)
         every {
             attitudeProcessorSpy.process(
-                gravityMeasurement,
-                gyroscopeMeasurement,
-                magnetometerMeasurement,
-                timestamp
+                match<GravityGyroscopeAndMagnetometerSyncedSensorMeasurement> {
+                    it.gravityMeasurement === gravityMeasurement &&
+                            it.gyroscopeMeasurement === gyroscopeMeasurement &&
+                            it.magnetometerMeasurement === magnetometerMeasurement &&
+                            it.timestamp == timestamp
+                }
             )
         }.returns(false)
-        processor.setPrivateProperty(
+        setPrivateProperty(
+            BaseFusedLocalPoseProcessor::class,
+            processor,
             "attitudeProcessor",
             attitudeProcessorSpy
         )
@@ -970,10 +629,12 @@ class FusedLocalPoseProcessorTest {
         assertFalse(processor.process(syncedMeasurement))
         verify(exactly = 1) {
             attitudeProcessorSpy.process(
-                gravityMeasurement,
-                gyroscopeMeasurement,
-                magnetometerMeasurement,
-                timestamp
+                match<GravityGyroscopeAndMagnetometerSyncedSensorMeasurement> {
+                    it.gravityMeasurement === gravityMeasurement &&
+                            it.gyroscopeMeasurement === gyroscopeMeasurement &&
+                            it.magnetometerMeasurement === magnetometerMeasurement &&
+                            it.timestamp == timestamp
+                }
             )
         }
     }
@@ -997,23 +658,29 @@ class FusedLocalPoseProcessorTest {
                 timestamp
             )
 
-        val attitudeProcessor: FusedGeomagneticAttitudeProcessor? =
-            processor.getPrivateProperty(
+        val attitudeProcessor: ComplementaryAttitudeProcessor? =
+            getPrivateProperty(
+                BaseFusedLocalPoseProcessor::class,
+                processor,
                 "attitudeProcessor"
             )
         requireNotNull(attitudeProcessor)
         val attitudeProcessorSpy = spyk(attitudeProcessor)
         every {
             attitudeProcessorSpy.process(
-                gravityMeasurement,
-                gyroscopeMeasurement,
-                magnetometerMeasurement,
-                timestamp
+                match<GravityGyroscopeAndMagnetometerSyncedSensorMeasurement> {
+                    it.gravityMeasurement === gravityMeasurement &&
+                            it.gyroscopeMeasurement === gyroscopeMeasurement &&
+                            it.magnetometerMeasurement === magnetometerMeasurement &&
+                            it.timestamp == timestamp
+                }
             )
         }.returns(true)
         val fusedAttitude = getAttitude()
         every { attitudeProcessorSpy.fusedAttitude }.returns(fusedAttitude)
-        processor.setPrivateProperty(
+        setPrivateProperty(
+            BaseFusedLocalPoseProcessor::class,
+            processor,
             "attitudeProcessor",
             attitudeProcessorSpy
         )
@@ -1039,10 +706,12 @@ class FusedLocalPoseProcessorTest {
         // check
         verify(exactly = 1) {
             attitudeProcessorSpy.process(
-                gravityMeasurement,
-                gyroscopeMeasurement,
-                magnetometerMeasurement,
-                timestamp
+                match<GravityGyroscopeAndMagnetometerSyncedSensorMeasurement> {
+                    it.gravityMeasurement === gravityMeasurement &&
+                            it.gyroscopeMeasurement === gyroscopeMeasurement &&
+                            it.magnetometerMeasurement === magnetometerMeasurement &&
+                            it.timestamp == timestamp
+                }
             )
         }
         verify(exactly = 1) { attitudeProcessorSpy.fusedAttitude }
@@ -1108,23 +777,29 @@ class FusedLocalPoseProcessorTest {
             previousTimestamp
         )
 
-        val attitudeProcessor: FusedGeomagneticAttitudeProcessor? =
-            processor.getPrivateProperty(
+        val attitudeProcessor: ComplementaryAttitudeProcessor? =
+            getPrivateProperty(
+                BaseFusedLocalPoseProcessor::class,
+                processor,
                 "attitudeProcessor"
             )
         requireNotNull(attitudeProcessor)
         val attitudeProcessorSpy = spyk(attitudeProcessor)
         every {
             attitudeProcessorSpy.process(
-                gravityMeasurement,
-                gyroscopeMeasurement,
-                magnetometerMeasurement,
-                timestamp
+                match<GravityGyroscopeAndMagnetometerSyncedSensorMeasurement> {
+                    it.gravityMeasurement === gravityMeasurement &&
+                            it.gyroscopeMeasurement === gyroscopeMeasurement &&
+                            it.magnetometerMeasurement === magnetometerMeasurement &&
+                            it.timestamp == timestamp
+                }
             )
         }.returns(true)
         val initialNedAttitude = getAttitude()
         every { attitudeProcessorSpy.fusedAttitude }.returns(initialNedAttitude)
-        processor.setPrivateProperty(
+        setPrivateProperty(
+            BaseFusedLocalPoseProcessor::class,
+            processor,
             "attitudeProcessor",
             attitudeProcessorSpy
         )
@@ -1164,10 +839,12 @@ class FusedLocalPoseProcessorTest {
         // check
         verify(exactly = 1) {
             attitudeProcessorSpy.process(
-                gravityMeasurement,
-                gyroscopeMeasurement,
-                magnetometerMeasurement,
-                timestamp
+                match<GravityGyroscopeAndMagnetometerSyncedSensorMeasurement> {
+                    it.gravityMeasurement === gravityMeasurement &&
+                            it.gyroscopeMeasurement === gyroscopeMeasurement &&
+                            it.magnetometerMeasurement === magnetometerMeasurement &&
+                            it.timestamp == timestamp
+                }
             )
         }
         verify(exactly = 1) { attitudeProcessorSpy.fusedAttitude }
@@ -1373,23 +1050,29 @@ class FusedLocalPoseProcessorTest {
             previousTimestamp
         )
 
-        val attitudeProcessor: FusedGeomagneticAttitudeProcessor? =
-            processor.getPrivateProperty(
+        val attitudeProcessor: ComplementaryAttitudeProcessor? =
+            getPrivateProperty(
+                BaseFusedLocalPoseProcessor::class,
+                processor,
                 "attitudeProcessor"
             )
         requireNotNull(attitudeProcessor)
         val attitudeProcessorSpy = spyk(attitudeProcessor)
         every {
             attitudeProcessorSpy.process(
-                gravityMeasurement,
-                gyroscopeMeasurement,
-                magnetometerMeasurement,
-                timestamp
+                match<GravityGyroscopeAndMagnetometerSyncedSensorMeasurement> {
+                    it.gravityMeasurement === gravityMeasurement &&
+                            it.gyroscopeMeasurement === gyroscopeMeasurement &&
+                            it.magnetometerMeasurement === magnetometerMeasurement &&
+                            it.timestamp == timestamp
+                }
             )
         }.returns(true)
         val initialNedAttitude = getAttitude()
         every { attitudeProcessorSpy.fusedAttitude }.returns(initialNedAttitude)
-        processor.setPrivateProperty(
+        setPrivateProperty(
+            BaseFusedLocalPoseProcessor::class,
+            processor,
             "attitudeProcessor",
             attitudeProcessorSpy
         )
@@ -1429,10 +1112,12 @@ class FusedLocalPoseProcessorTest {
         // check
         verify(exactly = 1) {
             attitudeProcessorSpy.process(
-                gravityMeasurement,
-                gyroscopeMeasurement,
-                magnetometerMeasurement,
-                timestamp
+                match<GravityGyroscopeAndMagnetometerSyncedSensorMeasurement> {
+                    it.gravityMeasurement === gravityMeasurement &&
+                            it.gyroscopeMeasurement === gyroscopeMeasurement &&
+                            it.magnetometerMeasurement === magnetometerMeasurement &&
+                            it.timestamp == timestamp
+                }
             )
         }
         verify(exactly = 1) { attitudeProcessorSpy.fusedAttitude }
@@ -1640,23 +1325,29 @@ class FusedLocalPoseProcessorTest {
             previousTimestamp
         )
 
-        val attitudeProcessor: FusedGeomagneticAttitudeProcessor? =
-            processor.getPrivateProperty(
+        val attitudeProcessor: ComplementaryAttitudeProcessor? =
+            getPrivateProperty(
+                BaseFusedLocalPoseProcessor::class,
+                processor,
                 "attitudeProcessor"
             )
         requireNotNull(attitudeProcessor)
         val attitudeProcessorSpy = spyk(attitudeProcessor)
         every {
             attitudeProcessorSpy.process(
-                gravityMeasurement,
-                gyroscopeMeasurement,
-                magnetometerMeasurement,
-                timestamp
+                match<GravityGyroscopeAndMagnetometerSyncedSensorMeasurement> {
+                    it.gravityMeasurement === gravityMeasurement &&
+                            it.gyroscopeMeasurement === gyroscopeMeasurement &&
+                            it.magnetometerMeasurement === magnetometerMeasurement &&
+                            it.timestamp == timestamp
+                }
             )
         }.returns(true)
         val initialNedAttitude = getAttitude()
         every { attitudeProcessorSpy.fusedAttitude }.returns(initialNedAttitude)
-        processor.setPrivateProperty(
+        setPrivateProperty(
+            BaseFusedLocalPoseProcessor::class,
+            processor,
             "attitudeProcessor",
             attitudeProcessorSpy
         )
@@ -1696,10 +1387,12 @@ class FusedLocalPoseProcessorTest {
         // check
         verify(exactly = 1) {
             attitudeProcessorSpy.process(
-                gravityMeasurement,
-                gyroscopeMeasurement,
-                magnetometerMeasurement,
-                timestamp
+                match<GravityGyroscopeAndMagnetometerSyncedSensorMeasurement> {
+                    it.gravityMeasurement === gravityMeasurement &&
+                            it.gyroscopeMeasurement === gyroscopeMeasurement &&
+                            it.magnetometerMeasurement === magnetometerMeasurement &&
+                            it.timestamp == timestamp
+                }
             )
         }
         verify(exactly = 1) { attitudeProcessorSpy.fusedAttitude }
@@ -1980,23 +1673,29 @@ class FusedLocalPoseProcessorTest {
             previousTimestamp
         )
 
-        val attitudeProcessor: FusedGeomagneticAttitudeProcessor? =
-            processor.getPrivateProperty(
+        val attitudeProcessor: ComplementaryAttitudeProcessor? =
+            getPrivateProperty(
+                BaseFusedLocalPoseProcessor::class,
+                processor,
                 "attitudeProcessor"
             )
         requireNotNull(attitudeProcessor)
         val attitudeProcessorSpy = spyk(attitudeProcessor)
         every {
             attitudeProcessorSpy.process(
-                gravityMeasurement,
-                gyroscopeMeasurement,
-                magnetometerMeasurement,
-                timestamp
+                match<GravityGyroscopeAndMagnetometerSyncedSensorMeasurement> {
+                    it.gravityMeasurement === gravityMeasurement &&
+                            it.gyroscopeMeasurement === gyroscopeMeasurement &&
+                            it.magnetometerMeasurement === magnetometerMeasurement &&
+                            it.timestamp == timestamp
+                }
             )
         }.returns(true)
         val initialNedAttitude = getAttitude()
         every { attitudeProcessorSpy.fusedAttitude }.returns(initialNedAttitude)
-        processor.setPrivateProperty(
+        setPrivateProperty(
+            BaseFusedLocalPoseProcessor::class,
+            processor,
             "attitudeProcessor",
             attitudeProcessorSpy
         )
@@ -2036,10 +1735,12 @@ class FusedLocalPoseProcessorTest {
         // check
         verify(exactly = 1) {
             attitudeProcessorSpy.process(
-                gravityMeasurement,
-                gyroscopeMeasurement,
-                magnetometerMeasurement,
-                timestamp
+                match<GravityGyroscopeAndMagnetometerSyncedSensorMeasurement> {
+                    it.gravityMeasurement === gravityMeasurement &&
+                            it.gyroscopeMeasurement === gyroscopeMeasurement &&
+                            it.magnetometerMeasurement === magnetometerMeasurement &&
+                            it.timestamp == timestamp
+                }
             )
         }
         verify(exactly = 1) { attitudeProcessorSpy.fusedAttitude }
@@ -2280,6 +1981,83 @@ class FusedLocalPoseProcessorTest {
                 poseTransformation2
             )
         }
+    }
+
+    @Test
+    fun process_whenAccelerometerSyncedMeasurementEmpty_returnsFalse() {
+        val processor = FusedLocalPoseProcessor(getLocation())
+        assertFalse(processor.process(AccelerometerGyroscopeAndMagnetometerSyncedSensorMeasurement()))
+    }
+
+    @Test
+    fun process_whenAccelerometerSyncedMeasurementWithNoAccelerometer_returnsFalse() {
+        val processor = FusedLocalPoseProcessor(getLocation())
+        val syncedMeasurement = AccelerometerGyroscopeAndMagnetometerSyncedSensorMeasurement(
+            accelerometerMeasurement = null,
+            gyroscopeMeasurement = GyroscopeSensorMeasurement(),
+            magnetometerMeasurement = MagnetometerSensorMeasurement(),
+            timestamp = System.nanoTime()
+        )
+        assertFalse(processor.process(syncedMeasurement))
+    }
+
+    @Test
+    fun process_whenAccelerometerSyncedMeasurementWithNoGyroscope_returnsFalse() {
+        val processor = FusedLocalPoseProcessor(getLocation())
+        val syncedMeasurement = AccelerometerGyroscopeAndMagnetometerSyncedSensorMeasurement(
+            accelerometerMeasurement = AccelerometerSensorMeasurement(),
+            gyroscopeMeasurement = null,
+            magnetometerMeasurement = MagnetometerSensorMeasurement(),
+            timestamp = System.nanoTime()
+        )
+        assertFalse(processor.process(syncedMeasurement))
+    }
+
+    @Test
+    fun process_whenAccelerometerSyncedMeasurementWithNoMagnetometer_returnsFalse() {
+        val processor = FusedLocalPoseProcessor(getLocation())
+        val syncedMeasurement = AccelerometerGyroscopeAndMagnetometerSyncedSensorMeasurement(
+            accelerometerMeasurement = AccelerometerSensorMeasurement(),
+            gyroscopeMeasurement = GyroscopeSensorMeasurement(),
+            magnetometerMeasurement = null,
+            timestamp = System.nanoTime()
+        )
+        assertFalse(processor.process(syncedMeasurement))
+    }
+
+    @Test
+    fun process_whenAccelerometerSyncedMeasurementAttitudeNotProcessed_returnsFalse() {
+        val processor = FusedLocalPoseProcessor(getLocation())
+        // zero specific force makes tilt undefined, so attitude cannot be initialized
+        val syncedMeasurement = AccelerometerGyroscopeAndMagnetometerSyncedSensorMeasurement(
+            accelerometerMeasurement = AccelerometerSensorMeasurement(),
+            gyroscopeMeasurement = GyroscopeSensorMeasurement(),
+            magnetometerMeasurement = MagnetometerSensorMeasurement(0.0f, 24.5f, -36.0f),
+            timestamp = System.nanoTime()
+        )
+        assertFalse(processor.process(syncedMeasurement))
+    }
+
+    @Test
+    fun process_whenAccelerometerSyncedMeasurementsProcessed_returnsTrueOnConsecutiveSamples() {
+        val processor = FusedLocalPoseProcessor(getLocation())
+        val timestamp = System.nanoTime()
+        val first = AccelerometerGyroscopeAndMagnetometerSyncedSensorMeasurement(
+            accelerometerMeasurement = AccelerometerSensorMeasurement(0.0f, 0.0f, 9.81f, timestamp = timestamp),
+            gyroscopeMeasurement = GyroscopeSensorMeasurement(timestamp = timestamp),
+            magnetometerMeasurement = MagnetometerSensorMeasurement(0.0f, 24.5f, -36.0f, timestamp = timestamp),
+            timestamp = timestamp
+        )
+        processor.process(first)
+
+        val nextTimestamp = timestamp + TIME_INTERVAL_NANOS
+        val second = AccelerometerGyroscopeAndMagnetometerSyncedSensorMeasurement(
+            accelerometerMeasurement = AccelerometerSensorMeasurement(0.0f, 0.0f, 9.81f, timestamp = nextTimestamp),
+            gyroscopeMeasurement = GyroscopeSensorMeasurement(timestamp = nextTimestamp),
+            magnetometerMeasurement = MagnetometerSensorMeasurement(0.0f, 24.5f, -36.0f, timestamp = nextTimestamp),
+            timestamp = nextTimestamp
+        )
+        assertTrue(processor.process(second))
     }
 
     private fun getLocation(): Location {

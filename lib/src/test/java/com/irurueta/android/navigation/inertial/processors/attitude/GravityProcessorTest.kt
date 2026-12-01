@@ -420,4 +420,62 @@ class GravityProcessorTest {
         const val MIN_HEIGHT = -100.0
         const val MAX_HEIGHT = 4000.0
     }
+
+    @Test
+    fun process_whenFreeFall_doesNotProduceNaNAndReturnsFalse() {
+        val processor = GravityProcessor(adjustGravityNorm = true, processorListener = listener)
+
+        assertTrue(processor.process(GravitySensorMeasurement(0.0f, 0.0f, 9.81f, 1L)))
+        verify(exactly = 1) { listener.onProcessed(any(), any(), any(), any(), any(), any()) }
+
+        assertFalse(processor.process(GravitySensorMeasurement(0.0f, 0.0f, 0.0f, 2L)))
+        assertFalse(processor.process(GravitySensorMeasurement(1e-6f, 0.0f, 0.0f, 3L)))
+
+        // previous gravity is kept, no NaN and no new notification
+        assertEquals(-9.80665, processor.gz, 1e-5)
+        assertFalse(processor.gx.isNaN())
+        assertFalse(processor.gy.isNaN())
+        verify(exactly = 1) { listener.onProcessed(any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun process_whenFreeFallAndNoAdjust_returnsFalse() {
+        val processor = GravityProcessor(adjustGravityNorm = false)
+
+        assertFalse(processor.process(GravitySensorMeasurement(0.0f, 0.0f, 0.0f, 1L)))
+        assertEquals(0.0, processor.gx, 0.0)
+        assertEquals(0.0, processor.gy, 0.0)
+        assertEquals(0.0, processor.gz, 0.0)
+    }
+
+    @Test
+    fun accelerationGate_setsIsReliable() {
+        val processor = GravityProcessor(adjustGravityNorm = false)
+        assertTrue(processor.isReliable)
+
+        processor.process(GravitySensorMeasurement(0.0f, 0.0f, 9.81f, 1L))
+        assertTrue(processor.isReliable)
+
+        processor.process(GravitySensorMeasurement(0.0f, 0.0f, 12.81f, 2L))
+        assertFalse(processor.isReliable)
+
+        processor.reset()
+        assertTrue(processor.isReliable)
+
+        assertThrows(IllegalArgumentException::class.java) { processor.accelerationGate = -1.0 }
+    }
+
+    @Test
+    fun expectedGravityNorm_isCachedUntilLocationChanges() {
+        val processor = GravityProcessor()
+        val first = processor.expectedGravityNorm
+
+        processor.location = getLocation()
+        val withLocation = processor.expectedGravityNorm
+        assertNotEquals(first, withLocation, 0.0)
+        assertEquals(withLocation, processor.expectedGravityNorm, 0.0)
+
+        processor.location = null
+        assertEquals(first, processor.expectedGravityNorm, 0.0)
+    }
 }

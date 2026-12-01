@@ -7,58 +7,58 @@
 <rect x="207.8" y="56" width="10" height="10" rx="2" fill="#eb6834"/>
 <text x="222.8" y="65" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" fill="#0b0b0b">Kalman relative</text>
 <rect x="339.8" y="56" width="10" height="10" rx="2" fill="#1baf7a"/>
-<text x="354.8" y="65" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" fill="#0b0b0b">Fused geomagnetic</text>
-<rect x="485" y="56" width="10" height="10" rx="2" fill="#eda100"/>
-<text x="500" y="65" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" fill="#0b0b0b">Double fused geomagnetic</text>
+<text x="354.8" y="65" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" fill="#0b0b0b">Complementary (heading)</text>
+<rect x="524.6" y="56" width="10" height="10" rx="2" fill="#eda100"/>
+<text x="539.6" y="65" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" fill="#0b0b0b">Complementary (tilt only)</text>
 <line x1="56" x2="744" y1="352" y2="352" stroke="#e3e2dc" stroke-width="1"/>
 <text x="48" y="356" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#6b6a63">0</text>
 <line x1="56" x2="744" y1="300" y2="300" stroke="#e3e2dc" stroke-width="1"/>
-<text x="48" y="304" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#6b6a63">5.00</text>
+<text x="48" y="304" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#6b6a63">0.500</text>
 <line x1="56" x2="744" y1="248" y2="248" stroke="#e3e2dc" stroke-width="1"/>
-<text x="48" y="252" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#6b6a63">10.0</text>
+<text x="48" y="252" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#6b6a63">1.00</text>
 <line x1="56" x2="744" y1="196" y2="196" stroke="#e3e2dc" stroke-width="1"/>
-<text x="48" y="200" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#6b6a63">15.0</text>
+<text x="48" y="200" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#6b6a63">1.50</text>
 <line x1="56" x2="744" y1="144" y2="144" stroke="#e3e2dc" stroke-width="1"/>
-<text x="48" y="148" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#6b6a63">20.0</text>
+<text x="48" y="148" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#6b6a63">2.00</text>
 <line x1="56" x2="744" y1="92" y2="92" stroke="#e3e2dc" stroke-width="1"/>
-<text x="48" y="96" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#6b6a63">25.0</text>
+<text x="48" y="96" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#6b6a63">2.50</text>
 <text x="12" y="82" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" fill="#6b6a63">degrees</text>
 <path d="M68,352 V352 Q68,350 70,350 H82.57142857142857 Q84.57142857142857,350 84.57142857142857,352 V352 Z" fill="#2a78d6"><title>Static flat · Relative gyroscope: 0 degrees</title></path>
 <path d="M86.57142857142857,352 V352 Q86.57142857142857,350 88.57142857142857,350 H101.14285714285714 Q103.14285714285714,350 103.14285714285714,352 V352 Z" fill="#eb6834"><title>Static flat · Kalman relative: 0 degrees</title></path>
-<path d="M105.14285714285714,352 V352 Q105.14285714285714,350 107.14285714285714,350 H119.71428571428571 Q121.71428571428571,350 121.71428571428571,352 V352 Z" fill="#1baf7a"><title>Static flat · Fused geomagnetic: 0 degrees</title></path>
-<path d="M123.71428571428572,352 V352 Q123.71428571428572,350 125.71428571428572,350 H138.2857142857143 Q140.2857142857143,350 140.2857142857143,352 V352 Z" fill="#eda100"><title>Static flat · Double fused geomagnetic: 0 degrees</title></path>
+<path d="M105.14285714285714,352 V352 Q105.14285714285714,350 107.14285714285714,350 H119.71428571428571 Q121.71428571428571,350 121.71428571428571,352 V352 Z" fill="#1baf7a"><title>Static flat · Complementary (heading): 0 degrees</title></path>
+<path d="M123.71428571428572,352 V352 Q123.71428571428572,350 125.71428571428572,350 H138.2857142857143 Q140.2857142857143,350 140.2857142857143,352 V352 Z" fill="#eda100"><title>Static flat · Complementary (tilt only): 0 degrees</title></path>
 <text x="105.14285714285714" y="370" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#0b0b0b">Static flat</text>
 <path d="M166.28571428571428,352 V352 Q166.28571428571428,350 168.28571428571428,350 H180.85714285714286 Q182.85714285714286,350 182.85714285714286,352 V352 Z" fill="#2a78d6"><title>Static yaw 90° · Relative gyroscope: 0 degrees</title></path>
 <path d="M184.85714285714286,352 V352 Q184.85714285714286,350 186.85714285714286,350 H199.42857142857144 Q201.42857142857144,350 201.42857142857144,352 V352 Z" fill="#eb6834"><title>Static yaw 90° · Kalman relative: 0 degrees</title></path>
-<path d="M203.42857142857142,352 V352 Q203.42857142857142,350 205.42857142857142,350 H218 Q220,350 220,352 V352 Z" fill="#1baf7a"><title>Static yaw 90° · Fused geomagnetic: 0 degrees</title></path>
-<path d="M222,352 V352 Q222,350 224,350 H236.57142857142858 Q238.57142857142858,350 238.57142857142858,352 V352 Z" fill="#eda100"><title>Static yaw 90° · Double fused geomagnetic: 0 degrees</title></path>
+<path d="M203.42857142857142,352 V352 Q203.42857142857142,350 205.42857142857142,350 H218 Q220,350 220,352 V352 Z" fill="#1baf7a"><title>Static yaw 90° · Complementary (heading): 0 degrees</title></path>
+<path d="M222,352 V352 Q222,350 224,350 H236.57142857142858 Q238.57142857142858,350 238.57142857142858,352 V352 Z" fill="#eda100"><title>Static yaw 90° · Complementary (tilt only): 0 degrees</title></path>
 <text x="203.42857142857142" y="370" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#0b0b0b">Static yaw 90°</text>
 <path d="M264.57142857142856,352 V352 Q264.57142857142856,350 266.57142857142856,350 H279.1428571428571 Q281.1428571428571,350 281.1428571428571,352 V352 Z" fill="#2a78d6"><title>Translation · Relative gyroscope: 0 degrees</title></path>
 <path d="M283.1428571428571,352 V352 Q283.1428571428571,350 285.1428571428571,350 H297.71428571428567 Q299.71428571428567,350 299.71428571428567,352 V352 Z" fill="#eb6834"><title>Translation · Kalman relative: 0.001 degrees</title></path>
-<path d="M301.7142857142857,352 V352 Q301.7142857142857,350 303.7142857142857,350 H316.2857142857143 Q318.2857142857143,350 318.2857142857143,352 V352 Z" fill="#1baf7a"><title>Translation · Fused geomagnetic: 0 degrees</title></path>
-<path d="M320.2857142857143,352 V352 Q320.2857142857143,350 322.2857142857143,350 H334.85714285714283 Q336.85714285714283,350 336.85714285714283,352 V352 Z" fill="#eda100"><title>Translation · Double fused geomagnetic: 0 degrees</title></path>
+<path d="M301.7142857142857,352 V352 Q301.7142857142857,350 303.7142857142857,350 H316.2857142857143 Q318.2857142857143,350 318.2857142857143,352 V352 Z" fill="#1baf7a"><title>Translation · Complementary (heading): 0 degrees</title></path>
+<path d="M320.2857142857143,352 V352 Q320.2857142857143,350 322.2857142857143,350 H334.85714285714283 Q336.85714285714283,350 336.85714285714283,352 V352 Z" fill="#eda100"><title>Translation · Complementary (tilt only): 0 degrees</title></path>
 <text x="301.7142857142857" y="370" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#0b0b0b">Translation</text>
-<path d="M362.8571428571429,352 V349.3388 Q362.8571428571429,345.3388 366.8571428571429,345.3388 H375.42857142857144 Q379.42857142857144,345.3388 379.42857142857144,349.3388 V352 Z" fill="#2a78d6"><title>Tremor · Relative gyroscope: 0.640 degrees</title></path>
+<path d="M362.8571428571429,352 V352 Q362.8571428571429,350 364.8571428571429,350 H377.42857142857144 Q379.42857142857144,350 379.42857142857144,352 V352 Z" fill="#2a78d6"><title>Tremor · Relative gyroscope: 0.015 degrees</title></path>
 <path d="M381.42857142857144,352 V352 Q381.42857142857144,350 383.42857142857144,350 H396 Q398,350 398,352 V352 Z" fill="#eb6834"><title>Tremor · Kalman relative: 0.015 degrees</title></path>
-<path d="M400.00000000000006,352 V351.62576 Q400.00000000000006,347.62576 404.00000000000006,347.62576 H412.5714285714286 Q416.5714285714286,347.62576 416.5714285714286,351.62576 V352 Z" fill="#1baf7a"><title>Tremor · Fused geomagnetic: 0.421 degrees</title></path>
-<path d="M418.5714285714286,352 V351.6112 Q418.5714285714286,347.6112 422.5714285714286,347.6112 H431.14285714285717 Q435.14285714285717,347.6112 435.14285714285717,351.6112 V352 Z" fill="#eda100"><title>Tremor · Double fused geomagnetic: 0.422 degrees</title></path>
+<path d="M400.00000000000006,352 V352 Q400.00000000000006,350 402.00000000000006,350 H414.5714285714286 Q416.5714285714286,350 416.5714285714286,352 V352 Z" fill="#1baf7a"><title>Tremor · Complementary (heading): 0.011 degrees</title></path>
+<path d="M418.5714285714286,352 V352 Q418.5714285714286,350 420.5714285714286,350 H433.14285714285717 Q435.14285714285717,350 435.14285714285717,352 V352 Z" fill="#eda100"><title>Tremor · Complementary (tilt only): 0.012 degrees</title></path>
 <text x="400.00000000000006" y="370" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#0b0b0b">Tremor</text>
 <path d="M461.14285714285717,352 V352 Q461.14285714285717,350 463.14285714285717,350 H475.7142857142857 Q477.7142857142857,350 477.7142857142857,352 V352 Z" fill="#2a78d6"><title>Rotation x · Relative gyroscope: 0 degrees</title></path>
 <path d="M479.7142857142857,352 V352 Q479.7142857142857,350 481.7142857142857,350 H494.2857142857143 Q496.2857142857143,350 496.2857142857143,352 V352 Z" fill="#eb6834"><title>Rotation x · Kalman relative: 0.009 degrees</title></path>
-<path d="M498.28571428571433,352 V244.99248 Q498.28571428571433,240.99248 502.28571428571433,240.99248 H510.8571428571429 Q514.8571428571429,240.99248 514.8571428571429,244.99248 V352 Z" fill="#1baf7a"><title>Rotation x · Fused geomagnetic: 10.7 degrees</title></path>
-<path d="M516.8571428571429,352 V147.74416 Q516.8571428571429,143.74416 520.8571428571429,143.74416 H529.4285714285714 Q533.4285714285714,143.74416 533.4285714285714,147.74416 V352 Z" fill="#eda100"><title>Rotation x · Double fused geomagnetic: 20.0 degrees</title></path>
+<path d="M498.28571428571433,352 V352 Q498.28571428571433,350 500.28571428571433,350 H512.8571428571429 Q514.8571428571429,350 514.8571428571429,352 V352 Z" fill="#1baf7a"><title>Rotation x · Complementary (heading): 0 degrees</title></path>
+<path d="M516.8571428571429,352 V352 Q516.8571428571429,350 518.8571428571429,350 H531.4285714285714 Q533.4285714285714,350 533.4285714285714,352 V352 Z" fill="#eda100"><title>Rotation x · Complementary (tilt only): 0 degrees</title></path>
 <text x="498.28571428571433" y="370" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#0b0b0b">Rotation x</text>
 <path d="M559.4285714285714,352 V352 Q559.4285714285714,350 561.4285714285714,350 H574 Q576,350 576,352 V352 Z" fill="#2a78d6"><title>Rotation y · Relative gyroscope: 0 degrees</title></path>
-<path d="M578,352 V352 Q578,350 580,350 H592.5714285714286 Q594.5714285714286,350 594.5714285714286,352 V352 Z" fill="#eb6834"><title>Rotation y · Kalman relative: 0.009 degrees</title></path>
-<path d="M596.5714285714286,352 V242.06384000000003 Q596.5714285714286,238.06384000000003 600.5714285714286,238.06384000000003 H609.1428571428571 Q613.1428571428571,238.06384000000003 613.1428571428571,242.06384000000003 V352 Z" fill="#1baf7a"><title>Rotation y · Fused geomagnetic: 11.0 degrees</title></path>
-<path d="M615.1428571428571,352 V246.47863999999998 Q615.1428571428571,242.47863999999998 619.1428571428571,242.47863999999998 H627.7142857142857 Q631.7142857142857,242.47863999999998 631.7142857142857,246.47863999999998 V352 Z" fill="#eda100"><title>Rotation y · Double fused geomagnetic: 10.5 degrees</title></path>
+<path d="M578,352 V352 Q578,350 580,350 H592.5714285714286 Q594.5714285714286,350 594.5714285714286,352 V352 Z" fill="#eb6834"><title>Rotation y · Kalman relative: 0.010 degrees</title></path>
+<path d="M596.5714285714286,352 V352 Q596.5714285714286,350 598.5714285714286,350 H611.1428571428571 Q613.1428571428571,350 613.1428571428571,352 V352 Z" fill="#1baf7a"><title>Rotation y · Complementary (heading): 0 degrees</title></path>
+<path d="M615.1428571428571,352 V352 Q615.1428571428571,350 617.1428571428571,350 H629.7142857142857 Q631.7142857142857,350 631.7142857142857,352 V352 Z" fill="#eda100"><title>Rotation y · Complementary (tilt only): 0 degrees</title></path>
 <text x="596.5714285714286" y="370" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#0b0b0b">Rotation y</text>
 <path d="M657.7142857142858,352 V352 Q657.7142857142858,350 659.7142857142858,350 H672.2857142857143 Q674.2857142857143,350 674.2857142857143,352 V352 Z" fill="#2a78d6"><title>Rotation z · Relative gyroscope: 0 degrees</title></path>
 <path d="M676.2857142857143,352 V352 Q676.2857142857143,350 678.2857142857143,350 H690.8571428571429 Q692.8571428571429,350 692.8571428571429,352 V352 Z" fill="#eb6834"><title>Rotation z · Kalman relative: 0.002 degrees</title></path>
-<path d="M694.8571428571429,352 V284.06944 Q694.8571428571429,280.06944 698.8571428571429,280.06944 H707.4285714285714 Q711.4285714285714,280.06944 711.4285714285714,284.06944 V352 Z" fill="#1baf7a"><title>Rotation z · Fused geomagnetic: 6.92 degrees</title></path>
-<path d="M713.4285714285716,352 V324.36112 Q713.4285714285716,320.36112 717.4285714285716,320.36112 H726.0000000000001 Q730.0000000000001,320.36112 730.0000000000001,324.36112 V352 Z" fill="#eda100"><title>Rotation z · Double fused geomagnetic: 3.04 degrees</title></path>
+<path d="M694.8571428571429,352 V352 Q694.8571428571429,350 696.8571428571429,350 H709.4285714285714 Q711.4285714285714,350 711.4285714285714,352 V352 Z" fill="#1baf7a"><title>Rotation z · Complementary (heading): 0 degrees</title></path>
+<path d="M713.4285714285716,352 V352 Q713.4285714285716,350 715.4285714285716,350 H728.0000000000001 Q730.0000000000001,350 730.0000000000001,352 V352 Z" fill="#eda100"><title>Rotation z · Complementary (tilt only): 0 degrees</title></path>
 <text x="694.8571428571429" y="370" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#0b0b0b">Rotation z</text>
 <line x1="56" x2="744" y1="352" y2="352" stroke="#6b6a63" stroke-width="1"/>
-<line x1="56" x2="744" y1="331.2" y2="331.2" stroke="#0b0b0b" stroke-width="1" stroke-dasharray="4 3"/>
-<text x="62" y="326.2" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" fill="#0b0b0b">2° target of issue #14</text>
+<line x1="56" x2="744" y1="144" y2="144" stroke="#0b0b0b" stroke-width="1" stroke-dasharray="4 3"/>
+<text x="62" y="139" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" fill="#0b0b0b">2° target of issue #14</text>
 </svg>

@@ -23,6 +23,7 @@ import com.irurueta.android.navigation.inertial.collectors.measurements.Accelero
 import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorType
 import com.irurueta.android.navigation.inertial.collectors.measurements.GravityAndGyroscopeSyncedSensorMeasurement
+import com.irurueta.android.navigation.inertial.collectors.measurements.GravityAndMagnetometerSyncedSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.GravityGyroscopeAndMagnetometerSyncedSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.GravitySensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.GyroscopeSensorMeasurement
@@ -43,6 +44,8 @@ import com.irurueta.android.navigation.inertial.collectors.measurements.Magnetom
  * @property gyroscopeBias optional estimated gyroscope bias (uncalibrated sensor), in rad/s.
  * @property magnetometer magnetic flux density `[x, y, z]` in µT.
  * @property magnetometerBias optional hard-iron estimate (uncalibrated sensor), in µT.
+ * @property rotationVector optional Android rotation vector `[x, y, z]` (device attitude in ENU),
+ * only available in device recordings. It is the reference of the device validation procedure.
  */
 class SensorFrame(
     val timestampNs: Long,
@@ -52,7 +55,8 @@ class SensorFrame(
     val gravity: DoubleArray? = null,
     val accelerometerBias: DoubleArray? = null,
     val gyroscopeBias: DoubleArray? = null,
-    val magnetometerBias: DoubleArray? = null
+    val magnetometerBias: DoubleArray? = null,
+    val rotationVector: DoubleArray? = null
 ) {
     private fun accelerometerMeasurement() = AccelerometerSensorMeasurement(
         accelerometer[0].toFloat(), accelerometer[1].toFloat(), accelerometer[2].toFloat(),
@@ -117,6 +121,16 @@ class SensorFrame(
         AccelerometerGravityAndGyroscopeSyncedSensorMeasurement(
             accelerometerMeasurement(), gravityMeasurement(), gyroscopeMeasurement(), timestampNs
         )
+
+    /**
+     * Builds a gravity + magnetometer synced measurement.
+     *
+     * @return synced measurement.
+     * @throws IllegalStateException if the frame has no gravity reading.
+     */
+    fun toGravityMagnetometer() = GravityAndMagnetometerSyncedSensorMeasurement(
+        gravityMeasurement(), magnetometerMeasurement(), timestampNs
+    )
 
     /**
      * Builds an accelerometer + gyroscope + magnetometer synced measurement.
@@ -208,3 +222,10 @@ fun SimulatedSample.toSyncedGravityGyroscopeMagnetometer() =
  */
 fun SimulatedSample.toSyncedAccelerometerGravityGyroscopeMagnetometer() =
     toFrame().toAccelerometerGravityGyroscopeMagnetometer()
+
+/**
+ * Builds a gravity + magnetometer synced measurement for this sample.
+ *
+ * @return synced measurement.
+ */
+fun SimulatedSample.toSyncedGravityMagnetometer() = toFrame().toGravityMagnetometer()

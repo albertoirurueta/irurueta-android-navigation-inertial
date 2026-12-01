@@ -72,7 +72,6 @@ class AccelerometerGeomagneticAttitudeProcessorTest {
         assertNull(processor.location)
         assertTrue(processor.adjustGravityNorm)
         assertNull(processor.currentDate)
-        assertFalse(processor.useAccurateLevelingProcessor)
         assertNull(processor.worldMagneticModel)
         assertFalse(processor.useWorldMagneticModel)
     }
@@ -94,7 +93,6 @@ class AccelerometerGeomagneticAttitudeProcessorTest {
         assertNull(processor.location)
         assertTrue(processor.adjustGravityNorm)
         assertNull(processor.currentDate)
-        assertFalse(processor.useAccurateLevelingProcessor)
         assertNull(processor.worldMagneticModel)
         assertFalse(processor.useWorldMagneticModel)
     }
@@ -270,71 +268,6 @@ class AccelerometerGeomagneticAttitudeProcessorTest {
 
         // check
         assertSame(currentDate, processor.currentDate)
-    }
-
-    @Test(expected = IllegalStateException::class)
-    fun useAccurateLevelingProcessor_whenTrueAndLocationUnavailable_throwsIllegalStateException() {
-        val processor = AccelerometerGeomagneticAttitudeProcessor()
-
-        // check default value
-        assertNull(processor.location)
-        assertFalse(processor.useAccurateLevelingProcessor)
-
-        // set new value
-        processor.useAccurateLevelingProcessor = true
-    }
-
-    @Test
-    fun useAccurateLevelingProcessor_whenValid_setsExpectedValue() {
-        val processor = AccelerometerGeomagneticAttitudeProcessor()
-
-        // check default value
-        assertNull(processor.location)
-        assertFalse(processor.useAccurateLevelingProcessor)
-
-        val levelingProcessor1: BaseLevelingProcessor? =
-            getPrivateProperty(
-                BaseGeomagneticAttitudeProcessor::class,
-                processor,
-                "levelingProcessor"
-            )
-        requireNotNull(levelingProcessor1)
-        assertTrue(levelingProcessor1 is LevelingProcessor)
-
-        // set location
-        val location = getLocation()
-        processor.location = location
-
-        // set to true
-        processor.useAccurateLevelingProcessor = true
-
-        // check
-        assertSame(location, processor.location)
-        assertTrue(processor.useAccurateLevelingProcessor)
-
-        val levelingProcessor2: BaseLevelingProcessor? =
-            getPrivateProperty(
-                BaseGeomagneticAttitudeProcessor::class,
-                processor,
-                "levelingProcessor"
-            )
-        requireNotNull(levelingProcessor2)
-        assertTrue(levelingProcessor2 is AccurateLevelingProcessor)
-
-        // set to false
-        processor.useAccurateLevelingProcessor = false
-
-        // check
-        assertFalse(processor.useAccurateLevelingProcessor)
-
-        val levelingProcessor3: BaseLevelingProcessor? =
-            getPrivateProperty(
-                BaseGeomagneticAttitudeProcessor::class,
-                processor,
-                "levelingProcessor"
-            )
-        requireNotNull(levelingProcessor3)
-        assertTrue(levelingProcessor3 is LevelingProcessor)
     }
 
     @Test
@@ -676,6 +609,8 @@ class AccelerometerGeomagneticAttitudeProcessorTest {
         val processor = AccelerometerGeomagneticAttitudeProcessor()
         val location = getLocation()
         processor.location = location
+        // random test field is far from the field of the model, so the norm gate is disabled
+        processor.magnetometerNormTolerance = 1e9
         processor.useWorldMagneticModel = true
 
         val gravityProcessor: AccelerometerGravityProcessor? = processor.getPrivateProperty(
@@ -787,6 +722,8 @@ class AccelerometerGeomagneticAttitudeProcessorTest {
         val processor = AccelerometerGeomagneticAttitudeProcessor(listener)
         val location = getLocation()
         processor.location = location
+        // random test field is far from the field of the model, so the norm gate is disabled
+        processor.magnetometerNormTolerance = 1e9
         processor.useWorldMagneticModel = true
 
         val gravityProcessor: AccelerometerGravityProcessor? = processor.getPrivateProperty(
