@@ -17,6 +17,7 @@
 package com.irurueta.android.navigation.inertial.simulation.scenarios
 
 import com.irurueta.android.navigation.inertial.simulation.AttitudeRunResult
+import com.irurueta.android.navigation.inertial.simulation.AttitudeRunnerAdapter
 import com.irurueta.geometry.Quaternion
 import kotlin.math.cos
 import kotlin.math.sin
@@ -86,5 +87,43 @@ internal object ScenarioSupport {
                 scenario, rateHz, processor, result.size, rmseDeg, maxDeg, noiseDeg
             )
         )
+    }
+
+    /**
+     * Reference gyroscope integrator used to validate the harness: starts at the truth of the
+     * first sample and applies each increment as a body rotation on the right,
+     * `q_k = q_(k-1) ⊗ exp(ω_k Δt)` (Groves eq. 5.7), with the exact quaternion exponential.
+     *
+     * Its only error is the zero-order hold of the angular rate, which shrinks with the sample
+     * rate. A processor that does not converge the same way has an integration defect.
+     *
+     * @param incrementOnLeft when true the increment multiplies on the left (`exp(ω_k Δt) ⊗ q`),
+     * which is wrong for a body-frame increment unless the rotation axis is fixed. It reproduces
+     * the defect of `RelativeGyroscopeAttitudeProcessor` (issue #14, point 2).
+     * @return adapter returning the integrated ENU device attitude.
+     */
+    fun referenceGyroscopeIntegrator(incrementOnLeft: Boolean = false): AttitudeRunnerAdapter {
+        var attitude: Quaternion? = null
+        var previousNs = 0L
+        return AttitudeRunnerAdapter { sample ->
+            val current = attitude
+            val next = if (current == null) {
+                Quaternion(sample.truth.attitude)
+            } else {
+                val dt = (sample.timestampNs - previousNs) * 1e-9
+                val v = DoubleArray(3) { sample.gyroscope[it] * dt }
+                val theta = Math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
+                val dq = if (theta < 1e-12) {
+                    Quaternion(1.0, v[0] / 2.0, v[1] / 2.0, v[2] / 2.0)
+                } else {
+                    val s = sin(theta / 2.0) / theta
+                    Quaternion(cos(theta / 2.0), v[0] * s, v[1] * s, v[2] * s)
+                }
+                if (incrementOnLeft) multiply(dq, current) else multiply(current, dq)
+            }
+            attitude = next
+            previousNs = sample.timestampNs
+            Quaternion(next)
+        }
     }
 }

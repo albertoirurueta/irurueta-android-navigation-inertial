@@ -210,6 +210,7 @@ class AttitudeScenariosTest {
     @Test
     fun handHeldTremor_validProcessorsStayCloseToTruth() {
         val trajectory = Trajectories.handHeldTremor(1, 0.02, 8.0, duration = 5.0)
+        val referenceMaxDeg = ArrayList<Double>()
         for (rate in ScenarioSupport.RATES_HZ) {
             assertBelow(
                 "tremor", "kalmanRelative", rate,
@@ -229,9 +230,33 @@ class AttitudeScenariosTest {
                 ),
                 2.0
             )
-            // relative gyroscope under tremor is not understood yet, table only
+            // RelativeGyroscopeAttitudeProcessor applies the increment on the left (issue #14,
+            // point 2), which is only exact for single-axis rotation: table only here, asserted
+            // in KnownBugScenariosTest. The reference integrator below proves the trajectory
+            // and the harness are right; its left-multiplied variant reproduces the processor
+            // (0.5866 deg at 500 Hz for both) and is also table only.
             run("tremor", trajectory, rate, "relativeGyroscope", AttitudeRunner.relativeGyroscope())
+            val reference = run(
+                "tremor", trajectory, rate, "referenceGyroscope",
+                ScenarioSupport.referenceGyroscopeIntegrator()
+            )
+            referenceMaxDeg.add(Math.toDegrees(reference.max()))
+            run(
+                "tremor", trajectory, rate, "leftMultipliedGyroscope",
+                ScenarioSupport.referenceGyroscopeIntegrator(incrementOnLeft = true)
+            )
         }
+        // the reference only has the half-sample delay of using the rate at the end of each
+        // interval, so its error is proportional to the sampling period
+        assertTrue("reference integrator: $referenceMaxDeg", referenceMaxDeg[2] < 0.25)
+        assertTrue(
+            "reference integrator error is not proportional to the period: $referenceMaxDeg",
+            referenceMaxDeg[0] / referenceMaxDeg[2] > 5.0
+        )
+        assertTrue(
+            "reference integrator does not improve with rate: $referenceMaxDeg",
+            referenceMaxDeg[2] < referenceMaxDeg[1] && referenceMaxDeg[1] < referenceMaxDeg[0]
+        )
     }
 
     /**

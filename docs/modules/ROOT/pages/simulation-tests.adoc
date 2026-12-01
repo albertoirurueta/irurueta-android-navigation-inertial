@@ -186,23 +186,47 @@ bias the error does not exceed stem:[\lvert b \rvert t].
 |`KnownBugScenariosTest`
 |Fused attitude, start yaw 90°, rotation about body y at 45°/s for 2 s at 200 Hz.
 |`@Ignore("fails until #14")`; asserts the correct behaviour (final error below 2°).
+
+|`KnownBugScenariosTest`
+|Relative gyroscope processor, hand-held tremor at 500 Hz.
+|`@Ignore("fails until #14")`; asserts the error is within 1.2 times that of the reference integrator.
 |===
 
 Each run prints a `SCENARIO` line (RMSE, maximum, noise at rest) so the per-scenario table can be pasted in a PR.
 
 Cases that are known to be wrong are documented in the test KDoc and not asserted as correct: fused processors while
 rotating (2° to 30° of error that depends on the rate, issue #14), the same processors returning NaN in the upright
-portrait pose (#14) and about 0.4° to 1.7° of error of the relative gyroscope processor under tremor with noise-free
-data (not yet understood).
+portrait pose (#14) and the relative gyroscope processor under tremor (#14, see below).
 
 === Known-bug scenario
 
 The plan suggested rotating about body z from a yaw 90° start. That does not reproduce the bug: the body z axis coincides
-with the world vertical, both multiplication orders commute and the error stays at the 0.94° heading offset. A rotation
+with the world vertical, both multiplication orders commute and the error does not grow. A rotation
 about a non-vertical body axis fails with errors of 11° to 31° across the start/axis matrix. The chosen scenario (yaw 90°
-start, body y axis) measured a final error of 23.83° when run without `@Ignore`. The cause is that the fused processor
+start, body y axis) measured a final error of 23.82° when run without `@Ignore`. The cause is that the fused processor
 left-multiplies the gyroscope increment instead of right-multiplying it, so the rotation is applied about the wrong
 world axis once the heading is not zero.
+
+=== Gyroscope integration under tremor
+
+`RelativeGyroscopeAttitudeProcessor` multiplies the gyroscope increment on the left, which is only exact when the rotation
+axis is fixed (#14, point 2). The rotation scenarios therefore pass, but under multi-axis tremor its error stops shrinking
+with the sample rate. `ScenarioSupport.referenceGyroscopeIntegrator()` integrates the same samples with the increment on
+the right and the exact quaternion exponential; its only error is the half-sample delay of using the rate at the end of
+each interval, so it is proportional to the sampling period. The tremor scenario asserts that, which validates the
+trajectory and the harness. Maximum error:
+
+[cols="1,1,1,1"]
+|===
+|Rate |Processor |Reference (right) |Reference (left)
+
+|50 Hz |1.67° |1.79° |1.79°
+|200 Hz |0.64° |0.44° |0.65°
+|500 Hz |0.59° |0.18° |0.59°
+|===
+
+The left-multiplied reference reproduces the processor, which confirms the cause. The second test of
+`KnownBugScenariosTest` asserts the correct behaviour and fails without `@Ignore` with 0.587° against a limit of 0.211°.
 
 == Recordings
 

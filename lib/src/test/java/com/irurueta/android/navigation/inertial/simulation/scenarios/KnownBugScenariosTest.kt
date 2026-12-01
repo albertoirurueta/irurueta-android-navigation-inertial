@@ -44,7 +44,7 @@ class KnownBugScenariosTest {
      *
      * The plan suggested a rotation about the body z axis from yaw 90°, but that does not
      * reproduce the bug: with a pure yaw start the body z axis coincides with the world up axis,
-     * both multiplication orders commute, and the error stays at the 0.94° heading offset. The
+     * both multiplication orders commute, and the error does not grow. The
      * scenario matrix (start attitude x body axis) shows errors of 11° to 31° whenever the
      * rotation axis is not the vertical one.
      */
@@ -61,5 +61,30 @@ class KnownBugScenariosTest {
 
         val finalErrorDeg = Math.toDegrees(result.errorsRad.last())
         assertTrue("final attitude error $finalErrorDeg deg >= 2 deg", finalErrorDeg < 2.0)
+    }
+
+    /**
+     * `RelativeGyroscopeAttitudeProcessor` multiplies the gyroscope increment on the left
+     * (`delta ⊗ q`), while a body-frame increment must multiply on the right (issue #14, point 2).
+     * Both orders agree for single-axis rotation, so the rotation scenarios pass; under multi-axis
+     * hand tremor the error stops shrinking with the sample rate (0.64° at 200 Hz, 0.59° at
+     * 500 Hz), whereas the right-multiplied reference integrator of [ScenarioSupport] keeps
+     * improving (0.44° and 0.18°). The left-multiplied reference reproduces the processor exactly.
+     * Without `@Ignore` this test fails with 0.587° against a limit of 0.211°.
+     */
+    @Ignore("fails until #14")
+    @Test
+    fun relativeGyroscope_handHeldTremorAt500Hz_tracksTruth() {
+        val trajectory = Trajectories.handHeldTremor(1, 0.02, 8.0, duration = 5.0)
+        val samples = SensorStreamSimulator.simulate(trajectory, 500)
+
+        val result = AttitudeRunner.run(samples, AttitudeRunner.relativeGyroscope())
+        val reference = AttitudeRunner.run(
+            samples, ScenarioSupport.referenceGyroscopeIntegrator()
+        )
+
+        val maxDeg = Math.toDegrees(result.max())
+        val limitDeg = 1.2 * Math.toDegrees(reference.max())
+        assertTrue("max attitude error $maxDeg deg > $limitDeg deg", maxDeg <= limitDeg)
     }
 }

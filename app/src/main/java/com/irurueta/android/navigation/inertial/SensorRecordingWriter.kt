@@ -46,6 +46,7 @@ class SensorRecordingWriter(
     /**
      * Number of events written so far.
      */
+    @Volatile
     var count: Long = 0
         private set
 

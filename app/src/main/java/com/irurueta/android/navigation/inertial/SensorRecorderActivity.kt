@@ -54,6 +54,8 @@ class SensorRecorderActivity : AppCompatActivity(), SensorEventListener {
 
     private var thread: HandlerThread? = null
     private var handler: Handler? = null
+    // written on the main thread, read on the recorder thread
+    @Volatile
     private var writer: SensorRecordingWriter? = null
     private val mainHandler = Handler(Looper.getMainLooper())
 
