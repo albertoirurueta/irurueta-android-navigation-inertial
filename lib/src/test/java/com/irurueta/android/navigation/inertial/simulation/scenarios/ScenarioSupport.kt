@@ -32,6 +32,12 @@ internal object ScenarioSupport {
     val RATES_HZ = intArrayOf(50, 200, 500)
 
     /**
+     * Attitude error, in degrees, below which an estimate counts as converged in the reported
+     * convergence time (the error must stay below it for one second).
+     */
+    const val CONVERGENCE_THRESHOLD_DEG = 1.0
+
+    /**
      * Builds a rotation of [angle] radians about a unit [axis].
      *
      * @param axis unit rotation axis.
@@ -82,9 +88,11 @@ internal object ScenarioSupport {
         val maxDeg = Math.toDegrees(result.max())
         val rmseDeg = Math.toDegrees(result.rmse())
         val noiseDeg = Math.toDegrees(result.restNoise())
+        val convergence = result.convergenceTime(Math.toRadians(CONVERGENCE_THRESHOLD_DEG))
+            ?.let { "%.3f s".format(it) } ?: "never"
         println(
-            "SCENARIO|%s|%d Hz|%s|n=%d|rmse=%.4f deg|max=%.4f deg|noise=%.4f deg".format(
-                scenario, rateHz, processor, result.size, rmseDeg, maxDeg, noiseDeg
+            "SCENARIO|%s|%d Hz|%s|n=%d|rmse=%.4f deg|max=%.4f deg|noise=%.4f deg|conv=%s".format(
+                scenario, rateHz, processor, result.size, rmseDeg, maxDeg, noiseDeg, convergence
             )
         )
     }

@@ -117,6 +117,12 @@ walk in unit/√s). Two presets exist:
 
 `TYPICAL_PHONE` is an order-of-magnitude model of an already factory-calibrated phone, not a measured device.
 
+`ImuErrorModel.fromImuErrors(errors, sampleRateHz)` converts an upstream `IMUErrors` (`irurueta-navigation-inertial`) into
+this model. `IMUErrors` is not used directly because it is expressed in the NED body frame, has no magnetometer or bias
+random-walk terms and stores noise as a root power spectral density. The conversion permutes the axes to the device frame
+(swap x and y, negate z) and turns the density into a per-sample standard deviation,
+stem:[\sigma = \sqrt{S f_s}]. Gyroscope g-dependent bias and quantization are not supported and are rejected.
+
 == Trajectories
 
 `Trajectories` builds analytic `Trajectory` objects (`truthAt`, `angularRateDevice`, `accelerationEnu`):
@@ -173,15 +179,18 @@ Scenarios live in `lib/src/test/java/.../simulation/scenarios` and each runs at 
 
 |`AttitudeScenariosTest`
 |Static flat, static upright portrait, static yaw 90°, rotation about each body axis from a start attitude with distinct
-yaw/pitch/roll, slow translation and return, hand-held tremor, gyroscope bias.
+yaw/pitch/roll, slow translation and return, hand-held tremor, gyroscope bias, accelerometer bias, declination, and
+static and tremor with `TYPICAL_PHONE` errors.
 |Relative gyroscope and Kalman relative processors, plus fused processors where the case is valid. Noise-free gyro
 integration must be exact (below 0.01°); static and translation cases stay below 1°, tremor below 2°; with a gyroscope
-bias the error does not exceed stem:[\lvert b \rvert t].
+bias the error does not exceed stem:[\lvert b \rvert t]. With `TYPICAL_PHONE` errors the bounds are those of the error
+model (fused below 6°, Kalman relative below 3° in 10 s, noise at rest below 1°).
 
 |`PoseScenariosTest`
 |Static and translation-and-return.
 |`FusedLocalPoseProcessor`: only attitude error (below 1°) and finiteness are asserted. Velocity and position are printed
-(`POSE` lines) but not asserted; TODO markers reference #16 and #17.
+(`POSE` lines, position error measured from the first estimated pose) but not asserted; TODO markers reference #16 and
+#17.
 
 |`KnownBugScenariosTest`
 |Fused attitude, start yaw 90°, rotation about body y at 45°/s for 2 s at 200 Hz.
@@ -192,7 +201,9 @@ bias the error does not exceed stem:[\lvert b \rvert t].
 |`@Ignore("fails until #14")`; asserts the error is within 1.2 times that of the reference integrator.
 |===
 
-Each run prints a `SCENARIO` line (RMSE, maximum, noise at rest) so the per-scenario table can be pasted in a PR.
+Each run prints a `SCENARIO` line (RMSE, maximum, noise at rest and convergence time: the first time the error stays below
+1° for one second) and each pose run a `POSE` line (attitude, speed and position error). <<Benchmark results>> is drawn
+from those lines.
 
 Cases that are known to be wrong are documented in the test KDoc and not asserted as correct: fused processors while
 rotating (2° to 30° of error that depends on the rate, issue #14), the same processors returning NaN in the upright
@@ -227,6 +238,96 @@ trajectory and the harness. Maximum error:
 
 The left-multiplied reference reproduces the processor, which confirms the cause. The second test of
 `KnownBugScenariosTest` asserts the correct behaviour and fails without `@Ignore` with 0.587° against a limit of 0.211°.
+
+== Benchmark results
+
+These are the results of the scenarios on the code as it stands in December 2026, before the fixes of issues #14 to #17.
+They are the baseline those issues have to improve. All runs are deterministic (seed 1), so the numbers reproduce exactly.
+
+To refresh the charts and tables after an algorithm changes, run the scenarios and the chart script, then paste the tables
+it prints:
+
+[source,bash]
+----
+./gradlew :lib:testDebugUnitTest --tests '*.simulation.scenarios.*'
+cd docs && node scripts/simulation-benchmark/make-charts.mjs
+----
+
+=== Attitude with ideal sensors
+
+With noise-free sensors every processor is exact while the device is still or only translating. The gyroscope-only and
+Kalman relative processors also follow a rotation about any body axis. The two fused processors do not: they are 3° to 20°
+off after rotating for 3 s at 1 rad/s, well above the 2° target of #14.
+
+image::simulation/attitude-ideal-200hz.svg[Bar chart of the maximum attitude error per scenario and processor at 200 Hz with ideal sensors,760]
+
+.Maximum attitude error with ideal sensors at 200 Hz, in degrees
+[cols="1,1,1,1,1",options="header"]
+|===
+|Scenario |Relative gyroscope |Kalman relative |Fused geomagnetic |Double fused geomagnetic
+
+|Static flat |0 |0 |0 |0
+|Static yaw 90° |0 |0 |0 |0
+|Translation |0 |0.001 |0 |0
+|Tremor |0.640 |0.015 |0.421 |0.422
+|Rotation x |0 |0.009 |10.7 |20.0
+|Rotation y |0 |0.009 |11.0 |10.5
+|Rotation z |0 |0.002 |6.92 |3.04
+|===
+The fused processors return NaN with the device upright in portrait (#14), so that pose is not in the chart.
+
+=== Effect of the sample rate
+
+Under hand-held tremor (0.02 rad at about 8 Hz on three axes) the error of a correct integrator is proportional to the
+sampling period. The reference integrator and the Kalman relative processor behave that way. The relative gyroscope
+processor stops improving above 200 Hz because it multiplies the increment on the wrong side (see
+<<Gyroscope integration under tremor>>).
+
+image::simulation/tremor-by-rate.svg[Bar chart of the maximum attitude error under tremor at 50, 200 and 500 Hz,760]
+
+.Maximum attitude error under hand-held tremor, in degrees
+[cols="1,1,1,1,1",options="header"]
+|===
+|Rate |Relative gyroscope |Reference integrator |Kalman relative |Fused geomagnetic
+
+|50 Hz |1.67 |1.79 |0.324 |1.20
+|200 Hz |0.640 |0.442 |0.015 |0.421
+|500 Hz |0.587 |0.176 |0.002 |0.163
+|===
+=== Typical phone sensor errors
+
+With `ImuErrorModel.TYPICAL_PHONE` and no calibration, the fused processors settle about 3.5° from the truth. That is the
+heading error of the simulated magnetometer bias (up to 1.5 µT on a 24.5 µT horizontal field), which no fusion can remove
+without calibration: it is the case calibration (#18, #19) has to improve. Their noise at rest is below 0.1° at 200 Hz. The Kalman
+relative processor has no heading reference, so the simulated gyroscope bias makes it drift by about 0.15°/s.
+
+image::simulation/typical-phone-200hz.svg[Bar chart of the maximum attitude error with typical phone sensor errors at 200 Hz,760]
+
+.Typical phone sensor errors at 200 Hz: maximum error and noise at rest, in degrees
+[cols="1,1,1,1,1,1,1",options="header"]
+|===
+|Scenario |Kalman relative max |Kalman relative noise |Fused geomagnetic max |Fused geomagnetic noise |Double fused geomagnetic max |Double fused geomagnetic noise
+
+|Static flat |1.54 |0.446 |3.61 |0.035 |3.52 |0.071
+|Hand-held tremor |1.55 |0.447 |3.87 |0.078 |3.57 |0.039
+|===
+=== Position
+
+`FusedLocalPoseProcessor` is 0.2 m to 0.3 m away from the truth after 4 s to 5 s, with ideal sensors and a device that
+ends where it started. It also reports a speed of 0.1 m/s for a device that is still. This is the drift #16 and #17
+address; the position is not asserted until then.
+
+image::simulation/pose-position.svg[Bar chart of the final position error of the local pose processor at 50, 200 and 500 Hz,760]
+
+.Local pose with ideal sensors: final position error in meters and final speed in m/s
+[cols="1,1,1,1,1",options="header"]
+|===
+|Rate |Static position |Static speed |Translation and return position |Translation and return speed
+
+|50 Hz |0.324 |0.131 |0.319 |0.115
+|200 Hz |0.328 |0.131 |0.219 |0.106
+|500 Hz |0.329 |0.132 |0.212 |0.105
+|===
 
 == Recordings
 

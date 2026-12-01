@@ -15,6 +15,9 @@
  */
 package com.irurueta.android.navigation.inertial.simulation
 
+import com.irurueta.algebra.Matrix
+import com.irurueta.navigation.inertial.calibration.IMUErrors
+
 /**
  * Sensor error model applied by [SensorStreamSimulator] on top of the ideal measurements.
  *
@@ -29,6 +32,10 @@ package com.irurueta.android.navigation.inertial.simulation
  *
  * Units follow the sensor: accelerometer m/s², gyroscope rad/s, magnetometer µT. Triads are
  * `[x, y, z]` in the device frame; cross-coupling matrices are row-major (9 elements).
+ *
+ * The upstream `IMUErrors` class is not used directly because it is expressed in the NED body
+ * frame, has no magnetometer or bias random-walk terms and stores noise as a spectral density.
+ * [fromImuErrors] converts one into this model.
  *
  * @property accelerometerBias constant accelerometer bias, in m/s².
  * @property accelerometerScaleFactor relative accelerometer scale-factor error per axis (unitless).
@@ -84,6 +91,77 @@ class ImuErrorModel(
 
     companion object {
         private val ZERO3 = doubleArrayOf(0.0, 0.0, 0.0)
+
+        /**
+         * Builds an error model from the upstream [IMUErrors] of `irurueta-navigation-inertial`,
+         * so error budgets defined for the pure-Java algorithms can be reused in the simulator.
+         *
+         * [IMUErrors] is expressed in the NED body frame (x forward, y right, z down) while this
+         * model uses the Android device frame, so each triad is converted with the ENU/NED axis
+         * permutation `P` (swap x and y, negate z): biases as `P b` and the combined scale-factor
+         * and cross-coupling matrix as `P M P`. The diagonal of the result becomes the scale
+         * factors and the rest the cross-coupling.
+         *
+         * [IMUErrors] stores noise as a root power spectral density, so the standard deviation
+         * per sample is `rootPsd * sqrt(sampleRateHz)` (variance = PSD / sampling interval).
+         *
+         * [IMUErrors] has no magnetometer or bias random-walk terms, so those stay at zero. Its
+         * gyroscope g-dependent bias and its quantization levels have no counterpart here.
+         *
+         * @param errors upstream IMU errors.
+         * @param sampleRateHz sample rate the model will be used at, in Hz.
+         * @return equivalent error model in the device frame.
+         * @throws IllegalArgumentException if [sampleRateHz] is not positive, or [errors] has a
+         * non-zero gyroscope g-dependent bias or quantization level, which this model cannot
+         * represent.
+         */
+        fun fromImuErrors(errors: IMUErrors, sampleRateHz: Int): ImuErrorModel {
+            require(sampleRateHz > 0) { "sampleRateHz must be positive" }
+            val gDependent = errors.gyroGDependentBiases
+            for (i in 0 until 3) {
+                for (j in 0 until 3) {
+                    require(gDependent.getElementAt(i, j) == 0.0) {
+                        "gyroscope g-dependent biases are not supported"
+                    }
+                }
+            }
+            require(
+                errors.accelerometerQuantizationLevel == 0.0 && errors.gyroQuantizationLevel == 0.0
+            ) { "quantization levels are not supported" }
+
+            val accelerometer = toDevice(errors.accelerometerScaleFactorAndCrossCouplingErrors)
+            val gyroscope = toDevice(errors.gyroScaleFactorAndCrossCouplingErrors)
+            val sqrtRate = Math.sqrt(sampleRateHz.toDouble())
+            return ImuErrorModel(
+                accelerometerBias = toDevice(errors.accelerometerBiases),
+                accelerometerScaleFactor = diagonal(accelerometer),
+                accelerometerCrossCoupling = offDiagonal(accelerometer),
+                accelerometerNoiseStd = errors.accelerometerNoiseRootPSD * sqrtRate,
+                gyroscopeBias = toDevice(errors.gyroBiases),
+                gyroscopeScaleFactor = diagonal(gyroscope),
+                gyroscopeCrossCoupling = offDiagonal(gyroscope),
+                gyroscopeNoiseStd = errors.gyroNoiseRootPSD * sqrtRate
+            )
+        }
+
+        // device index of each NED body axis and its sign: x <-> y, z negated
+        private val PERMUTATION = intArrayOf(1, 0, 2)
+        private val SIGN = doubleArrayOf(1.0, 1.0, -1.0)
+
+        private fun toDevice(nedTriad: DoubleArray) =
+            DoubleArray(3) { SIGN[it] * nedTriad[PERMUTATION[it]] }
+
+        /** Returns `P M P` row-major. */
+        private fun toDevice(ned: Matrix) = DoubleArray(9) {
+            val i = it / 3
+            val j = it % 3
+            SIGN[i] * SIGN[j] * ned.getElementAt(PERMUTATION[i], PERMUTATION[j])
+        }
+
+        private fun diagonal(m: DoubleArray) = doubleArrayOf(m[0], m[4], m[8])
+
+        private fun offDiagonal(m: DoubleArray) =
+            DoubleArray(9) { if (it % 4 == 0) 0.0 else m[it] }
 
         /**
          * Ideal sensors: no bias, no scale/cross-coupling error and no noise.

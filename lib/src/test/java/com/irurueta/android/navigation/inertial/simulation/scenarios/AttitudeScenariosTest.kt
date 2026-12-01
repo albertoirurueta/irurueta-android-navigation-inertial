@@ -317,4 +317,36 @@ class AttitudeScenariosTest {
             }
         }
     }
+
+    /**
+     * Static and tremor scenarios with [ImuErrorModel.TYPICAL_PHONE], so noise at rest and
+     * convergence time are measured on realistic input instead of ideal sensors.
+     *
+     * The bounds are those of the error model, not of a tuned algorithm: the magnetometer bias
+     * (up to 1.5 µT on a 24.5 µT horizontal field) alone gives about 3.5° of heading error in
+     * the fused processors, which no processor can remove without calibration, and the gyroscope
+     * bias makes the relative estimate drift by about 0.15°/s.
+     */
+    @Test
+    fun typicalPhoneErrors_staticAndTremor_reportNoiseAndConvergence() {
+        val trajectories = mapOf(
+            "typicalStatic" to Trajectories.staticFlat(10.0),
+            "typicalTremor" to Trajectories.handHeldTremor(1, 0.02, 8.0, duration = 10.0)
+        )
+        for ((scenario, trajectory) in trajectories) {
+            for (rate in ScenarioSupport.RATES_HZ) {
+                for ((name, adapter) in listOf(
+                    "kalmanRelative" to AttitudeRunner.kalmanRelative(),
+                    "fused" to AttitudeRunner.fusedGeomagnetic(),
+                    "doubleFused" to AttitudeRunner.doubleFusedGeomagnetic()
+                )) {
+                    val result =
+                        run(scenario, trajectory, rate, name, adapter, ImuErrorModel.TYPICAL_PHONE)
+                    assertBelow(scenario, name, rate, result, if (name == "kalmanRelative") 3.0 else 6.0)
+                    val noiseDeg = Math.toDegrees(result.restNoise())
+                    assertTrue("$scenario $name $rate Hz: noise $noiseDeg deg", noiseDeg < 1.0)
+                }
+            }
+        }
+    }
 }
