@@ -45,6 +45,17 @@ jobs:
         with:
           dependency-graph: generate-and-submit
 
+      # Robolectric downloads one android-all runtime jar per emulated SDK level from Maven Central
+      # while the unit tests run, with no retry: one failed request fails every test of that class.
+      # Keeping its local Maven repository between runs avoids the download.
+      - name: Cache Robolectric runtime jars
+        uses: actions/cache@v6
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-runtime-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml', '**/src/test/resources/robolectric.properties') }}
+          restore-keys: |
+            robolectric-runtime-${{ runner.os }}-
+
       - name: Run tests
         uses: reactivecircus/android-emulator-runner@v2
         with:
