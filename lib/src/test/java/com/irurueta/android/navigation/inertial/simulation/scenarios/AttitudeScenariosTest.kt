@@ -233,4 +233,63 @@ class AttitudeScenariosTest {
             run("tremor", trajectory, rate, "relativeGyroscope", AttitudeRunner.relativeGyroscope())
         }
     }
+
+    /**
+     * A field with an east component (declination) shows up as a constant heading offset in the
+     * fused processors, which run without declination correction by default. This proves the
+     * harness measures heading against true north; the other scenarios use a zero declination
+     * field so this offset does not use up their tolerances.
+     */
+    @Test
+    fun declination_fusedHeadingOffsetEqualsDeclination() {
+        val field = doubleArrayOf(-0.4, 24.5, -36.0)
+        val declinationDeg = Math.toDegrees(Math.atan2(0.4, 24.5))
+        for (rate in ScenarioSupport.RATES_HZ) {
+            val samples = SensorStreamSimulator.simulate(
+                Trajectories.staticFlat(5.0), rate, magneticFieldEnuMicroTesla = field
+            )
+            val result = AttitudeRunner.run(samples, AttitudeRunner.fusedGeomagnetic())
+            ScenarioSupport.report("declination", rate, "fused", result)
+            val finalDeg = Math.toDegrees(result.errorsRad.last())
+            assertTrue(
+                "declination $rate Hz: error $finalDeg deg, expected $declinationDeg deg",
+                Math.abs(finalDeg - declinationDeg) < 0.05
+            )
+        }
+    }
+
+    /**
+     * The gravity sensor reading inherits the accelerometer errors, so an accelerometer bias must
+     * tilt the fused estimate: the fixture does not hand the true leveling to the processors.
+     *
+     * A bias `b` on a horizontal axis tilts the estimated vertical by `atan(b / g)`. The tilted
+     * leveling also projects part of the vertical field onto the horizontal plane, which adds a
+     * heading error of `tilt · tan(I)` (`I` = field inclination), so the total error angle is
+     * about `tilt / cos(I)`.
+     */
+    @Test
+    fun accelerometerBias_reachesFusedLeveling() {
+        val bias = 0.2
+        val field = SensorStreamSimulator.defaultField()
+        val inclination = Math.atan2(-field[2], field[1])
+        val expectedTiltDeg =
+            Math.toDegrees(Math.atan2(bias, SensorStreamSimulator.GRAVITY)) / Math.cos(inclination)
+        val errors = ImuErrorModel(accelerometerBias = doubleArrayOf(bias, 0.0, 0.0))
+        for (rate in ScenarioSupport.RATES_HZ) {
+            for ((name, adapter) in listOf(
+                "fused" to AttitudeRunner.fusedGeomagnetic(),
+                "accelerometerFused" to AttitudeRunner.accelerometerFusedGeomagnetic()
+            )) {
+                val result = run(
+                    "accelerometerBias", Trajectories.staticFlat(5.0), rate, name, adapter, errors
+                )
+                val finalDeg = Math.toDegrees(result.errorsRad.last())
+                assertTrue(
+                    "accelerometerBias $name $rate Hz: error $finalDeg deg, " +
+                            "expected about $expectedTiltDeg deg",
+                    Math.abs(finalDeg - expectedTiltDeg) < 0.3
+                )
+            }
+        }
+    }
 }

@@ -57,7 +57,7 @@ object SensorStreamSimulator {
      *
      * @return a new array `[east, north, up]`.
      */
-    fun defaultField(): DoubleArray = doubleArrayOf(-0.4, 24.5, -36.0)
+    fun defaultField(): DoubleArray = doubleArrayOf(0.0, 24.5, -36.0)
 
     /**
      * Gets the gravity direction expressed in the device frame (`Rᵀ [0, 0, g]`), which is what an
@@ -132,6 +132,8 @@ object SensorStreamSimulator {
         }
 
         val noiseRandom = Random(seed)
+        // own generator, so adding the gravity reading does not change the other streams
+        val gravityRandom = Random(seed xor GRAVITY_SEED_MASK)
         val jitterRandom = Random(seed xor JITTER_SEED_MASK)
         val dt = 1.0 / sampleRateHz
         val accBias = errors.accelerometerBias.copyOf()
@@ -171,6 +173,11 @@ object SensorStreamSimulator {
                         ideal[2], magBias, errors.magnetometerScaleFactor,
                         errors.magnetometerCrossCoupling, errors.magnetometerNoiseStd, noiseRandom
                     ),
+                    corrupt(
+                        gravityInDevice(truth.attitude), accBias, errors.accelerometerScaleFactor,
+                        errors.accelerometerCrossCoupling, errors.accelerometerNoiseStd,
+                        gravityRandom
+                    ),
                     truth
                 )
             )
@@ -179,6 +186,8 @@ object SensorStreamSimulator {
     }
 
     private const val JITTER_SEED_MASK = 0x5DEECE66DL
+
+    private const val GRAVITY_SEED_MASK = 0x2545F4914F6CDD1DL
 
     private fun ideal(
         trajectory: Trajectory,

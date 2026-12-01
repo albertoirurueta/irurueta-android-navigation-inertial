@@ -158,4 +158,13 @@ class SensorRecorderScreenTest {
             println("A11Y|SensorRecorderScreen|$name|clickable nodes without name=$unnamed")
         }
     }
+
+    @Test
+    fun statusText_whenIdleWithError_showsTheError() {
+        assertEquals(
+            "Cannot record: run1.csv already exists",
+            statusText(RecorderUiState(error = "run1.csv already exists"))
+        )
+        assertEquals("Ready to record", statusText(RecorderUiState()))
+    }
 }

@@ -59,13 +59,15 @@ enum class RecorderPhase {
  * @property fileName file name (without folder) of the recording.
  * @property sampleCount number of events written so far.
  * @property filePath absolute path of the output file, or null if there is none yet.
+ * @property error reason why the last recording could not start, or null. Shown while idle.
  */
 data class RecorderUiState(
     val phase: RecorderPhase = RecorderPhase.IDLE,
     val rateHz: Int = 200,
     val fileName: String = "",
     val sampleCount: Long = 0,
-    val filePath: String? = null
+    val filePath: String? = null,
+    val error: String? = null
 )
 
 /**
@@ -149,7 +151,7 @@ fun SensorRecorderScreen(
  * @return text with the phase, sample count and output path when available.
  */
 fun statusText(state: RecorderUiState): String = when (state.phase) {
-    RecorderPhase.IDLE -> "Ready to record"
+    RecorderPhase.IDLE -> state.error?.let { "Cannot record: $it" } ?: "Ready to record"
     RecorderPhase.RECORDING -> "Recording: ${state.sampleCount} samples\n${state.filePath.orEmpty()}"
     RecorderPhase.STOPPED -> "Stopped: ${state.sampleCount} samples written\n${state.filePath.orEmpty()}"
 }

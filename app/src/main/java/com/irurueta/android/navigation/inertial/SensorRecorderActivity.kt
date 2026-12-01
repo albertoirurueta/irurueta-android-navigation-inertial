@@ -35,6 +35,7 @@ import androidx.compose.ui.platform.ComposeView
 import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -82,22 +83,33 @@ class SensorRecorderActivity : AppCompatActivity(), SensorEventListener {
 
     private fun start() {
         val sensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
-        val dir = File(getExternalFilesDir(null), "recordings").apply { mkdirs() }
-        val name = state.fileName.ifBlank { defaultFileName() }.let {
-            if (it.endsWith(".csv")) it else "$it.csv"
-        }
-        val file = File(dir, name)
         val rate = state.rateHz
-        val newWriter = SensorRecordingWriter(
-            BufferedOutputStream(FileOutputStream(file)), Build.MODEL, rate
-        )
+        val file: File
+        val newWriter: SensorRecordingWriter
+        try {
+            file = SensorRecordingFiles.resolve(
+                getExternalFilesDir(null)?.let { File(it, "recordings") },
+                state.fileName,
+                defaultFileName()
+            )
+            newWriter = SensorRecordingWriter(
+                BufferedOutputStream(FileOutputStream(file)), Build.MODEL, rate
+            )
+        } catch (e: IllegalArgumentException) {
+            state = state.copy(phase = RecorderPhase.IDLE, error = e.message)
+            return
+        } catch (e: IOException) {
+            state = state.copy(phase = RecorderPhase.IDLE, error = e.message)
+            return
+        }
         val newThread = HandlerThread("sensor-recorder").apply { start() }
         val newHandler = Handler(newThread.looper)
         writer = newWriter
         thread = newThread
         handler = newHandler
         state = state.copy(
-            phase = RecorderPhase.RECORDING, sampleCount = 0, filePath = file.absolutePath
+            phase = RecorderPhase.RECORDING, sampleCount = 0, filePath = file.absolutePath,
+            error = null
         )
 
         val periodUs = 1_000_000 / rate

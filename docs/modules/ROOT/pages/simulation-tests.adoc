@@ -60,14 +60,20 @@ of relative scale-factor errors and stem:[C] the cross-coupling (misalignment) m
 generators are seeded (`seed`, default 1), so runs are deterministic.
 
 Timestamps start at 1 s and are spaced by stem:[10^9 / f_s] ns, plus optional seeded jitter (`timestampJitterNs`, below a
-quarter of the period so they stay strictly increasing). The gravity sensor reading is stem:[R^T [0, 0, g]^T].
+quarter of the period so they stay strictly increasing). The gravity sensor reading is stem:[R^T [0, 0, g]^T]
+corrupted with the *accelerometer* error model (same bias, scale factor and cross-coupling, independent noise): Android
+derives gravity from the accelerometer, so it inherits its errors but not the linear acceleration. With
+`ImuErrorModel.NONE` the gravity reading is therefore ideal, and the gravity-based fused adapters see perfect leveling;
+use an error model, or the `accelerometerFusedGeomagnetic` adapter (raw accelerometer, affected by linear acceleration),
+to exercise leveling.
 
 === Magnetic field
 
-The default field is a constant ENU vector `[-0.4, 24.5, -36.0]` µT (about 44.5 µT, declination about -1° and
-inclination about 55° down, roughly Madrid in 2026). It is *not* taken from `WorldMagneticModel`. Processors that
-use the world magnetic model therefore see a field that differs slightly from the simulated one, which accounts for
-about 0.94° of heading offset in fused processors at rest. Pass `magneticFieldEnuMicroTesla` to `simulate` to use
+The default field is a constant ENU vector `[0.0, 24.5, -36.0]` µT (about 43.5 µT, zero declination and inclination
+about 56° down, close to Madrid in 2026 apart from its declination of about -1°). It is *not* taken from
+`WorldMagneticModel`. Declination is zero on purpose: the processors run without declination correction by default, so
+an east component would add a constant heading offset to every fused scenario (0.94° for -0.4 µT east) and use up the
+test tolerances. Declination is covered by its own scenario instead. Pass `magneticFieldEnuMicroTesla` to `simulate` to use
 another field.
 
 == Error model

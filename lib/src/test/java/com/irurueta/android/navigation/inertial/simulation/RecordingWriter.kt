@@ -64,6 +64,7 @@ class RecordingWriter(private val writer: Writer, deviceModel: String, rateHz: I
         for (s in samples) {
             write(RecordedEvent(RecordedSensorType.ACCELEROMETER, s.timestampNs, s.accelerometer))
             write(RecordedEvent(RecordedSensorType.MAGNETOMETER, s.timestampNs, s.magnetometer))
+            write(RecordedEvent(RecordedSensorType.GRAVITY, s.timestampNs, s.gravity))
             write(RecordedEvent(RecordedSensorType.GYROSCOPE, s.timestampNs, s.gyroscope))
         }
     }

@@ -97,3 +97,10 @@ The rate and file name controls are disabled and the status shows the running sa
 The file name field ("Recording file name"), the Start/Stop button and the status text ("Recording status") have content
 descriptions. The automated check (level `report`) found no clickable node without a name. No device or screen reader run
 was done.
+
+== File name rules
+
+The file name is never used as a path: names containing `/` or `\`, control characters, `.` or `..` are rejected, the
+`.csv` extension is appended when missing, and an existing recording is never overwritten. When a recording cannot start
+(invalid name, existing file, storage not available) the screen stays idle and the status text shows
+`Cannot record: <reason>` instead of starting.

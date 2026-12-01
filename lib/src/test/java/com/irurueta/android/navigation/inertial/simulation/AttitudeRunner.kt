@@ -17,6 +17,7 @@
 package com.irurueta.android.navigation.inertial.simulation
 
 import com.irurueta.android.navigation.inertial.ENUtoNEDConverter
+import com.irurueta.android.navigation.inertial.processors.attitude.AccelerometerFusedGeomagneticAttitudeProcessor
 import com.irurueta.android.navigation.inertial.processors.attitude.DoubleFusedGeomagneticAttitudeProcessor
 import com.irurueta.android.navigation.inertial.processors.attitude.FusedGeomagneticAttitudeProcessor
 import com.irurueta.android.navigation.inertial.processors.attitude.KalmanRelativeAttitudeProcessor
@@ -152,6 +153,25 @@ object AttitudeRunner {
             } else {
                 null
             }
+        }
+    }
+
+    /**
+     * Adapter for [AccelerometerFusedGeomagneticAttitudeProcessor], which estimates gravity from
+     * the raw accelerometer instead of the gravity sensor, so linear acceleration and
+     * accelerometer errors reach its leveling.
+     *
+     * @param processor processor to drive.
+     * @return adapter returning the fused ENU device attitude.
+     */
+    fun accelerometerFusedGeomagnetic(
+        processor: AccelerometerFusedGeomagneticAttitudeProcessor =
+            AccelerometerFusedGeomagneticAttitudeProcessor()
+    ) = AttitudeRunnerAdapter { sample ->
+        if (processor.process(sample.toSyncedAccelerometerGyroscopeMagnetometer())) {
+            nedToEnu(processor.fusedAttitude)
+        } else {
+            null
         }
     }
 

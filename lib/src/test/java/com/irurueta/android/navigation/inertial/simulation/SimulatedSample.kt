@@ -46,6 +46,10 @@ data class TruthState(
  * @property gyroscope angular speed of the device with respect to the ENU frame, expressed in
  * the device frame `[x, y, z]`, in rad/s.
  * @property magnetometer magnetic flux density `[x, y, z]`, in microtesla (µT).
+ * @property gravity reading of the gravity sensor `[x, y, z]`, in m/s². Android derives it from the
+ * accelerometer, so it is `Rᵀ [0, 0, g]ᵀ` corrupted by the accelerometer errors (bias, scale factor,
+ * cross-coupling and noise) but free of linear acceleration. It is never taken from the truth
+ * unmodified unless the error model is [ImuErrorModel.NONE].
  * @property truth ground truth at [timestampNs].
  */
 data class SimulatedSample(
@@ -53,5 +57,6 @@ data class SimulatedSample(
     val accelerometer: DoubleArray,
     val gyroscope: DoubleArray,
     val magnetometer: DoubleArray,
+    val gravity: DoubleArray,
     val truth: TruthState
 )

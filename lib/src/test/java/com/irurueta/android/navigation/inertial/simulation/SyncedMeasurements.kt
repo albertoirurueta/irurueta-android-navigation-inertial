@@ -160,8 +160,7 @@ class SensorFrame(
  * @return frame with accelerometer, gyroscope, magnetometer and gravity readings.
  */
 fun SimulatedSample.toFrame() = SensorFrame(
-    timestampNs, accelerometer, gyroscope, magnetometer,
-    SensorStreamSimulator.gravityInDevice(truth.attitude)
+    timestampNs, accelerometer, gyroscope, magnetometer, gravity
 )
 
 /**

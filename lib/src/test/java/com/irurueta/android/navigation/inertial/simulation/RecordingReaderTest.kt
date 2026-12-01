@@ -46,13 +46,13 @@ class RecordingReaderTest {
         assertEquals(1, recording.formatVersion)
         assertEquals("Pixel  8", recording.deviceModel)
         assertEquals(50, recording.rateHz)
-        assertEquals(samples.size * 3, recording.events.size)
+        assertEquals(samples.size * 4, recording.events.size)
         val first = recording.events[0]
         assertEquals(RecordedSensorType.ACCELEROMETER, first.sensorType)
         assertEquals(samples[0].timestampNs, first.timestampNs)
         assertArrayEquals(samples[0].accelerometer, first.values, 0.0)
         assertNull(first.bias)
-        assertArrayEquals(samples[1].gyroscope, recording.events[5].values, 0.0)
+        assertArrayEquals(samples[1].gyroscope, recording.events[7].values, 0.0)
     }
 
     @Test
