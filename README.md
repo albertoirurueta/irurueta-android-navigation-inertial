@@ -96,7 +96,7 @@ algorithm, and notifies results to a listener supplied by the application. Estim
 Euler angles) respect to NED.
 
 The library offers sensor collectors (single and synced), calibration and noise estimation, attitude estimators
-(leveling, relative gyroscope, geomagnetic, fused, double-fused and Kalman-filter based), pose estimators (ECEF,
+(leveling, relative gyroscope, geomagnetic, complementary and Kalman-filter based; the Kalman estimator gives absolute or relative attitude with `useMagnetometer`, and replaces the removed `KalmanRelativeAttitudeEstimator`), pose estimators (ECEF,
 local and relative), ZUPT (zero velocity update) detection, and helper services (location, permissions, sensor
 availability). A sample app in `app/` exercises every estimator on a device.
 

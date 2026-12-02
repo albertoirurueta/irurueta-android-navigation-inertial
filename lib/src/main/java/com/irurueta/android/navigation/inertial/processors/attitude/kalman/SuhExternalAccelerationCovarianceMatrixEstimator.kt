@@ -23,9 +23,28 @@ import com.irurueta.navigation.inertial.calibration.AccelerationTriad
 import kotlin.math.max
 
 /**
- * Estimates external acceleration covariance matrix using Sabatini's method.
+ * Estimates external acceleration covariance matrix using Suh's method.
  *
- * @property accelerometerNoiseStandardDeviation standard deviation for accelerometer noise
+ * Suh's method keeps the last [SUH_M1] accelerometer residuals and their covariance, and
+ * decomposes that covariance in singular values. Each singular value is compared with the
+ * projection of the partial residual covariance on its singular vector, over the last
+ * [SUH_M2] + 1 samples. When the difference exceeds [SUH_GAMMA] for any sample, external
+ * acceleration is assumed to be present and the external acceleration covariance matrix [qab] is
+ * built from the singular vectors weighted by the positive differences. Otherwise [qab] is zero.
+ *
+ * The windows are counted in samples, so they are shorter in time at higher sample rates (60 ms at
+ * 50 Hz, 6 ms at 500 Hz). They only decide how quickly an external acceleration is detected; the
+ * rate at which the accelerometer corrects the attitude does not depend on them, because
+ * [KalmanAccelerometerCorrector] scales the whole measurement covariance (this estimate included)
+ * with the sample rate. The slow translation scenario of the simulation tests asserts the same
+ * error bound at 50, 200 and 500 Hz.
+ *
+ * Reference: Y. S. Suh, "Orientation estimation using a quaternion-based indirect Kalman filter
+ * with adaptive estimation of external acceleration", IEEE Trans. Instrum. Meas., 2010
+ * (not consulted; the method is implemented as restated by Dang and Suh, Sensors 21(10), 2021,
+ * PMC8156317).
+ *
+ * @param accelerometerNoiseStandardDeviation standard deviation for accelerometer noise
  * expressed in m/s^2.
  */
 class SuhExternalAccelerationCovarianceMatrixEstimator(
@@ -144,7 +163,6 @@ class SuhExternalAccelerationCovarianceMatrixEstimator(
         v.transpose(vTransposed)
 
         /*
-            % [Eq. post-32 Suh]
             for i = 1:3 % NB: k = 1 is the most recent sample, whereas k = (M_2 + 1) is the oldest one
                 mu(i,1) = u(:,i)' * (H_a * P__next_prev * H_a' + R_a) * u(:,i);
             end

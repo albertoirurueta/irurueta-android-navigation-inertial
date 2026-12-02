@@ -16,7 +16,11 @@ const outputDir = process.argv[3] ?? 'modules/ROOT/images/simulation'
 // The colour follows the processor, never its position in a chart.
 const SERIES = {
   relativeGyroscope: { label: 'Relative gyroscope', color: '#2a78d6' },
-  kalmanRelative: { label: 'Kalman relative', color: '#eb6834' },
+  // The Kalman series are both the single KalmanAbsoluteAttitudeProcessor: kalmanRelative is useMagnetometer = false
+  // (aligned to the truth at the first sample), kalmanAbsolute is useMagnetometer = true. The former
+  // KalmanRelativeAttitudeProcessor class no longer exists.
+  kalmanRelative: { label: 'Kalman (no magnetometer)', color: '#eb6834' },
+  kalmanAbsolute: { label: 'Kalman (magnetometer)', color: '#d6409f' },
   complementaryTILT_AND_HEADING: { label: 'Complementary (heading)', color: '#1baf7a' },
   complementaryTILT_ONLY: { label: 'Complementary (tilt only)', color: '#eda100' },
   relativeGyroscopeEULER: { label: 'Relative gyroscope (Euler)', color: '#7a5bd6' },
@@ -158,7 +162,7 @@ function main () {
   const tables = []
 
   // 1. ideal sensors, 200 Hz
-  const processors = ['relativeGyroscope', 'kalmanRelative', 'complementaryTILT_AND_HEADING', 'complementaryTILT_ONLY']
+  const processors = ['relativeGyroscope', 'kalmanRelative', 'kalmanAbsolute', 'complementaryTILT_AND_HEADING', 'complementaryTILT_ONLY']
   const ideal = [
     { key: 'staticFlat', label: 'Static flat' },
     { key: 'staticYaw90', label: 'Static yaw 90°' },
@@ -183,7 +187,7 @@ function main () {
 
   // 2. tremor against the sample rate
   const rates = [50, 200, 500].map(r => ({ key: r, label: `${r} Hz` }))
-  const tremorSeries = ['relativeGyroscopeEULER', 'relativeGyroscopeRUNGE_KUTTA', 'referenceGyroscope', 'kalmanRelative', 'complementaryTILT_AND_HEADING']
+  const tremorSeries = ['relativeGyroscopeEULER', 'relativeGyroscopeRUNGE_KUTTA', 'referenceGyroscope', 'kalmanRelative', 'kalmanAbsolute', 'complementaryTILT_AND_HEADING']
   writeFileSync(join(outputDir, 'tremor-by-rate.svg'), barChart({
     title: 'Hand-held tremor: maximum attitude error against the sample rate',
     subtitle: 'A correct integrator improves with the rate. The relative gyroscope processor stops improving.',
@@ -201,7 +205,7 @@ function main () {
     { key: 'typicalStatic', label: 'Static flat' },
     { key: 'typicalTremor', label: 'Hand-held tremor' }
   ]
-  const typicalSeries = ['kalmanRelative', 'complementaryTILT_AND_HEADING', 'complementaryTILT_ONLY']
+  const typicalSeries = ['kalmanRelative', 'kalmanAbsolute', 'complementaryTILT_AND_HEADING', 'complementaryTILT_ONLY']
   writeFileSync(join(outputDir, 'typical-phone-200hz.svg'), barChart({
     title: 'Maximum attitude error with typical phone sensor errors, 200 Hz, 10 s',
     subtitle: 'Uncalibrated bias, scale, cross-coupling and noise. The heading mode error is the magnetometer bias.',

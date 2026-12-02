@@ -67,6 +67,38 @@ library still targets JVM 17.
 - **Rates.** Sensor rates vary by device and delay setting (50–500 Hz). Filter gains must be
   expressed as time constants and derived from `dt`, never as a fixed per-sample factor.
 
+## Member ordering
+
+Order the members of a class, in main and test code, so that a reader meets the public surface
+first. Within each group, order by accessibility: `public`, then `protected`, then `internal`
+(Kotlin) or package-private (Java), then `private`.
+
+**Kotlin** (follows the Kotlin coding conventions):
+
+1. Property declarations and initializer blocks. Properties are initialised in textual order, so
+   a property that another initializer reads must stay above it even if it is less visible.
+2. Secondary constructors.
+3. Methods: public first, private last. Keep overloads together, and keep a private helper that
+   serves a single public method below the public methods, not between them.
+4. Companion object.
+5. Nested classes and interfaces meant for callers (for example listener interfaces), after the
+   companion object. A nested class used only inside the class goes next to the code that uses it.
+
+**Java** (follows the Oracle/Google conventions):
+
+1. Constants (`static final`), then other static fields.
+2. Instance fields.
+3. Constructors.
+4. Methods: public first, private last; static factory methods go with the constructors.
+5. Nested classes, interfaces and enums.
+
+**Tests.** The `@Test` methods are the public surface of a test class: put them first, in an order
+that follows the class under test, then the private helper methods, then the companion object
+(Kotlin) with constants. `@Before`/`@After` methods go before the tests.
+
+Do not reorder a file only to apply this in an unrelated change; apply it to files the change
+creates or already edits.
+
 ## Known state (November 2026)
 
 The library is experimental and partly broken: attitude fusion is noisy or laggy for some

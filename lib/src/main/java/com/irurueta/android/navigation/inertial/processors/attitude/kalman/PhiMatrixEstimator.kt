@@ -22,11 +22,13 @@ import com.irurueta.android.navigation.inertial.processors.attitude.PhiMatrixMet
 /**
  * Computes matrix that relates previous and predicted Kalman filter state.
  *
+ * The state transition matrix is `Phi = exp(A * dt)` for the 9x9 continuous process equation
+ * matrix `A` of the error state `[q_e; b_g; b_a]`.
+ *
  * @property a Process equation matrix relating previous and predicted state in a time continuous
  * space.
  */
 abstract class PhiMatrixEstimator(a: Matrix?) {
-
     /**
      * Gets or sets process equation matrix relating previous and predicted state in a time
      * continuous space.
@@ -46,6 +48,10 @@ abstract class PhiMatrixEstimator(a: Matrix?) {
      */
     abstract val method: PhiMatrixMethod
 
+    init {
+        this.a = a
+    }
+
     /**
      * Estimates matrix that relates previous and predicted Kalman filter state.
      *
@@ -57,10 +63,6 @@ abstract class PhiMatrixEstimator(a: Matrix?) {
      * @throws IllegalStateException if [a] matrix was not provided.
      */
     abstract fun estimate(timeIntervalSeconds: Double, result: Matrix)
-
-    init {
-        this.a = a
-    }
 
     companion object {
 
@@ -77,19 +79,18 @@ abstract class PhiMatrixEstimator(a: Matrix?) {
         /**
          * Default method used to instantiate estimators.
          */
-        val DEFAULT_METHOD = PhiMatrixMethod.APPROXIMATED
+        val DEFAULT_METHOD = PhiMatrixMethod.PRECISE
 
         /**
          * Creates a new instance of [PhiMatrixEstimator] using provided method.
          *
          * @param a Process equation matrix relating previous and predicted state in a time
          * continuous space.
-         * @param method method to be used (either approximated or precise).
+         * @param method method to be used (currently only precise).
          * @return created instance
          */
         fun create(a: Matrix? = null, method: PhiMatrixMethod = DEFAULT_METHOD): PhiMatrixEstimator {
             return when(method) {
-                PhiMatrixMethod.APPROXIMATED -> ApproximatedPhiMatrixEstimator(a)
                 PhiMatrixMethod.PRECISE -> PrecisePhiMatrixEstimator(a)
             }
         }

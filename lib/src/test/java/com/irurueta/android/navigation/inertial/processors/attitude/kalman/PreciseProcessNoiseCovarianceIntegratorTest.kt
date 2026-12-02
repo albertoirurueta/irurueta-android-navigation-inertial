@@ -202,8 +202,8 @@ class PreciseProcessNoiseCovarianceIntegratorTest {
 
         // check
         val exponentialMatrixEstimator = ExponentialMatrixEstimator()
-        val integratorType = integrator.integratorType
-        val quadratureType = integrator.quadratureType
+        val integratorType = MatrixIntegrator.DEFAULT_INTEGRATOR_TYPE
+        val quadratureType = MatrixIntegrator.DEFAULT_QUADRATURE_TYPE
         val listener = object : MatrixSingleDimensionFunctionEvaluatorListener {
             override fun evaluate(t: Double, result: Matrix) {
                 // compute integral of: e^(A .* t) * Q * (e^(A .* t))';
@@ -233,7 +233,9 @@ class PreciseProcessNoiseCovarianceIntegratorTest {
         val expected = Matrix(ROWS, COLUMNS)
         internalIntegrator.integrate(expected)
 
-        Assert.assertEquals(result, expected)
+        // Van Loan's closed form agrees with the numerical quadrature
+        val difference = Utils.normF(result.subtractAndReturnNew(expected))
+        Assert.assertEquals(0.0, difference, 1e-6 * Utils.normF(expected))
 
         val approximatedResult = computeApproximateIntegration(q, a)
         Assert.assertTrue(result.equals(approximatedResult, ABSOLUTE_ERROR))

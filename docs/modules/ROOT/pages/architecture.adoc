@@ -85,12 +85,14 @@ and their `Status`.
 `MeanAveragingFilter`, `MedianAveragingFilter`.
 
 |`processors.attitude`
-|Attitude, leveling and gravity processors, including Kalman attitude processors.
+|Attitude, leveling and gravity processors, including the Kalman attitude processor (`KalmanAbsoluteAttitudeProcessor`, absolute and relative) and the complementary one.
 
 |`processors.attitude.kalman`
 |Building blocks of the Kalman attitude filters: gyroscope predictor, accelerometer and magnetometer correctors,
-phi-matrix estimators, process-noise covariance integrators and external-acceleration covariance estimators
-(`SabatiniExternalAccelerationCovarianceMatrixEstimator`, `SuhExternalAccelerationCovarianceMatrixEstimator`).
+phi-matrix estimators, process-noise covariance integrators (`PreciseProcessNoiseCovarianceIntegrator`, exact via Van
+Loan, and `BetterProcessNoiseCovarianceIntegrator`) and external-acceleration covariance estimators
+(`SabatiniExternalAccelerationCovarianceMatrixEstimator`, `SuhExternalAccelerationCovarianceMatrixEstimator`). See
+xref:kalman-attitude.adoc[Kalman attitude filter].
 
 |`processors.pose`
 |ECEF absolute, local plane and relative pose processors.

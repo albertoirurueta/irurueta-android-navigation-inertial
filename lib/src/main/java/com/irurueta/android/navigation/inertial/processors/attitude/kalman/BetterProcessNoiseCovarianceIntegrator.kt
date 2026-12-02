@@ -22,6 +22,11 @@ import com.irurueta.android.navigation.inertial.processors.attitude.ProcessNoise
 /**
  * Better approximation to integrate continuous time process noise covariance matrix.
  *
+ * Approximates `Qd = integral(0..dt) e^(A*t) * Q * (e^(A*t))' dt` with a second order expansion
+ * in `dt` (`Qd ~ Q*dt + (A*Q + Q*A')*dt^2/2`). It is cheaper than
+ * [PreciseProcessNoiseCovarianceIntegrator] but only accurate for small `A*dt`; the precise method
+ * (exact, Van Loan) is the default.
+ *
  * @property q Continuous time process noise covariance matrix.
  * @property a Process equation matrix relating previous and predicted state in a time continuous
  * space.

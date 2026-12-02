@@ -22,11 +22,5 @@ enum class PhiMatrixMethod {
     /**
      * Precise method. Requires more computational power.
      */
-    PRECISE,
-
-    /**
-     * Approximated method. Assumes short time intervals between samples to approximate
-     * exponential of process equation matrix by the first term of its Taylor expansion series.
-     */
-    APPROXIMATED
+    PRECISE
 }

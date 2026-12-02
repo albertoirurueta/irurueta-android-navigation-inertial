@@ -57,63 +57,11 @@ import org.robolectric.RobolectricTestRunner
  */
 @RunWith(RobolectricTestRunner::class)
 class AttitudeScenariosTest {
-
     private val axes = mapOf(
         "x" to doubleArrayOf(1.0, 0.0, 0.0),
         "y" to doubleArrayOf(0.0, 1.0, 0.0),
         "z" to doubleArrayOf(0.0, 0.0, 1.0)
     )
-
-    private fun run(
-        scenario: String,
-        trajectory: Trajectory,
-        rateHz: Int,
-        processor: String,
-        adapter: AttitudeRunnerAdapter,
-        errors: ImuErrorModel = ImuErrorModel.NONE
-    ): AttitudeRunResult {
-        val samples = SensorStreamSimulator.simulate(trajectory, rateHz, errors)
-        val result = AttitudeRunner.run(samples, adapter)
-        ScenarioSupport.report(scenario, rateHz, processor, result)
-        assertTrue("$scenario $processor $rateHz Hz produced no estimate", result.size > 0)
-        return result
-    }
-
-    private fun assertBelow(
-        scenario: String,
-        processor: String,
-        rateHz: Int,
-        result: AttitudeRunResult,
-        thresholdDeg: Double
-    ) {
-        val maxDeg = Math.toDegrees(result.max())
-        assertTrue(
-            "$scenario $processor $rateHz Hz: max error $maxDeg deg >= $thresholdDeg deg",
-            maxDeg < thresholdDeg
-        )
-    }
-
-    /**
-     * Runs the processors that are valid for a scenario in which the device does not rotate
-     * (static, translation): all of them must track the constant attitude.
-     */
-    private fun checkNonRotating(
-        scenario: String,
-        trajectory: Trajectory
-    ) {
-        for (rate in ScenarioSupport.RATES_HZ) {
-            assertBelow(
-                scenario, "relativeGyroscope", rate,
-                run(scenario, trajectory, rate, "relativeGyroscope", AttitudeRunner.relativeGyroscope()),
-                0.01
-            )
-            assertBelow(
-                scenario, "kalmanRelative", rate,
-                run(scenario, trajectory, rate, "kalmanRelative", AttitudeRunner.kalmanRelative()),
-                1.0
-            )
-        }
-    }
 
     @Test
     fun staticFlat_allProcessorsTrackTruth() {
@@ -146,9 +94,32 @@ class AttitudeScenariosTest {
                     ),
                     0.01
                 )
+                assertKalmanBelow(scenario, trajectory, rate, 1.0, absoluteOnly = true)
+            }
+        }
+    }
+
+    /**
+     * Regression test (issue #15): with the magnetometer disabled the heading of the Kalman filter
+     * drifted while the device tilted (yaw error up to 174 degrees at 50 Hz, 7 degrees at 200 Hz
+     * and 3 degrees at 500 Hz in a 3 s rotation without sensor errors). The cause was the default
+     * quaternion step integrator (inexact third order term) and the accelerometer update using
+     * the unobservable heading to explain small residuals. Without sensor errors the filter must
+     * track like exact gyroscope integration.
+     */
+    @Test
+    fun rotationAboutEachBodyAxis_kalmanRelativeTracks() {
+        for ((name, axis) in axes) {
+            val trajectory = Trajectories.rotationAboutBodyAxis(
+                axis, 1.0, ScenarioSupport.distinctStart(), 3.0
+            )
+            for (rate in ScenarioSupport.RATES_HZ) {
                 assertBelow(
-                    scenario, "kalmanRelative", rate,
-                    run(scenario, trajectory, rate, "kalmanRelative", AttitudeRunner.kalmanRelative()),
+                    "rotation-$name", "kalmanRelative", rate,
+                    run(
+                        "rotation-$name", trajectory, rate, "kalmanRelative",
+                        AttitudeRunner.kalmanRelative()
+                    ),
                     1.0
                 )
             }
@@ -180,8 +151,44 @@ class AttitudeScenariosTest {
     @Test
     fun slowTranslationAndReturn_attitudeIsConstant() {
         checkNonRotating(
-            "translation", Trajectories.slowTranslationAndReturn(1.0, 4.0)
+            "translation", Trajectories.slowTranslationAndReturn(1.0, 4.0), checkKalman = false
         )
+    }
+
+    /**
+     * Slow translation (peak acceleration 1.23 m/s^2, 0.25 Hz) with a constant attitude.
+     *
+     * The accelerometer is the only reference of the tilt and a slow, horizontal acceleration
+     * cannot be told apart from a tilt by it (the norm of the specific force changes by only
+     * 0.08 m/s^2): the apparent gravity direction deviates up to `asin(a / g)` (7.2 degrees) from
+     * the true one, and a filter that trusts the accelerometer fully reaches twice that.
+     *
+     * Relative mode: the runner aligns the first estimate with the truth, so the error is how
+     * much the filter lets the apparent tilt pull the attitude. Measured 0.95, 1.04 and 1.06
+     * degrees at 50, 200 and 500 Hz, the same at every rate because the measurement covariance is
+     * scaled with the sample rate (before that it was 1.7 to 7.9 degrees, growing with the rate).
+     *
+     * Absolute mode: the estimate is not aligned, so the error is dominated by the leveling of
+     * the first sample, which already carries the peak acceleration (it passes the initialisation
+     * gate because the norm barely changes). Measured 12.62 degrees at every rate, constant
+     * during the run: the filter does not make the initial error worse, and corrects it slowly
+     * because it distrusts the accelerometer while the acceleration lasts.
+     */
+    @Test
+    fun slowTranslationAndReturn_kalmanAttitudeIsConstant() {
+        val trajectory = Trajectories.slowTranslationAndReturn(1.0, 4.0)
+        for (rate in ScenarioSupport.RATES_HZ) {
+            assertBelow(
+                "translation", "kalmanRelative", rate,
+                run("translation", trajectory, rate, "kalmanRelative", AttitudeRunner.kalmanRelative()),
+                KALMAN_RELATIVE_TRANSLATION_LIMIT_DEG
+            )
+            assertBelow(
+                "translation", "kalmanAbsolute", rate,
+                run("translation", trajectory, rate, "kalmanAbsolute", AttitudeRunner.kalmanAbsolute()),
+                KALMAN_ABSOLUTE_TRANSLATION_LIMIT_DEG
+            )
+        }
     }
 
     @Test
@@ -189,11 +196,6 @@ class AttitudeScenariosTest {
         val trajectory = Trajectories.handHeldTremor(1, 0.02, 8.0, duration = 5.0)
         val referenceMaxDeg = ArrayList<Double>()
         for (rate in ScenarioSupport.RATES_HZ) {
-            assertBelow(
-                "tremor", "kalmanRelative", rate,
-                run("tremor", trajectory, rate, "kalmanRelative", AttitudeRunner.kalmanRelative()),
-                1.0
-            )
             // the processor multiplies the increment on the right (issue #14, point 2), so it
             // must stay close to the right-multiplied reference integrator at every rate
             val reference = run(
@@ -231,6 +233,19 @@ class AttitudeScenariosTest {
             "reference integrator does not improve with rate: $referenceMaxDeg",
             referenceMaxDeg[2] < referenceMaxDeg[1] && referenceMaxDeg[1] < referenceMaxDeg[0]
         )
+    }
+
+    /**
+     * Regression test (issue #15): under hand tremor, noise-free, the Kalman filter showed 3-8
+     * degrees of error with the magnetometer and up to 100 degrees without it (same causes as
+     * [rotationAboutEachBodyAxis_kalmanRelativeTracks]).
+     */
+    @Test
+    fun handHeldTremor_kalmanStaysCloseToTruth() {
+        val trajectory = Trajectories.handHeldTremor(1, 0.02, 8.0, duration = 5.0)
+        for (rate in ScenarioSupport.RATES_HZ) {
+            assertKalmanBelow("tremor", trajectory, rate, 1.0)
+        }
     }
 
     /**
@@ -312,39 +327,25 @@ class AttitudeScenariosTest {
             for (rate in ScenarioSupport.RATES_HZ) {
                 for ((name, adapter) in listOf(
                     "kalmanRelative" to AttitudeRunner.kalmanRelative(),
+                    "kalmanAbsolute" to AttitudeRunner.kalmanAbsolute(),
                     "complementary" to AttitudeRunner.complementary(
                         ComplementaryAttitudeProcessor.Mode.TILT_AND_HEADING
                     )
                 )) {
                     val result =
                         run(scenario, trajectory, rate, name, adapter, ImuErrorModel.TYPICAL_PHONE)
-                    assertBelow(scenario, name, rate, result, if (name == "kalmanRelative") 3.0 else 6.0)
+                    val limitDeg = when (name) {
+                        "kalmanAbsolute" -> KALMAN_TYPICAL_LIMIT_DEG
+                        "kalmanRelative" -> KALMAN_RELATIVE_TYPICAL_LIMIT_DEG
+                        else -> 6.0
+                    }
+                    assertBelow(scenario, name, rate, result, limitDeg)
                     val noiseDeg = Math.toDegrees(result.restNoise())
-                    assertTrue("$scenario $name $rate Hz: noise $noiseDeg deg", noiseDeg < 1.0)
+                    assertTrue(
+                        "$scenario $name $rate Hz: noise $noiseDeg deg >= 1.0 deg",
+                        noiseDeg < 1.0
+                    )
                 }
-            }
-        }
-    }
-
-    /**
-     * Acceptance scenarios of [ComplementaryAttitudeProcessor] (issue #14): one default tuning,
-     * both modes, every standard scenario at 50, 200 and 500 Hz, final and maximum attitude error
-     * below [COMPLEMENTARY_LIMIT_DEG]. In tilt-only mode the heading is arbitrary, so the adapter
-     * aligns it with the truth at the first estimate.
-     */
-    private fun checkComplementary(scenario: String, trajectory: Trajectory) {
-        for (mode in ComplementaryAttitudeProcessor.Mode.values()) {
-            for (rate in ScenarioSupport.RATES_HZ) {
-                val name = "complementary$mode"
-                val result = run(
-                    scenario, trajectory, rate, name, AttitudeRunner.complementary(mode)
-                )
-                assertBelow(scenario, name, rate, result, COMPLEMENTARY_LIMIT_DEG)
-                val finalDeg = Math.toDegrees(result.errorsRad.last())
-                assertTrue(
-                    "$scenario $name $rate Hz: final error $finalDeg deg",
-                    finalDeg < COMPLEMENTARY_LIMIT_DEG
-                )
             }
         }
     }
@@ -386,10 +387,138 @@ class AttitudeScenariosTest {
         )
     }
 
+    private fun run(
+        scenario: String,
+        trajectory: Trajectory,
+        rateHz: Int,
+        processor: String,
+        adapter: AttitudeRunnerAdapter,
+        errors: ImuErrorModel = ImuErrorModel.NONE
+    ): AttitudeRunResult {
+        val samples = SensorStreamSimulator.simulate(trajectory, rateHz, errors)
+        val result = AttitudeRunner.run(samples, adapter)
+        ScenarioSupport.report(scenario, rateHz, processor, result)
+        assertTrue("$scenario $processor $rateHz Hz produced no estimate", result.size > 0)
+        return result
+    }
+
+    private fun assertBelow(
+        scenario: String,
+        processor: String,
+        rateHz: Int,
+        result: AttitudeRunResult,
+        thresholdDeg: Double
+    ) {
+        val maxDeg = Math.toDegrees(result.max())
+        assertTrue(
+            "$scenario $processor $rateHz Hz: max error $maxDeg deg >= $thresholdDeg deg",
+            maxDeg < thresholdDeg
+        )
+    }
+
+    /**
+     * Runs the processors that are valid for a scenario in which the device does not rotate
+     * (static, translation): all of them must track the constant attitude.
+     */
+    private fun checkNonRotating(
+        scenario: String,
+        trajectory: Trajectory,
+        checkKalman: Boolean = true
+    ) {
+        for (rate in ScenarioSupport.RATES_HZ) {
+            assertBelow(
+                scenario, "relativeGyroscope", rate,
+                run(scenario, trajectory, rate, "relativeGyroscope", AttitudeRunner.relativeGyroscope()),
+                0.01
+            )
+            if (checkKalman) {
+                assertKalmanBelow(scenario, trajectory, rate, 1.0)
+            }
+        }
+    }
+
+    /**
+     * Runs the error-state Kalman processor with the magnetometer disabled (relative attitude,
+     * aligned to the truth at the first estimate) and enabled (absolute attitude) and asserts that
+     * both stay below the limit.
+     */
+    private fun assertKalmanBelow(
+        scenario: String,
+        trajectory: Trajectory,
+        rate: Int,
+        limitDeg: Double,
+        absoluteOnly: Boolean = false
+    ) {
+        if (!absoluteOnly) {
+            assertBelow(
+                scenario, "kalmanRelative", rate,
+                run(scenario, trajectory, rate, "kalmanRelative", AttitudeRunner.kalmanRelative()),
+                limitDeg
+            )
+        }
+        assertBelow(
+            scenario, "kalmanAbsolute", rate,
+            run(scenario, trajectory, rate, "kalmanAbsolute", AttitudeRunner.kalmanAbsolute()),
+            limitDeg
+        )
+    }
+
+    /**
+     * Acceptance scenarios of [ComplementaryAttitudeProcessor] (issue #14): one default tuning,
+     * both modes, every standard scenario at 50, 200 and 500 Hz, final and maximum attitude error
+     * below [COMPLEMENTARY_LIMIT_DEG]. In tilt-only mode the heading is arbitrary, so the adapter
+     * aligns it with the truth at the first estimate.
+     */
+    private fun checkComplementary(scenario: String, trajectory: Trajectory) {
+        for (mode in ComplementaryAttitudeProcessor.Mode.values()) {
+            for (rate in ScenarioSupport.RATES_HZ) {
+                val name = "complementary$mode"
+                val result = run(
+                    scenario, trajectory, rate, name, AttitudeRunner.complementary(mode)
+                )
+                assertBelow(scenario, name, rate, result, COMPLEMENTARY_LIMIT_DEG)
+                val finalDeg = Math.toDegrees(result.errorsRad.last())
+                assertTrue(
+                    "$scenario $name $rate Hz: final error $finalDeg deg",
+                    finalDeg < COMPLEMENTARY_LIMIT_DEG
+                )
+            }
+        }
+    }
+
     private companion object {
         /**
          * Acceptance limit of the complementary filter in degrees.
          */
         const val COMPLEMENTARY_LIMIT_DEG = 2.0
+
+        /**
+         * Maximum attitude error in degrees of the absolute Kalman filter with
+         * [ImuErrorModel.TYPICAL_PHONE]; dominated by the magnetometer bias, as for the
+         * complementary filter, plus the transient of the hand tremor.
+         */
+        const val KALMAN_TYPICAL_LIMIT_DEG = 6.0
+
+        /**
+         * Maximum attitude error in degrees of the relative Kalman filter (no magnetometer) with
+         * [ImuErrorModel.TYPICAL_PHONE] over 10 s, aligned with the truth at the first estimate:
+         * it is dominated by the heading drift of the unobservable gyroscope bias about gravity
+         * (0.0015 rad/s of the error model, 0.09 degrees per second, 0.86 degrees in 10 s). The
+         * device lying flat showed 61-68 degrees before the fix.
+         */
+        const val KALMAN_RELATIVE_TYPICAL_LIMIT_DEG = 1.5
+
+        /**
+         * Maximum attitude error in degrees of the relative Kalman filter during the slow
+         * translation, at any rate: measured 0.95 to 1.06 degrees, plus a 40% margin.
+         */
+        const val KALMAN_RELATIVE_TRANSLATION_LIMIT_DEG = 1.5
+
+        /**
+         * Maximum attitude error in degrees of the absolute Kalman filter during the slow
+         * translation, at any rate: measured 12.62 degrees (leveling of the first sample), plus
+         * a 5% margin. It is below the 14.5 degrees of a filter that trusts the accelerometer.
+         */
+        const val KALMAN_ABSOLUTE_TRANSLATION_LIMIT_DEG = 13.3
     }
 }

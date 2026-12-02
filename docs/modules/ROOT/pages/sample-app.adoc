@@ -20,7 +20,7 @@ integration, World Magnetic Model on or off).
 
 Every estimator activity renders the estimated attitude on a 3D cube (`CubeTextureView` from
 `com.irurueta:irurueta-android-gl-cube`) and shows roll, pitch and yaw values. Activities that need a location
-(geomagnetic, fused, Kalman absolute, accurate leveling, leveled relative and pose activities) obtain it with the
+(geomagnetic, fused, Kalman, accurate leveling, leveled relative and pose activities) obtain it with the
 library's `LocationService`.
 
 Because estimator listeners run on the collector background thread, the activities copy the received attitude or pose
@@ -47,11 +47,12 @@ xref:complementary-attitude.adoc[Complementary attitude filter]
 |`AttitudeEstimatorActivity`
 |`AttitudeEstimator`
 
-|`KalmanRelativeAttitudeActivity`
-|`KalmanRelativeAttitudeEstimator`
-
 |`KalmanAbsoluteAttitudeActivity`
-|`KalmanAbsoluteAttitudeEstimator`
+|`KalmanAbsoluteAttitudeEstimator`: a "Use magnetometer" switch selects absolute or relative attitude (changing it restarts the
+estimator from a new initial attitude; with the switch off neither the location permission nor a location fix is
+needed, because the location is only used for the magnetic reference); besides roll, pitch, yaw and their standard deviations, it shows the estimated
+gyroscope bias (rad/s), the accelerometer bias (m/s²) and the trace of the attitude covariance (º²); see
+xref:kalman-attitude.adoc[Kalman attitude filter]. It replaces the removed `KalmanRelativeAttitudeActivity`
 
 |`PoseEstimatorActivity`
 |`EcefAbsolutePoseEstimator`

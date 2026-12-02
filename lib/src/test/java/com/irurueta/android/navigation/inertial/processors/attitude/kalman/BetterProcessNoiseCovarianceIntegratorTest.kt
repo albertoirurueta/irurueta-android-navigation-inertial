@@ -236,7 +236,7 @@ class BetterProcessNoiseCovarianceIntegratorTest {
         val a = generateProcessEquationMatrix()
         val q = generateContinuousTimeProcessNoiseCovarianceMatrix()
 
-        val integrator = ApproximatedProcessNoiseCovarianceIntegrator(q, a)
+        val integrator = BetterProcessNoiseCovarianceIntegrator(q, a)
 
         val result = Matrix(1, COLUMNS)
         Assert.assertThrows(IllegalArgumentException::class.java) {
@@ -249,7 +249,7 @@ class BetterProcessNoiseCovarianceIntegratorTest {
         val a = generateProcessEquationMatrix()
         val q = generateContinuousTimeProcessNoiseCovarianceMatrix()
 
-        val integrator = ApproximatedProcessNoiseCovarianceIntegrator(q, a)
+        val integrator = BetterProcessNoiseCovarianceIntegrator(q, a)
 
         val result = Matrix(ROWS, 1)
         Assert.assertThrows(IllegalArgumentException::class.java) {
@@ -262,7 +262,7 @@ class BetterProcessNoiseCovarianceIntegratorTest {
         val a = generateProcessEquationMatrix()
         val q = generateContinuousTimeProcessNoiseCovarianceMatrix()
 
-        val integrator = ApproximatedProcessNoiseCovarianceIntegrator(q, a)
+        val integrator = BetterProcessNoiseCovarianceIntegrator(q, a)
         val result = Matrix(ROWS, COLUMNS)
         Assert.assertThrows(IllegalArgumentException::class.java) {
             integrator.integrate(-TIME_INTERVAL, result)

@@ -59,4 +59,40 @@
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toBottomOf="@id/pitch_accuracy" />
 
+    <androidx.appcompat.widget.AppCompatTextView
+        android:id="@+id/covariance_trace"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="24dp"
+        tools:text="@string/covariance_trace_degrees"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/yaw_accuracy" />
+    <androidx.appcompat.widget.AppCompatTextView
+        android:id="@+id/gyroscope_bias"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="24dp"
+        tools:text="@string/gyroscope_bias_values"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/covariance_trace" />
+    <androidx.appcompat.widget.AppCompatTextView
+        android:id="@+id/accelerometer_bias"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="24dp"
+        tools:text="@string/accelerometer_bias_values"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/gyroscope_bias" />
+    <androidx.appcompat.widget.SwitchCompat
+        android:id="@+id/use_magnetometer"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="24dp"
+        android:layout_marginBottom="24dp"
+        android:checked="true"
+        android:minHeight="48dp"
+        android:text="@string/use_magnetometer"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintStart_toStartOf="parent" />
+
 </androidx.constraintlayout.widget.ConstraintLayout>

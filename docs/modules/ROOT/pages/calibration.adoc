@@ -135,5 +135,6 @@ The `calibration.noise` package estimates sensor noise and measurement norms whi
 
 They stop according to `StopMode`: `MAX_SAMPLES_ONLY`, `MAX_DURATION_ONLY` or `MAX_SAMPLES_OR_DURATION` (default),
 using `maxSamples` and `maxDurationMillis`. Results are notified through `OnEstimationCompletedListener`. The
-estimated noise values can be passed to the Kalman attitude estimators (`gyroscopeNoisePsd`,
-`accelerometerNoiseStandardDeviation`, ...) and to the adaptive ZUPT settings.
+estimated noise values can be passed to the Kalman attitude estimator (`gyroscopeNoisePsd` in (rad/s)²/Hz,
+`accelerometerNoiseStandardDeviation` in m/s², `magnetometerNoiseStandardDeviation` in tesla; see
+xref:kalman-attitude.adoc[Kalman attitude filter]) and to the adaptive ZUPT settings.

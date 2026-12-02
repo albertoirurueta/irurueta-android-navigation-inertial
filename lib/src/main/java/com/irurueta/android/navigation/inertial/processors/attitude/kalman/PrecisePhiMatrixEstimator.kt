@@ -22,7 +22,8 @@ import com.irurueta.numerical.ExponentialMatrixEstimator
 
 /**
  * Computes matrix that relates previous and predicted Kalman filter state by computing a precise
- * estimation of process equation matrix exponential.
+ * estimation of process equation matrix exponential `Phi = exp(A * dt)` (computed by the
+ * algebra library `ExponentialMatrixEstimator`).
  *
  * @property a Process equation matrix relating previous and predicted state in a time continuous
  * space.

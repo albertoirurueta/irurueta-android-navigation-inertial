@@ -73,7 +73,6 @@ class MainActivity : AppCompatActivity() {
 
     private var androidRelativeAttitudeEstimatorButton: AppCompatButton? = null
 
-    private var kalmanRelativeAttitudeEstimatorButton: AppCompatButton? = null
 
     private var kalmanAbsoluteAttitudeEstimatorButton: AppCompatButton? = null
 
@@ -417,21 +416,6 @@ class MainActivity : AppCompatActivity() {
             intent.putExtra(
                 AttitudeEstimatorActivity.ATTITUDE_SENSOR_TYPE,
                 AttitudeSensorType.RELATIVE_ATTITUDE
-            )
-            startActivity(intent)
-        }
-
-        kalmanRelativeAttitudeEstimatorButton =
-            findViewById(com.irurueta.android.navigation.inertial.app.R.id.kalman_relative_attitude_estimator_button)
-        kalmanRelativeAttitudeEstimatorButton?.setOnClickListener {
-            val intent = Intent(this@MainActivity, KalmanRelativeAttitudeActivity::class.java)
-            intent.putExtra(
-                KalmanRelativeAttitudeActivity.ACCELEROMETER_SENSOR_TYPE,
-                AccelerometerSensorType.ACCELEROMETER_UNCALIBRATED
-            )
-            intent.putExtra(
-                KalmanRelativeAttitudeActivity.GYROSCOPE_SENSOR_TYPE,
-                GyroscopeSensorType.GYROSCOPE_UNCALIBRATED
             )
             startActivity(intent)
         }

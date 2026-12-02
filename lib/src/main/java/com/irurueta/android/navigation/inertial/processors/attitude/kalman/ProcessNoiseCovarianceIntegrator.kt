@@ -22,13 +22,17 @@ import com.irurueta.android.navigation.inertial.processors.attitude.ProcessNoise
 /**
  * Integrates continuous time process noise covariance matrix.
  *
+ * Computes the discrete process noise `Qd = integral(0..dt) e^(A*t) * Q * (e^(A*t))' dt` from the
+ * continuous covariance `Q` (a power spectral density, never divided by `dt`) and the process
+ * equation matrix `A`. For `A = 0`, `Qd = Q * dt`. Implementations: precise (exact, default) and
+ * better (second order approximation).
+ *
  * @property q Continuous time process noise covariance matrix.
  * @property a Process equation matrix relating previous and predicted state in a time continuous
  * space.
  * @throws IllegalArgumentException if provided q and a matrices are not 9x9.
  */
 abstract class ProcessNoiseCovarianceIntegrator(q: Matrix?, a: Matrix?) {
-
     /**
      * Gets method use to estimate process noise covariance.
      */
@@ -67,6 +71,11 @@ abstract class ProcessNoiseCovarianceIntegrator(q: Matrix?, a: Matrix?) {
             field = value
         }
 
+    init {
+        this.q = q
+        this.a = a
+    }
+
     /**
      * Computes process noise covariance as the integration of [a] and [q] during provided time
      * interval.
@@ -76,11 +85,6 @@ abstract class ProcessNoiseCovarianceIntegrator(q: Matrix?, a: Matrix?) {
      * @param result instance where result of integration will be stored.
      */
     abstract fun integrate(timeIntervalSeconds: Double, result: Matrix)
-
-    init {
-        this.q = q
-        this.a = a
-    }
 
     companion object {
         /**
@@ -98,7 +102,7 @@ abstract class ProcessNoiseCovarianceIntegrator(q: Matrix?, a: Matrix?) {
         /**
          * Default method used to instantiate integrators.
          */
-        val DEFAULT_METHOD = ProcessNoiseCovarianceMethod.BETTER
+        val DEFAULT_METHOD = ProcessNoiseCovarianceMethod.PRECISE
 
         /**
          * Creates a new instance of [ProcessNoiseCovarianceIntegrator] using provided method.
@@ -106,7 +110,7 @@ abstract class ProcessNoiseCovarianceIntegrator(q: Matrix?, a: Matrix?) {
          * @param q Continuous time process noise covariance matrix.
          * @param a Process equation matrix relating previous and predicted state in a time
          * continuous space.
-         * @param method method to be used (either approximated or precise).
+         * @param method method to be used (either better or precise).
          * @return created instance.
          */
         fun create(
@@ -115,11 +119,6 @@ abstract class ProcessNoiseCovarianceIntegrator(q: Matrix?, a: Matrix?) {
             method: ProcessNoiseCovarianceMethod = DEFAULT_METHOD
         ): ProcessNoiseCovarianceIntegrator {
             return when (method) {
-                ProcessNoiseCovarianceMethod.APPROXIMATED -> ApproximatedProcessNoiseCovarianceIntegrator(
-                    q,
-                    a
-                )
-
                 ProcessNoiseCovarianceMethod.BETTER -> BetterProcessNoiseCovarianceIntegrator(q, a)
                 ProcessNoiseCovarianceMethod.PRECISE -> PreciseProcessNoiseCovarianceIntegrator(
                     q,

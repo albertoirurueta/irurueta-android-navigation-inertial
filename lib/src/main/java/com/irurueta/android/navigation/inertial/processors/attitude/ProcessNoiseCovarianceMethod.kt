@@ -27,11 +27,5 @@ enum class ProcessNoiseCovarianceMethod {
     /**
      * Better approximation method
      */
-    BETTER,
-
-    /**
-     * Approximated method. Assumes short time intervals between samples to approximate
-     * computation of matrix integrals.
-     */
-    APPROXIMATED
+    BETTER
 }

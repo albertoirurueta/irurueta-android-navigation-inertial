@@ -25,7 +25,8 @@ attitude and pose estimators on them in real time.
   xref:calibration.adoc[Calibration].
 * *Attitude estimators* -- leveling (roll and pitch), relative gyroscope attitude, geomagnetic absolute attitude,
   fused and double-fused attitude, and Kalman-filter based attitude. See
-  xref:attitude-estimators.adoc[Attitude estimators].
+  xref:attitude-estimators.adoc[Attitude estimators], xref:complementary-attitude.adoc[Complementary attitude filter] and
+  xref:kalman-attitude.adoc[Kalman attitude filter].
 * *Pose estimators* -- 6DOF (attitude + position) estimation in ECEF, local plane or relative frames. See
   xref:pose-estimators.adoc[Pose estimators].
 * *ZUPT (Zero Velocity Update)* -- detection of stationary periods to limit velocity drift in pose estimation. See

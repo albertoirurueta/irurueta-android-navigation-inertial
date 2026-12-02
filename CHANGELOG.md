@@ -34,9 +34,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Pose estimators `EcefAbsolutePoseEstimator`, `LocalPoseEstimator` and `RelativePoseEstimator`, with their family of
   attitude-, accelerometer-fused and double-fused pose processors for ECEF absolute, local and relative poses.
 - Common `AttitudeEstimator` base and `SensorType` enum for attitude estimation over synced sensor collectors.
-- Kalman filter based `KalmanAbsoluteAttitudeEstimator` and `KalmanRelativeAttitudeEstimator` (with their
-  processors, gyroscope predictor, accelerometer/magnetometer correctors, phi matrix estimators, process noise
-  covariance integrators and external acceleration covariance estimators).
+- Kalman filter based `KalmanAbsoluteAttitudeEstimator` (with its processor, gyroscope predictor, accelerometer/magnetometer
+  correctors, phi matrix estimators, process noise covariance integrators and external acceleration covariance
+  estimators), with the new `useMagnetometer` option: `true` (default) gives absolute attitude, `false` gives relative
+  attitude with the same filter (the heading is unobservable, so the accelerometer correction is restricted to roll and
+  pitch). The processor and estimator listeners now also deliver the estimated gyroscope and accelerometer biases (and the
+  covariances). See the "Kalman attitude filter" documentation page, which describes the algorithm and its limits.
+- Kalman attitude filter settings (issue #15): `gyroscopeBiasNoisePsd` ((rad/s)^2/s, default 1e-8) and
+  `accelerometerBiasNoisePsd` ((m/s^2)^2/s, default 1e-8) on `KalmanGyroscopePredictor`,
+  `KalmanAbsoluteAttitudeProcessor` and `KalmanAbsoluteAttitudeEstimator`, which replace a fixed bias random walk of
+  1e-6; and, on the processor, `initialGyroscopeBiasVariance` (default 1e-7), `initialAccelerometerBiasVariance`
+  (default 1e-3) and `maxTimeIntervalSeconds` (default 1 s).
+- Kalman attitude filter (issue #15): innovation gate on the magnetometer. When the Mahalanobis distance of the residual
+  exceeds the chi-squared 99 % threshold (11.34), the magnetometer noise is inflated in proportion
+  (`KalmanMagnetometerCorrector.noiseScale`), so a disturbance that keeps the norm and the dip of the field but rotates
+  it horizontally is no longer fused at full gain.
+- Sample app: `KalmanAbsoluteAttitudeActivity` has a magnetometer switch and shows the gyroscope and accelerometer biases
+  and the attitude covariance trace. With the switch off it needs neither the location permission nor a location fix. Its
+  launcher button is labelled "Kalman attitude".
 - Antora documentation site under `docs/`.
 - `toRawTriad()` on the accelerometer, gyroscope and magnetometer sensor measurements (and `convertRaw` on their triad
   converters) to get the reading without bias compensation. Calibration measurement generators and interval detectors use it.
@@ -87,6 +102,31 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Kalman attitude filter (issue #15): the accelerometer reference is the specific force `[0, 0, -g]`; the magnetometer is
+  converted from microtesla to tesla at the processor input and gated on its norm and dip angle; the process noise is
+  discretised as `Qd = Qc * dt` (a power spectral density, never divided by `dt`) and
+  `PreciseProcessNoiseCovarianceIntegrator` is now exact (Van Loan) instead of a numerical quadrature that was not well
+  conditioned at 100 Hz to 1 kHz; the default quaternion step integrator is Runge-Kutta, because the upstream
+  `SuhQuaternionStepIntegrator` fills the whole second order matrix instead of its diagonal; `reset()` clears the filter;
+  the attitude is initialised by leveling (plus heading with the magnetometer); the accelerometer innovation is gated
+  (0.3 g and Mahalanobis noise inflation) and the covariance is symmetrised and kept non negative; the relative mode no
+  longer corrects the unobservable heading; the estimator publishes covariances and biases and honours its compute flags.
+- Kalman attitude filter (issue #15): the accelerometer correction no longer depends on the sample rate. Its measurement
+  covariance is scaled by `KalmanAccelerometerCorrector.REFERENCE_TIME_INTERVAL_SECONDS / dt` (reference 0.02 s, 50 Hz),
+  because the accelerometer error as a tilt reference is correlated in time; with a covariance per sample the filter
+  followed the accelerometer faster at higher rates. In the slow translation scenario the maximum error without
+  magnetometer is now 0.95 to 1.06 degrees at 50, 200 and 500 Hz (it was 1.7 to 7.9 degrees, growing with the rate).
+- Kalman attitude filter (issue #15): without magnetometer the uncertainty of the states that gravity cannot observe
+  (attitude error and gyroscope bias about the vertical) is removed from the covariance, besides projecting the gain.
+  It grew without bound, leaked into roll and pitch and made the attitude and the gyroscope bias follow the accelerometer
+  noise; the observable gyroscope bias now converges with noisy sensors (the simulation scenario that was `@Ignore`d is
+  active). The yaw variance reported in this mode is not meaningful.
+- Kalman attitude filter (issue #15): the filter is only initialised from a sample whose specific force is within
+  `accelerationGate` of gravity and, when the magnetic reference is derived from the first magnetometer sample, whose
+  field norm is between 10 and 100 microteslas; the derived reference is kept until `reset()`.
+- Kalman attitude filter (issue #15): a sample older than the previous one, or more than `maxTimeIntervalSeconds` newer,
+  resets the filter, which is initialised again from that sample, instead of being ignored or integrated over the gap; a
+  sample with the same timestamp is ignored.
 - Attitude measurement `copy()` lost the coordinate system (NED copies became ENU).
 - In-place ENU/NED conversion (input and output being the same object) corrupted x and y.
 - `numberOfProcessedMeasurements` and `mostRecentTimestamp` of synced collectors never changed.
@@ -114,6 +154,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 **Breaking changes (attitude and pose API)**
 
+- Removed `KalmanRelativeAttitudeProcessor`, `KalmanRelativeAttitudeEstimator`, `KalmanAbsoluteAttitudeProcessor2`, the
+  `Approximated*` phi matrix and process noise integrators, `minimumUnreliableDurationSeconds` and the sample
+  `KalmanRelativeAttitudeActivity`. Use `KalmanAbsoluteAttitudeEstimator(useMagnetometer = false)`. The processor and
+  estimator listeners gained the `gyroscopeBias` and `accelerometerBias` parameters.
 - Removed estimators `FusedGeomagneticAttitudeEstimator`, `DoubleFusedGeomagneticAttitudeEstimator`,
   `LeveledRelativeAttitudeEstimator`, `AccurateRelativeGyroscopeAttitudeEstimator` and `AccurateLevelingEstimator`. Use
   `ComplementaryAttitudeEstimator` (mode `TILT_AND_HEADING` replaces the fused ones, `TILT_ONLY` the leveled-relative one),
