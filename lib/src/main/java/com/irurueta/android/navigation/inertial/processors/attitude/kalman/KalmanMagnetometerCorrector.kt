@@ -42,14 +42,17 @@ import kotlin.math.pow
  *
  * By default ([yawOnlyGain]) the gain is restricted to the heading component, so a magnetic
  * disturbance can never tilt the attitude; the restriction follows Dang and Suh, Sensors 21(10),
- * 2021 (PMC8156317). Suh's original paper was not consulted: the equation numbers below were
- * taken from secondary sources and have not been verified. A measurement is also rejected when its
+ * 2021 (PMC8156317). Suh's original paper was not consulted, so no equation of it is cited.
+ * A measurement is also rejected when its
  * norm differs from the reference by more than [maxRelativeNormDeviation] (default 50%).
+ * A measurement that passes the norm gate but whose residual is larger than its covariance
+ * explains (chi-squared test, 3 degrees of freedom, 99%) is fused with its noise inflated in
+ * proportion, see [noiseScale].
  * The magnetic dip gate is applied by the caller
  * ([com.irurueta.android.navigation.inertial.processors.attitude.KalmanAbsoluteAttitudeProcessor.magneticDipTolerance]).
  *
  * References: Y. S. Suh, "Orientation estimation using a quaternion-based indirect Kalman filter
- * with adaptive estimation of external acceleration", IEEE Trans. Instrum. Meas., 2010, eq. 21-22.
+ * with adaptive estimation of external acceleration", IEEE Trans. Instrum. Meas., 2010 (not consulted).
  */
 class KalmanMagnetometerCorrector {
     /**
@@ -72,7 +75,7 @@ class KalmanMagnetometerCorrector {
      * Indicates whether the Kalman gain is restricted to the yaw component of the attitude error
      * (true, default) or the full 3-axis attitude error is corrected (false).
      *
-     * When true, Suh's restriction is applied (eq. 22a): the measurement matrix is multiplied by
+     * When true, Suh's restriction is applied: the measurement matrix is multiplied by
      * `r_3 * r_3'`, where `r_3 = C_n_b * [0, 0, 1]'` is the vertical (NED down) axis expressed in
      * body coordinates, so the magnetometer can only rotate the attitude around the vertical axis
      * and cannot disturb roll and pitch, which are observable from gravity. This is recommended
@@ -103,6 +106,21 @@ class KalmanMagnetometerCorrector {
      */
     var isLastUpdateAccepted: Boolean = true
         private set
+
+    /**
+     * Factor applied to the measurement noise covariance in the last update by the innovation
+     * gate: 1.0 when the residual was consistent with its covariance, larger when the residual
+     * was larger than expected (chi-squared test with 3 degrees of freedom at 99%) and the gain
+     * was reduced in proportion.
+     */
+    var noiseScale: Double = 1.0
+        private set
+
+    /**
+     * Measurement noise covariance used in the last update, `noiseScale * R_m`.
+     */
+    private val scaledRm =
+        Matrix(MagneticFluxDensityTriad.COMPONENTS, MagneticFluxDensityTriad.COMPONENTS)
 
     /**
      * Corrected leveled local NED attitude respect to Earth.
@@ -318,6 +336,10 @@ class KalmanMagnetometerCorrector {
     private val errorCovMagnetometerCorrectedTmp3 =
         Matrix(KALMAN_FILTER_DYNAMIC_PARAMETERS, KALMAN_FILTER_DYNAMIC_PARAMETERS)
 
+    init {
+        one.setElementAtIndex(2, 1.0)
+    }
+
     /**
      * Computes magnetometer measurement correction.
      *
@@ -349,6 +371,7 @@ class KalmanMagnetometerCorrector {
                 measuredNorm.isFinite() &&
                 deviation <= maxRelativeNormDeviation * referenceNorm
         if (!isLastUpdateAccepted) {
+            noiseScale = 1.0
             kalmanStateMagnetometerCorrected.copyFrom(kalmanStateAccelerometerCorrected)
             kalmanErrorCovMagnetometerCorrected.copyFrom(kalmanErrorCovAccelerometerCorrected)
             return
@@ -360,7 +383,7 @@ class KalmanMagnetometerCorrector {
         // H_m = [2 * skewSymmetric(C_hat_n_b * m_tilde), zeros(3), zeros(3)];
         hm.initialize(0.0)
         if (yawOnlyGain) {
-            // Suh's restriction (eq. 22a): only the component of the attitude error along the
+            // Suh's restriction: only the component of the attitude error along the
             // vertical axis r_3 = C_n_b * [0, 0, 1]' is observed by the magnetometer, so that
             // H_m is replaced by H_m * (r_3 * r_3'). Restricting the observation model (instead
             // of only post-multiplying the gain) keeps the full yaw gain for any magnetic dip.
@@ -413,14 +436,25 @@ class KalmanMagnetometerCorrector {
         // when yawOnlyGain is enabled.
         kalmanErrorCovMagnetometerCorrected.multiply(hmTransposed, km)
 
-        Utils.inverse(sm, invSm)
-        km.multiply(invSm)
-
         // Compute residual in the magnetometer measurement update
         // r_m = z_m - H_m * x_hat_a__next_next;
         hm.multiply(kalmanStateAccelerometerCorrected, magnetometerResidual)
         magnetometerResidual.multiplyByScalar(-1.0)
         magnetometerResidual.add(magnetometerMeasurementError)
+
+        // innovation gate: when the residual is not explained by the covariances (a disturbance
+        // that keeps the norm and the dip of the field but rotates it), the measurement noise
+        // is inflated in proportion, so that the gain decreases
+        Utils.inverse(sm, invSm)
+        noiseScale = computeNoiseScale()
+        rm.copyTo(scaledRm)
+        if (noiseScale > 1.0) {
+            scaledRm.multiplyByScalar(noiseScale)
+            sm.subtract(rm)
+            sm.add(scaledRm)
+            Utils.inverse(sm, invSm)
+        }
+        km.multiply(invSm)
 
         // Update the state vector
         // x_hat__next_next: Updated state
@@ -430,7 +464,6 @@ class KalmanMagnetometerCorrector {
 
         /*
         %% 8. Update the covariance matrix:
-        % [Eq. 21d Suh]
         % P__next_next: State covariance matrix
         temp = eye(9) - K_m * H_m;
         */
@@ -445,7 +478,7 @@ class KalmanMagnetometerCorrector {
         km.transpose(kmTransposed)
 
         // K_m * R_m * K_m'
-        rm.multiply(kmTransposed, errorCovMagnetometerCorrectedTmp1)
+        scaledRm.multiply(kmTransposed, errorCovMagnetometerCorrectedTmp1)
         km.multiply(errorCovMagnetometerCorrectedTmp1, errorCovMagnetometerCorrectedTmp2)
 
         // temp * P_a__next_next * temp'
@@ -458,8 +491,26 @@ class KalmanMagnetometerCorrector {
         kalmanErrorCovMagnetometerCorrected.add(errorCovMagnetometerCorrectedTmp2)
     }
 
-    init {
-        one.setElementAtIndex(2, 1.0)
+    /**
+     * Computes the factor by which the measurement noise must be inflated so that the
+     * Mahalanobis distance of the residual `r_m' * S_m^-1 * r_m` does not exceed
+     * [INNOVATION_GATE].
+     *
+     * @return 1.0 when the residual is consistent with its covariance, a larger value otherwise.
+     */
+    private fun computeNoiseScale(): Double {
+        var mahalanobis = 0.0
+        for (i in 0 until MagneticFluxDensityTriad.COMPONENTS) {
+            for (j in 0 until MagneticFluxDensityTriad.COMPONENTS) {
+                mahalanobis += magnetometerResidual.getElementAtIndex(i) *
+                        invSm.getElementAt(i, j) * magnetometerResidual.getElementAtIndex(j)
+            }
+        }
+        return if (mahalanobis.isFinite() && mahalanobis > INNOVATION_GATE) {
+            mahalanobis / INNOVATION_GATE
+        } else {
+            1.0
+        }
     }
 
     companion object {
@@ -485,5 +536,11 @@ class KalmanMagnetometerCorrector {
          * several orders of magnitude.
          */
         const val DEFAULT_MAX_RELATIVE_NORM_DEVIATION = 0.5
+
+        /**
+         * Chi-squared threshold (3 degrees of freedom, 99%) for the Mahalanobis distance of the
+         * residual. Above it the measurement noise is inflated.
+         */
+        private const val INNOVATION_GATE = 11.34
     }
 }

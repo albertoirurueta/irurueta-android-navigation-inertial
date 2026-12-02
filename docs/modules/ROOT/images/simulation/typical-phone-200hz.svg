@@ -23,13 +23,13 @@
 <line x1="56" x2="744" y1="92" y2="92" stroke="#e3e2dc" stroke-width="1"/>
 <text x="48" y="96" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#6b6a63">5.00</text>
 <text x="12" y="82" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" fill="#6b6a63">degrees</text>
-<path d="M168,352 V311.5296 Q168,307.5296 172,307.5296 H192 Q196,307.5296 196,311.5296 V352 Z" fill="#eb6834"><title>Static flat · Kalman (no magnetometer): 0.855 degrees</title></path>
+<path d="M168,352 V311.5712 Q168,307.5712 172,307.5712 H192 Q196,307.5712 196,311.5712 V352 Z" fill="#eb6834"><title>Static flat · Kalman (no magnetometer): 0.854 degrees</title></path>
 <path d="M198,352 V166.2884 Q198,162.2884 202,162.2884 H222 Q226,162.2884 226,166.2884 V352 Z" fill="#d6409f"><title>Static flat · Kalman (magnetometer): 3.65 degrees</title></path>
 <path d="M228,352 V156.5072 Q228,152.5072 232,152.5072 H252 Q256,152.5072 256,156.5072 V352 Z" fill="#1baf7a"><title>Static flat · Complementary (heading): 3.84 degrees</title></path>
 <path d="M258,352 V267.05400000000003 Q258,263.05400000000003 262,263.05400000000003 H282 Q286,263.05400000000003 286,267.05400000000003 V352 Z" fill="#eda100"><title>Static flat · Complementary (tilt only): 1.71 degrees</title></path>
 <text x="228" y="370" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#0b0b0b">Static flat</text>
-<path d="M512,352 V309.5068 Q512,305.5068 516,305.5068 H536 Q540,305.5068 540,309.5068 V352 Z" fill="#eb6834"><title>Hand-held tremor · Kalman (no magnetometer): 0.894 degrees</title></path>
-<path d="M542,352 V163.1476 Q542,159.1476 546,159.1476 H566 Q570,159.1476 570,163.1476 V352 Z" fill="#d6409f"><title>Hand-held tremor · Kalman (magnetometer): 3.71 degrees</title></path>
+<path d="M512,352 V310.71320000000003 Q512,306.71320000000003 516,306.71320000000003 H536 Q540,306.71320000000003 540,310.71320000000003 V352 Z" fill="#eb6834"><title>Hand-held tremor · Kalman (no magnetometer): 0.871 degrees</title></path>
+<path d="M542,352 V163.808 Q542,159.808 546,159.808 H566 Q570,159.808 570,163.808 V352 Z" fill="#d6409f"><title>Hand-held tremor · Kalman (magnetometer): 3.70 degrees</title></path>
 <path d="M572,352 V156.30960000000002 Q572,152.30960000000002 576,152.30960000000002 H596 Q600,152.30960000000002 600,156.30960000000002 V352 Z" fill="#1baf7a"><title>Hand-held tremor · Complementary (heading): 3.84 degrees</title></path>
 <path d="M602,352 V266.9708 Q602,262.9708 606,262.9708 H626 Q630,262.9708 630,266.9708 V352 Z" fill="#eda100"><title>Hand-held tremor · Complementary (tilt only): 1.71 degrees</title></path>
 <text x="572" y="370" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#0b0b0b">Hand-held tremor</text>

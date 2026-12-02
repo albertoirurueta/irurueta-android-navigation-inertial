@@ -22,6 +22,7 @@ import com.irurueta.android.navigation.inertial.processors.attitude.ProcessNoise
 import com.irurueta.geometry.Quaternion
 import com.irurueta.navigation.inertial.calibration.gyroscope.QuaternionStepIntegratorType
 import org.junit.Assert
+import org.junit.Assert.assertEquals
 import org.junit.Test
 import kotlin.math.abs
 import kotlin.math.cos
@@ -40,6 +41,50 @@ class KalmanGyroscopePredictorTest {
             0.0
         )
         Assert.assertEquals(0.0, predictor.timeIntervalSeconds, 0.0)
+    }
+
+    @Test
+    fun predict_whenStationary_biasCovariancesGrowByTheirOwnPsdTimesDt() {
+        val gyroscopeBiasPsd = 3e-8
+        val accelerometerBiasPsd = 7e-6
+        val predictor = KalmanGyroscopePredictor(
+            gyroscopeBiasNoisePsd = gyroscopeBiasPsd,
+            accelerometerBiasNoisePsd = accelerometerBiasPsd
+        )
+        assertEquals(gyroscopeBiasPsd, predictor.gyroscopeBiasNoisePsd, 0.0)
+        assertEquals(accelerometerBiasPsd, predictor.accelerometerBiasNoisePsd, 0.0)
+        assertEquals(gyroscopeBiasPsd, predictor.qbg.getElementAt(0, 0), 0.0)
+        assertEquals(accelerometerBiasPsd, predictor.qba.getElementAt(0, 0), 0.0)
+
+        val dt = 0.01
+        predictor.kalmanErrorCovPrePredicted = Matrix(9, 9)
+        predictor.timeIntervalSeconds = dt
+        predictor.predict()
+
+        val p = predictor.kalmanErrorCovPostPredicted
+        for (i in 3 until 6) {
+            assertEquals(gyroscopeBiasPsd * dt, p.getElementAt(i, i), 1e-3 * gyroscopeBiasPsd * dt)
+        }
+        for (i in 6 until 9) {
+            assertEquals(
+                accelerometerBiasPsd * dt, p.getElementAt(i, i), 1e-3 * accelerometerBiasPsd * dt
+            )
+        }
+
+        // reset keeps the configured values
+        predictor.reset()
+        assertEquals(gyroscopeBiasPsd, predictor.qbg.getElementAt(1, 1), 0.0)
+        assertEquals(accelerometerBiasPsd, predictor.qba.getElementAt(2, 2), 0.0)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun constructor_whenNegativeGyroscopeBiasNoisePsd_throwsIllegalArgumentException() {
+        KalmanGyroscopePredictor(gyroscopeBiasNoisePsd = -1.0)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun constructor_whenNegativeAccelerometerBiasNoisePsd_throwsIllegalArgumentException() {
+        KalmanGyroscopePredictor(accelerometerBiasNoisePsd = -1.0)
     }
 
     @Test(expected = IllegalArgumentException::class)

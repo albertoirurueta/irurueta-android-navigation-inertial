@@ -52,66 +52,6 @@ import java.util.Date
  */
 @RunWith(RobolectricTestRunner::class)
 class KalmanAbsoluteAttitudeProcessorTest {
-
-    private fun enu(processor: KalmanAbsoluteAttitudeProcessor): Quaternion {
-        val result = Quaternion()
-        ENUtoNEDConverter.convert(processor.bodyAttitude, result)
-        return result
-    }
-
-    private fun errorDeg(processor: KalmanAbsoluteAttitudeProcessor, sample: SimulatedSample) =
-        Math.toDegrees(Metrics.attitudeErrorRad(enu(processor), sample.truth.attitude))
-
-    private fun feed(
-        processor: KalmanAbsoluteAttitudeProcessor,
-        sample: SimulatedSample,
-        useMagnetometer: Boolean = true
-    ): Boolean = if (useMagnetometer) {
-        processor.process(sample.toSyncedAccelerometerGyroscopeMagnetometer())
-    } else {
-        processor.process(sample.toSyncedAccelerometerGyroscope())
-    }
-
-    /** Runs all samples and returns the error in degrees after each processed one. */
-    private fun run(
-        processor: KalmanAbsoluteAttitudeProcessor,
-        samples: List<SimulatedSample>,
-        useMagnetometer: Boolean = true
-    ): DoubleArray {
-        val errors = ArrayList<Double>()
-        for (sample in samples) {
-            if (feed(processor, sample, useMagnetometer)) {
-                errors.add(errorDeg(processor, sample))
-            }
-        }
-        return errors.toDoubleArray()
-    }
-
-    private fun maxAfter(errors: DoubleArray, from: Int) = errors.drop(from).maxOrNull() ?: Double.NaN
-
-    private fun assertPsd(matrix: Matrix) {
-        val asymmetry = Utils.normF(matrix.subtractAndReturnNew(matrix.transposeAndReturnNew()))
-        assertEquals(0.0, asymmetry, 1e-12)
-        for (i in 0 until matrix.rows) {
-            assertTrue(matrix.getElementAt(i, i) >= 0.0)
-        }
-        // covariances can be singular (e.g. quaternion covariance has rank 3), so a small
-        // relative jitter is added before testing positive definiteness
-        var maxDiagonal = 0.0
-        for (i in 0 until matrix.rows) {
-            maxDiagonal = Math.max(maxDiagonal, matrix.getElementAt(i, i))
-        }
-        // the decomposer uses absolute tolerances, so the matrix is also normalized
-        val shifted = Matrix(matrix)
-        shifted.multiplyByScalar(1.0 / maxDiagonal)
-        for (i in 0 until matrix.rows) {
-            shifted.setElementAt(i, i, shifted.getElementAt(i, i) + 1e-6)
-        }
-        val decomposer = CholeskyDecomposer(shifted)
-        decomposer.decompose()
-        assertTrue("not SPD: ${matrix.rows}x${matrix.columns} ${matrix.buffer.joinToString()}", decomposer.isSPD)
-    }
-
     @Test
     fun constructor_whenDefault_hasExpectedDefaults() {
         val processor = KalmanAbsoluteAttitudeProcessor()
@@ -171,24 +111,6 @@ class KalmanAbsoluteAttitudeProcessorTest {
         assertTrue(expectedDown > 0.0)
         val tilt = tiltError(processor, samples[0])
         assertEquals(0.0, tilt, 0.05)
-    }
-
-    /** Angle between the estimated and the true "up" direction expressed in the world frame. */
-    private fun tiltError(
-        processor: KalmanAbsoluteAttitudeProcessor,
-        sample: SimulatedSample
-    ): Double {
-        val estimated = SensorStreamSimulator.gravityInDevice(enu(processor))
-        val truth = SensorStreamSimulator.gravityInDevice(sample.truth.attitude)
-        var dot = 0.0
-        var n1 = 0.0
-        var n2 = 0.0
-        for (i in 0 until 3) {
-            dot += estimated[i] * truth[i]
-            n1 += estimated[i] * estimated[i]
-            n2 += truth[i] * truth[i]
-        }
-        return Math.toDegrees(Math.acos((dot / Math.sqrt(n1 * n2)).coerceIn(-1.0, 1.0)))
     }
 
     @Test
@@ -429,7 +351,7 @@ class KalmanAbsoluteAttitudeProcessorTest {
     }
 
     @Test
-    fun process_whenZeroOrNegativeTimeInterval_sampleIsIgnoredAndStateStaysFinite() {
+    fun process_whenZeroTimeInterval_sampleIsIgnoredAndStateStaysFinite() {
         val samples = SensorStreamSimulator.simulate(Trajectories.staticFlat(1.0), 50)
         val processor = KalmanAbsoluteAttitudeProcessor()
         for (i in 0 until 10) {
@@ -440,8 +362,6 @@ class KalmanAbsoluteAttitudeProcessorTest {
 
         // same timestamp (dt == 0)
         assertFalse(feed(processor, samples[9]))
-        // older timestamp (dt < 0)
-        assertFalse(feed(processor, samples[5]))
 
         assertEquals(0.0, Metrics.attitudeErrorRad(before, processor.bodyAttitude), 1e-12)
         assertTrue(covarianceBefore.equals(processor.kalmanErrorCovariance, 0.0))
@@ -452,6 +372,61 @@ class KalmanAbsoluteAttitudeProcessorTest {
         val angles = processor.eulerAngles!!
         assertTrue(angles.all { it.isFinite() })
         assertTrue(processor.kalmanErrorCovariance.getBuffer().all { it.isFinite() })
+    }
+
+    @Test
+    fun process_whenTimestampGoesBackwards_filterIsInitializedAgainFromThatSample() {
+        val start = ScenarioSupport.distinctStart()
+        val samples = SensorStreamSimulator.simulate(Trajectories.staticAt(start, 2.0), 50)
+        val processor = KalmanAbsoluteAttitudeProcessor()
+        for (i in 0 until 50) {
+            assertTrue(feed(processor, samples[i]))
+        }
+        assertTrue(processor.timeIntervalSeconds > 0.0)
+
+        // a second recording replayed without calling reset: timestamps restart
+        assertTrue(feed(processor, samples[0]))
+        assertTrue(processor.isInitialized)
+        assertEquals(0.0, processor.timeIntervalSeconds, 0.0)
+        assertFalse(processor.isLastAccelerometerUpdateAccepted)
+        for (i in 1 until 50) {
+            assertTrue(feed(processor, samples[i]))
+        }
+        assertTrue(errorDeg(processor, samples[49]) < 1.0)
+    }
+
+    @Test
+    fun process_whenGapIsLongerThanMaximum_filterIsInitializedAgainInsteadOfIntegratingTheGap() {
+        val start = ScenarioSupport.distinctStart()
+        // rotating device, so that integrating one sample over the gap would be badly wrong
+        val samples = SensorStreamSimulator.simulate(
+            Trajectories.rotationAboutBodyAxis(
+                doubleArrayOf(0.0, 0.0, 1.0), Math.toRadians(40.0), start, 6.0
+            ),
+            50
+        )
+        val processor = KalmanAbsoluteAttitudeProcessor()
+        assertEquals(
+            KalmanAbsoluteAttitudeProcessor.DEFAULT_MAX_TIME_INTERVAL_SECONDS,
+            processor.maxTimeIntervalSeconds,
+            0.0
+        )
+        for (i in 0 until 50) {
+            assertTrue(feed(processor, samples[i]))
+        }
+
+        // 3 seconds of samples are lost
+        assertTrue(feed(processor, samples[200]))
+        assertEquals(0.0, processor.timeIntervalSeconds, 0.0)
+        assertTrue(errorDeg(processor, samples[200]) < 2.0)
+
+        // a gap below the maximum is integrated
+        processor.maxTimeIntervalSeconds = 5.0
+        assertTrue(feed(processor, samples[250]))
+        assertEquals(1.0, processor.timeIntervalSeconds, 1e-6)
+
+        assertThrowsIae { processor.maxTimeIntervalSeconds = 0.0 }
+        assertThrowsIae { processor.maxTimeIntervalSeconds = Double.NaN }
     }
 
     @Test
@@ -733,6 +708,34 @@ class KalmanAbsoluteAttitudeProcessorTest {
     }
 
     @Test
+    fun biasSettings_whenProvided_areUsed() {
+        val defaults = KalmanAbsoluteAttitudeProcessor()
+        assertEquals(1e-8, defaults.gyroscopeBiasNoisePsd, 0.0)
+        assertEquals(1e-8, defaults.accelerometerBiasNoisePsd, 0.0)
+        assertEquals(1e-8, defaults.qbg.getElementAt(0, 0), 0.0)
+        assertEquals(1e-8, defaults.qba.getElementAt(0, 0), 0.0)
+        assertEquals(1e-7, defaults.initialGyroscopeBiasVariance, 0.0)
+        assertEquals(1e-3, defaults.initialAccelerometerBiasVariance, 0.0)
+
+        val processor = KalmanAbsoluteAttitudeProcessor(
+            gyroscopeBiasNoisePsd = 2e-9,
+            accelerometerBiasNoisePsd = 5e-7
+        )
+        assertEquals(2e-9, processor.qbg.getElementAt(0, 0), 0.0)
+        assertEquals(5e-7, processor.qba.getElementAt(0, 0), 0.0)
+
+        processor.initialGyroscopeBiasVariance = 4e-6
+        processor.initialAccelerometerBiasVariance = 9e-4
+        val samples = SensorStreamSimulator.simulate(Trajectories.staticFlat(1.0), 50)
+        assertTrue(feed(processor, samples[0]))
+        assertEquals(4e-6, processor.kalmanErrorCovariance.getElementAt(3, 3), 0.0)
+        assertEquals(9e-4, processor.kalmanErrorCovariance.getElementAt(6, 6), 0.0)
+
+        assertThrowsIae { processor.initialGyroscopeBiasVariance = -1.0 }
+        assertThrowsIae { processor.initialAccelerometerBiasVariance = Double.NaN }
+    }
+
+    @Test
     fun useMagnetometer_whenChanged_resetsFilter() {
         val samples = SensorStreamSimulator.simulate(Trajectories.staticFlat(1.0), 50)
         val processor = KalmanAbsoluteAttitudeProcessor()
@@ -762,10 +765,6 @@ class KalmanAbsoluteAttitudeProcessorTest {
         assertEquals(0.1, processor.magneticDipTolerance, 0.0)
         processor.useYawOnlyMagnetometerGain = false
         assertFalse(processor.useYawOnlyMagnetometerGain)
-    }
-
-    private fun assertThrowsIae(block: () -> Unit) {
-        org.junit.Assert.assertThrows(IllegalArgumentException::class.java) { block() }
     }
 
     @Test
@@ -848,5 +847,86 @@ class KalmanAbsoluteAttitudeProcessorTest {
             val maxDeg = Math.toDegrees(result.max())
             assertTrue("$rate Hz: max error $maxDeg deg >= $boundDeg deg", maxDeg < boundDeg)
         }
+    }
+
+    private fun enu(processor: KalmanAbsoluteAttitudeProcessor): Quaternion {
+        val result = Quaternion()
+        ENUtoNEDConverter.convert(processor.bodyAttitude, result)
+        return result
+    }
+
+    private fun errorDeg(processor: KalmanAbsoluteAttitudeProcessor, sample: SimulatedSample) =
+        Math.toDegrees(Metrics.attitudeErrorRad(enu(processor), sample.truth.attitude))
+
+    private fun feed(
+        processor: KalmanAbsoluteAttitudeProcessor,
+        sample: SimulatedSample,
+        useMagnetometer: Boolean = true
+    ): Boolean = if (useMagnetometer) {
+        processor.process(sample.toSyncedAccelerometerGyroscopeMagnetometer())
+    } else {
+        processor.process(sample.toSyncedAccelerometerGyroscope())
+    }
+
+    /** Runs all samples and returns the error in degrees after each processed one. */
+    private fun run(
+        processor: KalmanAbsoluteAttitudeProcessor,
+        samples: List<SimulatedSample>,
+        useMagnetometer: Boolean = true
+    ): DoubleArray {
+        val errors = ArrayList<Double>()
+        for (sample in samples) {
+            if (feed(processor, sample, useMagnetometer)) {
+                errors.add(errorDeg(processor, sample))
+            }
+        }
+        return errors.toDoubleArray()
+    }
+
+    private fun maxAfter(errors: DoubleArray, from: Int) = errors.drop(from).maxOrNull() ?: Double.NaN
+
+    private fun assertPsd(matrix: Matrix) {
+        val asymmetry = Utils.normF(matrix.subtractAndReturnNew(matrix.transposeAndReturnNew()))
+        assertEquals(0.0, asymmetry, 1e-12)
+        for (i in 0 until matrix.rows) {
+            assertTrue(matrix.getElementAt(i, i) >= 0.0)
+        }
+        // covariances can be singular (e.g. quaternion covariance has rank 3), so a small
+        // relative jitter is added before testing positive definiteness
+        var maxDiagonal = 0.0
+        for (i in 0 until matrix.rows) {
+            maxDiagonal = Math.max(maxDiagonal, matrix.getElementAt(i, i))
+        }
+        // the decomposer uses absolute tolerances, so the matrix is also normalized
+        val shifted = Matrix(matrix)
+        shifted.multiplyByScalar(1.0 / maxDiagonal)
+        for (i in 0 until matrix.rows) {
+            shifted.setElementAt(i, i, shifted.getElementAt(i, i) + 1e-6)
+        }
+        val decomposer = CholeskyDecomposer(shifted)
+        decomposer.decompose()
+        assertTrue("not SPD: ${matrix.rows}x${matrix.columns} ${matrix.buffer.joinToString()}", decomposer.isSPD)
+    }
+
+    /** Angle between the estimated and the true "up" direction expressed in the world frame. */
+    private fun tiltError(
+        processor: KalmanAbsoluteAttitudeProcessor,
+        sample: SimulatedSample
+    ): Double {
+        val estimated = SensorStreamSimulator.gravityInDevice(enu(processor))
+        val truth = SensorStreamSimulator.gravityInDevice(sample.truth.attitude)
+        var dot = 0.0
+        var n1 = 0.0
+        var n2 = 0.0
+        for (i in 0 until 3) {
+            dot += estimated[i] * truth[i]
+            n1 += estimated[i] * estimated[i]
+            n2 += truth[i] * truth[i]
+        }
+        return Math.toDegrees(Math.acos((dot / Math.sqrt(n1 * n2)).coerceIn(-1.0, 1.0)))
+    }
+
+    private fun assertThrowsIae(block: () -> Unit) {
+        org.junit.Assert.assertThrows(IllegalArgumentException::class.java) { block() }
     }
 }

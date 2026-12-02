@@ -49,7 +49,8 @@ xref:complementary-attitude.adoc[Complementary attitude filter]
 
 |`KalmanAbsoluteAttitudeActivity`
 |`KalmanAbsoluteAttitudeEstimator`: a "Use magnetometer" switch selects absolute or relative attitude (changing it restarts the
-estimator from a new initial attitude); besides roll, pitch, yaw and their standard deviations, it shows the estimated
+estimator from a new initial attitude; with the switch off neither the location permission nor a location fix is
+needed, because the location is only used for the magnetic reference); besides roll, pitch, yaw and their standard deviations, it shows the estimated
 gyroscope bias (rad/s), the accelerometer bias (m/s²) and the trace of the attitude covariance (º²); see
 xref:kalman-attitude.adoc[Kalman attitude filter]. It replaces the removed `KalmanRelativeAttitudeActivity`
 

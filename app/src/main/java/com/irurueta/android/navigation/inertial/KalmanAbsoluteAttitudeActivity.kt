@@ -40,7 +40,6 @@ import com.irurueta.geometry.Rotation3D
 import kotlin.math.sqrt
 
 class KalmanAbsoluteAttitudeActivity : AppCompatActivity() {
-
     private val uiUpdates = UiThreadCoalescer()
 
     private var cubeView: CubeTextureView? = null
@@ -181,18 +180,6 @@ class KalmanAbsoluteAttitudeActivity : AppCompatActivity() {
         outState.putBoolean(USE_MAGNETOMETER, useMagnetometer)
     }
 
-    /**
-     * The magnetometer option is fixed when the estimator is built, so changing it stops the
-     * running estimator and builds a new one (the filter restarts from a new initial attitude).
-     */
-    private fun restartEstimator() {
-        attitudeEstimator?.stop()
-        attitudeEstimator = null
-        initialAttitudeAvailable = false
-        previousTimestamp = -1L
-        buildEstimatorAndStart()
-    }
-
     override fun onResume() {
         super.onResume()
         cubeView?.onResume()
@@ -207,8 +194,25 @@ class KalmanAbsoluteAttitudeActivity : AppCompatActivity() {
         previousTimestamp = -1L
     }
 
+    /**
+     * The magnetometer option is fixed when the estimator is built, so changing it stops the
+     * running estimator and builds a new one (the filter restarts from a new initial attitude).
+     */
+    private fun restartEstimator() {
+        attitudeEstimator?.stop()
+        attitudeEstimator = null
+        initialAttitudeAvailable = false
+        previousTimestamp = -1L
+        checkLocationAndStart()
+    }
+
     @SuppressLint("MissingPermission")
     private fun checkLocationAndStart() {
+        if (!useMagnetometer) {
+            // relative attitude needs neither the location permission nor a location fix
+            buildEstimatorAndStart()
+            return
+        }
         if (!hasLocationPermission) {
             return
         }
@@ -233,7 +237,10 @@ class KalmanAbsoluteAttitudeActivity : AppCompatActivity() {
     }
 
     private fun buildEstimatorAndStart() {
-        val location = this.location ?: return
+        // the location is only required for the magnetic reference; without magnetometer it is
+        // used when available (local gravity) but it is not needed
+        val location = this.location
+        if (useMagnetometer && location == null) return
         if (attitudeEstimator?.running == true) return
 
         val refreshRate = if (Build.VERSION.SDK_INT > Build.VERSION_CODES.Q) {

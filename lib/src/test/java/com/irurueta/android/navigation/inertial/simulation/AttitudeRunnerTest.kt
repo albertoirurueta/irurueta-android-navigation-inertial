@@ -31,12 +31,9 @@ import kotlin.math.sin
 
 @RunWith(RobolectricTestRunner::class)
 class AttitudeRunnerTest {
-
     private val samples = SensorStreamSimulator.simulate(
         Trajectories.rotationAboutBodyAxis(doubleArrayOf(0.0, 0.0, 1.0), 0.5, Quaternion(), 4.0), 50
     )
-
-    private fun rotZ(angle: Double) = Quaternion(cos(angle / 2), 0.0, 0.0, sin(angle / 2))
 
     @Test
     fun run_perfectAdapter_hasZeroError() {
@@ -120,4 +117,6 @@ class AttitudeRunnerTest {
     fun kalmanAbsolute_withMagnetometerDisabled_throws() {
         AttitudeRunner.kalmanAbsolute(KalmanAbsoluteAttitudeProcessor(useMagnetometer = false))
     }
+
+    private fun rotZ(angle: Double) = Quaternion(cos(angle / 2), 0.0, 0.0, sin(angle / 2))
 }

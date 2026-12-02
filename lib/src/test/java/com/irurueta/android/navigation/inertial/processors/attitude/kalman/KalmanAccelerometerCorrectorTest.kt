@@ -146,6 +146,81 @@ class KalmanAccelerometerCorrectorTest {
     /**
      * Rotation, in radians, of the correction about the predicted specific force direction.
      */
+    @Test
+    fun timeIntervalSeconds_whenNegative_throwsIllegalArgumentException() {
+        try {
+            createCorrector().timeIntervalSeconds = -0.01
+            org.junit.Assert.fail("IllegalArgumentException expected")
+        } catch (_: IllegalArgumentException) {
+            // expected
+        }
+    }
+
+    @Test
+    fun correct_whenSampleRateIsTenTimesTheReference_correctionPerSampleIsAboutTenTimesSmaller() {
+        val truth = Quaternion(1.0, 0.0, 0.0, 0.0)
+        val predicted = rollQuaternion(Math.toRadians(1.0))
+
+        fun correctionAngle(dt: Double): Double {
+            val corrector = createCorrector()
+            feed(corrector, predicted, truth)
+            // small prior so that the gain is proportional to 1 / R
+            val p = Matrix.identity(9, 9)
+            p.multiplyByScalar(1e-9)
+            corrector.kalmanErrorCovPostPredicted = p
+            corrector.timeIntervalSeconds = dt
+            corrector.correct()
+            return 2.0 * Math.acos(Math.min(1.0, Math.abs(dot(predicted, corrector.bodyQ))))
+        }
+
+        val reference = KalmanAccelerometerCorrector.REFERENCE_TIME_INTERVAL_SECONDS
+        val unknownInterval = correctionAngle(0.0)
+        val atReference = correctionAngle(reference)
+        val tenTimesFaster = correctionAngle(reference / 10.0)
+
+        // an unknown interval and the reference interval use the covariance unscaled
+        assertEquals(unknownInterval, atReference, 1e-12)
+        assertTrue(atReference > 0.0)
+        // ten samples at 500 Hz correct as much as one sample at 50 Hz
+        assertEquals(atReference / 10.0, tenTimesFaster, 0.05 * atReference / 10.0)
+    }
+
+    @Test
+    fun correct_whenRestrictHeadingCorrection_headingUncertaintyDoesNotInflateTiltGain() {
+        // truth is level, prediction has a 1 degree roll error and a huge heading variance
+        val truth = Quaternion(1.0, 0.0, 0.0, 0.0)
+        val predicted = rollQuaternion(Math.toRadians(1.0))
+
+        fun covarianceAfter(restrict: Boolean): Matrix {
+            val corrector = createCorrector()
+            corrector.restrictHeadingCorrection = restrict
+            feed(corrector, predicted, truth)
+            val p = Matrix.identity(9, 9)
+            p.multiplyByScalar(1e-8)
+            // heading (about the vertical, body z when nearly level) and vertical gyro bias
+            p.setElementAt(2, 2, 10.0)
+            p.setElementAt(5, 5, 1.0)
+            corrector.kalmanErrorCovPostPredicted = p
+            corrector.correct()
+            return Matrix(corrector.kalmanErrorCovAccelerometerCorrected)
+        }
+
+        val restricted = covarianceAfter(true)
+        // the unobservable uncertainties are not carried in relative mode...
+        assertTrue(restricted.getElementAt(2, 2) < 1e-2)
+        assertTrue(restricted.getElementAt(5, 5) < 1e-3)
+        // ...and the result is still a symmetric covariance with a non negative diagonal
+        for (i in 0 until 9) {
+            assertTrue(restricted.getElementAt(i, i) >= -1e-15)
+            for (j in 0 until 9) {
+                assertEquals(restricted.getElementAt(i, j), restricted.getElementAt(j, i), 1e-12)
+            }
+        }
+        // without the restriction they are kept (absolute mode, the magnetometer observes them)
+        val free = covarianceAfter(false)
+        assertTrue(free.getElementAt(5, 5) > 0.5)
+    }
+
     private fun headingRotation(
         predicted: Quaternion,
         truth: Quaternion,

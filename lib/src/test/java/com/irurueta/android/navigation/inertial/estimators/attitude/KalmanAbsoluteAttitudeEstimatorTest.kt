@@ -51,7 +51,6 @@ import org.junit.Rule
 import org.junit.Test
 
 class KalmanAbsoluteAttitudeEstimatorTest {
-
     @get:Rule
     val mockkRule = MockKRule(this)
 
@@ -487,20 +486,6 @@ class KalmanAbsoluteAttitudeEstimatorTest {
         assertEquals(estimator.processor().bodyAttitude.d, attitude.d, 0.0)
     }
 
-    private class Payload(
-        val estimator: KalmanAbsoluteAttitudeEstimator,
-        val attitude: Quaternion,
-        val timestamp: Long,
-        val roll: Double?,
-        val pitch: Double?,
-        val yaw: Double?,
-        val coordinateTransformation: CoordinateTransformation?,
-        val quaternionCovariance: Matrix?,
-        val eulerAnglesCovariance: Matrix?,
-        val gyroscopeBias: Matrix,
-        val accelerometerBias: Matrix
-    )
-
     private fun KalmanAbsoluteAttitudeEstimator.processor(): KalmanAbsoluteAttitudeProcessor =
         requireNotNull(getPrivateProperty("processor"))
 
@@ -574,6 +559,20 @@ class KalmanAbsoluteAttitudeEstimatorTest {
             doubleArrayOf(0.0, 25.0, -40.0)
         )
     }
+
+    private class Payload(
+        val estimator: KalmanAbsoluteAttitudeEstimator,
+        val attitude: Quaternion,
+        val timestamp: Long,
+        val roll: Double?,
+        val pitch: Double?,
+        val yaw: Double?,
+        val coordinateTransformation: CoordinateTransformation?,
+        val quaternionCovariance: Matrix?,
+        val eulerAnglesCovariance: Matrix?,
+        val gyroscopeBias: Matrix,
+        val accelerometerBias: Matrix
+    )
 
     private companion object {
         const val G = 9.80665

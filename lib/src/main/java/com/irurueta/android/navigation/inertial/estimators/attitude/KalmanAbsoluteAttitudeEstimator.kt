@@ -37,7 +37,8 @@ import com.irurueta.navigation.frames.FrameType
  * Estimates attitude using an error-state Kalman filter ([KalmanAbsoluteAttitudeProcessor]).
  *
  * When [useMagnetometer] is true the magnetometer is used to initialize and correct the heading,
- * so an absolute attitude (referred to magnetic north) is estimated and
+ * so an absolute attitude (referred to true north when a location is provided, to magnetic
+ * north otherwise) is estimated and
  * [attitudeSensorType] is [SensorType.ABSOLUTE_ATTITUDE]. When it is false the magnetometer is
  * neither requested from the system nor used, the heading is arbitrary (zero at start) and the
  * estimated attitude is relative ([SensorType.RELATIVE_ATTITUDE]).
@@ -45,14 +46,6 @@ import com.irurueta.navigation.frames.FrameType
  * The estimator wires an accelerometer + gyroscope (+ magnetometer) synchronised collector to the
  * processor, converts the magnetometer from microtesla to tesla (done by the processor), and exposes
  * the processor tuning ([gyroscopeNoisePsd], [accelerometerNoiseStandardDeviation],
- * [magnetometerNoiseStandardDeviation]). The filter design (error state, gating, discretisation of
- * the process noise, magnetometer restriction following Dang and Suh, Sensors 21(10), 2021,
- * PMC8156317; Suh's original paper was not consulted) is described in
- * [KalmanAbsoluteAttitudeProcessor]. Covariances are published when [estimateCovariances] is true.
- *
- * The estimator wires an accelerometer + gyroscope (+ magnetometer) synchronised collector to the
- * processor, which converts the magnetometer from microtesla to tesla, and exposes the processor
- * tuning ([gyroscopeNoisePsd], [accelerometerNoiseStandardDeviation],
  * [magnetometerNoiseStandardDeviation]). The filter design (error state, gating, discretisation of
  * the process noise, magnetometer restriction following Dang and Suh, Sensors 21(10), 2021,
  * PMC8156317; Suh's original paper was not consulted) is described in
@@ -93,6 +86,10 @@ import com.irurueta.navigation.frames.FrameType
  * @property magnetometerNoiseStandardDeviation Magnetometer standard deviation expressed in
  * Teslas (T). If not provided
  * [KalmanAbsoluteAttitudeProcessor.DEFAULT_MAGNETOMETER_NOISE_STANDARD_DEVIATION] will be used
+ * @property gyroscopeBiasNoisePsd PSD of the gyroscope bias random walk expressed in (rad/s)^2/s.
+ * Larger values let the estimated bias change faster, and follow the sensor noise more.
+ * @property accelerometerBiasNoisePsd PSD of the accelerometer bias random walk expressed in
+ * (m/s^2)^2/s.
  * @property attitudeAvailableListener listener to notify when a new attitude measurement is
  * available.
  * @property accuracyChangedListener listener to notify changes in accuracy.
@@ -115,15 +112,13 @@ class KalmanAbsoluteAttitudeEstimator(
         KalmanAbsoluteAttitudeProcessor.DEFAULT_ACCELEROMETER_NOISE_STANDARD_DEVIATION,
     val magnetometerNoiseStandardDeviation: Double =
         KalmanAbsoluteAttitudeProcessor.DEFAULT_MAGNETOMETER_NOISE_STANDARD_DEVIATION,
+    val gyroscopeBiasNoisePsd: Double =
+        KalmanAbsoluteAttitudeProcessor.DEFAULT_GYROSCOPE_BIAS_NOISE_PSD,
+    val accelerometerBiasNoisePsd: Double =
+        KalmanAbsoluteAttitudeProcessor.DEFAULT_ACCELEROMETER_BIAS_NOISE_PSD,
     @Volatile var attitudeAvailableListener: OnAttitudeAvailableListener? = null,
     @Volatile var accuracyChangedListener: OnAccuracyChangedListener? = null
 ) {
-    /**
-     * Timestamp of last processed measurement.
-     */
-    @Volatile
-    private var lastTimestamp: Long = -1
-
     /**
      * Processor to estimate absolute attitude using a Kalman filter.
      */
@@ -137,6 +132,8 @@ class KalmanAbsoluteAttitudeEstimator(
         gyroscopeNoisePsd = gyroscopeNoisePsd,
         accelerometerNoiseStandardDeviation = accelerometerNoiseStandardDeviation,
         magnetometerNoiseStandardDeviation = magnetometerNoiseStandardDeviation,
+        gyroscopeBiasNoisePsd = gyroscopeBiasNoisePsd,
+        accelerometerBiasNoisePsd = accelerometerBiasNoisePsd,
     )
 
     /**
@@ -160,12 +157,6 @@ class KalmanAbsoluteAttitudeEstimator(
      * Copy of Euler angles covariance to be reused.
      */
     private val eulerAnglesCovariance = Matrix(Quaternion.N_ANGLES, Quaternion.N_ANGLES)
-
-    /**
-     * Current sensor accuracy.
-     */
-    @Volatile
-    private var sensorAccuracy: SensorAccuracy? = null
 
     /**
      * Collector used when the magnetometer is used (absolute attitude), null otherwise.
@@ -273,18 +264,16 @@ class KalmanAbsoluteAttitudeEstimator(
      * Resets estimator state.
      */
     private fun reset() {
-        lastTimestamp = -1L
         processor.reset()
     }
 
     /**
-     * Stores and notifies the accuracy reported by a collector.
+     * Notifies the accuracy reported by a collector.
      *
      * @param type sensor that has changed its accuracy.
      * @param accuracy new accuracy.
      */
     private fun notifyAccuracy(type: SensorType, accuracy: SensorAccuracy?) {
-        sensorAccuracy = accuracy
         accuracyChangedListener?.onAccuracyChanged(this, type, accuracy)
     }
 
@@ -307,8 +296,6 @@ class KalmanAbsoluteAttitudeEstimator(
      * [SystemClock.elapsedRealtimeNanos].
      */
     private fun postProcessAttitudeAndNotify(timestamp: Long) {
-        lastTimestamp = timestamp
-
         val c: CoordinateTransformation? =
             if (estimateCoordinateTransformation) {
                 coordinateTransformation.fromRotation(attitude)

@@ -21,15 +21,6 @@ import org.junit.Assert
 import org.junit.Test
 
 class ExternalAccelerationCovarianceMatrixEstimatorTest {
-
-    /** Minimal concrete estimator exposing the protected helper of the base class. */
-    private class TestEstimator(sigma: Double = DEFAULT_SIGMA) :
-        ExternalAccelerationCovarianceMatrixEstimator(sigma) {
-        override fun estimate() {
-            computePartialAccelerometerResidualCovarianceMatrix()
-        }
-    }
-
     @Test
     fun constants_haveExpectedValues() {
         Assert.assertEquals(
@@ -172,6 +163,14 @@ class ExternalAccelerationCovarianceMatrixEstimatorTest {
             for (j in 0 until columns) {
                 Assert.assertEquals(0.0, matrix.getElementAt(i, j), 0.0)
             }
+        }
+    }
+
+    /** Minimal concrete estimator exposing the protected helper of the base class. */
+    private class TestEstimator(sigma: Double = DEFAULT_SIGMA) :
+        ExternalAccelerationCovarianceMatrixEstimator(sigma) {
+        override fun estimate() {
+            computePartialAccelerometerResidualCovarianceMatrix()
         }
     }
 

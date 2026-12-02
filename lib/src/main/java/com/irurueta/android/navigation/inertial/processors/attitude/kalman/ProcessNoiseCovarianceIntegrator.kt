@@ -33,7 +33,6 @@ import com.irurueta.android.navigation.inertial.processors.attitude.ProcessNoise
  * @throws IllegalArgumentException if provided q and a matrices are not 9x9.
  */
 abstract class ProcessNoiseCovarianceIntegrator(q: Matrix?, a: Matrix?) {
-
     /**
      * Gets method use to estimate process noise covariance.
      */
@@ -72,6 +71,11 @@ abstract class ProcessNoiseCovarianceIntegrator(q: Matrix?, a: Matrix?) {
             field = value
         }
 
+    init {
+        this.q = q
+        this.a = a
+    }
+
     /**
      * Computes process noise covariance as the integration of [a] and [q] during provided time
      * interval.
@@ -81,11 +85,6 @@ abstract class ProcessNoiseCovarianceIntegrator(q: Matrix?, a: Matrix?) {
      * @param result instance where result of integration will be stored.
      */
     abstract fun integrate(timeIntervalSeconds: Double, result: Matrix)
-
-    init {
-        this.q = q
-        this.a = a
-    }
 
     companion object {
         /**

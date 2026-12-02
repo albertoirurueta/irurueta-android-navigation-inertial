@@ -32,7 +32,6 @@ import com.irurueta.android.navigation.inertial.simulation.toSyncedAccelerometer
 import com.irurueta.geometry.Quaternion
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
-import org.junit.Ignore
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -49,119 +48,14 @@ import kotlin.math.sqrt
  *   roll and pitch, in relative mode (no magnetometer);
  * - the estimated gyroscope bias converges to the injected bias;
  * - with the magnetometer enabled the heading converges to the true heading (90 degree yaw);
- * - over a 10-minute run the state covariance stays symmetric and positive semi-definite.
+ * - over a 10-minute run the state covariance stays symmetric and positive semi-definite, at
+ *   50 and 500 Hz, with and without the magnetometer.
  *
  * Every check prints a `SCENARIO|...` line, and the bias and heading checks print the measured
  * errors, so a failing acceptance criterion comes with its measurements.
  */
 @RunWith(RobolectricTestRunner::class)
 class KalmanScenariosTest {
-
-    private fun simulate(
-        trajectory: Trajectory,
-        rateHz: Int,
-        errors: ImuErrorModel = ImuErrorModel.NONE
-    ) = SensorStreamSimulator.simulate(trajectory, rateHz, errors)
-
-    private fun run(
-        scenario: String,
-        trajectory: Trajectory,
-        rateHz: Int,
-        processor: KalmanAbsoluteAttitudeProcessor,
-        errors: ImuErrorModel = ImuErrorModel.NONE,
-        adapter: AttitudeRunnerAdapter =
-            if (processor.useMagnetometer) AttitudeRunner.kalmanAbsolute(processor)
-            else AttitudeRunner.kalmanRelative(processor)
-    ): AttitudeRunResult {
-        val result = AttitudeRunner.run(simulate(trajectory, rateHz, errors), adapter)
-        ScenarioSupport.report(scenario, rateHz, "kalman", result)
-        assertTrue("$scenario $rateHz Hz produced no estimate", result.size > 0)
-        return result
-    }
-
-    private fun assertBelowDeg(scenario: String, rateHz: Int, result: AttitudeRunResult, deg: Double) {
-        val maxDeg = Math.toDegrees(result.max())
-        assertTrue("$scenario $rateHz Hz: max error $maxDeg deg >= $deg deg", maxDeg < deg)
-    }
-
-    /**
-     * Last attitude error of a run, in degrees, once the filter had time to converge.
-     */
-    private fun finalErrorDeg(result: AttitudeRunResult) =
-        Math.toDegrees(result.errorsRad[result.size - 1])
-
-    /**
-     * Gyroscope bias estimated by the filter, expressed in the Android device frame (the filter
-     * works in NED body axes: device x and y are swapped and z is negated).
-     */
-    private fun estimatedDeviceBias(processor: KalmanAbsoluteAttitudeProcessor) = doubleArrayOf(
-        processor.bg.getElementAtIndex(1),
-        processor.bg.getElementAtIndex(0),
-        -processor.bg.getElementAtIndex(2)
-    )
-
-    /**
-     * Stream of [trajectory] whose first sample comes from [wrongStart], so the filter, which
-     * levels (and takes its heading) from the first sample, starts with a wrong attitude and has
-     * to converge to the truth afterwards.
-     */
-    private fun withWrongFirstSample(
-        wrongStart: Trajectory,
-        trajectory: Trajectory,
-        rateHz: Int,
-        errors: ImuErrorModel = ImuErrorModel.NONE
-    ): List<SimulatedSample> {
-        val right = simulate(trajectory, rateHz, errors)
-        // sensors of the wrong attitude, truth of the real one
-        val wrong = simulate(wrongStart, rateHz, errors).first().copy(truth = right.first().truth)
-        return listOf(wrong) + right.drop(1)
-    }
-
-    /**
-     * Runs the relative filter (no magnetometer) over [samples] without aligning its heading
-     * (which is arbitrary) and returns the tilt error, in degrees, of every estimate: the angle
-     * between the estimated and the true direction of gravity in the device frame.
-     */
-    private fun relativeTiltErrorsDeg(
-        processor: KalmanAbsoluteAttitudeProcessor,
-        samples: List<SimulatedSample>
-    ): DoubleArray {
-        val errors = ArrayList<Double>()
-        val enu = Quaternion()
-        for (sample in samples) {
-            if (!processor.process(sample.toSyncedAccelerometerGyroscope())) continue
-            ENUtoNEDConverter.convert(processor.bodyAttitude, enu)
-            val estimated = SensorStreamSimulator.rotateToDevice(enu, doubleArrayOf(0.0, 0.0, 1.0))
-            val truth =
-                SensorStreamSimulator.rotateToDevice(sample.truth.attitude, doubleArrayOf(0.0, 0.0, 1.0))
-            val dot = (0..2).sumOf { estimated[it] * truth[it] }.coerceIn(-1.0, 1.0)
-            errors.add(Math.toDegrees(acos(dot)))
-        }
-        return errors.toDoubleArray()
-    }
-
-    private fun assertTiltConverges(
-        scenario: String,
-        rateHz: Int,
-        tiltErrorsDeg: DoubleArray,
-        initialAtLeastDeg: Double,
-        finalBelowDeg: Double
-    ) {
-        println(
-            "KALMAN_TILT|$scenario|$rateHz Hz|first=${tiltErrorsDeg.first()} deg|" +
-                    "final=${tiltErrorsDeg.last()} deg|max after first=" +
-                    "${tiltErrorsDeg.drop(1).maxOrNull()} deg"
-        )
-        assertTrue(
-            "$scenario $rateHz Hz: the start was not wrong (${tiltErrorsDeg.first()} deg)",
-            tiltErrorsDeg.first() >= initialAtLeastDeg
-        )
-        assertTrue(
-            "$scenario $rateHz Hz: final tilt error ${tiltErrorsDeg.last()} deg >= $finalBelowDeg deg",
-            tiltErrorsDeg.last() < finalBelowDeg
-        )
-    }
-
     @Test
     fun staticFaceUp_convergesToIdentity() {
         for (rate in ScenarioSupport.RATES_HZ) {
@@ -273,39 +167,40 @@ class KalmanScenariosTest {
     }
 
     /**
-     * Known limitation (reported, not relaxed): with gyroscope noise 1e-3 rad/s, accelerometer
-     * noise 0.02 m/s^2 and no magnetometer, the component of the bias observable through gravity
-     * does not settle on the injected one: the error after 120 s is 1.2e-3 rad/s at 50 Hz and
-     * 3.1e-3 rad/s at 200 Hz (bias norm 1.2e-2 rad/s) and after 600 s at 50 Hz it is 6.3e-3 rad/s.
-     * The tilt stays below 0.2 degrees, so the attitude is not affected, and without noise (and
-     * with noise and the magnetometer) the bias converges to better than 1e-3 rad/s.
+     * With gyroscope noise 1e-3 rad/s, accelerometer noise 0.02 m/s^2 and no magnetometer, the
+     * component of the bias observable through gravity converges to the injected one (bias norm
+     * 1.2e-2 rad/s) and stays there: the 600 s run checks that it does not wander afterwards.
      */
-    @Ignore("Known limitation: observable gyro bias wanders under noise without magnetometer")
     @Test
     fun staticTilted_noisyBias_observableBiasComponentConvergesInRelativeMode() {
         val bias = doubleArrayOf(0.01, -0.006, 0.004)
-        for (rate in ScenarioSupport.RATES_HZ) {
+        val errors = ImuErrorModel(
+            gyroscopeBias = bias,
+            gyroscopeNoiseStd = 1e-3,
+            accelerometerNoiseStd = 0.02
+        )
+        // 120 s at every rate, plus a 600 s run to check that the bias does not wander later
+        val runs = ScenarioSupport.RATES_HZ.map { it to 120.0 } + (50 to 600.0)
+        for ((rate, duration) in runs) {
             val processor = KalmanAbsoluteAttitudeProcessor(useMagnetometer = false)
-            val errors = ImuErrorModel(
-                gyroscopeBias = bias,
-                gyroscopeNoiseStd = 1e-3,
-                accelerometerNoiseStd = 0.02
-            )
             val attitude = ScenarioSupport.distinctStart()
-            val samples = simulate(Trajectories.staticAt(attitude, 120.0), rate, errors)
+            val samples = simulate(Trajectories.staticAt(attitude, duration), rate, errors)
             val tilt = relativeTiltErrorsDeg(processor, samples)
             val estimated = estimatedDeviceBias(processor)
             val horizontalError = horizontalBiasError(bias, estimated, attitude)
             println(
-                "KALMAN_BIAS|relativeTiltedNoisy|$rate Hz|true=${bias.toList()}|" +
+                "KALMAN_BIAS|relativeTiltedNoisy|$rate Hz|$duration s|true=${bias.toList()}|" +
                         "est=${estimated.toList()}|horizontalError=$horizontalError rad/s|" +
                         "finalTilt=${tilt.last()} deg"
             )
             assertTrue(
-                "tilted noisy $rate Hz: observable bias error $horizontalError rad/s",
-                horizontalError < 0.002
+                "tilted noisy $rate Hz $duration s: observable bias error $horizontalError rad/s",
+                horizontalError < 0.001
             )
-            assertTrue("tilted noisy $rate Hz: final tilt ${tilt.last()} deg", tilt.last() < 1.0)
+            assertTrue(
+                "tilted noisy $rate Hz $duration s: final tilt ${tilt.last()} deg",
+                tilt.last() < 0.5
+            )
         }
     }
 
@@ -326,40 +221,6 @@ class KalmanScenariosTest {
             assertTrue(
                 "bias $rate Hz: final error ${finalErrorDeg(result)} deg",
                 finalErrorDeg(result) < 1.5
-            )
-        }
-    }
-
-    /**
-     * Norm of the bias error component perpendicular to gravity (device frame). Without a
-     * magnetometer only that component is observable: a bias along the gravity direction rotates
-     * the device about the vertical, which no accelerometer reading can reveal.
-     */
-    private fun horizontalBiasError(
-        truth: DoubleArray,
-        estimated: DoubleArray,
-        attitude: Quaternion
-    ): Double {
-        val g = SensorStreamSimulator.rotateToDevice(attitude, doubleArrayOf(0.0, 0.0, 1.0))
-        val e = DoubleArray(3) { estimated[it] - truth[it] }
-        val along = (0..2).sumOf { e[it] * g[it] }
-        return sqrt((0..2).sumOf { (e[it] - along * g[it]) * (e[it] - along * g[it]) })
-    }
-
-    private fun assertBiasWithin(
-        mode: String,
-        rateHz: Int,
-        truth: DoubleArray,
-        estimated: DoubleArray,
-        axes: IntArray,
-        tolerance: Double
-    ) {
-        for (axis in axes) {
-            val error = abs(estimated[axis] - truth[axis])
-            assertTrue(
-                "$mode $rateHz Hz: gyro bias axis $axis estimated ${estimated[axis]} vs " +
-                        "${truth[axis]} (error $error rad/s > $tolerance)",
-                error <= tolerance
             )
         }
     }
@@ -398,8 +259,159 @@ class KalmanScenariosTest {
 
     @Test
     fun tenMinutes_covarianceStaysSymmetricPositiveSemiDefinite() {
-        val rate = 50
-        val processor = KalmanAbsoluteAttitudeProcessor(useMagnetometer = true)
+        // lowest and highest rate, with the magnetometer (absolute) and without it (relative,
+        // where the gain and the covariance are restricted to roll and pitch)
+        for (rate in intArrayOf(ScenarioSupport.RATES_HZ.first(), ScenarioSupport.RATES_HZ.last())) {
+            for (useMagnetometer in booleanArrayOf(true, false)) {
+                assertCovarianceStaysSymmetricPositiveSemiDefinite(rate, useMagnetometer)
+            }
+        }
+    }
+
+    private fun simulate(
+        trajectory: Trajectory,
+        rateHz: Int,
+        errors: ImuErrorModel = ImuErrorModel.NONE
+    ) = SensorStreamSimulator.simulate(trajectory, rateHz, errors)
+
+    private fun run(
+        scenario: String,
+        trajectory: Trajectory,
+        rateHz: Int,
+        processor: KalmanAbsoluteAttitudeProcessor,
+        errors: ImuErrorModel = ImuErrorModel.NONE,
+        adapter: AttitudeRunnerAdapter =
+            if (processor.useMagnetometer) AttitudeRunner.kalmanAbsolute(processor)
+            else AttitudeRunner.kalmanRelative(processor)
+    ): AttitudeRunResult {
+        val result = AttitudeRunner.run(simulate(trajectory, rateHz, errors), adapter)
+        ScenarioSupport.report(scenario, rateHz, "kalman", result)
+        assertTrue("$scenario $rateHz Hz produced no estimate", result.size > 0)
+        return result
+    }
+
+    private fun assertBelowDeg(scenario: String, rateHz: Int, result: AttitudeRunResult, deg: Double) {
+        val maxDeg = Math.toDegrees(result.max())
+        assertTrue("$scenario $rateHz Hz: max error $maxDeg deg >= $deg deg", maxDeg < deg)
+    }
+
+    /**
+     * Last attitude error of a run, in degrees, once the filter had time to converge.
+     */
+    private fun finalErrorDeg(result: AttitudeRunResult) =
+        Math.toDegrees(result.errorsRad[result.size - 1])
+
+    /**
+     * Gyroscope bias estimated by the filter, expressed in the Android device frame (the filter
+     * works in NED body axes: device x and y are swapped and z is negated).
+     */
+    private fun estimatedDeviceBias(processor: KalmanAbsoluteAttitudeProcessor) = doubleArrayOf(
+        processor.bg.getElementAtIndex(1),
+        processor.bg.getElementAtIndex(0),
+        -processor.bg.getElementAtIndex(2)
+    )
+
+    /**
+     * Stream of [trajectory] whose first sample comes from [wrongStart], so the filter, which
+     * levels (and takes its heading) from the first sample, starts with a wrong attitude and has
+     * to converge to the truth afterwards.
+     */
+    private fun withWrongFirstSample(
+        wrongStart: Trajectory,
+        trajectory: Trajectory,
+        rateHz: Int,
+        errors: ImuErrorModel = ImuErrorModel.NONE
+    ): List<SimulatedSample> {
+        val right = simulate(trajectory, rateHz, errors)
+        // sensors of the wrong attitude, truth of the real one
+        val wrong = simulate(wrongStart, rateHz, errors).first().copy(truth = right.first().truth)
+        return listOf(wrong) + right.drop(1)
+    }
+
+    /**
+     * Runs the relative filter (no magnetometer) over [samples] without aligning its heading
+     * (which is arbitrary) and returns the tilt error, in degrees, of every estimate: the angle
+     * between the estimated and the true direction of gravity in the device frame.
+     */
+    private fun relativeTiltErrorsDeg(
+        processor: KalmanAbsoluteAttitudeProcessor,
+        samples: List<SimulatedSample>
+    ): DoubleArray {
+        val errors = ArrayList<Double>()
+        val enu = Quaternion()
+        for (sample in samples) {
+            if (!processor.process(sample.toSyncedAccelerometerGyroscope())) continue
+            ENUtoNEDConverter.convert(processor.bodyAttitude, enu)
+            val estimated = SensorStreamSimulator.rotateToDevice(enu, doubleArrayOf(0.0, 0.0, 1.0))
+            val truth =
+                SensorStreamSimulator.rotateToDevice(sample.truth.attitude, doubleArrayOf(0.0, 0.0, 1.0))
+            val dot = (0..2).sumOf { estimated[it] * truth[it] }.coerceIn(-1.0, 1.0)
+            errors.add(Math.toDegrees(acos(dot)))
+        }
+        return errors.toDoubleArray()
+    }
+
+    private fun assertTiltConverges(
+        scenario: String,
+        rateHz: Int,
+        tiltErrorsDeg: DoubleArray,
+        initialAtLeastDeg: Double,
+        finalBelowDeg: Double
+    ) {
+        println(
+            "KALMAN_TILT|$scenario|$rateHz Hz|first=${tiltErrorsDeg.first()} deg|" +
+                    "final=${tiltErrorsDeg.last()} deg|max after first=" +
+                    "${tiltErrorsDeg.drop(1).maxOrNull()} deg"
+        )
+        assertTrue(
+            "$scenario $rateHz Hz: the start was not wrong (${tiltErrorsDeg.first()} deg)",
+            tiltErrorsDeg.first() >= initialAtLeastDeg
+        )
+        assertTrue(
+            "$scenario $rateHz Hz: final tilt error ${tiltErrorsDeg.last()} deg >= $finalBelowDeg deg",
+            tiltErrorsDeg.last() < finalBelowDeg
+        )
+    }
+
+    /**
+     * Norm of the bias error component perpendicular to gravity (device frame). Without a
+     * magnetometer only that component is observable: a bias along the gravity direction rotates
+     * the device about the vertical, which no accelerometer reading can reveal.
+     */
+    private fun horizontalBiasError(
+        truth: DoubleArray,
+        estimated: DoubleArray,
+        attitude: Quaternion
+    ): Double {
+        val g = SensorStreamSimulator.rotateToDevice(attitude, doubleArrayOf(0.0, 0.0, 1.0))
+        val e = DoubleArray(3) { estimated[it] - truth[it] }
+        val along = (0..2).sumOf { e[it] * g[it] }
+        return sqrt((0..2).sumOf { (e[it] - along * g[it]) * (e[it] - along * g[it]) })
+    }
+
+    private fun assertBiasWithin(
+        mode: String,
+        rateHz: Int,
+        truth: DoubleArray,
+        estimated: DoubleArray,
+        axes: IntArray,
+        tolerance: Double
+    ) {
+        for (axis in axes) {
+            val error = abs(estimated[axis] - truth[axis])
+            assertTrue(
+                "$mode $rateHz Hz: gyro bias axis $axis estimated ${estimated[axis]} vs " +
+                        "${truth[axis]} (error $error rad/s > $tolerance)",
+                error <= tolerance
+            )
+        }
+    }
+
+    private fun assertCovarianceStaysSymmetricPositiveSemiDefinite(
+        rate: Int,
+        useMagnetometer: Boolean
+    ) {
+        val processor = KalmanAbsoluteAttitudeProcessor(useMagnetometer = useMagnetometer)
         val trajectory = Trajectories.staticAt(ScenarioSupport.distinctStart(), 600.0)
         val errors = ImuErrorModel(
             gyroscopeBias = doubleArrayOf(0.005, -0.003, 0.002),
@@ -413,7 +425,12 @@ class KalmanScenariosTest {
         var worstAsymmetry = 0.0
         var minEigenvalue = Double.MAX_VALUE
         for (sample in samples) {
-            if (!processor.process(sample.toSyncedAccelerometerGyroscopeMagnetometer())) continue
+            val accepted = if (useMagnetometer) {
+                processor.process(sample.toSyncedAccelerometerGyroscopeMagnetometer())
+            } else {
+                processor.process(sample.toSyncedAccelerometerGyroscope())
+            }
+            if (!accepted) continue
             processed++
             // sampled every second to keep the test fast
             if (processed % rate != 0) continue
@@ -433,12 +450,16 @@ class KalmanScenariosTest {
             checked++
         }
         println(
-            "KALMAN_COV|checked=$checked|worstRelAsymmetry=$worstAsymmetry|" +
+            "KALMAN_COV|$rate Hz|magnetometer=$useMagnetometer|checked=$checked|worstRelAsymmetry=$worstAsymmetry|" +
                     "minRelEigenvalue=$minEigenvalue"
         )
-        assertTrue("only $checked covariance checks", checked >= 590)
-        assertTrue("covariance asymmetry $worstAsymmetry", worstAsymmetry < 1e-9)
-        assertTrue("covariance not PSD, min relative eigenvalue $minEigenvalue", minEigenvalue > -1e-9)
+        val label = "$rate Hz, magnetometer=$useMagnetometer"
+        assertTrue("$label: only $checked covariance checks", checked >= 590)
+        assertTrue("$label: covariance asymmetry $worstAsymmetry", worstAsymmetry < 1e-9)
+        assertTrue(
+            "$label: covariance not PSD, min relative eigenvalue $minEigenvalue",
+            minEigenvalue > -1e-9
+        )
     }
 
     /**

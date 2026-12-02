@@ -93,12 +93,16 @@ described in xref:kalman-attitude.adoc[Kalman attitude filter]. It accepts noise
 calibration or with the noise estimators (see xref:calibration.adoc[Calibration]):
 
 * `gyroscopeNoisePsd` -- gyroscope noise PSD (Power Spectral Density);
-* `accelerometerNoiseStandardDeviation` -- in m/s²;
+* `gyroscopeBiasNoisePsd`, `accelerometerBiasNoisePsd` -- random walks of the estimated biases, in (rad/s)²/s and
+  (m/s²)²/s (default 1e-8 both);
+* `accelerometerNoiseStandardDeviation` -- in m/s², for one sample at 50 Hz (the filter scales it with the sample rate);
 * `magnetometerNoiseStandardDeviation` -- in Tesla (used only with the magnetometer);
 * `useMagnetometer` -- `true` (default) for absolute attitude, `false` for relative attitude; the estimator then reports
   `SensorType.RELATIVE_ATTITUDE` and does not request the magnetometer;
 * `estimateEulerAngles`, `estimateCoordinateTransformation`, `estimateCovariances` -- whether to compute them.
 
+The absolute attitude is referred to true north when a `location` is provided and to magnetic north otherwise. Without
+magnetometer the reported yaw variance is not meaningful (the heading error is not tracked).
 The attitude listener also receives the estimated gyroscope bias (rad/s) and accelerometer bias (m/s²) as 3x1 matrices.
 `minimumUnreliableDurationSeconds` and the unreliable-state logic were removed. The estimator is
 *not* source compatible with older versions: `KalmanRelativeAttitudeEstimator` no longer exists.

@@ -29,7 +29,6 @@ import com.irurueta.android.navigation.inertial.processors.attitude.PhiMatrixMet
  * space.
  */
 abstract class PhiMatrixEstimator(a: Matrix?) {
-
     /**
      * Gets or sets process equation matrix relating previous and predicted state in a time
      * continuous space.
@@ -49,6 +48,10 @@ abstract class PhiMatrixEstimator(a: Matrix?) {
      */
     abstract val method: PhiMatrixMethod
 
+    init {
+        this.a = a
+    }
+
     /**
      * Estimates matrix that relates previous and predicted Kalman filter state.
      *
@@ -60,10 +63,6 @@ abstract class PhiMatrixEstimator(a: Matrix?) {
      * @throws IllegalStateException if [a] matrix was not provided.
      */
     abstract fun estimate(timeIntervalSeconds: Double, result: Matrix)
-
-    init {
-        this.a = a
-    }
 
     companion object {
 

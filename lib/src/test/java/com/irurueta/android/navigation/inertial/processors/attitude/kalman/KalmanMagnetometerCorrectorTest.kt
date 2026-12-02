@@ -142,6 +142,43 @@ class KalmanMagnetometerCorrectorTest {
         assertFalse(corrector.isLastUpdateAccepted)
     }
 
+    @Test
+    fun correct_whenResidualIsConsistentWithCovariance_noiseIsNotInflated() {
+        val corrector = buildCorrector(TRUE_YAW - Math.toRadians(10.0), TRUE_YAW)
+        corrector.correct()
+
+        assertTrue(corrector.isLastUpdateAccepted)
+        assertEquals(1.0, corrector.noiseScale, 0.0)
+    }
+
+    @Test
+    fun correct_whenFieldIsRotatedHorizontallyAndAttitudeIsWellKnown_gainIsReduced() {
+        // a disturbance that keeps the norm and the dip of the field, but rotates it 30 degrees
+        // about the vertical: it passes the norm and dip gates
+        val rotation = Math.toRadians(30.0)
+        val smallVariance = 1e-6
+
+        val corrector = buildCorrector(TRUE_YAW, TRUE_YAW + rotation)
+        corrector.kalmanErrorCovAccelerometerCorrected =
+            Matrix.identity(STATE_SIZE, STATE_SIZE).multiplyByScalarAndReturnNew(smallVariance)
+        corrector.correct()
+
+        assertTrue(corrector.isLastUpdateAccepted)
+        // the residual (about 10 microteslas, 20 standard deviations) is far beyond what the
+        // covariances explain
+        assertTrue(corrector.noiseScale > 10.0)
+
+        // gain of a plain Kalman update for the same covariances: with the vertical error
+        // variance p and the horizontal field h, the yaw error correction would be
+        // p * 2h / (p * 4h^2 + r) times the residual, which is the reference to improve on
+        val r = corrector.magnetometerNoiseStandardDeviation.let { it * it }
+        val plainGain = smallVariance * 2.0 * NORTH / (smallVariance * 4.0 * NORTH * NORTH + r)
+        val plainStep = plainGain * NORTH * kotlin.math.sin(rotation)
+        val step = kotlin.math.abs(corrector.kalmanStateMagnetometerCorrected.getElementAtIndex(2))
+        assertTrue(step < 0.1 * plainStep)
+        assertTrue(corrector.kalmanStateMagnetometerCorrected.getBuffer().all { it.isFinite() })
+    }
+
     private fun buildCorrector(
         estimatedYaw: Double,
         trueYaw: Double,

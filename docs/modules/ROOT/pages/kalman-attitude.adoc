@@ -40,12 +40,18 @@ requested at all.
 |Initialised and corrected from the magnetic reference (true north when a location is known, otherwise magnetic north
 with zero declination).
 |Zero at start and then only given by the gyroscope. It is not observable from gravity, so it drifts by the residual
-gyroscope bias.
+gyroscope bias about the vertical.
 
 |Accelerometer correction
 |Full attitude error (heading is constrained by the magnetometer).
 |`restrictHeadingCorrection` is on: the gain is projected onto the plane perpendicular to gravity, so the accelerometer
-never corrects heading nor the gyroscope bias about gravity.
+never corrects heading nor the gyroscope bias about gravity, and the uncertainty of those two states is removed from the
+covariance (see <<relative-restriction>>).
+
+|Covariances
+|All of them are meaningful.
+|Roll and pitch are meaningful. The yaw variance is *not*: the heading error is defined as zero instead of being
+tracked, so the reported value does not grow with the real heading drift.
 
 |Output sensor type
 |`ABSOLUTE_ATTITUDE`
@@ -82,14 +88,27 @@ The initial covariance is
 
 [stem]
 ++++
-P_0 = \operatorname{diag}(0.2 \, I_3, \; 10^{-7} \, I_3, \; 10^{-3} \, I_3)
+P_0 = \operatorname{diag}(0.2 \, I_3, \; \sigma_{bg,0}^2 \, I_3, \; \sigma_{ba,0}^2 \, I_3)
 ++++
 
-that is a very uncertain attitude, a gyroscope bias of about 3e-4 rad/s (the residual of Android's own calibration) and an
-accelerometer bias of about 0.03 m/s^2^. Large bias priors let the filter explain tilt prediction errors and slow external
-accelerations as bias, which made the attitude drift in the earlier versions. Samples with a zero or negative time
-interval, or without a usable accelerometer sample, are ignored. `reset()` returns to the not-initialised state (the
-attitude, the covariance, the biases and the estimators of external acceleration are cleared).
+with stem:[\sigma_{bg,0}^2] = `initialGyroscopeBiasVariance` (default 1e-7 (rad/s)^2^) and stem:[\sigma_{ba,0}^2] =
+`initialAccelerometerBiasVariance` (default 1e-3 (m/s^2^)^2^), that is a very uncertain attitude, a gyroscope bias of
+about 3e-4 rad/s (the residual of Android's own calibration) and an accelerometer bias of about 0.03 m/s^2^. Large bias
+priors let the filter explain tilt prediction errors and slow external accelerations as bias, which made the attitude
+drift in the earlier versions. Both are properties of the processor and take effect the next time the filter is
+initialised.
+
+=== Time handling
+
+stem:[\Delta t] is the difference between the timestamps of consecutive samples.
+
+* A sample with the same timestamp as the previous one, or with non finite values, is ignored.
+* A sample that is *older* than the previous one (timestamps restarted, for example a new recording), or more than
+  `maxTimeIntervalSeconds` (default 1 s) *newer* (samples were lost, the collector was paused), resets the filter, which
+  is initialised again from that sample: a single gyroscope sample cannot describe the motion during the gap, so the
+  previous state is not propagated over it.
+* `reset()` returns to the not-initialised state (the attitude, the covariance, the biases and the estimators of external
+  acceleration are cleared).
 
 == Data flow
 
@@ -99,8 +118,8 @@ Each call to `process` runs four steps. stem:[\Delta t] is derived from the time
 ----
 collector -> synced measurement -> ENU to NED, uT to T
   -> 1. predict (gyroscope)            q, x, P
-  -> 2. accelerometer correction       gate 0.3 g, innovation gate, inject q_e
-  -> 3. magnetometer correction        norm gate, dip gate, yaw-only gain (if useMagnetometer)
+  -> 2. accelerometer correction       gate 0.3 g, rate scaling, innovation gate, inject q_e
+  -> 3. magnetometer correction        norm gate, dip gate, yaw-only gain, innovation gate (if useMagnetometer)
   -> 4. conditioning of P              symmetrise, clamp diagonal
   -> attitude, Euler angles, covariances, biases -> listener
 ----
@@ -136,11 +155,15 @@ The continuous process noise is a power spectral density
 
 [stem]
 ++++
-Q_c = \operatorname{diag}\left(\tfrac{1}{4} \, \mathrm{psd} \, I_3, \; \beta \, I_3, \; \beta \, I_3\right), \qquad \beta = 10^{-6}
+Q_c = \operatorname{diag}\left(\tfrac{1}{4} \, \mathrm{psd} \, I_3, \; q_{bg} \, I_3, \; q_{ba} \, I_3\right)
 ++++
 
-where `psd` is `gyroscopeNoisePsd` in (rad/s)^2^/Hz and stem:[\beta] is a small random walk of the biases that keeps the bias
-states from freezing. stem:[Q_c] is *never divided by* stem:[\Delta t]. The discrete covariance is its integral over the
+where `psd` is `gyroscopeNoisePsd` in (rad/s)^2^/Hz, stem:[q_{bg}] is `gyroscopeBiasNoisePsd` in (rad/s)^2^/s (default 1e-8)
+and stem:[q_{ba}] is `accelerometerBiasNoisePsd` in (m/s^2^)^2^/s (default 1e-8). The last two are the random walks of the
+biases: they keep the bias states from freezing, and a larger value lets the estimated bias change faster (the bias
+standard deviation grows by stem:[\sqrt{q \, t}], 1e-4 after one second with the defaults) at the price of a noisier
+estimate. They are constructor settings of the predictor, the processor and the estimator and replace the former fixed
+value of 1e-6. stem:[Q_c] is *never divided by* stem:[\Delta t]. The discrete covariance is its integral over the
 sampling interval:
 
 [stem]
@@ -148,7 +171,7 @@ sampling interval:
 Q_d = \int_0^{\Delta t} e^{A t} \, Q_c \, e^{A^T t} \, dt \approx Q_c \, \Delta t
 ++++
 
-which makes the filter behave the same at 50 Hz and at 500 Hz. `ProcessNoiseCovarianceMethod.PRECISE` (default,
+which makes the prediction behave the same at 50 Hz and at 500 Hz. `ProcessNoiseCovarianceMethod.PRECISE` (default,
 `PreciseProcessNoiseCovarianceIntegrator`) computes it exactly with Van Loan's method: the exponential of the block matrix
 stem:[M = \begin{bmatrix} -A & Q_c \\ 0 & A^T \end{bmatrix} \Delta t] is stem:[\begin{bmatrix} F_1 & G \\ 0 & F_2 \end{bmatrix}]
 with stem:[Q_d = F_2^T G]. One exponential per call, exact and well conditioned for the 1 ms to 10 ms intervals of
@@ -167,11 +190,40 @@ z_a = y_a - C \begin{bmatrix} 0 \\ 0 \\ -g \end{bmatrix}, \qquad
 H_a = \begin{bmatrix} 2 \left[ C [0, 0, -g]^T \right]_\times & 0 & I \end{bmatrix}
 ++++
 
-with innovation covariance stem:[S = H_a P^- H_a^T + R_a + Q_{ab}], stem:[R_a = \sigma_a^2 I] (`accelerometerNoiseStandardDeviation`)
-and stem:[Q_{ab}] the covariance of the external acceleration. It is adaptively estimated with Suh's method (default) or
+with innovation covariance
+
+[stem]
+++++
+S = H_a P^- H_a^T + s \, (R_a + Q_{ab}), \qquad s = s_{rate} \, s_{gate}
+++++
+
+stem:[R_a = \sigma_a^2 I] (`accelerometerNoiseStandardDeviation`) and stem:[Q_{ab}] the covariance of the external
+acceleration. It is adaptively estimated with Suh's method (default) or
 Sabatini's (`SuhExternalAccelerationCovarianceMatrixEstimator`, `SabatiniExternalAccelerationCovarianceMatrixEstimator`), so
 the gain drops while the device accelerates. The gain is stem:[K = P^- H_a^T S^{-1}], and the covariance is updated in Joseph
-form (valid for any gain).
+form (valid for any gain) with the same scaled measurement covariance. The two factors of stem:[s] are described below.
+
+==== Rate scaling of the measurement covariance
+
+[stem]
+++++
+s_{rate} = \frac{\Delta t_{ref}}{\Delta t}, \qquad \Delta t_{ref} = 0.02 \ \mathrm{s}
+++++
+
+(`KalmanAccelerometerCorrector.REFERENCE_TIME_INTERVAL_SECONDS`, 50 Hz; stem:[\Delta t] is the corrector's
+`timeIntervalSeconds`, set by the processor on every sample; zero or a non finite value disables the scaling). The error
+of the accelerometer as a tilt reference is dominated by errors that are correlated in time (external acceleration,
+vibration, bias), not by white noise, so sampling faster adds no information. With a covariance fixed per sample, a
+filter fed at 500 Hz followed the accelerometer ten times faster than at 50 Hz. Multiplying the measurement covariance by
+the sample rate relative to 50 Hz keeps the information per second, and therefore the time constant of the correction,
+the same at any rate: `accelerometerNoiseStandardDeviation` is the standard deviation of one sample at 50 Hz.
+
+Suh's residual windows are still counted in samples (the covariance of the last 3 residuals, tested over the last
+2 + 1 samples, that is 60 ms at 50 Hz and 6 ms at 500 Hz). They only decide how quickly an external acceleration is
+detected; the rate at which the accelerometer corrects the attitude does not depend on them, because stem:[Q_{ab}] is
+scaled together with stem:[R_a].
+
+==== Gates
 
 Two gates protect the update:
 
@@ -180,15 +232,38 @@ Two gates protect the update:
   dynamics make the direction meaningless. `isLastAccelerometerUpdateAccepted` reports it.
 * *Innovation gate with noise inflation.* Slow horizontal accelerations do not change the norm of the specific force, so
   the gate above cannot see them, and without protection the filter learns them as gyroscope bias. When the squared
-  Mahalanobis distance stem:[d^2 = z_a^T S^{-1} z_a] exceeds 11.34 (chi-squared, 3 degrees of freedom, 99 %), the
-  measurement noise is multiplied by stem:[d^2 / 11.34], so the filter coasts on the gyroscope. The attitude can still be
-  disturbed by up to the apparent tilt stem:[\arcsin(a / g)] (bounded, see <<limits>>).
+  Mahalanobis distance stem:[d^2 = r_a^T S_1^{-1} r_a] of the residual stem:[r_a = z_a - H_a x^-] exceeds 11.34
+  (chi-squared, 3 degrees of freedom, 99 %), stem:[s_{gate} = d^2 / 11.34] (otherwise 1), so the filter coasts on the
+  gyroscope. The test uses the covariance of one sample, stem:[S_1 = H_a P^- H_a^T + R_a + Q_{ab}]; the rate factor is
+  applied on top. The attitude can still be disturbed by a fraction of the apparent tilt stem:[\arcsin(a / g)] (see
+  <<limits>>).
 
-Without magnetometer, `restrictHeadingCorrection` projects the rows of the gain that belong to the attitude error and the
-gyroscope bias onto the plane perpendicular to the predicted specific force direction stem:[u],
-stem:[K \leftarrow (I - u u^T) K]. Heading and the bias along gravity are not observable by the accelerometer, and small
-residuals would otherwise leak into them through the covariance, producing spurious heading corrections and a wandering
-bias estimate.
+[[relative-restriction]]
+==== Restriction to roll and pitch without magnetometer
+
+Heading and the gyroscope bias along gravity are not observable by the accelerometer. Without magnetometer nothing else
+observes them, so `restrictHeadingCorrection` (set by the processor when `useMagnetometer = false`) does two things, with
+stem:[u] the vertical (the predicted specific force direction) in body coordinates:
+
+* *Covariance.* Before the update, the uncertainty of the two unobservable states is removed from the predicted
+  covariance:
++
+[stem]
+++++
+P^- \leftarrow T \, P^- \, T^T, \qquad T = \operatorname{diag}(I - u u^T, \; I - u u^T, \; I)
+++++
++
+Without a heading reference those variances grow without bound (the heading one with stem:[t^3], because it integrates the
+random walk of the bias). As the estimated vertical moves slightly from sample to sample, that uncertainty leaks into roll
+and pitch, the gain grows, and the attitude and the observable gyroscope bias follow the accelerometer noise instead of
+converging. In relative mode the heading is arbitrary, so its error is defined as zero instead of being tracked.
+* *Gain.* The rows of the gain that belong to the attitude error and to the gyroscope bias are projected onto the plane
+  perpendicular to stem:[u], stem:[K \leftarrow (I - u u^T) K], so residuals never produce a heading correction or a bias
+  about gravity.
+
+Two consequences: the covariance is singular along those directions by construction (it stays positive semi-definite),
+and the *yaw variance reported in relative mode is not meaningful*; only the roll and pitch variances are. With these two
+steps the observable part of the gyroscope bias converges with noisy sensors (see <<measured>>).
 
 Finally the error quaternion is injected, stem:[q \leftarrow q \otimes [1, q_e]^T / \lVert \cdot \rVert], and stem:[q_e] is set to zero.
 
@@ -202,7 +277,7 @@ date, in NED) rotated to the body frame:
 z_m = y_m - C \, m_n, \qquad H_m = \begin{bmatrix} 2 \left[ C m_n \right]_\times & 0 & 0 \end{bmatrix}
 ++++
 
-`magnetometerNoiseStandardDeviation` (tesla, default 0.5 µT) gives stem:[R_m]. The update has three protections:
+`magnetometerNoiseStandardDeviation` (tesla, default 0.5 µT) gives stem:[R_m]. The update has four protections:
 
 * *Norm gate* (`magnetometerNormTolerance`, the corrector's `maxRelativeNormDeviation`, default 0.5):
   the measurement is rejected when stem:[\left| \lVert y_m \rVert - \lVert m_n \rVert \right| > 0.5 \lVert m_n \rVert]. It rejects
@@ -212,14 +287,19 @@ z_m = y_m - C \, m_n, \qquad H_m = \begin{bmatrix} 2 \left[ C m_n \right]_\times
 * *Yaw-only gain* (`useYawOnlyMagnetometerGain`, the corrector's `yawOnlyGain`, default on): the measurement matrix is
   multiplied by stem:[r_3 r_3^T], with stem:[r_3 = C [0, 0, 1]^T] the NED down axis in body coordinates, so the magnetometer can
   only rotate the attitude about the vertical and a magnetic disturbance can never tilt it.
+* *Innovation gate with noise inflation.* A disturbance can keep the norm and the dip of the field and still rotate it
+  horizontally, which the two gates above cannot see. As for the accelerometer, when the squared Mahalanobis distance of
+  the residual, stem:[d^2 = r_m^T S_m^{-1} r_m] with stem:[S_m = H_m P H_m^T + R_m], exceeds 11.34 (chi-squared, 3 degrees
+  of freedom, 99 %), stem:[R_m] is multiplied by stem:[d^2 / 11.34] (the corrector's `noiseScale`, 1 otherwise), so such a
+  measurement is no longer fused at full gain. The measurement is still used, with a smaller gain.
 
-`isLastMagnetometerUpdateAccepted` reports whether the last sample was used.
+`isLastMagnetometerUpdateAccepted` reports whether the last sample passed the norm and dip gates.
 
 === 4. Covariance conditioning
 
 After the updates the covariance is symmetrised, stem:[P \leftarrow (P + P^T)/2], and the diagonal is clamped to be non
-negative, so round-off cannot make stem:[P] lose symmetry or positive semi-definiteness (verified over a simulated
-10 minute run by `KalmanScenariosTest`).
+negative, so round-off cannot make stem:[P] lose symmetry or positive semi-definiteness (verified over simulated
+10 minute runs at 50 and 500 Hz, with and without magnetometer, by `KalmanScenariosTest`).
 
 == Outputs
 
@@ -227,7 +307,8 @@ negative, so round-off cannot make stem:[P] lose symmetry or positive semi-defin
 (optionally) the Euler angles, the *covariances* (quaternion and Euler angles, on request) and the estimated
 *gyroscope bias* (rad/s) and *accelerometer bias* (m/s^2^) as 3x1 matrices. The estimator owns those matrices: copy them to
 keep them. Listeners are called on the collector thread, not on the main thread. The sample app shows them (see
-xref:sample-app.adoc[Sample app]).
+xref:sample-app.adoc[Sample app]). Without magnetometer the yaw variance is not meaningful (see <<relative-restriction>>).
+The absolute attitude is referred to true north when a location is provided and to magnetic north otherwise.
 
 == Parameters
 
@@ -244,9 +325,30 @@ xref:sample-app.adoc[Sample app]).
 |Gyroscope noise PSD. A larger value trusts the gyroscope less and follows gravity and the magnetic field faster.
 Use `GyroscopeNoiseEstimator` (xref:calibration.adoc[Calibration]) for a measured value.
 
+|`gyroscopeBiasNoisePsd`
+|1e-8 (rad/s)^2^/s
+|Random walk of the gyroscope bias. A larger value lets the estimated bias change faster and makes it noisier.
+
+|`accelerometerBiasNoisePsd`
+|1e-8 (m/s^2^)^2^/s
+|Random walk of the accelerometer bias, with the same effect.
+
+|`initialGyroscopeBiasVariance` (processor)
+|1e-7 (rad/s)^2^
+|Gyroscope bias variance assumed at initialisation. Applies the next time the filter is initialised.
+
+|`initialAccelerometerBiasVariance` (processor)
+|1e-3 (m/s^2^)^2^
+|Accelerometer bias variance assumed at initialisation. Applies the next time the filter is initialised.
+
+|`maxTimeIntervalSeconds` (processor)
+|1 s
+|Longest interval between samples that is integrated. A longer gap, or a timestamp that goes back, resets the filter.
+
 |`accelerometerNoiseStandardDeviation`
 |0.015 m/s^2^
-|Accelerometer noise. A smaller value gives a larger accelerometer gain.
+|Accelerometer noise of one sample at 50 Hz (the covariance is scaled with the sample rate). A smaller value gives a
+larger accelerometer gain.
 
 |`magnetometerNoiseStandardDeviation`
 |0.5e-6 T
@@ -286,8 +388,10 @@ Use `GyroscopeNoiseEstimator` (xref:calibration.adoc[Calibration]) for a measure
 reference derived from the first magnetometer sample are used.
 |===
 
-Rates vary by device and delay setting (50 Hz to 500 Hz); because all noises are densities scaled by stem:[\Delta t], the same
-tuning is valid at all of them (see xref:simulation-tests.adoc[Simulation tests]).
+Rates vary by device and delay setting (50 Hz to 500 Hz). The process noises are densities integrated over
+stem:[\Delta t] and the accelerometer measurement covariance is scaled by stem:[\Delta t_{ref} / \Delta t], so the same
+tuning is valid at all of them (see xref:simulation-tests.adoc[Simulation tests]). The magnetometer covariance is per
+sample.
 
 [[limits]]
 == Assumptions and limits
@@ -297,32 +401,56 @@ tuning is valid at all of them (see xref:simulation-tests.adoc[Simulation tests]
 * Biases are only observable with enough rotation; the accelerometer bias is weakly observable. The gyroscope bias about
   gravity is not observable without the magnetometer.
 * Slow external accelerations (horizontal, below about 1 Hz) cannot be told from tilt with a gravity reference. The
-  innovation gate keeps the attitude from learning them as bias, but the attitude can still be disturbed by up to
-  stem:[\arcsin(a/g)]. The slow translation scenario shows an error that *grows with the sample rate in relative mode*;
-  it is asserted only against that bound (`slowTranslationAndReturn_kalmanAttitudeIsConstant`).
-* With noisy sensors and no magnetometer, the observable gyroscope bias estimate wanders (1.2e-3 rad/s at 50 Hz and 3.1e-3 rad/s
-  at 200 Hz after 120 s in the simulation) and does not converge to the injected bias. That scenario is an `@Ignore`d test in
-  `KalmanScenariosTest` asserting the correct behaviour. With the magnetometer the bias converges (3e-4 rad/s with noise,
-  below 1e-5 rad/s noise-free).
-* Relative mode has no heading reference: the heading is only as good as the gyroscope after calibration.
+  innovation gate keeps the attitude from learning them as bias, but the attitude is still disturbed by a fraction of the
+  apparent tilt stem:[\arcsin(a/g)] (14.5° in the slow translation scenario). In that scenario the maximum error of the
+  relative mode is 0.95°, 1.04° and 1.06° at 50, 200 and 500 Hz, the same at every rate because of the rate scaling
+  (asserted below 1.5°).
+* The filter is initialised by leveling a single sample. If the device is accelerating at that moment (within
+  `accelerationGate`), the initial tilt is wrong by the apparent tilt and is removed only slowly afterwards. In the slow
+  translation scenario (4 s) the first sample carries the peak acceleration, and the
+  absolute mode shows a maximum error of 12.62° at every rate for that reason (asserted below 13.3°). Start the estimator
+  with the device still.
+* Relative mode has no heading reference: the heading is only as good as the gyroscope after calibration, the gyroscope
+  bias about the vertical is not estimated, and the reported yaw variance is not meaningful.
+* The accelerometer correction assumes time-correlated errors (rate scaling). With a device that is really at rest and an
+  accelerometer with white noise only, a rate above 50 Hz is not used to average the noise faster.
 * The estimator cannot provide position: this is a 3DoF filter (see xref:pose-estimators.adoc[Pose estimators]).
 
+[[measured]]
 == Measured behaviour
 
-`KalmanScenariosTest` runs the same tuning at 50, 200 and 500 Hz: static face-up converges to identity and tilted static to
-the true roll and pitch; with the magnetometer a 90° heading error converges in 0.82 s, 0.205 s and 0.082 s at 50, 200 and
-500 Hz; the covariance of a 10 minute run stays symmetric and positive semi-definite (smallest relative eigenvalue 1.5e-5).
-See xref:simulation-tests.adoc[Simulation tests] for the benchmark against the other attitude processors.
+`KalmanScenariosTest` runs the same tuning at 50, 200 and 500 Hz (simulated sensors, see
+xref:simulation-tests.adoc[Simulation tests] for the benchmark against the other attitude processors):
+
+* Static face-up converges to identity, and tilted static from a wrong start (17.4°) to the true roll and pitch (final
+  tilt error 0.24°, 0.06° and 0.02°).
+* *Gyroscope bias without magnetometer, noisy sensors* (gyroscope noise 1e-3 rad/s, accelerometer noise 0.02 m/s^2^,
+  tilted static, bias norm 1.2e-2 rad/s): the error of the observable component (perpendicular to gravity) after 120 s is
+  1.8e-4, 1.9e-5 and 7.2e-5 rad/s at 50, 200 and 500 Hz, and 5.6e-5 rad/s after 600 s at 50 Hz, so it does not wander
+  afterwards (limit 1e-3 rad/s); the final tilt error is below 0.05°. Noise-free it is below 1e-9 rad/s.
+* *Gyroscope bias with magnetometer*: every axis converges, within 7e-5 rad/s with the same gyroscope and accelerometer noise plus
+  magnetometer noise, and within 2e-5 rad/s noise-free, after 120 s (limit 2e-3 rad/s).
+* With the magnetometer a 90° heading error is below 1° after 0.06 s, 0.015 s and 0.006 s at 50, 200 and 500 Hz, that is
+  three sample intervals at every rate (the magnetometer covariance is per sample).
+* The covariance of 10 minute runs at 50 and 500 Hz, with and without magnetometer, stays symmetric and positive
+  semi-definite. The smallest relative eigenvalue is 1.5e-5 with the magnetometer; without it the covariance is singular
+  by construction (see <<relative-restriction>>) and the smallest relative eigenvalue is zero to rounding (-3e-19, limit
+  -1e-9).
+
+`AttitudeScenariosTest` adds the slow translation errors quoted in <<limits>> and the noise at rest with typical phone
+sensor errors, 0.03° to 0.24° depending on the mode and rate (limit 1°).
 
 == Sources and the Suh decision
 
 The filter structure is Suh's indirect Kalman filter with adaptive estimation of external acceleration (the nominal quaternion,
 the 9 element error state, the Suh and Sabatini estimators of the external acceleration covariance). The magnetometer
 restriction to the heading (yaw-only gain), the stem:[Q_d = Q_c \Delta t] discretisation and the default noise values follow *Dang
-and Suh 2021* (Sensors 21(10), PMC8156317). *Suh's original paper (2010) was not consulted*: its equation numbers cited in the
-KDoc of the correctors come from secondary sources, and the numbers that are not in Dang and Suh were chosen and validated
-by the simulation scenarios instead. Anything that is not in these references (the gates, the innovation inflation, the
-conditioning of stem:[P], the bias priors, the leveling initialisation) is an engineering addition of this library.
+and Suh 2021* (Sensors 21(10), PMC8156317). *Suh's original paper (2010) was not consulted*, so neither the code nor this
+page cites its equation numbers: the method is implemented as restated by Dang and Suh, and the values that are not in
+Dang and Suh were chosen and validated by the simulation scenarios instead. Anything that is not in these references (the
+gates, the innovation inflation of both correctors, the rate scaling of the accelerometer covariance, the restriction of
+the gain and the covariance in relative mode, the conditioning of stem:[P], the bias priors and random walks, the leveling
+initialisation and its gate, the reset on timestamp gaps) is an engineering addition of this library.
 
 == References
 

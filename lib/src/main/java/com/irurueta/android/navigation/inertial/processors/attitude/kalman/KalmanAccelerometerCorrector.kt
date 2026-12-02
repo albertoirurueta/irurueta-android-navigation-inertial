@@ -93,6 +93,21 @@ class KalmanAccelerometerCorrector(
      * accelerometer only corrects roll, pitch and the gyroscope bias perpendicular to gravity. The
      * covariance is still updated in Joseph form, which is valid for any gain.
      */
+    /**
+     * Time interval between this accelerometer sample and the previous one, expressed in
+     * seconds. The measurement covariance is multiplied by
+     * [REFERENCE_TIME_INTERVAL_SECONDS] / [timeIntervalSeconds], see [correct]. Zero (default)
+     * or a non finite value disables the scaling.
+     *
+     * @throws IllegalArgumentException if provided value is negative.
+     */
+    var timeIntervalSeconds: Double = 0.0
+        @Throws(IllegalArgumentException::class)
+        set(value) {
+            require(!(value < 0.0))
+            field = value
+        }
+
     var restrictHeadingCorrection: Boolean = false
 
     /**
@@ -372,6 +387,11 @@ class KalmanAccelerometerCorrector(
     private var sabatiniQabEstimator =
         SabatiniExternalAccelerationCovarianceMatrixEstimator(accelerometerNoiseStandardDeviation)
 
+    init {
+        nedGravityMatrix.initialize(0.0)
+        nedGravityMatrix.setElementAtIndex(2, -gravityNorm)
+    }
+
     /**
      * Resets this corrector instance to its initial state.
      */
@@ -403,6 +423,10 @@ class KalmanAccelerometerCorrector(
         ha.setSubmatrix(0, 0, 2, 2, skewBodyGravityMatrix)
         ha.setSubmatrix(0, 6, 2, 8, identity3)
 
+        if (restrictHeadingCorrection) {
+            projectCovarianceOutOfHeadingDirection()
+        }
+
         // compute accelerometer measurement error (za)
         nedBodyAccelerationTriad.getValuesAsMatrix(bodyAccelerationMatrix)
         bodyAccelerationMatrix.subtract(bodyGravityMatrix, accelerometerMeasurementError)
@@ -413,7 +437,6 @@ class KalmanAccelerometerCorrector(
 
         // Compute accelerometer Kalman gain
         /*
-        % [Eq. 19a Suh]
         % K_a: Accelerometer Kalman gain
         K_a = P__next_prev * H_a' / S_a;
          */
@@ -423,8 +446,9 @@ class KalmanAccelerometerCorrector(
         accelerometerResidual.add(accelerometerMeasurementError)
 
         Utils.inverse(sa, invSa)
-        noiseScale = computeNoiseScale()
-        if (noiseScale > 1.0) {
+        // the innovation test uses the noise of one sample; the rate factor is applied on top
+        noiseScale = computeNoiseScale() * rateFactor()
+        if (noiseScale != 1.0) {
             // the residual is not explained by the covariances (e.g. slow external acceleration,
             // which is not visible in the norm of the specific force): the measurement noise is
             // inflated in proportion so that the gain, and hence the pull on the attitude and the
@@ -450,7 +474,6 @@ class KalmanAccelerometerCorrector(
 
         /*
         %% 6. Compute residual in the accelerometer measurement update:
-        % [Eq. 19b (partial) Suh and Eq. pre-29 Suh]
         % r_a: Residual in the accelerometer measurement update
         r_a(:,1) = z_a - H_a * x_hat__next_prev;     % r_a(:,1) = the most recent r_a
          */
@@ -458,7 +481,6 @@ class KalmanAccelerometerCorrector(
 
         /*
         %% 7. Update the state vector:
-        % [Eq. 19b Suh]
         % x_hat_a__next_next: Updated state
         x_hat_a__next_next = x_hat__next_prev + K_a * (r_a(:,1));
         */
@@ -491,7 +513,6 @@ class KalmanAccelerometerCorrector(
 
         /*
         %% 8. Update the covariance matrix:
-        % [Eq. 19c Suh]
         % P_a__next_next: State covariance matrix
         temp = eye(9) - K_a * H_a;
         */
@@ -528,13 +549,11 @@ class KalmanAccelerometerCorrector(
         /*
         %% 9. Update the attitude quaternion
 
-        % [Eq. 20a Suh]
         % Extract the imaginary part of the attitude error quaternion from the state vector
         % q_e : Orientation error (3x1) vector (i.e, the vector part of the error quaternion)
         q_e = x_hat_a__next_next(1:3);
         */
         /*
-        % [Eq. 6 Suh]
         % Create the attitude error quaternion
         % q_tilde_e: Orientation error (4x1) quaternion
         q_tilde_e = [1; q_e];
@@ -545,14 +564,12 @@ class KalmanAccelerometerCorrector(
         errorQ.d = kalmanStateAccelerometerCorrected.getElementAtIndex(2)
 
         /*
-        % [Eq. 20b Suh] (and [Eq. 5 Suh])
         % Compute the new attitude quaternion
         q_hat__next_next = quatMultiplication(q_hat__next_prev, q_tilde_e);
         */
         Quaternion.product(predictedBodyQ, errorQ, bodyQ, predictedNedQJacobian, null)
 
         /*
-        % [Eq. 20c Suh]
         % Normalize the quaternion
         q_hat__next_next = q_hat__next_next / norm(q_hat__next_next);
         */
@@ -572,7 +589,6 @@ class KalmanAccelerometerCorrector(
         }
 
         /*
-        % [Eq. 20d Suh]
         % Set q_e to zero (i.e., set the first 3 elements of the state array to 0)
         x_hat_a__next_next(1:3) = zeros(3,1);
         */
@@ -594,6 +610,29 @@ class KalmanAccelerometerCorrector(
      *
      * @return factor greater than or equal to 1.
      */
+    /**
+     * Factor that makes the correction independent of the sample rate.
+     *
+     * The error of the accelerometer as a tilt reference is dominated by errors that are
+     * correlated in time (external acceleration, vibration, bias), not by white noise, so
+     * sampling faster does not add information. With a covariance fixed per sample, a filter fed
+     * at 500 Hz would follow the accelerometer 10 times faster than at 50 Hz. Multiplying the
+     * measurement covariance by the sample rate relative to
+     * 1 / [REFERENCE_TIME_INTERVAL_SECONDS] keeps the information per second, and hence the
+     * time constant of the correction, the same at any rate.
+     *
+     * @return factor to apply to the measurement covariance, 1.0 when the time interval is not
+     * known.
+     */
+    private fun rateFactor(): Double {
+        val dt = timeIntervalSeconds
+        return if (dt > 0.0 && dt.isFinite()) {
+            REFERENCE_TIME_INTERVAL_SECONDS / dt
+        } else {
+            1.0
+        }
+    }
+
     private fun computeNoiseScale(): Double {
         var mahalanobis = 0.0
         for (i in 0 until AccelerationTriad.COMPONENTS) {
@@ -635,6 +674,53 @@ class KalmanAccelerometerCorrector(
                         column,
                         ka.getElementAt(offset + i, column) - u[i] * dot
                     )
+                }
+            }
+        }
+    }
+
+    /**
+     * Removes from the predicted covariance the uncertainty of the states that gravity cannot
+     * observe: the attitude error about the vertical (heading) and the gyroscope bias along the
+     * vertical, `P <- T * P * T'` with `T = diag(I - u * u', I - u * u', I)` and `u` the vertical
+     * in body coordinates.
+     *
+     * Without a heading reference those two variances grow without bound (the heading one with
+     * the cube of time). As the estimated vertical moves slightly from sample to sample, that
+     * uncertainty leaks into roll and pitch, the gain grows and the attitude and the gyroscope
+     * bias follow the accelerometer noise. In relative mode the heading is arbitrary, so its
+     * error is defined as zero instead of being tracked.
+     */
+    private fun projectCovarianceOutOfHeadingDirection() {
+        val fx = bodyGravityMatrix.getElementAtIndex(0)
+        val fy = bodyGravityMatrix.getElementAtIndex(1)
+        val fz = bodyGravityMatrix.getElementAtIndex(2)
+        val norm = sqrt(fx * fx + fy * fy + fz * fz)
+        if (!(norm > 0.0)) {
+            return
+        }
+        val u = doubleArrayOf(fx / norm, fy / norm, fz / norm)
+        val p = kalmanErrorCovPostPredicted
+        for (block in 0 until 2) {
+            val offset = block * AngularSpeedTriad.COMPONENTS
+            // rows: P <- T * P
+            for (column in 0 until KALMAN_FILTER_DYNAMIC_PARAMETERS) {
+                var dot = 0.0
+                for (i in 0 until AngularSpeedTriad.COMPONENTS) {
+                    dot += u[i] * p.getElementAt(offset + i, column)
+                }
+                for (i in 0 until AngularSpeedTriad.COMPONENTS) {
+                    p.setElementAt(offset + i, column, p.getElementAt(offset + i, column) - u[i] * dot)
+                }
+            }
+            // columns: P <- P * T'
+            for (row in 0 until KALMAN_FILTER_DYNAMIC_PARAMETERS) {
+                var dot = 0.0
+                for (i in 0 until AngularSpeedTriad.COMPONENTS) {
+                    dot += u[i] * p.getElementAt(row, offset + i)
+                }
+                for (i in 0 until AngularSpeedTriad.COMPONENTS) {
+                    p.setElementAt(row, offset + i, p.getElementAt(row, offset + i) - u[i] * dot)
                 }
             }
         }
@@ -686,16 +772,10 @@ class KalmanAccelerometerCorrector(
 
         // Compute accelerometer residual covariance matrix
         /*
-        % [Eq. 19a (partial) Suh]
         % S_a: Accelerometer residual covariance matrix
         S_a = H_a * P__next_prev * H_a' + R_a + Q_hat_a_b;
         */
         sa.add(qab)
-    }
-
-    init {
-        nedGravityMatrix.initialize(0.0)
-        nedGravityMatrix.setElementAtIndex(2, -gravityNorm)
     }
 
     companion object {
@@ -736,5 +816,11 @@ class KalmanAccelerometerCorrector(
          * noise is inflated (chi squared, 3 degrees of freedom, 99%).
          */
         private const val INNOVATION_GATE = 11.34
+
+        /**
+         * Sampling interval, expressed in seconds, at which the measurement covariance is used
+         * unscaled (50 Hz, the rate at which the noise defaults were tuned).
+         */
+        const val REFERENCE_TIME_INTERVAL_SECONDS = 0.02
     }
 }

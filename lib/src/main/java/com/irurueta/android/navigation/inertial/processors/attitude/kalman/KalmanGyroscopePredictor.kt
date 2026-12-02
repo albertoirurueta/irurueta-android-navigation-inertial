@@ -40,9 +40,11 @@ import com.irurueta.navigation.inertial.calibration.gyroscope.YuanQuaternionStep
  * `x <- Phi * x`, `P <- Phi * P * Phi' + Qd`, where `Phi = exp(A * dt)` and
  * `A = [-[w]x, -I/2, 0; 0, 0, 0; 0, 0, 0]` (`w` being the angular speed in NED, [nedBodyAngularSpeedTriad]).
  *
- * The continuous process noise is `Qc = diag(psd / 4 * I3, BG * I3, BG * I3)` where `psd` is
- * [gyroscopeNoisePsd] in (rad/s)^2/Hz and `BG = 1e-6` is a small random walk that keeps the bias
- * states from freezing. It is a power spectral density, so it is never divided by `dt`: the
+ * The continuous process noise is `Qc = diag(psd / 4 * I3, qbg * I3, qba * I3)` where `psd` is
+ * [gyroscopeNoisePsd] in (rad/s)^2/Hz, and `qbg` ([gyroscopeBiasNoisePsd], (rad/s)^2/s) and `qba`
+ * ([accelerometerBiasNoisePsd], (m/s^2)^2/s) are the random walks of the biases, which keep the
+ * bias states from freezing. They have different units, so they are separate settings. It is a
+ * power spectral density, so it is never divided by `dt`: the
  * discrete covariance `Qd` is obtained by integrating it over the interval ([timeIntervalSeconds]),
  * which is `Qc * dt` for small intervals, so the filter behaves the same at 50 Hz and at 500 Hz.
  * A zero, negative or non finite interval makes the prediction a no-op.
@@ -54,14 +56,20 @@ import com.irurueta.navigation.inertial.calibration.gyroscope.YuanQuaternionStep
  * @param processNoiseCovarianceMethod method to estimate process noise covariance matrix.
  * @param quaternionStepIntegratorType method to integrate quaternions on each measurement.
  * @property gyroscopeNoisePsd gyroscope noise PSD.
+ * @property gyroscopeBiasNoisePsd PSD of the gyroscope bias random walk expressed in
+ * (rad/s)^2/s. The standard deviation of the bias change after `t` seconds is `sqrt(psd * t)`.
+ * @property accelerometerBiasNoisePsd PSD of the accelerometer bias random walk expressed in
+ * (m/s^2)^2/s.
+ * @throws IllegalArgumentException if any PSD is negative or not finite.
  */
 class KalmanGyroscopePredictor(
     phiMatrixMethod: PhiMatrixMethod = PhiMatrixMethod.PRECISE,
     processNoiseCovarianceMethod: ProcessNoiseCovarianceMethod = ProcessNoiseCovarianceMethod.PRECISE,
     quaternionStepIntegratorType: QuaternionStepIntegratorType = QuaternionStepIntegratorType.RUNGE_KUTTA,
     val gyroscopeNoisePsd: Double = DEFAULT_GYROSCOPE_NOISE_PSD,
-    ) {
-
+    val gyroscopeBiasNoisePsd: Double = DEFAULT_GYROSCOPE_BIAS_NOISE_PSD,
+    val accelerometerBiasNoisePsd: Double = DEFAULT_ACCELEROMETER_BIAS_NOISE_PSD
+) {
     /**
      * Contains gyroscope data expressed in NED coordinates respect to body.
      */
@@ -238,6 +246,13 @@ class KalmanGyroscopePredictor(
     private val phiTransposed =
         Matrix(KALMAN_FILTER_DYNAMIC_PARAMETERS, KALMAN_FILTER_DYNAMIC_PARAMETERS)
 
+    init {
+        require(gyroscopeBiasNoisePsd >= 0.0 && gyroscopeBiasNoisePsd.isFinite())
+        require(accelerometerBiasNoisePsd >= 0.0 && accelerometerBiasNoisePsd.isFinite())
+        qbg.multiplyByScalar(gyroscopeBiasNoisePsd)
+        qba.multiplyByScalar(accelerometerBiasNoisePsd)
+    }
+
     /**
      * Resets internal parameter.
      */
@@ -252,9 +267,9 @@ class KalmanGyroscopePredictor(
         // set small values for bias matrices in continuous time process noise covariance matrix
         // to avoid bias components being stuck at a given value
         Matrix.identity(qbg)
-        qbg.multiplyByScalar(BG)
+        qbg.multiplyByScalar(gyroscopeBiasNoisePsd)
         Matrix.identity(qba)
-        qba.multiplyByScalar(BG)
+        qba.multiplyByScalar(accelerometerBiasNoisePsd)
 
         // reset Kalman filter matrices
         kalmanStatePrePredicted.initialize(0.0)
@@ -427,11 +442,6 @@ class KalmanGyroscopePredictor(
         }
     }
 
-    init {
-        qbg.multiplyByScalar(BG)
-        qba.multiplyByScalar(BG)
-    }
-
     companion object {
         /**
          * Kalman filter's number of dynamic parameters.
@@ -454,8 +464,16 @@ class KalmanGyroscopePredictor(
         const val DEFAULT_GYROSCOPE_NOISE_PSD = 1e-7
 
         /**
-         * Small value to avoid process noise bias components being stuck.
+         * Default PSD of the gyroscope bias random walk expressed in (rad/s)^2/s: the bias is
+         * allowed to change 1e-4 rad/s (0.006 degrees/s) in one second and 1e-3 rad/s in 100
+         * seconds, which follows the thermal drift of a phone gyroscope without letting the
+         * bias follow the accelerometer noise.
          */
-        private const val BG = 1e-6
+        const val DEFAULT_GYROSCOPE_BIAS_NOISE_PSD = 1e-8
+
+        /**
+         * Default PSD of the accelerometer bias random walk expressed in (m/s^2)^2/s.
+         */
+        const val DEFAULT_ACCELEROMETER_BIAS_NOISE_PSD = 1e-8
     }
 }
