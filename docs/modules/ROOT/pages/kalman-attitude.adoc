@@ -431,7 +431,12 @@ xref:simulation-tests.adoc[Simulation tests] for the benchmark against the other
 * *Gyroscope bias with magnetometer*: every axis converges, within 7e-5 rad/s with the same gyroscope and accelerometer noise plus
   magnetometer noise, and within 2e-5 rad/s noise-free, after 120 s (limit 2e-3 rad/s).
 * With the magnetometer a 90° heading error is below 1° after 0.06 s, 0.015 s and 0.006 s at 50, 200 and 500 Hz, that is
-  three sample intervals at every rate (the magnetometer covariance is per sample).
+  three sample intervals at every rate. Before the magnetometer innovation gate it took 41 samples (0.82 s at 50 Hz): the
+  first update is a linearised correction of a 90° error, so it removes only part of it (to 37°), yet it collapsed the
+  attitude variance from 0.6 to 1e-4 and left the remaining error to be corrected at a low gain. The gate inflates the
+  magnetometer noise for such an inconsistent residual, so the variance stays in proportion to the real error (0.02 after
+  the first update) and the next two updates still have a high gain. The magnetometer covariance is per sample, so the
+  count of samples, not the time, is what stays constant across rates.
 * The covariance of 10 minute runs at 50 and 500 Hz, with and without magnetometer, stays symmetric and positive
   semi-definite. The smallest relative eigenvalue is 1.5e-5 with the magnetometer; without it the covariance is singular
   by construction (see <<relative-restriction>>) and the smallest relative eigenvalue is zero to rounding (-3e-19, limit
