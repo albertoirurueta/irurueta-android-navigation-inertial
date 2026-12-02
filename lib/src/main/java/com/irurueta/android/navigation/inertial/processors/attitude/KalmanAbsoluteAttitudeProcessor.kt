@@ -990,9 +990,7 @@ class KalmanAbsoluteAttitudeProcessor(
 
         refreshMagneticReferenceIfStale()
 
-        val dbgPrior = Matrix(kalmanErrorCovCorrected)
         predict()
-        if (dbgCount in 20..24) { val pp = kalmanErrorCovCorrected; println("DBGQ|prior Pxx=%.3e Pxb=%.3e Pbb=%.3e|post Pxx=%.3e Pxb=%.3e Pbb=%.3e|dt=%.4f".format(dbgPrior.getElementAt(0,0),dbgPrior.getElementAt(0,3),dbgPrior.getElementAt(3,3),pp.getElementAt(0,0),pp.getElementAt(0,3),pp.getElementAt(3,3), timeIntervalSeconds)) }
         symmetrize(kalmanErrorCovCorrected)
 
         if (abs(accelerationNorm() - gravityNorm) <= accelerationGate) {
@@ -1014,12 +1012,9 @@ class KalmanAbsoluteAttitudeProcessor(
         }
         symmetrize(kalmanErrorCovCorrected)
 
-        dbgCount++
-        if (dbgCount % 25 == 1) println("DBGP|n=$dbgCount|P=" + (0..8).joinToString(","){"%.2e".format(kalmanErrorCovCorrected.getElementAt(it,it))} + "|qd=" + (0..8).joinToString(","){"%.2e".format(gyroscopePredictor.kalmanErrorCovPostPredicted.getElementAt(it,it))} + "|Pxbx=%.2e Pxby=%.2e Pybx=%.2e Pyby=%.2e Pxy=%.2e".format(kalmanErrorCovCorrected.getElementAt(0,3),kalmanErrorCovCorrected.getElementAt(0,4),kalmanErrorCovCorrected.getElementAt(1,3),kalmanErrorCovCorrected.getElementAt(1,4),kalmanErrorCovCorrected.getElementAt(0,1)) + "|bg=" + (3..8).joinToString(","){"%.4f".format(kalmanStateCorrected.getElementAtIndex(it))})
         publish()
         return true
     }
-    private var dbgCount = 0
 
     /**
      * Resets internal parameters so that the filter returns to its initial state: attitude,
