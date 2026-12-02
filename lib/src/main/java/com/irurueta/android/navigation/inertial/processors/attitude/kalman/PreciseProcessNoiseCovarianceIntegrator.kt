@@ -19,14 +19,20 @@ package com.irurueta.android.navigation.inertial.processors.attitude.kalman
 import com.irurueta.algebra.Matrix
 import com.irurueta.android.navigation.inertial.processors.attitude.ProcessNoiseCovarianceMethod
 import com.irurueta.numerical.ExponentialMatrixEstimator
-import com.irurueta.numerical.integration.IntegrationException
-import com.irurueta.numerical.integration.IntegratorType
-import com.irurueta.numerical.integration.MatrixIntegrator
-import com.irurueta.numerical.integration.MatrixSingleDimensionFunctionEvaluatorListener
-import com.irurueta.numerical.integration.QuadratureType
 
 /**
- * Integrates continuous time process noise covariance matrix.
+ * Integrates continuous time process noise covariance matrix exactly.
+ *
+ * The discrete process noise covariance is:
+ * `Qd = integral(0..dt) e^(A*t) * Q * (e^(A*t))' dt`
+ *
+ * It is computed with Van Loan's method (C. F. Van Loan, "Computing integrals involving the
+ * matrix exponential", IEEE Trans. Automatic Control, 1978): the exponential of the block matrix
+ * `M = [-A, Q; 0, A'] * dt` is `[F1, G; 0, F2]`, where `F2' = e^(A*dt)` and `Qd = F2' * G`.
+ * This needs a single matrix exponential per call and, unlike a numerical quadrature with a
+ * relative convergence criterion, it is exact and well conditioned for the very small time
+ * intervals (1 ms to 10 ms) of 100 - 1000 Hz sensors, where most entries of the integrand are
+ * close to zero.
  *
  * @property q Continuous time process noise covariance matrix.
  * @property a Process equation matrix relating previous and predicted state in a time continuous
@@ -35,9 +41,7 @@ import com.irurueta.numerical.integration.QuadratureType
  */
 class PreciseProcessNoiseCovarianceIntegrator(
     q: Matrix? = null,
-    a: Matrix? = null,
-    val integratorType: IntegratorType = MatrixIntegrator.DEFAULT_INTEGRATOR_TYPE,
-    val quadratureType: QuadratureType = MatrixIntegrator.DEFAULT_QUADRATURE_TYPE
+    a: Matrix? = null
 ) : ProcessNoiseCovarianceIntegrator(q, a) {
 
     /**
@@ -47,50 +51,40 @@ class PreciseProcessNoiseCovarianceIntegrator(
         ExponentialMatrixEstimator()
 
     /**
-     * Contains product of [a] with a time value, being reused for efficiency purposes.
+     * Van Loan block matrix, being reused for efficiency purposes.
      */
-    private val at: Matrix = Matrix(N_ROWS, N_COLUMNS)
+    private val vanLoan: Matrix = Matrix(BLOCK_SIZE, BLOCK_SIZE)
 
     /**
-     * Exponential of a * t matrix being reused for efficiency purposes.
+     * Exponential of [vanLoan], being reused for efficiency purposes.
      */
-    private val expAt: Matrix = Matrix(N_ROWS, N_COLUMNS)
+    private val expVanLoan: Matrix = Matrix(BLOCK_SIZE, BLOCK_SIZE)
 
     /**
-     * Transposed of [expAt] being reused for efficiency purposes.
+     * Upper right block of the exponential (G).
      */
-    private val transposedExpAt: Matrix = Matrix(N_ROWS, N_COLUMNS)
+    private val g: Matrix = Matrix(N_ROWS, N_COLUMNS)
 
     /**
-     * Matrix integrand. This is reused for efficiency purposes.
+     * Lower right block of the exponential (F2), being the transposed of the state transition
+     * matrix.
      */
-    private val integrand: Matrix = Matrix(N_ROWS, N_COLUMNS)
+    private val f2: Matrix = Matrix(N_ROWS, N_COLUMNS)
 
     /**
-     * Listener to evaluate function to be integrated.
+     * Transposed of [f2].
      */
-    private val listener = object : MatrixSingleDimensionFunctionEvaluatorListener {
-        override fun evaluate(t: Double, result: Matrix) {
-            // compute integral of: e^(A .* t) * Q * (e^(A .* t))';
-            at.copyFrom(this@PreciseProcessNoiseCovarianceIntegrator.a)
-            at.multiplyByScalar(t)
-            exponentialMatrixEstimator.exponential(at, expAt)
-            expAt.transpose(transposedExpAt)
+    private val f2Transposed: Matrix = Matrix(N_ROWS, N_COLUMNS)
 
-            integrand.copyFrom(expAt)
-            integrand.multiply(this@PreciseProcessNoiseCovarianceIntegrator.q)
-            integrand.multiply(transposedExpAt)
-            result.copyFrom(integrand)
-        }
+    /**
+     * Integrated matrix before symmetrization.
+     */
+    private val qd: Matrix = Matrix(N_ROWS, N_COLUMNS)
 
-        override fun getRows(): Int {
-            return N_ROWS
-        }
-
-        override fun getColumns(): Int {
-            return N_COLUMNS
-        }
-    }
+    /**
+     * Transposed of [a], being reused for efficiency purposes.
+     */
+    private val aTransposed: Matrix = Matrix(N_ROWS, N_COLUMNS)
 
     /**
      * Gets method use to estimate process noise covariance.
@@ -104,24 +98,54 @@ class PreciseProcessNoiseCovarianceIntegrator(
      *
      * @param timeIntervalSeconds time interval between current and last sample expressed in
      * seconds.
-     * @param result instance where result of integration will be stored.
-     * @throws com.irurueta.numerical.integration.IntegrationException if integration fails
+     * @param result instance where result of integration will be stored. The result is symmetric.
      */
-    @Throws(IntegrationException::class)
     override fun integrate(timeIntervalSeconds: Double, result: Matrix) {
+        val a = this.a
+        val q = this.q
         check(a != null)
         check(q != null)
         require(result.rows == N_ROWS)
         require(result.columns == N_COLUMNS)
         require(timeIntervalSeconds >= 0.0)
 
-        val integrator = MatrixIntegrator.create(
-            0.0,
-            timeIntervalSeconds,
-            listener,
-            integratorType,
-            quadratureType
-        )
-        integrator.integrate(result)
+        a.transpose(aTransposed)
+
+        // M = [-A, Q; 0, A'] * dt
+        vanLoan.initialize(0.0)
+        for (i in 0 until N_ROWS) {
+            for (j in 0 until N_COLUMNS) {
+                vanLoan.setElementAt(i, j, -a.getElementAt(i, j) * timeIntervalSeconds)
+                vanLoan.setElementAt(i, j + N_COLUMNS, q.getElementAt(i, j) * timeIntervalSeconds)
+                vanLoan.setElementAt(
+                    i + N_ROWS,
+                    j + N_COLUMNS,
+                    aTransposed.getElementAt(i, j) * timeIntervalSeconds
+                )
+            }
+        }
+
+        exponentialMatrixEstimator.exponential(vanLoan, expVanLoan)
+
+        expVanLoan.getSubmatrix(0, N_COLUMNS, N_ROWS - 1, BLOCK_SIZE - 1, g)
+        expVanLoan.getSubmatrix(N_ROWS, N_COLUMNS, BLOCK_SIZE - 1, BLOCK_SIZE - 1, f2)
+        f2.transpose(f2Transposed)
+
+        // Qd = F2' * G
+        f2Transposed.multiply(g, qd)
+
+        // remove round-off asymmetry: Qd = (Qd + Qd') / 2
+        for (i in 0 until N_ROWS) {
+            for (j in 0 until N_COLUMNS) {
+                result.setElementAt(i, j, 0.5 * (qd.getElementAt(i, j) + qd.getElementAt(j, i)))
+            }
+        }
+    }
+
+    private companion object {
+        /**
+         * Size of Van Loan block matrix.
+         */
+        const val BLOCK_SIZE = 2 * N_ROWS
     }
 }

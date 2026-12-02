@@ -32,25 +32,35 @@ import com.irurueta.navigation.inertial.calibration.gyroscope.YuanQuaternionStep
 /**
  * Predicts next Kalman filter state based on current gyroscope measurement.
  *
+ * This is the time update of the error-state filter. The nominal attitude `q` (body to local NED,
+ * Hamilton) is propagated with a quaternion step integrator (Runge-Kutta by default), which for a
+ * body-frame angular speed multiplies on the right, `q_new = q * dq_body` (Groves, eq. 5.7). The
+ * 9 element error state `x = [q_e; b_g; b_a]` (attitude error vector, gyroscope bias and
+ * accelerometer bias) and its covariance are propagated with
+ * `x <- Phi * x`, `P <- Phi * P * Phi' + Qd`, where `Phi = exp(A * dt)` and
+ * `A = [-[w]x, -I/2, 0; 0, 0, 0; 0, 0, 0]` (`w` being the angular speed in NED, [nedBodyAngularSpeedTriad]).
+ *
+ * The continuous process noise is `Qc = diag(psd / 4 * I3, BG * I3, BG * I3)` where `psd` is
+ * [gyroscopeNoisePsd] in (rad/s)^2/Hz and `BG = 1e-6` is a small random walk that keeps the bias
+ * states from freezing. It is a power spectral density, so it is never divided by `dt`: the
+ * discrete covariance `Qd` is obtained by integrating it over the interval ([timeIntervalSeconds]),
+ * which is `Qc * dt` for small intervals, so the filter behaves the same at 50 Hz and at 500 Hz.
+ * A zero, negative or non finite interval makes the prediction a no-op.
+ *
+ * The magnetometer restriction, the `Qd = Qc * dt` discretisation and the noise defaults follow
+ * Dang and Suh, Sensors 21(10), 2021 (PMC8156317). Suh's original paper was not consulted.
+ *
  * @param phiMatrixMethod method to estimate phi matrix relating previous and current filter state.
  * @param processNoiseCovarianceMethod method to estimate process noise covariance matrix.
  * @param quaternionStepIntegratorType method to integrate quaternions on each measurement.
  * @property gyroscopeNoisePsd gyroscope noise PSD.
  */
 class KalmanGyroscopePredictor(
-    phiMatrixMethod: PhiMatrixMethod = PhiMatrixMethod.APPROXIMATED,
-    processNoiseCovarianceMethod: ProcessNoiseCovarianceMethod = ProcessNoiseCovarianceMethod.BETTER,
+    phiMatrixMethod: PhiMatrixMethod = PhiMatrixMethod.PRECISE,
+    processNoiseCovarianceMethod: ProcessNoiseCovarianceMethod = ProcessNoiseCovarianceMethod.PRECISE,
     quaternionStepIntegratorType: QuaternionStepIntegratorType = QuaternionStepIntegratorType.RUNGE_KUTTA,
     val gyroscopeNoisePsd: Double = DEFAULT_GYROSCOPE_NOISE_PSD,
     ) {
-
-    /**
-     * Contains corrected leveled local NED attitude respect to Earth from previous iteration.
-     */
-    /*var nedQ: Quaternion = Quaternion()
-        set(value) {
-            field.fromQuaternion(value)
-        }*/
 
     /**
      * Contains gyroscope data expressed in NED coordinates respect to body.
@@ -92,21 +102,12 @@ class KalmanGyroscopePredictor(
     val predictedBodyQ: Quaternion = Quaternion()
 
     /**
-     * Contains predicted leveled local NED attitude respect to Earth for next step.
-     * Converts from leveled NED local coordinates to body NED coordinates:
-     * pb = predictedNedQ * pn
-     */
-//    val predictedNedQ: Quaternion = Quaternion()
-
-    /**
-     * Contains predicted attitude respect to body for next step.
-     * This is the inverse of [predictedNedQ] and converts from body coordinates to leveled NED
-     * ones: pn = predictedBodyQ * pb
-     */
-//    val predictedBodyQ: Quaternion = Quaternion()
-
-    /**
-     * Covariance measurement matrix of the gyroscope measurements.
+     * Continuous-time power spectral density (PSD) matrix of the gyroscope white noise,
+     * expressed in (rad/s)^2 / Hz (rad^2/s). It is a diagonal matrix with [gyroscopeNoisePsd] on
+     * its diagonal.
+     * It is a continuous-time quantity: it is not divided by the time interval. The
+     * discrete-time covariance is obtained by integrating the continuous-time process noise
+     * over the time interval, which yields Q_d = Q_c * dt for small intervals.
      */
     val rg: Matrix =
         Matrix.identity(AngularSpeedTriad.COMPONENTS, AngularSpeedTriad.COMPONENTS)
@@ -171,21 +172,6 @@ class KalmanGyroscopePredictor(
      */
     val kalmanErrorCovPostPredicted =
         Matrix(KALMAN_FILTER_DYNAMIC_PARAMETERS, KALMAN_FILTER_DYNAMIC_PARAMETERS)
-
-    /**
-     * Contains previous step leveled local NED attitude respect to Earth.
-     * Rotation is expressed respect to Earth, which means that a point in Earth leveled local NED
-     * coordinates can be converted to body coordinates using this quaternion:
-     * pb = previousNedQ * pn
-     */
-//    private val previousNedQ: Quaternion = Quaternion()
-
-    /**
-     * Contains previous step attitude respect to body.
-     * This is the inverse of [previousNedQ] and converts points from body coordinates to Earth
-     * leveled local ned coordinates: pn = previousBodyQ * pb
-     */
-//    private val previousBodyQ: Quaternion = Quaternion()
 
     /**
      * Contains previous gyroscope data expressed in NED coordinates respect to body.
@@ -270,7 +256,6 @@ class KalmanGyroscopePredictor(
         Matrix.identity(qba)
         qba.multiplyByScalar(BG)
 
-
         // reset Kalman filter matrices
         kalmanStatePrePredicted.initialize(0.0)
         kalmanStatePostPredicted.initialize(0.0)
@@ -286,13 +271,6 @@ class KalmanGyroscopePredictor(
 
         predictedBodyQ.fromQuaternion(previousBodyQ)
 
-        /*        previousNedQ.a = 1.0
-                previousNedQ.b = 0.0
-                previousNedQ.c = 0.0
-                previousNedQ.d = 0.0
-
-                previousBodyQ.fromQuaternion(previousNedQ)*/
-
         // reset previous gyroscope measurement
         previousNedBoyAngularSpeedTriad.setValueCoordinates(0.0, 0.0, 0.0)
     }
@@ -300,10 +278,26 @@ class KalmanGyroscopePredictor(
     /**
      * Predicts expected orientation, orientation error, gyroscope and accelerometer biases using
      * current gyroscope measurements and current orientation estimation.
+     *
+     * The discrete-time process noise is obtained by integrating the continuous-time process
+     * noise over [timeIntervalSeconds] (Q_d = Q_c * dt for the gyroscope noise PSD, so that the
+     * orientation error covariance grows by 1/4 * [gyroscopeNoisePsd] * dt on each step).
+     *
+     * If [timeIntervalSeconds] is not strictly positive (or not finite), no time has elapsed and
+     * the prediction is a no-op: predicted attitude, state and covariance are copies of their
+     * previous values, and the stored previous gyroscope measurement is left untouched.
+     *
+     * @throws com.irurueta.numerical.integration.IntegrationException if numerical integration of
+     * the process noise covariance fails (precise integration method).
      */
     fun predict() {
-//        previousNedQ.fromQuaternion(nedQ)
-//        previousNedQ.inverse(previousBodyQ)
+        if (!(timeIntervalSeconds > 0.0) || !timeIntervalSeconds.isFinite()) {
+            predictedBodyQ.fromQuaternion(previousBodyQ)
+            kalmanStatePostPredicted.copyFrom(kalmanStatePrePredicted)
+            kalmanErrorCovPostPredicted.copyFrom(kalmanErrorCovPrePredicted)
+            previousNedBoyAngularSpeedTriad.copyFrom(nedBodyAngularSpeedTriad)
+            return
+        }
 
         // Propagate quaternion using a step integrator
         val previousWx = previousNedBoyAngularSpeedTriad.valueX
@@ -324,8 +318,6 @@ class KalmanGyroscopePredictor(
             predictedBodyQ
         )
 
-//        predictedBodyQ.inverse(predictedNedQ)
-
         // Compute the state transition matrix Φ and the discrete-time process noise covariance
         computePhiAndNoiseCovarianceMatrices()
 
@@ -341,8 +333,6 @@ class KalmanGyroscopePredictor(
         kalmanErrorCovPostPredicted.add(qd)
 
         previousNedBoyAngularSpeedTriad.copyFrom(nedBodyAngularSpeedTriad)
-        predictedBodyQ.fromQuaternion(predictedBodyQ)
-//        previousNedQ.fromQuaternion(predictedNedQ)
     }
 
     /**
@@ -372,11 +362,13 @@ class KalmanGyroscopePredictor(
     }
 
     /**
-     * Computes matrix that relates previous and predicted Kalman filter state.
+     * Computes the state transition matrix Φ that relates previous and predicted Kalman filter
+     * state over [timeIntervalSeconds], by estimating it from the continuous-time process
+     * equation matrix [a] with the configured [phiMatrixEstimator].
      * Kalman filter state contains:
-     * - quaternion respect to Earth (in local navigation system expressed in NED coordinates).
-     * 4x1 vector
-     * - bias of gyroscope respect to body expressed in NED coordinates. 3x1 vector
+     * - error of orientation quaternion respect to Earth (in local navigation system expressed in
+     * NED coordinates), 3x1 vector.
+     * - bias of gyroscope respect to body expressed in NED coordinates. 3x1 vector.
      * - bias of accelerometer respect to body expressed in NED coordinates. 3x1 vector.
      */
     private fun computePhiMatrix() {
@@ -385,7 +377,8 @@ class KalmanGyroscopePredictor(
     }
 
     /**
-     * Computes process noise covariance matrix.
+     * Computes the discrete-time process noise covariance matrix by integrating the
+     * continuous-time process noise covariance [q] over the time interval.
      */
     private fun computeProcessNoiseCovarianceMatrix() {
         updateCovarianceMeasurementMatrix()
@@ -401,10 +394,13 @@ class KalmanGyroscopePredictor(
         processNoiseCovarianceIntegrator.integrate(timeIntervalSeconds, qd)
     }
 
+    /**
+     * Updates [rg] as a continuous-time PSD matrix. It must not be divided by the time interval,
+     * since the integrator already scales it by dt.
+     */
     private fun updateCovarianceMeasurementMatrix() {
         Matrix.identity(rg)
-        val gyroVariance = gyroscopeNoisePsd / timeIntervalSeconds
-        rg.multiplyByScalar(gyroVariance)
+        rg.multiplyByScalar(gyroscopeNoisePsd)
     }
 
     /**

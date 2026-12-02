@@ -21,10 +21,35 @@ import com.irurueta.algebra.Utils
 import com.irurueta.geometry.Quaternion
 import com.irurueta.geometry.Rotation3D
 import com.irurueta.navigation.inertial.calibration.MagneticFluxDensityTriad
+import kotlin.math.abs
 import kotlin.math.pow
 
 /**
  * Corrects Kalman state from magnetometer measurement.
+ *
+ * The correction follows the magnetometer update of Suh's error-state Kalman filter. The
+ * measurement model is the body-frame magnetic flux density predicted from the current attitude:
+ * `z_m = y_m - C_n_b * m_n`, where `y_m` is the measured magnetic flux density, `m_n` is the
+ * Earth's magnetic flux density in local NED coordinates and `C_n_b` is the navigation to body
+ * rotation of the current attitude estimate. For a small attitude error vector `q_e` the
+ * measurement matrix is `H_m = [2 * skew(C_n_b * m_n), 0, 0]`.
+ *
+ * Units: **all magnetic flux densities handled by this class (measurement, reference and noise
+ * standard deviation) must be expressed in Teslas (T)**. Android magnetometers report
+ * microteslas, so callers must convert the measurement (multiply by 1e-6) before providing it.
+ * A measurement with the wrong scale is not silently used: it is rejected by a norm gate, see
+ * [maxRelativeNormDeviation] and [isLastUpdateAccepted].
+ *
+ * By default ([yawOnlyGain]) the gain is restricted to the heading component, so a magnetic
+ * disturbance can never tilt the attitude; the restriction follows Dang and Suh, Sensors 21(10),
+ * 2021 (PMC8156317). Suh's original paper was not consulted: the equation numbers below were
+ * taken from secondary sources and have not been verified. A measurement is also rejected when its
+ * norm differs from the reference by more than [maxRelativeNormDeviation] (default 50%).
+ * The magnetic dip gate is applied by the caller
+ * ([com.irurueta.android.navigation.inertial.processors.attitude.KalmanAbsoluteAttitudeProcessor.magneticDipTolerance]).
+ *
+ * References: Y. S. Suh, "Orientation estimation using a quaternion-based indirect Kalman filter
+ * with adaptive estimation of external acceleration", IEEE Trans. Instrum. Meas., 2010, eq. 21-22.
  */
 class KalmanMagnetometerCorrector {
     /**
@@ -44,13 +69,45 @@ class KalmanMagnetometerCorrector {
         }
 
     /**
-     * Gets or sets corrected leveled local NED attitude respect to Earth.
+     * Indicates whether the Kalman gain is restricted to the yaw component of the attitude error
+     * (true, default) or the full 3-axis attitude error is corrected (false).
+     *
+     * When true, Suh's restriction is applied (eq. 22a): the measurement matrix is multiplied by
+     * `r_3 * r_3'`, where `r_3 = C_n_b * [0, 0, 1]'` is the vertical (NED down) axis expressed in
+     * body coordinates, so the magnetometer can only rotate the attitude around the vertical axis
+     * and cannot disturb roll and pitch, which are observable from gravity. This is recommended
+     * because magnetic disturbances then cannot tilt the attitude.
+     * When false, the magnetometer residual may also correct roll and pitch.
+     */
+    var yawOnlyGain: Boolean = true
+
+    /**
+     * Maximum relative deviation allowed between the norm of the measured magnetic flux density
+     * and the norm of the reference [magneticFluxDensity], that is
+     * `| |y_m| - |m_n| | / |m_n|`. Measurements exceeding it (magnetic disturbances or a
+     * measurement expressed in a wrong unit, such as microteslas instead of Teslas) are rejected
+     * and the accelerometer corrected state and covariance are returned unchanged.
+     *
+     * @throws IllegalArgumentException if provided value is negative or not a number.
+     */
+    var maxRelativeNormDeviation: Double = DEFAULT_MAX_RELATIVE_NORM_DEVIATION
+        @Throws(IllegalArgumentException::class)
+        set(value) {
+            require(value >= 0.0)
+            field = value
+        }
+
+    /**
+     * Indicates whether the most recent call to [correct] used the magnetometer measurement
+     * (true) or rejected it because of the norm gate (false). It is true before any call.
+     */
+    var isLastUpdateAccepted: Boolean = true
+        private set
+
+    /**
+     * Corrected leveled local NED attitude respect to Earth.
      */
     private val correctedNedQ: Quaternion = Quaternion()
-    /*    var correctedNedQ: Quaternion = Quaternion()
-            set(value) {
-                field.fromQuaternion(value)
-            }*/
 
     /**
      * Gets or sets corrected body attitude.
@@ -61,7 +118,7 @@ class KalmanMagnetometerCorrector {
         }
 
     /**
-     * Gets or sets magnetometer data expressed in NED coordinates respect to body.
+     * Gets or sets magnetometer data expressed in NED coordinates respect to body, in Teslas (T).
      */
     var nedBodyMagneticFluxDensityTriad: MagneticFluxDensityTriad = MagneticFluxDensityTriad()
         set(value) {
@@ -108,13 +165,6 @@ class KalmanMagnetometerCorrector {
         Matrix(KALMAN_FILTER_DYNAMIC_PARAMETERS, KALMAN_FILTER_DYNAMIC_PARAMETERS)
 
     /**
-     * Contains inverse of corrected leveled localNED attitude respect to Earth in matrix form.
-     * Converts from leveled NED local coordinates to body NED coordinates.
-     */
-//    private val invCorrectedNedRotationMatrix: Matrix =
-//        Matrix(Rotation3D.INHOM_COORDS, Rotation3D.INHOM_COORDS)
-
-    /**
      * Contains corrected leveled local NED attitude respect to Earth in matrix form.
      * Converts from leveled NED local coordinates to body NED coordinates.
      */
@@ -151,17 +201,13 @@ class KalmanMagnetometerCorrector {
         Matrix(MagneticFluxDensityTriad.COMPONENTS, MagneticFluxDensityTriad.COMPONENTS)
 
     /**
-     * Magnetic flux density at current location expressed in local NED reference system.
+     * Magnetic flux density at current location expressed in local NED reference system, in
+     * Teslas (T).
      */
     var magneticFluxDensity = MagneticFluxDensityTriad()
         set(value) {
             field.copyFrom(value)
         }
-
-    /**
-     * Contains inverse of [correctedNedQ].
-     */
-//    private val invCorrectedNedQ = Quaternion()
 
     /**
      * [magneticFluxDensity] expressed in column matrix form.
@@ -220,21 +266,10 @@ class KalmanMagnetometerCorrector {
     private val r3Transposed = Matrix(1, MagneticFluxDensityTriad.COMPONENTS)
 
     /**
-     * Temporary 3x3 sub-matrix of [suhMatrix].
+     * Projector `r_3 * r_3'` onto the vertical axis, used to restrict the correction to yaw.
      */
     private val suhTmp =
         Matrix(MagneticFluxDensityTriad.COMPONENTS, MagneticFluxDensityTriad.COMPONENTS)
-
-    /**
-     * Matrix to limit the effect of magnetometer corrector.
-     */
-    private val suhMatrix =
-        Matrix(KALMAN_FILTER_DYNAMIC_PARAMETERS, KALMAN_FILTER_DYNAMIC_PARAMETERS)
-
-    /**
-     * Temporary matrix to compute [km].
-     */
-    private val kmTmp = Matrix(KALMAN_FILTER_DYNAMIC_PARAMETERS, KALMAN_FILTER_DYNAMIC_PARAMETERS)
 
     /**
      * Magnetometer Kalman gain.
@@ -285,31 +320,55 @@ class KalmanMagnetometerCorrector {
 
     /**
      * Computes magnetometer measurement correction.
+     *
+     * Results are available at [kalmanStateMagnetometerCorrected] and
+     * [kalmanErrorCovMagnetometerCorrected]. If the measurement is rejected by the norm gate
+     * (see [maxRelativeNormDeviation]), results are copies of the accelerometer corrected state
+     * and covariance and [isLastUpdateAccepted] is false.
+     *
+     * @throws com.irurueta.algebra.AlgebraException if there are numerical errors or instabilities
+     * when inverting the magnetometer residual covariance.
      */
     fun correct() {
         // compute magnetometer measurement matrix
         correctedBodyQ.normalize()
-//        correctedNedQ.normalize()
         correctedBodyQ.inverse(correctedNedQ)
-//        correctedNedQ.inverse(invCorrectedNedQ)
         correctedNedQ.toMatrixRotation(correctedNedRotationMatrix)
-//        invCorrectedNedQ.toMatrixRotation(invCorrectedNedRotationMatrix)
 
         magneticFluxDensity.getValuesAsMatrix(magneticFluxDensityMatrix)
         correctedNedRotationMatrix.multiply(
             magneticFluxDensityMatrix,
             expectedBodyMagneticFluxDensityMatrix
         )
-        /*        invCorrectedNedRotationMatrix.multiply(
-                    magneticFluxDensityMatrix,
-                    expectedBodyMagneticFluxDensityMatrix
-                )*/
+
+        // norm gate: rejects disturbed measurements and measurements with wrong units
+        val referenceNorm = magneticFluxDensity.norm
+        val measuredNorm = nedBodyMagneticFluxDensityTriad.norm
+        val deviation = abs(measuredNorm - referenceNorm)
+        isLastUpdateAccepted = referenceNorm > 0.0 && referenceNorm.isFinite() &&
+                measuredNorm.isFinite() &&
+                deviation <= maxRelativeNormDeviation * referenceNorm
+        if (!isLastUpdateAccepted) {
+            kalmanStateMagnetometerCorrected.copyFrom(kalmanStateAccelerometerCorrected)
+            kalmanErrorCovMagnetometerCorrected.copyFrom(kalmanErrorCovAccelerometerCorrected)
+            return
+        }
 
         Utils.skewMatrix(expectedBodyMagneticFluxDensityMatrix, skewBodyMagneticFluxDensityMatrix)
         skewBodyMagneticFluxDensityMatrix.multiplyByScalar(2.0)
 
         // H_m = [2 * skewSymmetric(C_hat_n_b * m_tilde), zeros(3), zeros(3)];
         hm.initialize(0.0)
+        if (yawOnlyGain) {
+            // Suh's restriction (eq. 22a): only the component of the attitude error along the
+            // vertical axis r_3 = C_n_b * [0, 0, 1]' is observed by the magnetometer, so that
+            // H_m is replaced by H_m * (r_3 * r_3'). Restricting the observation model (instead
+            // of only post-multiplying the gain) keeps the full yaw gain for any magnetic dip.
+            correctedNedRotationMatrix.multiply(one, r3)
+            r3.transpose(r3Transposed)
+            r3.multiply(r3Transposed, suhTmp)
+            skewBodyMagneticFluxDensityMatrix.multiply(suhTmp)
+        }
         hm.setSubmatrix(0, 0, 2, 2, skewBodyMagneticFluxDensityMatrix)
 
         // compute magnetometer measurement error (zm)
@@ -350,31 +409,9 @@ class KalmanMagnetometerCorrector {
         sm.add(rm)
 
         // Compute the magnetometer Kalman gain:
-        /*
-        % To limit the effect of the correction only to the yaw component, Suh
-        % proposed to modify the computation of the gain as following:
-        % [Eq. 22a Suh]
-        r_3 = C_hat_n_b * [0; 0; 1];
-        % and then:
-        % [Eq. 21b (partial) Suh]
-        % Suh_matrix: A fictitious matrix proposed by Suh
-        Suh_matrix = [r_3 * r_3' 	zeros(3,6);
-                      zeros(6,3)    zeros(6,6)];
-
-        % [Eq. 21b Suh]
-        % K_m: Magnetometer Kalman gain
-        K_m = Suh_matrix * P_m__next_prev * H_m' / S_m;
-         */
-        correctedNedRotationMatrix.multiply(one, r3)
-//        invCorrectedNedRotationMatrix.multiply(one, r3)
-        r3.transpose(r3Transposed)
-        r3.multiply(r3Transposed, suhTmp)
-
-        suhMatrix.initialize(0.0)
-        suhMatrix.setSubmatrix(0, 0, 2, 2, suhTmp)
-
-        suhMatrix.multiply(kalmanErrorCovMagnetometerCorrected, kmTmp)
-        kmTmp.multiply(hmTransposed, km)
+        // K_m = P_m__next_prev * H_m' / S_m, where H_m already contains the yaw restriction
+        // when yawOnlyGain is enabled.
+        kalmanErrorCovMagnetometerCorrected.multiply(hmTransposed, km)
 
         Utils.inverse(sm, invSm)
         km.multiply(invSm)
@@ -441,5 +478,12 @@ class KalmanMagnetometerCorrector {
          * Default standard deviation for magnetometer noise expressed in Teslas (T).
          */
         const val DEFAULT_MAGNETOMETER_NOISE_STANDARD_DEVIATION = 0.5e-6
+
+        /**
+         * Default maximum relative deviation between measured and reference magnetic flux density
+         * norms (50%). Earth's field is 25-65 uT, so measurements in the wrong unit deviate by
+         * several orders of magnitude.
+         */
+        const val DEFAULT_MAX_RELATIVE_NORM_DEVIATION = 0.5
     }
 }

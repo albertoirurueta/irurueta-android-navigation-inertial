@@ -9,8 +9,8 @@ carrying the estimator configuration as extras, and the back action returns to `
 ....
 flowchart LR
     M["MainActivity"] --> LEV["Leveling\nLevelingEstimatorActivity"]
-    M --> REL["Relative attitude\nRelativeGyroscope / KalmanRelative"]
-    M --> ABS["Absolute attitude\nGeomagnetic / Complementary\nAttitudeEstimator / KalmanAbsolute"]
+    M --> REL["Relative attitude\nRelativeGyroscope"]
+    M --> ABS["Absolute attitude\nGeomagnetic / Complementary\nAttitudeEstimator / Kalman\n(magnetometer switch)"]
     M --> POSE["Pose\nPoseEstimatorActivity\nLocalPose / RelativePose"]
     M --> REC["Sensor recorder\nSensorRecorderActivity"]
 ....

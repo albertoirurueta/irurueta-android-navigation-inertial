@@ -42,13 +42,9 @@ the same pattern:
 |Attitude from a complementary filter (see xref:complementary-attitude.adoc[Complementary attitude filter]): the gyroscope increment is applied on the right of the attitude quaternion and
 the tilt (and optionally the heading) is corrected with time constants (`tiltTimeConstant`, `headingTimeConstant`).
 
-|`KalmanRelativeAttitudeEstimator`
-|Accelerometer + gyroscope
-|Leveled relative attitude (yaw relative to start) using a Kalman filter.
-
 |`KalmanAbsoluteAttitudeEstimator`
-|Accelerometer + gyroscope + magnetometer
-|Absolute attitude using a Kalman filter.
+|Accelerometer + gyroscope (+ magnetometer when `useMagnetometer` is `true`, the default)
+|Attitude from an error-state Kalman filter (see xref:kalman-attitude.adoc[Kalman attitude filter]). Absolute attitude with the magnetometer; with `useMagnetometer = false` the same filter gives a leveled relative attitude (arbitrary heading, zero at start). It also publishes the estimated gyroscope and accelerometer biases and the covariances. Replaces the removed `KalmanRelativeAttitudeEstimator`.
 
 |`AttitudeEstimator`
 |Android rotation vector sensors
@@ -91,17 +87,21 @@ where stem:[x_k] is the new accelerometer sample and stem:[y_k] the estimated gr
 
 == Kalman estimators
 
-`KalmanRelativeAttitudeEstimator` and `KalmanAbsoluteAttitudeEstimator` use a gyroscope predictor and accelerometer
-(and, for the absolute one, magnetometer) correctors from `processors.attitude.kalman`. They accept noise
-parameters that can be obtained during calibration or with the noise estimators (see
-xref:calibration.adoc[Calibration]):
+`KalmanAbsoluteAttitudeEstimator` wraps `KalmanAbsoluteAttitudeProcessor`, which uses a gyroscope predictor and
+accelerometer (and, with `useMagnetometer`, magnetometer) correctors from `processors.attitude.kalman`; the algorithm is
+described in xref:kalman-attitude.adoc[Kalman attitude filter]. It accepts noise parameters that can be obtained during
+calibration or with the noise estimators (see xref:calibration.adoc[Calibration]):
 
 * `gyroscopeNoisePsd` -- gyroscope noise PSD (Power Spectral Density);
 * `accelerometerNoiseStandardDeviation` -- in m/s²;
-* `magnetometerNoiseStandardDeviation` -- in Tesla (absolute estimator only);
-* `minimumUnreliableDurationSeconds` -- minimum duration during which the attitude is reported as unreliable when
-  numerical instability of the Kalman filter is detected;
-* `estimateCovariances` -- whether to estimate covariances.
+* `magnetometerNoiseStandardDeviation` -- in Tesla (used only with the magnetometer);
+* `useMagnetometer` -- `true` (default) for absolute attitude, `false` for relative attitude; the estimator then reports
+  `SensorType.RELATIVE_ATTITUDE` and does not request the magnetometer;
+* `estimateEulerAngles`, `estimateCoordinateTransformation`, `estimateCovariances` -- whether to compute them.
+
+The attitude listener also receives the estimated gyroscope bias (rad/s) and accelerometer bias (m/s²) as 3x1 matrices.
+`minimumUnreliableDurationSeconds` and the unreliable-state logic were removed. The estimator is
+*not* source compatible with older versions: `KalmanRelativeAttitudeEstimator` no longer exists.
 
 == Example
 

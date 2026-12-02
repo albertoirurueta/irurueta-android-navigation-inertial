@@ -9,6 +9,10 @@
     <string name="roll_accuracy_degrees">Roll accuracy: %1$.2f º</string>
     <string name="pitch_accuracy_degrees">Pitch accuracy: %1$.2f º</string>
     <string name="yaw_accuracy_degrees">Yaw accuracy: %1$.2f º</string>
+    <string name="use_magnetometer">Use magnetometer</string>
+    <string name="gyroscope_bias_values">Gyroscope bias: %1$.5f, %2$.5f, %3$.5f rad/s</string>
+    <string name="accelerometer_bias_values">Accelerometer bias: %1$.4f, %2$.4f, %3$.4f m/s²</string>
+    <string name="covariance_trace_degrees">Attitude covariance trace: %1$.4f º²</string>
     <string name="heading_accuracy_degrees">Heading accuracy: %1$.2f º</string>
     <string name="x_pos_meters">X: %1$.2f m</string>
     <string name="y_pos_meters">Y: %1$.2f m</string>
@@ -42,6 +46,5 @@
     <string name="android_attitude_estimator">Android attitude estimator:</string>
     <string name="absolute_attitude">Absolute attitude</string>
     <string name="relative_attitude">Relative attitude</string>
-    <string name="kalman_relative_attitude">Kalman relative attitude</string>
     <string name="kalman_absolute_attitude">Kalman absolute attitude</string>
 </resources>

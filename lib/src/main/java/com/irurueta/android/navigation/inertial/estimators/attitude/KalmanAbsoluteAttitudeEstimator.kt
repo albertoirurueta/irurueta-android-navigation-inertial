@@ -20,6 +20,7 @@ import android.content.Context
 import android.location.Location
 import android.os.SystemClock
 import com.irurueta.algebra.Matrix
+import com.irurueta.android.navigation.inertial.collectors.AccelerometerAndGyroscopeSyncedSensorCollector
 import com.irurueta.android.navigation.inertial.collectors.AccelerometerGyroscopeAndMagnetometerSyncedSensorCollector
 import com.irurueta.android.navigation.inertial.collectors.SensorDelay
 import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorType
@@ -28,15 +29,37 @@ import com.irurueta.android.navigation.inertial.collectors.measurements.Magnetom
 import com.irurueta.android.navigation.inertial.collectors.measurements.SensorAccuracy
 import com.irurueta.android.navigation.inertial.collectors.measurements.SensorType
 import com.irurueta.android.navigation.inertial.processors.attitude.KalmanAbsoluteAttitudeProcessor
-import com.irurueta.android.navigation.inertial.processors.attitude.KalmanAbsoluteAttitudeProcessor2
 import com.irurueta.geometry.Quaternion
 import com.irurueta.navigation.frames.CoordinateTransformation
 import com.irurueta.navigation.frames.FrameType
-import com.irurueta.units.TimeConverter
-import kotlin.math.abs
 
 /**
- * Estimates absolute attitude.
+ * Estimates attitude using an error-state Kalman filter ([KalmanAbsoluteAttitudeProcessor]).
+ *
+ * When [useMagnetometer] is true the magnetometer is used to initialize and correct the heading,
+ * so an absolute attitude (referred to magnetic north) is estimated and
+ * [attitudeSensorType] is [SensorType.ABSOLUTE_ATTITUDE]. When it is false the magnetometer is
+ * neither requested from the system nor used, the heading is arbitrary (zero at start) and the
+ * estimated attitude is relative ([SensorType.RELATIVE_ATTITUDE]).
+ *
+ * The estimator wires an accelerometer + gyroscope (+ magnetometer) synchronised collector to the
+ * processor, converts the magnetometer from microtesla to tesla (done by the processor), and exposes
+ * the processor tuning ([gyroscopeNoisePsd], [accelerometerNoiseStandardDeviation],
+ * [magnetometerNoiseStandardDeviation]). The filter design (error state, gating, discretisation of
+ * the process noise, magnetometer restriction following Dang and Suh, Sensors 21(10), 2021,
+ * PMC8156317; Suh's original paper was not consulted) is described in
+ * [KalmanAbsoluteAttitudeProcessor]. Covariances are published when [estimateCovariances] is true.
+ *
+ * The estimator wires an accelerometer + gyroscope (+ magnetometer) synchronised collector to the
+ * processor, which converts the magnetometer from microtesla to tesla, and exposes the processor
+ * tuning ([gyroscopeNoisePsd], [accelerometerNoiseStandardDeviation],
+ * [magnetometerNoiseStandardDeviation]). The filter design (error state, gating, discretisation of
+ * the process noise, magnetometer restriction following Dang and Suh, Sensors 21(10), 2021,
+ * PMC8156317; Suh's original paper was not consulted) is described in
+ * [KalmanAbsoluteAttitudeProcessor]. Covariances are published when [estimateCovariances] is true.
+ *
+ * Besides the attitude, the estimated gyroscope and accelerometer biases are published on every
+ * notification.
  *
  * Threading: estimators are driven by sensor collectors, which deliver events on their own
  * background thread, so listeners are notified on that thread and not on the main thread. Marshal
@@ -48,9 +71,12 @@ import kotlin.math.abs
  * @property context Android context.
  * @param location Current device location.
  * @property sensorDelay Delay of sensors between samples.
+ * @property useMagnetometer true to use the magnetometer (absolute attitude), false to ignore it
+ * (relative attitude). In the latter case the magnetometer is not needed.
  * @property accelerometerSensorType One of the supported accelerometer sensor types.
  * @property gyroscopeSensorType One of the supported gyroscope sensor types.
- * @property magnetometerSensorType One of the supported magnetometer sensor types.
+ * @property magnetometerSensorType One of the supported magnetometer sensor types. Ignored if
+ * [useMagnetometer] is false.
  * @property estimateCoordinateTransformation true to estimate coordinate transformation, false
  * otherwise. If not needed, it can be disabled to improve performance and decrease cpu load.
  * @property estimateEulerAngles true to estimate euler angles, false otherwise. If not
@@ -67,8 +93,6 @@ import kotlin.math.abs
  * @property magnetometerNoiseStandardDeviation Magnetometer standard deviation expressed in
  * Teslas (T). If not provided
  * [KalmanAbsoluteAttitudeProcessor.DEFAULT_MAGNETOMETER_NOISE_STANDARD_DEVIATION] will be used
- * @property minimumUnreliableDurationSeconds Minimum duration to keep unreliable accuracy when
- * Kalman filter numerical instability is detected. This value is expressed in seconds (s).
  * @property attitudeAvailableListener listener to notify when a new attitude measurement is
  * available.
  * @property accuracyChangedListener listener to notify changes in accuracy.
@@ -77,6 +101,7 @@ class KalmanAbsoluteAttitudeEstimator(
     val context: Context,
     location: Location? = null,
     val sensorDelay: SensorDelay = SensorDelay.GAME,
+    val useMagnetometer: Boolean = true,
     val accelerometerSensorType: AccelerometerSensorType =
         AccelerometerSensorType.ACCELEROMETER_UNCALIBRATED,
     val gyroscopeSensorType: GyroscopeSensorType = GyroscopeSensorType.GYROSCOPE_UNCALIBRATED,
@@ -90,28 +115,9 @@ class KalmanAbsoluteAttitudeEstimator(
         KalmanAbsoluteAttitudeProcessor.DEFAULT_ACCELEROMETER_NOISE_STANDARD_DEVIATION,
     val magnetometerNoiseStandardDeviation: Double =
         KalmanAbsoluteAttitudeProcessor.DEFAULT_MAGNETOMETER_NOISE_STANDARD_DEVIATION,
-    val minimumUnreliableDurationSeconds: Double = DEFAULT_MINIMUM_UNRELIABLE_DURATION_SECONDS,
     @Volatile var attitudeAvailableListener: OnAttitudeAvailableListener? = null,
     @Volatile var accuracyChangedListener: OnAccuracyChangedListener? = null
 ) {
-    /**
-     * Gets flag indicating whether covariances of estimated attitude must be processed or not.
-     */
-    private val processCovariance: Boolean
-        get() = estimateEulerAngles || estimateCovariances
-
-    /**
-     * Gets flag indicating whether covariance of Euler angles must be processed or not.
-     */
-    private val processEulerAnglesCovariance: Boolean
-        get() = estimateEulerAngles && estimateCovariances
-
-    /**
-     * Indicates whether sensor estimation is unreliable or not.
-     */
-    @Volatile
-    private var unreliable = false
-
     /**
      * Timestamp of last processed measurement.
      */
@@ -119,16 +125,15 @@ class KalmanAbsoluteAttitudeEstimator(
     private var lastTimestamp: Long = -1
 
     /**
-     * Timestamp when an unreliable measurement was found.
-     */
-    @Volatile
-    private var unreliableTimestamp: Long = -1
-
-    /**
      * Processor to estimate absolute attitude using a Kalman filter.
      */
     private val processor = KalmanAbsoluteAttitudeProcessor(
         location = location,
+        useMagnetometer = useMagnetometer,
+        computeExternalAcceleration = false,
+        computeEulerAngles = estimateEulerAngles,
+        computeCovariances = estimateCovariances,
+        computeEulerAnglesCovariance = estimateEulerAngles && estimateCovariances,
         gyroscopeNoisePsd = gyroscopeNoisePsd,
         accelerometerNoiseStandardDeviation = accelerometerNoiseStandardDeviation,
         magnetometerNoiseStandardDeviation = magnetometerNoiseStandardDeviation,
@@ -162,30 +167,62 @@ class KalmanAbsoluteAttitudeEstimator(
     @Volatile
     private var sensorAccuracy: SensorAccuracy? = null
 
-    private val collector = AccelerometerGyroscopeAndMagnetometerSyncedSensorCollector(
-        context,
-        accelerometerSensorType = accelerometerSensorType,
-        gyroscopeSensorType = gyroscopeSensorType,
-        magnetometerSensorType = magnetometerSensorType,
-        accelerometerSensorDelay = sensorDelay,
-        gyroscopeSensorDelay = sensorDelay,
-        magnetometerSensorDelay = sensorDelay,
-        accuracyChangedListener = { _, sensorType, accuracy ->
-            sensorAccuracy = accuracy
-            accuracyChangedListener?.onAccuracyChanged(
-                this@KalmanAbsoluteAttitudeEstimator,
-                sensorType,
-                accuracy
+    /**
+     * Collector used when the magnetometer is used (absolute attitude), null otherwise.
+     */
+    private val absoluteCollector: AccelerometerGyroscopeAndMagnetometerSyncedSensorCollector? =
+        if (useMagnetometer) {
+            AccelerometerGyroscopeAndMagnetometerSyncedSensorCollector(
+                context,
+                accelerometerSensorType = accelerometerSensorType,
+                gyroscopeSensorType = gyroscopeSensorType,
+                magnetometerSensorType = magnetometerSensorType,
+                accelerometerSensorDelay = sensorDelay,
+                gyroscopeSensorDelay = sensorDelay,
+                magnetometerSensorDelay = sensorDelay,
+                accuracyChangedListener = { _, type, accuracy -> notifyAccuracy(type, accuracy) },
+                measurementListener = { _, measurement ->
+                    if (processor.process(measurement)) {
+                        onProcessed(measurement.timestamp)
+                    }
+                }
             )
-        },
-        measurementListener = { _, measurement ->
-            if (processor.process(measurement)) {
-
-                processor.bodyAttitude.copyTo(attitude)
-                postProcessAttitudeAndNotify(measurement.timestamp)
-            }
+        } else {
+            null
         }
-    )
+
+    /**
+     * Collector used when the magnetometer is not used (relative attitude), null otherwise.
+     */
+    private val relativeCollector: AccelerometerAndGyroscopeSyncedSensorCollector? =
+        if (!useMagnetometer) {
+            AccelerometerAndGyroscopeSyncedSensorCollector(
+                context,
+                accelerometerSensorType = accelerometerSensorType,
+                gyroscopeSensorType = gyroscopeSensorType,
+                accelerometerSensorDelay = sensorDelay,
+                gyroscopeSensorDelay = sensorDelay,
+                accuracyChangedListener = { _, type, accuracy -> notifyAccuracy(type, accuracy) },
+                measurementListener = { _, measurement ->
+                    if (processor.process(measurement)) {
+                        onProcessed(measurement.timestamp)
+                    }
+                }
+            )
+        } else {
+            null
+        }
+
+    /**
+     * Type of attitude reported by this estimator: [SensorType.ABSOLUTE_ATTITUDE] if the
+     * magnetometer is used, [SensorType.RELATIVE_ATTITUDE] otherwise.
+     */
+    val attitudeSensorType: SensorType
+        get() = if (useMagnetometer) {
+            SensorType.ABSOLUTE_ATTITUDE
+        } else {
+            SensorType.RELATIVE_ATTITUDE
+        }
 
     /**
      * Indicates whether this estimator is running or not.
@@ -216,7 +253,9 @@ class KalmanAbsoluteAttitudeEstimator(
     fun start(startTimestamp: Long = SystemClock.elapsedRealtimeNanos()): Boolean {
         check(!running)
 
-        running = collector.start(startTimestamp)
+        reset()
+        running = absoluteCollector?.start(startTimestamp)
+            ?: relativeCollector?.start(startTimestamp) ?: false
         return running
     }
 
@@ -224,7 +263,8 @@ class KalmanAbsoluteAttitudeEstimator(
      * Stops this estimator.
      */
     fun stop() {
-        collector.stop()
+        absoluteCollector?.stop()
+        relativeCollector?.stop()
         reset()
         running = false
     }
@@ -234,8 +274,28 @@ class KalmanAbsoluteAttitudeEstimator(
      */
     private fun reset() {
         lastTimestamp = -1L
-        unreliableTimestamp = -1L
         processor.reset()
+    }
+
+    /**
+     * Stores and notifies the accuracy reported by a collector.
+     *
+     * @param type sensor that has changed its accuracy.
+     * @param accuracy new accuracy.
+     */
+    private fun notifyAccuracy(type: SensorType, accuracy: SensorAccuracy?) {
+        sensorAccuracy = accuracy
+        accuracyChangedListener?.onAccuracyChanged(this, type, accuracy)
+    }
+
+    /**
+     * Copies the attitude estimated by the processor and notifies it.
+     *
+     * @param timestamp timestamp of the processed measurement.
+     */
+    private fun onProcessed(timestamp: Long) {
+        processor.bodyAttitude.copyTo(attitude)
+        postProcessAttitudeAndNotify(timestamp)
     }
 
     /**
@@ -272,7 +332,6 @@ class KalmanAbsoluteAttitudeEstimator(
         }
 
         val nedQuaternionCov = processor.nedAttitudeCovariance
-        // TODO: fix val nedQuaternionCov = null
         if (nedQuaternionCov != null) {
             quaternionCovariance.copyFrom(nedQuaternionCov)
         }
@@ -292,29 +351,10 @@ class KalmanAbsoluteAttitudeEstimator(
             yaw,
             c,
             if (nedQuaternionCov != null) quaternionCovariance else null,
-            if (eulerAnglesCov != null) eulerAnglesCovariance else null
+            if (eulerAnglesCov != null) eulerAnglesCovariance else null,
+            processor.bg,
+            processor.ba
         )
-
-        if (unreliable) {
-            val durationSeconds =
-                TimeConverter.nanosecondToSecond(abs(timestamp - unreliableTimestamp).toDouble())
-            if (durationSeconds >= minimumUnreliableDurationSeconds) {
-                accuracyChangedListener?.onAccuracyChanged(
-                    this,
-                    SensorType.RELATIVE_ATTITUDE,
-                    sensorAccuracy
-                )
-                unreliable = false
-            }
-        }
-    }
-
-    companion object {
-        /**
-         * Default minimum duration to keep unreliable accuracy when Kalman filter numerical
-         * instability is detected. This values is expressed in seconds.
-         */
-        const val DEFAULT_MINIMUM_UNRELIABLE_DURATION_SECONDS = 1.0
     }
 
     /**
@@ -343,6 +383,10 @@ class KalmanAbsoluteAttitudeEstimator(
          * @param eulerAnglesCovariance covariance of estimated Euler angles corresponding to
          * current attitude in NED coordinates, as a 3x3 matrix. Only available if
          * [estimateEulerAngles] and [estimateCovariances] are true.
+         * @param gyroscopeBias estimated gyroscope bias expressed in radians per second (rad/s) as
+         * a 3x1 column matrix. It is owned by the estimator, copy it to keep it.
+         * @param accelerometerBias estimated accelerometer bias expressed in meters per squared
+         * second (m/s^2) as a 3x1 column matrix. It is owned by the estimator, copy it to keep it.
          */
         fun onAttitudeAvailable(
             estimator: KalmanAbsoluteAttitudeEstimator,
@@ -353,7 +397,9 @@ class KalmanAbsoluteAttitudeEstimator(
             yaw: Double?,
             coordinateTransformation: CoordinateTransformation?,
             quaternionCovariance: Matrix?,
-            eulerAnglesCovariance: Matrix?
+            eulerAnglesCovariance: Matrix?,
+            gyroscopeBias: Matrix,
+            accelerometerBias: Matrix
         )
     }
 

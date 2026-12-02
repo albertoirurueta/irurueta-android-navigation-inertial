@@ -23,9 +23,19 @@ import com.irurueta.navigation.inertial.calibration.AccelerationTriad
 import kotlin.math.max
 
 /**
- * Estimates external acceleration covariance matrix using Sabatini's method.
+ * Estimates external acceleration covariance matrix using Suh's method.
  *
- * @property accelerometerNoiseStandardDeviation standard deviation for accelerometer noise
+ * Suh's method keeps the last [SUH_M1] accelerometer residuals and their covariance, and
+ * decomposes that covariance in singular values. Each singular value is compared with the
+ * projection of the partial residual covariance on its singular vector, over the last
+ * [SUH_M2] + 1 samples. When the difference exceeds [SUH_GAMMA] for any sample, external
+ * acceleration is assumed to be present and the external acceleration covariance matrix [qab] is
+ * built from the singular vectors weighted by the positive differences. Otherwise [qab] is zero.
+ *
+ * Reference: Y. S. Suh, "Orientation estimation using a quaternion-based indirect Kalman filter
+ * with adaptive estimation of external acceleration", IEEE Trans. Instrum. Meas., 2010, eq. 19-20.
+ *
+ * @param accelerometerNoiseStandardDeviation standard deviation for accelerometer noise
  * expressed in m/s^2.
  */
 class SuhExternalAccelerationCovarianceMatrixEstimator(

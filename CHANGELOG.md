@@ -34,9 +34,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Pose estimators `EcefAbsolutePoseEstimator`, `LocalPoseEstimator` and `RelativePoseEstimator`, with their family of
   attitude-, accelerometer-fused and double-fused pose processors for ECEF absolute, local and relative poses.
 - Common `AttitudeEstimator` base and `SensorType` enum for attitude estimation over synced sensor collectors.
-- Kalman filter based `KalmanAbsoluteAttitudeEstimator` and `KalmanRelativeAttitudeEstimator` (with their
-  processors, gyroscope predictor, accelerometer/magnetometer correctors, phi matrix estimators, process noise
-  covariance integrators and external acceleration covariance estimators).
+- Kalman filter based `KalmanAbsoluteAttitudeEstimator` (with its processor, gyroscope predictor, accelerometer/magnetometer
+  correctors, phi matrix estimators, process noise covariance integrators and external acceleration covariance
+  estimators), with the new `useMagnetometer` option: `true` (default) gives absolute attitude, `false` gives relative
+  attitude with the same filter (the heading is unobservable, so the accelerometer correction is restricted to roll and
+  pitch). The processor and estimator listeners now also deliver the estimated gyroscope and accelerometer biases (and the
+  covariances). See the "Kalman attitude filter" documentation page, which describes the algorithm and its limits.
+- Sample app: `KalmanAbsoluteAttitudeActivity` has a magnetometer switch and shows the gyroscope and accelerometer biases
+  and the attitude covariance trace.
 - Antora documentation site under `docs/`.
 - `toRawTriad()` on the accelerometer, gyroscope and magnetometer sensor measurements (and `convertRaw` on their triad
   converters) to get the reading without bias compensation. Calibration measurement generators and interval detectors use it.
@@ -87,6 +92,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Kalman attitude filter (issue #15): the accelerometer reference is the specific force `[0, 0, -g]`; the magnetometer is
+  converted from microtesla to tesla at the processor input and gated on its norm and dip angle; the process noise is
+  discretised as `Qd = Qc * dt` (a power spectral density, never divided by `dt`) and
+  `PreciseProcessNoiseCovarianceIntegrator` is now exact (Van Loan) instead of a numerical quadrature that was not well
+  conditioned at 100 Hz to 1 kHz; the default quaternion step integrator is Runge-Kutta, because the upstream
+  `SuhQuaternionStepIntegrator` fills the whole second order matrix instead of its diagonal; `reset()` clears the filter;
+  the attitude is initialised by leveling (plus heading with the magnetometer); the accelerometer innovation is gated
+  (0.3 g and Mahalanobis noise inflation) and the covariance is symmetrised and kept non negative; the relative mode no
+  longer corrects the unobservable heading; the estimator publishes covariances and biases and honours its compute flags.
 - Attitude measurement `copy()` lost the coordinate system (NED copies became ENU).
 - In-place ENU/NED conversion (input and output being the same object) corrupted x and y.
 - `numberOfProcessedMeasurements` and `mostRecentTimestamp` of synced collectors never changed.
@@ -114,6 +128,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 **Breaking changes (attitude and pose API)**
 
+- Removed `KalmanRelativeAttitudeProcessor`, `KalmanRelativeAttitudeEstimator`, `KalmanAbsoluteAttitudeProcessor2`, the
+  `Approximated*` phi matrix and process noise integrators, `minimumUnreliableDurationSeconds` and the sample
+  `KalmanRelativeAttitudeActivity`. Use `KalmanAbsoluteAttitudeEstimator(useMagnetometer = false)`. The processor and
+  estimator listeners gained the `gyroscopeBias` and `accelerometerBias` parameters.
 - Removed estimators `FusedGeomagneticAttitudeEstimator`, `DoubleFusedGeomagneticAttitudeEstimator`,
   `LeveledRelativeAttitudeEstimator`, `AccurateRelativeGyroscopeAttitudeEstimator` and `AccurateLevelingEstimator`. Use
   `ComplementaryAttitudeEstimator` (mode `TILT_AND_HEADING` replaces the fused ones, `TILT_ONLY` the leveled-relative one),

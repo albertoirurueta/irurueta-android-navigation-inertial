@@ -18,6 +18,7 @@ package com.irurueta.android.navigation.inertial.simulation
 
 import com.irurueta.android.navigation.inertial.processors.attitude.ComplementaryAttitudeProcessor
 import com.irurueta.geometry.Quaternion
+import com.irurueta.android.navigation.inertial.processors.attitude.KalmanAbsoluteAttitudeProcessor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -96,13 +97,27 @@ class AttitudeRunnerTest {
         val fused = AttitudeRunner.run(static, AttitudeRunner.complementary(ComplementaryAttitudeProcessor.Mode.TILT_AND_HEADING))
         val gyro = AttitudeRunner.run(static, AttitudeRunner.relativeGyroscope())
         val kalman = AttitudeRunner.run(static, AttitudeRunner.kalmanRelative())
+        val kalmanAbsolute = AttitudeRunner.run(static, AttitudeRunner.kalmanAbsolute())
 
         assertTrue(fused.size > 0)
         assertTrue(gyro.size > 0)
         assertTrue(kalman.size > 0)
+        assertTrue(kalmanAbsolute.size > 0)
         // relative processors are aligned at the first estimate
         assertEquals(0.0, gyro.errorsRad[0], 1e-6)
         assertEquals(0.0, kalman.errorsRad[0], 1e-6)
         assertNotNull(fused.estimated[0])
+        // the absolute Kalman filter needs no alignment
+        assertEquals(0.0, kalmanAbsolute.errorsRad[0], 1e-3)
+    }
+
+    @Test(expected = IllegalStateException::class)
+    fun kalmanRelative_withMagnetometerEnabled_throws() {
+        AttitudeRunner.kalmanRelative(KalmanAbsoluteAttitudeProcessor(useMagnetometer = true))
+    }
+
+    @Test(expected = IllegalStateException::class)
+    fun kalmanAbsolute_withMagnetometerDisabled_throws() {
+        AttitudeRunner.kalmanAbsolute(KalmanAbsoluteAttitudeProcessor(useMagnetometer = false))
     }
 }

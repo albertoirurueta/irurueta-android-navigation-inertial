@@ -58,6 +58,20 @@ an exponential filter whose gain is derived from the elapsed time, `alpha = 1 - 
 the gravity estimate does not depend on the sensor rate. `AccelerometerGeomagneticAttitudeProcessor`
 combines that gravity estimate with the magnetometer to obtain a leveled absolute attitude.
 
+# Package com.irurueta.android.navigation.inertial.processors.attitude.kalman
+
+Components of an error-state Kalman filter for attitude, in the style of Suh's indirect filter.
+The filter state contains the attitude error quaternion vector, the gyroscope bias and the
+accelerometer bias. `KalmanGyroscopePredictor` predicts the state from gyroscope measurements,
+integrating the attitude with a quaternion step integrator and propagating the covariance with a
+state transition matrix and a discrete-time process noise covariance (`PhiMatrixEstimator` and
+`ProcessNoiseCovarianceIntegrator`). `KalmanAccelerometerCorrector` corrects the state with the
+gravity direction measured by the accelerometer and estimates external acceleration with
+`SuhExternalAccelerationCovarianceMatrixEstimator` or `SabatiniExternalAccelerationCovarianceMatrixEstimator`,
+both derived from `ExternalAccelerationCovarianceMatrixEstimator`. `KalmanMagnetometerCorrector`
+corrects the heading with the magnetic flux density, rejecting measurements whose norm is
+inconsistent with the expected field. These components are experimental.
+
 # Package com.irurueta.android.navigation.inertial.processors.pose
 
 Pose processors that estimate position and orientation (6DoF) from synced IMU measurements. Each

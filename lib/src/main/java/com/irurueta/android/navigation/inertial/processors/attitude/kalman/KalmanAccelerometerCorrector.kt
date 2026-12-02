@@ -27,9 +27,37 @@ import com.irurueta.geometry.Rotation3D
 import com.irurueta.navigation.inertial.calibration.AccelerationTriad
 import com.irurueta.navigation.inertial.calibration.AngularSpeedTriad
 import kotlin.math.pow
+import kotlin.math.sqrt
 
 /**
  * Corrects Kalman state from accelerometer measurement.
+ *
+ * The accelerometer measures specific force. At rest the sensor reads the reaction to gravity,
+ * which in local NED coordinates is `[0, 0, -g]` (Groves, eq. 5.100). The measurement model is
+ * therefore `y_a = C * [0, 0, -g] + b_a + n_a + a_b`, where `C` converts from leveled NED
+ * coordinates to body coordinates. The measurement is not negated, instead the reference vector
+ * used to predict it is `[0, 0, -g]`.
+ * The accelerometer noise standard deviation ([accelerometerNoiseStandardDeviation]) is used
+ * both for this corrector's measurement covariance and for the external acceleration covariance
+ * estimators (Suh and Sabatini), so a smaller value gives a larger Kalman gain.
+ *
+ * The error state is `x = [q_e; b_g; b_a]` and the observation matrix is
+ * `H_a = [2 * [C * [0, 0, -g]']x, 0, I]`. The innovation is `z_a = y_a - C * [0, 0, -g]'`, with
+ * covariance `S = H P H' + Ra + Qab` where `Ra = sigma_a^2 * I` and `Qab` is the estimated
+ * external acceleration covariance. When the squared Mahalanobis distance `z_a' S^-1 z_a` exceeds
+ * 11.34 (chi squared, 3 degrees of freedom, 99%) the measurement noise is inflated by
+ * `distance / 11.34`, so slow external accelerations that do not change the specific force norm
+ * are not learned as gyroscope bias. Without a magnetometer set [restrictHeadingCorrection] so
+ * that the unobservable heading is never corrected. After the update the error quaternion is
+ * injected in the nominal attitude and reset to zero (the covariance is updated in Joseph form).
+ * The norm gate on the specific force (0.3 g by default) is applied by the caller
+ * ([com.irurueta.android.navigation.inertial.processors.attitude.KalmanAbsoluteAttitudeProcessor]).
+ *
+ * The noise defaults follow Dang and Suh, Sensors 21(10), 2021 (PMC8156317); Suh's original paper
+ * was not consulted.
+ *
+ * @property externalAccelerationCovarianceMatrixEstimationMethod method used to estimate
+ * external acceleration covariance.
  */
 class KalmanAccelerometerCorrector(
     val externalAccelerationCovarianceMatrixEstimationMethod: ExternalAccelerationCovarianceMatrixEstimationMethod = DEFAULT_EXTERNAL_ACCELERATION_COVARIANCE_MATRIX_ESTIMATION_METHOD
@@ -46,13 +74,32 @@ class KalmanAccelerometerCorrector(
                 require(value >= 0.0)
                 Matrix.identity(ra)
                 ra.multiplyByScalar(value.pow(2.0))
+                suhQabEstimator = SuhExternalAccelerationCovarianceMatrixEstimator(value)
+                sabatiniQabEstimator = SabatiniExternalAccelerationCovarianceMatrixEstimator(value)
             }
             field = value
         }
 
     /**
+     * Indicates whether the correction must leave the heading untouched.
+     *
+     * The accelerometer measures the direction of gravity, so a rotation about that direction
+     * (heading) and the gyroscope bias component along it are not observable. When no other sensor
+     * (magnetometer) observes them, small residuals (prediction errors, tilt of the specific force
+     * with respect to the body axes) leak into those directions through the covariance, which
+     * produces spurious heading corrections and a drifting gyroscope bias estimate. When true, the
+     * Kalman gain rows of the attitude error and of the gyroscope bias are projected onto the plane
+     * perpendicular to the predicted specific force direction `u`, `K <- (I - u u^T) K`, so the
+     * accelerometer only corrects roll, pitch and the gyroscope bias perpendicular to gravity. The
+     * covariance is still updated in Joseph form, which is valid for any gain.
+     */
+    var restrictHeadingCorrection: Boolean = false
+
+    /**
      * Gets expected gravity norm at current location.
      * If no location is available, average gravity at sea level is returned instead.
+     * Internally the reference vector used to predict the specific force is `[0, 0, -norm]`
+     * in leveled NED coordinates.
      *
      * @throws IllegalArgumentException if provided value is negative.
      */
@@ -62,20 +109,14 @@ class KalmanAccelerometerCorrector(
             require(value >= 0.0)
             field = value
             nedGravityMatrix.initialize(0.0)
-            nedGravityMatrix.setElementAtIndex(2, value)
+            nedGravityMatrix.setElementAtIndex(2, -value)
         }
-
 
     /**
      * Contains predicted leveled local NED attitude respect to Earth for next step.
      * Converts from leveled NED local coordinates to body NED coordinates.
      */
     private val predictedNedQ : Quaternion = Quaternion()
-
-    /*    var predictedNedQ: Quaternion = Quaternion()
-            set(value) {
-                field.fromQuaternion(value)
-            }*/
 
     /**
      * Contains predicted body attitude for next step.
@@ -127,11 +168,6 @@ class KalmanAccelerometerCorrector(
         }
 
     /**
-     * Contains corrected leveled local NED attitude respect to Earth.
-     */
-//    val nedQ: Quaternion = Quaternion()
-
-    /**
      * Contains corrected body attitude.
      */
     val bodyQ: Quaternion = Quaternion()
@@ -169,7 +205,8 @@ class KalmanAccelerometerCorrector(
     val predictedNedQJacobian: Matrix = Matrix(Quaternion.N_PARAMS, Quaternion.N_PARAMS)
 
     /**
-     * Column vector representing gravity in local leveled NED coordinates.
+     * Column vector representing the specific force reference at rest in local leveled NED
+     * coordinates: `[0, 0, -g]`.
      */
     private val nedGravityMatrix: Matrix = Matrix(AccelerationTriad.COMPONENTS, 1)
 
@@ -178,18 +215,6 @@ class KalmanAccelerometerCorrector(
      * (m/s^2) as a column matrix.
      */
     private val externalAccelerationMatrix = Matrix(AccelerationTriad.COMPONENTS, 1)
-
-    /**
-     * Contains inverse of [predictedNedQ].
-     */
-//    private val invPredictedNedQ = Quaternion()
-
-    /**
-     * Contains inverse of predicted NED attitude for next step in matrix form.
-     * Converts from leveled NED local coordinates to body NED coordinates.
-     */
-    /*    private val invPredictedNedRotationMatrix: Matrix =
-            Matrix(Rotation3D.INHOM_COORDS, Rotation3D.INHOM_COORDS)*/
 
     /**
      * Contains predicted NED attitude for next step in matrix form.
@@ -331,15 +356,21 @@ class KalmanAccelerometerCorrector(
     private val errorQ: Quaternion = Quaternion()
 
     /**
+     * Factor applied to the measurement noise (`R_a + Q_a_b`) in the current correction.
+     */
+    private var noiseScale = 1.0
+
+    /**
      * External acceleration covariance matrix estimator using Suh's method.
      */
-    private val suhQabEstimator =
+    private var suhQabEstimator =
         SuhExternalAccelerationCovarianceMatrixEstimator(accelerometerNoiseStandardDeviation)
 
     /**
      * External acceleration covariance matrix estimator using Sabatini's method.
      */
-    private val sabatiniQabEstimator = SabatiniExternalAccelerationCovarianceMatrixEstimator()
+    private var sabatiniQabEstimator =
+        SabatiniExternalAccelerationCovarianceMatrixEstimator(accelerometerNoiseStandardDeviation)
 
     /**
      * Resets this corrector instance to its initial state.
@@ -351,21 +382,20 @@ class KalmanAccelerometerCorrector(
 
     /**
      * Computes accelerometer measurement correction.
+     * The residual is `y_a - C * [0, 0, -g] - H_a * x`, which is zero when the predicted attitude
+     * matches the true one and the reading is pure specific force.
+     *
+     * @throws com.irurueta.algebra.AlgebraException if there are numerical errors or instabilities
+     * when estimating the external acceleration covariance or inverting the residual covariance.
      */
     fun correct() {
         // compute accelerometer measurement matrix
         predictedBodyQ.normalize()
-//        predictedNedQ.normalize()
-        //predictedNedQ.inverse(invPredictedNedQ)
         predictedBodyQ.inverse(predictedNedQ)
         predictedNedQ.normalize()
-//        predictedBodyQ.toMatrixRotation(predictedNedRotationMatrix)
         predictedNedQ.toMatrixRotation(predictedNedRotationMatrix)
-//        predictedNedQ.fromQuaternion(invPredictedNedQ)
-//        invPredictedNedQ.toMatrixRotation(invPredictedNedRotationMatrix)
 
         predictedNedRotationMatrix.multiply(nedGravityMatrix, bodyGravityMatrix)
-//        invPredictedNedRotationMatrix.multiply(nedGravityMatrix, bodyGravityMatrix)
         Utils.skewMatrix(bodyGravityMatrix, skewBodyGravityMatrix)
         skewBodyGravityMatrix.multiplyByScalar(2.0)
 
@@ -387,10 +417,28 @@ class KalmanAccelerometerCorrector(
         % K_a: Accelerometer Kalman gain
         K_a = P__next_prev * H_a' / S_a;
          */
-        // TODO: no need to transpose again --> ha.transpose(haTransposed)
+        // residual z_a - H_a * x_hat__next_prev, needed to detect inconsistent measurements
+        ha.multiply(kalmanStatePostPredicted, accelerometerResidual)
+        accelerometerResidual.multiplyByScalar(-1.0)
+        accelerometerResidual.add(accelerometerMeasurementError)
+
         Utils.inverse(sa, invSa)
+        noiseScale = computeNoiseScale()
+        if (noiseScale > 1.0) {
+            // the residual is not explained by the covariances (e.g. slow external acceleration,
+            // which is not visible in the norm of the specific force): the measurement noise is
+            // inflated in proportion so that the gain, and hence the pull on the attitude and the
+            // gyroscope bias, decreases
+            qab.add(ra, errorCovAccelerometerCorrectedTmp1)
+            errorCovAccelerometerCorrectedTmp1.multiplyByScalar(noiseScale - 1.0)
+            sa.add(errorCovAccelerometerCorrectedTmp1)
+            Utils.inverse(sa, invSa)
+        }
         kalmanErrorCovPostPredicted.multiply(haTransposed, ka)
         ka.multiply(invSa)
+        if (restrictHeadingCorrection) {
+            projectGainOutOfHeadingDirection()
+        }
 
         /*
         % shift each row of r_a 1 position to the right (i.e., age r_a's of 1 sample)
@@ -406,9 +454,6 @@ class KalmanAccelerometerCorrector(
         % r_a: Residual in the accelerometer measurement update
         r_a(:,1) = z_a - H_a * x_hat__next_prev;     % r_a(:,1) = the most recent r_a
          */
-        ha.multiply(kalmanStatePostPredicted, accelerometerResidual)
-        accelerometerResidual.multiplyByScalar(-1.0)
-        accelerometerResidual.add(accelerometerMeasurementError)
         accelerometerResiduals.setSubmatrix(0, 0, 2, 0, accelerometerResidual)
 
         /*
@@ -462,6 +507,7 @@ class KalmanAccelerometerCorrector(
 
         // R_a + Q_hat_a_b
         qab.add(ra, errorCovAccelerometerCorrectedTmp1)
+        errorCovAccelerometerCorrectedTmp1.multiplyByScalar(noiseScale)
 
         //  K_a * (R_a + Q_hat_a_b) * K_a'
         errorCovAccelerometerCorrectedTmp1.multiply(
@@ -498,15 +544,12 @@ class KalmanAccelerometerCorrector(
         errorQ.c = kalmanStateAccelerometerCorrected.getElementAtIndex(1)
         errorQ.d = kalmanStateAccelerometerCorrected.getElementAtIndex(2)
 
-//        errorQ.normalize()
-
         /*
         % [Eq. 20b Suh] (and [Eq. 5 Suh])
         % Compute the new attitude quaternion
         q_hat__next_next = quatMultiplication(q_hat__next_prev, q_tilde_e);
         */
         Quaternion.product(predictedBodyQ, errorQ, bodyQ, predictedNedQJacobian, null)
-//        Quaternion.product(predictedNedQ, errorQ, nedQ, predictedNedQJacobian, null)
 
         /*
         % [Eq. 20c Suh]
@@ -514,7 +557,6 @@ class KalmanAccelerometerCorrector(
         q_hat__next_next = q_hat__next_next / norm(q_hat__next_next);
         */
         bodyQ.normalize()
-//        nedQ.normalize()
 
         /*
         % Ensure quaternion scalar part is non-negative:
@@ -528,13 +570,6 @@ class KalmanAccelerometerCorrector(
             bodyQ.c *= -1.0
             bodyQ.d *= -1.0
         }
-
-        /*        if (nedQ.a < 0.0) {
-                    nedQ.a *= -1.0
-                    nedQ.b *= -1.0
-                    nedQ.c *= -1.0
-                    nedQ.d *= -1.0
-                }*/
 
         /*
         % [Eq. 20d Suh]
@@ -550,6 +585,61 @@ class KalmanAccelerometerCorrector(
      * Computes external acceleration covariance matrix and accelerometer residual covariance
      * matrix.
      */
+    /**
+     * Computes the factor by which the measurement noise covariance is inflated: the squared
+     * Mahalanobis distance `r^T S^-1 r` of the residual `r` divided by [INNOVATION_GATE] (chi
+     * squared, 3 degrees of freedom, 99%) when the residual is not explained by the covariances,
+     * or 1 otherwise. Slow external accelerations are not visible in the norm of the specific
+     * force, and without this the filter learns them as gyroscope bias.
+     *
+     * @return factor greater than or equal to 1.
+     */
+    private fun computeNoiseScale(): Double {
+        var mahalanobis = 0.0
+        for (i in 0 until AccelerationTriad.COMPONENTS) {
+            for (j in 0 until AccelerationTriad.COMPONENTS) {
+                mahalanobis += accelerometerResidual.getElementAtIndex(i) *
+                        invSa.getElementAt(i, j) * accelerometerResidual.getElementAtIndex(j)
+            }
+        }
+        return if (mahalanobis.isFinite() && mahalanobis > INNOVATION_GATE) {
+            mahalanobis / INNOVATION_GATE
+        } else {
+            1.0
+        }
+    }
+
+    /**
+     * Removes from the attitude error and gyroscope bias rows of the Kalman gain the component
+     * along the predicted specific force direction (see [restrictHeadingCorrection]).
+     */
+    private fun projectGainOutOfHeadingDirection() {
+        val fx = bodyGravityMatrix.getElementAtIndex(0)
+        val fy = bodyGravityMatrix.getElementAtIndex(1)
+        val fz = bodyGravityMatrix.getElementAtIndex(2)
+        val norm = sqrt(fx * fx + fy * fy + fz * fz)
+        if (!(norm > 0.0)) {
+            return
+        }
+        val u = doubleArrayOf(fx / norm, fy / norm, fz / norm)
+        for (block in 0 until 2) {
+            val offset = block * AngularSpeedTriad.COMPONENTS
+            for (column in 0 until AccelerationTriad.COMPONENTS) {
+                var dot = 0.0
+                for (i in 0 until AngularSpeedTriad.COMPONENTS) {
+                    dot += u[i] * ka.getElementAt(offset + i, column)
+                }
+                for (i in 0 until AngularSpeedTriad.COMPONENTS) {
+                    ka.setElementAt(
+                        offset + i,
+                        column,
+                        ka.getElementAt(offset + i, column) - u[i] * dot
+                    )
+                }
+            }
+        }
+    }
+
     private fun estimateExternalAccelerationCovarianceMatrixAndAccelerometerResidualCovarianceMatrix() {
         when (externalAccelerationCovarianceMatrixEstimationMethod) {
             ExternalAccelerationCovarianceMatrixEstimationMethod.SUH -> {
@@ -605,7 +695,7 @@ class KalmanAccelerometerCorrector(
 
     init {
         nedGravityMatrix.initialize(0.0)
-        nedGravityMatrix.setElementAtIndex(2, gravityNorm)
+        nedGravityMatrix.setElementAtIndex(2, -gravityNorm)
     }
 
     companion object {
@@ -640,5 +730,11 @@ class KalmanAccelerometerCorrector(
          * Number of previous residuals being kept.
          */
         private const val SUH_M1 = 3
+
+        /**
+         * Squared Mahalanobis distance of the accelerometer residual above which the measurement
+         * noise is inflated (chi squared, 3 degrees of freedom, 99%).
+         */
+        private const val INNOVATION_GATE = 11.34
     }
 }

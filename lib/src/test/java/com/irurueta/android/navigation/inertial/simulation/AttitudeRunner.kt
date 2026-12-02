@@ -19,7 +19,7 @@ package com.irurueta.android.navigation.inertial.simulation
 import com.irurueta.android.navigation.inertial.ENUtoNEDConverter
 import com.irurueta.android.navigation.inertial.processors.attitude.ComplementaryAttitudeProcessor
 import com.irurueta.android.navigation.inertial.processors.attitude.GeomagneticAttitudeProcessor
-import com.irurueta.android.navigation.inertial.processors.attitude.KalmanRelativeAttitudeProcessor
+import com.irurueta.android.navigation.inertial.processors.attitude.KalmanAbsoluteAttitudeProcessor
 import com.irurueta.android.navigation.inertial.processors.attitude.RelativeGyroscopeAttitudeProcessor
 import com.irurueta.geometry.Quaternion
 
@@ -119,19 +119,43 @@ object AttitudeRunner {
     }
 
     /**
-     * Adapter for [KalmanRelativeAttitudeProcessor] (accelerometer + gyroscope). Aligned to the
-     * truth at the first estimate, since its heading is arbitrary.
+     * Adapter for [KalmanAbsoluteAttitudeProcessor] with the magnetometer disabled
+     * ([KalmanAbsoluteAttitudeProcessor.useMagnetometer] false, accelerometer + gyroscope). Aligned
+     * to the truth at the first estimate, since its heading is arbitrary.
      *
      * @param processor processor to wrap; configure it before the run.
      * @return adapter.
      */
     fun kalmanRelative(
-        processor: KalmanRelativeAttitudeProcessor = KalmanRelativeAttitudeProcessor()
+        processor: KalmanAbsoluteAttitudeProcessor =
+            KalmanAbsoluteAttitudeProcessor(useMagnetometer = false)
     ): AttitudeRunnerAdapter {
+        check(!processor.useMagnetometer) { "processor must have the magnetometer disabled" }
         val aligner = Aligner()
         return AttitudeRunnerAdapter { sample ->
             if (processor.process(sample.toSyncedAccelerometerGyroscope())) {
-                aligner.align(nedToEnu(processor.nedAttitude), sample)
+                aligner.align(nedToEnu(processor.bodyAttitude), sample)
+            } else {
+                null
+            }
+        }
+    }
+
+    /**
+     * Adapter for [KalmanAbsoluteAttitudeProcessor] with the magnetometer enabled
+     * (accelerometer + gyroscope + magnetometer). Output is absolute, so no alignment is applied.
+     *
+     * @param processor processor to wrap; configure it before the run.
+     * @return adapter.
+     */
+    fun kalmanAbsolute(
+        processor: KalmanAbsoluteAttitudeProcessor =
+            KalmanAbsoluteAttitudeProcessor(useMagnetometer = true)
+    ): AttitudeRunnerAdapter {
+        check(processor.useMagnetometer) { "processor must have the magnetometer enabled" }
+        return AttitudeRunnerAdapter { sample ->
+            if (processor.process(sample.toSyncedAccelerometerGyroscopeMagnetometer())) {
+                nedToEnu(processor.bodyAttitude)
             } else {
                 null
             }

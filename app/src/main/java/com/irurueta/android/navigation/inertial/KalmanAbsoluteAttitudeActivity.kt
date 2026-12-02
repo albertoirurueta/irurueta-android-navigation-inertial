@@ -23,6 +23,7 @@ import android.os.Bundle
 import android.view.View
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.AppCompatTextView
+import androidx.appcompat.widget.SwitchCompat
 import com.irurueta.android.gl.cube.CubeRenderer
 import com.irurueta.android.gl.cube.CubeTextureView
 import com.irurueta.android.navigation.inertial.app.R
@@ -55,6 +56,16 @@ class KalmanAbsoluteAttitudeActivity : AppCompatActivity() {
     private var pitchStandardDeviationView: AppCompatTextView? = null
 
     private var yawStandardDeviationView: AppCompatTextView? = null
+
+    private var covarianceTraceView: AppCompatTextView? = null
+
+    private var gyroscopeBiasView: AppCompatTextView? = null
+
+    private var accelerometerBiasView: AppCompatTextView? = null
+
+    private var useMagnetometerSwitch: SwitchCompat? = null
+
+    private var useMagnetometer = true
 
     private var rotation = Quaternion()
 
@@ -135,6 +146,19 @@ class KalmanAbsoluteAttitudeActivity : AppCompatActivity() {
         yawStandardDeviationView =
             findViewById(com.irurueta.android.navigation.inertial.app.R.id.yaw_accuracy)
 
+        covarianceTraceView = findViewById(R.id.covariance_trace)
+        gyroscopeBiasView = findViewById(R.id.gyroscope_bias)
+        accelerometerBiasView = findViewById(R.id.accelerometer_bias)
+        useMagnetometerSwitch = findViewById(R.id.use_magnetometer)
+        useMagnetometer = savedInstanceState?.getBoolean(USE_MAGNETOMETER, true) ?: true
+        useMagnetometerSwitch?.isChecked = useMagnetometer
+        useMagnetometerSwitch?.setOnCheckedChangeListener { _, checked ->
+            if (checked != useMagnetometer) {
+                useMagnetometer = checked
+                restartEstimator()
+            }
+        }
+
         val cubeView = cubeView ?: return
         cubeView.onSurfaceChangedListener = object : CubeTextureView.OnSurfaceChangedListener {
             override fun onSurfaceChanged(width: Int, height: Int) {
@@ -150,6 +174,23 @@ class KalmanAbsoluteAttitudeActivity : AppCompatActivity() {
         } else {
             locationPermissionService.requestFineLocationPermission()
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(USE_MAGNETOMETER, useMagnetometer)
+    }
+
+    /**
+     * The magnetometer option is fixed when the estimator is built, so changing it stops the
+     * running estimator and builds a new one (the filter restarts from a new initial attitude).
+     */
+    private fun restartEstimator() {
+        attitudeEstimator?.stop()
+        attitudeEstimator = null
+        initialAttitudeAvailable = false
+        previousTimestamp = -1L
+        buildEstimatorAndStart()
     }
 
     override fun onResume() {
@@ -206,15 +247,20 @@ class KalmanAbsoluteAttitudeActivity : AppCompatActivity() {
             this,
             location,
             sensorDelay = SensorDelay.GAME,
-            accelerometerSensorType,
-            gyroscopeSensorType,
-            magnetometerSensorType,
+            useMagnetometer = useMagnetometer,
+            accelerometerSensorType = accelerometerSensorType,
+            gyroscopeSensorType = gyroscopeSensorType,
+            magnetometerSensorType = magnetometerSensorType,
             estimateCoordinateTransformation = false,
             estimateEulerAngles = true,
             estimateCovariances = true,
-            attitudeAvailableListener = { _, attitudeSource, timestamp, roll, pitch, yaw, _, _, covarianceSource ->
+            attitudeAvailableListener = { _, attitudeSource, timestamp, roll, pitch, yaw, _, _, covarianceSource, gyroscopeBiasSource, accelerometerBiasSource ->
                 val attitude = Quaternion(attitudeSource)
                 val covariance = covarianceSource?.let { Matrix(it) }
+                // owned by the estimator, copy before leaving the collector thread
+                val gyroscopeBias = DoubleArray(3) { gyroscopeBiasSource.getElementAtIndex(it) }
+                val accelerometerBias =
+                    DoubleArray(3) { accelerometerBiasSource.getElementAtIndex(it) }
                 // Listeners run on the collector thread; marshal copies to the UI thread, keeping only
                 // the latest update since sensors run faster than the display.
                 uiUpdates.post {
@@ -263,14 +309,30 @@ class KalmanAbsoluteAttitudeActivity : AppCompatActivity() {
                                 R.string.yaw_accuracy_degrees,
                                 yawStd
                             )
+                        val trace = (0 until 3).sumOf { covariance.getElementAt(it, it) }
+                        covarianceTraceView?.text = getString(
+                            R.string.covariance_trace_degrees,
+                            Math.toDegrees(Math.toDegrees(trace))
+                        )
+                        covarianceTraceView?.visibility = View.VISIBLE
                         rollStandardDeviationView?.visibility = View.VISIBLE
                         pitchStandardDeviationView?.visibility = View.VISIBLE
                         yawStandardDeviationView?.visibility = View.VISIBLE
                     } else {
+                        covarianceTraceView?.visibility = View.INVISIBLE
                         rollStandardDeviationView?.visibility = View.INVISIBLE
                         pitchStandardDeviationView?.visibility = View.INVISIBLE
                         yawStandardDeviationView?.visibility = View.INVISIBLE
                     }
+
+                    gyroscopeBiasView?.text = getString(
+                        R.string.gyroscope_bias_values,
+                        gyroscopeBias[0], gyroscopeBias[1], gyroscopeBias[2]
+                    )
+                    accelerometerBiasView?.text = getString(
+                        R.string.accelerometer_bias_values,
+                        accelerometerBias[0], accelerometerBias[1], accelerometerBias[2]
+                    )
 
                     // rotation refers to pinhole camera point of view, to apply rotation to the cube
                     // its inverse must be used.
@@ -299,6 +361,8 @@ class KalmanAbsoluteAttitudeActivity : AppCompatActivity() {
         const val GYROSCOPE_SENSOR_TYPE = "gyroscopeSensorType"
 
         const val MAGNETOMETER_SENSOR_TYPE = "magnetometerSensorType"
+
+        private const val USE_MAGNETOMETER = "useMagnetometer"
 
         private const val HORIZONTAL_FOCAL_LENGTH = 2065.920810699463
 

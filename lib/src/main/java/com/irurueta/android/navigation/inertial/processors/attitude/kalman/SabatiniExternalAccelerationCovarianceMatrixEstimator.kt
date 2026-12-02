@@ -26,7 +26,12 @@ import kotlin.math.abs
 /**
  * Estimates external acceleration covariance matrix using Sabatini's method.
  *
- * @property accelerometerNoiseStandardDeviation standard deviation for accelerometer noise
+ * External acceleration is detected by comparing the norm of the body accelerometer measurement
+ * ([bodyAccelerationMatrix]) with the expected gravity norm ([gravity]). When the difference is
+ * below [epsilon], no external acceleration is assumed and the external acceleration covariance
+ * matrix [qab] is zero. Otherwise [qab] is the identity scaled by [s].
+ *
+ * @param accelerometerNoiseStandardDeviation standard deviation for accelerometer noise
  * expressed in m/s^2.
  */
 class SabatiniExternalAccelerationCovarianceMatrixEstimator(

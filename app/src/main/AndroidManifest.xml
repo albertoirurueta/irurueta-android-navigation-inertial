@@ -25,7 +25,6 @@
         <activity android:name="com.irurueta.android.navigation.inertial.LocalPoseEstimatorActivity"/>
         <activity android:name="com.irurueta.android.navigation.inertial.RelativePoseEstimatorActivity"/>
         <activity android:name="com.irurueta.android.navigation.inertial.AttitudeEstimatorActivity"/>
-        <activity android:name="com.irurueta.android.navigation.inertial.KalmanRelativeAttitudeActivity"/>
         <activity android:name="com.irurueta.android.navigation.inertial.KalmanAbsoluteAttitudeActivity"/>
         <activity android:name="com.irurueta.android.navigation.inertial.SensorRecorderActivity"/>
     </application>

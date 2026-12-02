@@ -19,6 +19,7 @@ package com.irurueta.android.navigation.inertial.processors.attitude
 import android.hardware.SensorManager
 import android.location.Location
 import com.irurueta.algebra.Matrix
+import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerAndGyroscopeSyncedSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerGyroscopeAndMagnetometerSyncedSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.GyroscopeSensorMeasurement
@@ -40,49 +41,139 @@ import com.irurueta.navigation.inertial.estimators.NEDGravityEstimator
 import com.irurueta.navigation.inertial.wmm.NEDMagneticFluxDensity
 import com.irurueta.navigation.inertial.wmm.WMMEarthMagneticFluxDensityEstimator
 import com.irurueta.navigation.inertial.wmm.WorldMagneticModel
+import com.irurueta.units.MagneticFluxDensityConverter
+import com.irurueta.units.MagneticFluxDensityUnit
 import com.irurueta.units.TimeConverter
 import java.util.Date
 import java.util.GregorianCalendar
+import kotlin.math.abs
+import kotlin.math.asin
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
- * Estimates absolute attitude using a Kalman filter.
- * This is based on:
- * https://github.com/liviobisogni/quaternion-kalman-filter
- * And:
- * Young Soo Suh. Orientation estimation using a quaternion-based indirect Kalman filter with
- * adaptive estimation of external acceleration.
+ * Estimates attitude using an error-state (indirect) Kalman filter after Suh, with adaptive
+ * estimation of external acceleration.
+ *
+ * Both the absolute and the relative case are served by this single filter: when
+ * [useMagnetometer] is true the magnetometer is used to initialize and correct the heading
+ * (absolute attitude), otherwise the heading is arbitrary (zero at start) and only drifts as
+ * allowed by the gyroscope (relative attitude).
+ *
+ * # Algorithm
+ * The filter keeps a nominal attitude quaternion `q` (body to local NED, Hamilton, so a body frame
+ * rotation multiplies on the right: `q_new = q * dq_body`) and a 9 element error state
+ * `x = [q_e; b_g; b_a]` with the vector part of the attitude error quaternion (half the rotation
+ * angle error), the gyroscope bias and the accelerometer bias. Its 9x9 covariance is `P`.
+ *
+ * Every call to `process` runs:
+ * 1. **Prediction** ([KalmanGyroscopePredictor]): `q` is propagated with a quaternion step
+ * integrator, `x <- Phi * x` and `P <- Phi * P * Phi' + Qd`, where `Phi = exp(A * dt)` and
+ * `Qd` is the discrete process noise obtained by integrating the continuous noise `Q` (gyroscope
+ * noise PSD for the attitude block, small random walks for the biases).
+ * 2. **Accelerometer correction** ([KalmanAccelerometerCorrector]): the accelerometer measures
+ * specific force, which at rest is `-g` along the NED down axis. The innovation is
+ * `z_a = y_a - C_n_b * [0, 0, -g]'`, the observation matrix is
+ * `H_a = [2 * [C_n_b * [0, 0, -g]']x, 0, I]`, and the covariance of the external acceleration is
+ * adaptively estimated (Suh or Sabatini method) and added to the measurement noise. The error
+ * quaternion is injected in `q` (`q <- q * [1; q_e] / |.|`) and `q_e` is reset to zero. The
+ * update is skipped (and the external acceleration estimate frozen) when `| |a| - g |` exceeds
+ * [accelerationGate], as happens in free fall or under large dynamic acceleration.
+ * 3. **Magnetometer correction** ([KalmanMagnetometerCorrector], only if [useMagnetometer]): the
+ * magnetometer, converted from microtesla to tesla, is compared with the world magnetic model
+ * reference rotated to body coordinates. The update is gated on the field norm and on the
+ * magnetic dip angle and, by default, restricted to the heading (yaw) component of the attitude
+ * error.
+ * 4. **Covariance conditioning**: after every update `P <- (P + P') / 2` and the diagonal is
+ * clamped to be non negative so that round-off cannot make the covariance lose symmetry or
+ * positive semi-definiteness.
+ *
+ * The first sample initializes the attitude by leveling the accelerometer (roll and pitch from
+ * the specific force direction, as [LevelingProcessor] does) plus, if [useMagnetometer], a
+ * tilt-compensated heading that is aligned with the magnetic reference. The covariance is then
+ * initialized with [initKalmanErrorCov].
+ *
+ * # Assumptions and limits
+ * - Sensor rates vary between devices; process noise is expressed as PSD and scaled by the time
+ * interval between samples, so no fixed per-sample gain exists.
+ * - Samples with a zero or negative time interval are ignored.
+ * - If no location is available the magnetic reference is derived from the first magnetometer
+ * sample (declination is then zero and the heading is relative to magnetic north).
+ * - Biases are only observable with enough rotation; the accelerometer bias is weakly observable.
+ * - Without magnetometer the heading and the gyroscope bias about gravity are not observable by the
+ * accelerometer: its correction is restricted to the plane perpendicular to gravity so the heading
+ * is only given by gyroscope integration (see
+ * [KalmanAccelerometerCorrector.restrictHeadingCorrection]).
+ * - Slow external accelerations (horizontal, below 1 Hz) cannot be told apart from tilt by a
+ * gravity reference: an innovation test inflates the accelerometer noise when the residual is
+ * not explained by the covariances, so the filter coasts on the gyroscope instead of learning a
+ * gyroscope bias, but the attitude can still be disturbed by up to the apparent tilt `asin(a / g)`.
+ *
+ * # Source of the magnetometer restriction, discretisation and noise defaults
+ * The restriction of the magnetometer correction to the heading (yaw) component, the discretisation
+ * of the process noise as `Qd = Qc * dt` (continuous noise PSD integrated over the sampling
+ * interval, never divided by `dt`) and the default noise values follow Dang and Suh, Sensors
+ * 21(10), 2021 (PMC8156317). Suh's original 2010 paper was not consulted when these were
+ * implemented; its equation numbers cited in the corrector classes come from secondary sources.
+ *
+ * # Default tuning
+ * The initial covariance is `diag(0.2 x3, 1e-7 x3, 1e-3 x3)` (attitude error, gyroscope bias
+ * in (rad/s)^2, accelerometer bias in (m/s^2)^2, see [initKalmanErrorCov]). The continuous process
+ * noise is `Qc = diag(psd / 4 x3, 1e-6 x3, 1e-6 x3)`. The accelerometer innovation is gated at
+ * [DEFAULT_ACCELERATION_GATE] (0.3 g) and, when its Mahalanobis distance exceeds the chi squared
+ * 99% threshold for 3 degrees of freedom (11.34), the measurement noise is inflated by
+ * `distance / 11.34`. The default step integrator is Runge-Kutta.
+ *
+ * # References
+ * - Young Soo Suh. Orientation estimation using a quaternion-based indirect Kalman filter with
+ * adaptive estimation of external acceleration. IEEE Trans. Instrumentation and Measurement,
+ * 59(12), 2010.
+ * - Dang and Suh. Sensors 21(10), 2021 (PMC8156317).
+ * - https://github.com/liviobisogni/quaternion-kalman-filter
+ * - P. D. Groves, Principles of GNSS, Inertial, and Multisensor Integrated Navigation Systems,
+ * 2nd ed. Eq. 5.7 (attitude update) and 5.100 (specific force).
  *
  * @param location current device location or null if location is not known. When location and
  * [currentDate] are provided, magnetic field dip and declination angles are estimated along with
  * current gravity norm.
- * @property currentDate current date. This is used to estimate magnetic field dip and declination
+ * @param currentDate current date. This is used to estimate magnetic field dip and declination
  * angles and provided location. If null, current date is assumed.
+ * @param useMagnetometer true to use the magnetometer (absolute attitude), false to ignore it
+ * (relative attitude).
  * @property computeExternalAcceleration true to compute external acceleration, false otherwise.
  * @property computeEulerAngles true to compute Euler angles of estimated attitude, false otherwise.
  * @property computeCovariances true to compute covariances, false otherwise.
  * @property computeEulerAnglesCovariance true to compute Euler angles covariance, false otherwise.
  * @param phiMatrixMethod method to compute the matrix exponential to integrate orientation.
  * @param processNoiseCovarianceMethod method to compute process noise covariance matrix.
- * @param quaternionStepIntegrator type of integrator to use to compute quaternions.
+ * @param quaternionStepIntegrator type of integrator to use to compute quaternions. The default
+ * Runge-Kutta integrator is exact to the fourth order. `SUH` is not recommended: the library
+ * implementation of its second order term fills the whole matrix instead of its diagonal, which
+ * makes the attitude (and, without magnetometer, the heading) drift at low sample rates (174
+ * degrees in 3 s of rotation at 50 Hz).
  * @property gyroscopeNoisePsd gyroscope noise PSD (Power Spectral Density) expressed in (rad^2/s)/Hz.
  * @property accelerometerNoiseStandardDeviation accelerometer noise standard deviation expressed in
  * meters per squared second (m/s^2).
  * @property magnetometerNoiseStandardDeviation magnetometer noise standard deviation expressed in
  * Teslas (T).
- * @property externalAccelerationCovarianceMatrixEstimationMethod method to estimate external
+ * @param externalAccelerationCovarianceMatrixEstimationMethod method to estimate external
  * acceleration.
  * @property processorListener listener to handle events raised by this processor.
  */
 class KalmanAbsoluteAttitudeProcessor(
     location: Location? = null,
-    var currentDate: Date? = null,
+    currentDate: Date? = null,
+    useMagnetometer: Boolean = true,
     var computeExternalAcceleration: Boolean = true,
     var computeEulerAngles: Boolean = true,
     var computeCovariances: Boolean = true,
     var computeEulerAnglesCovariance: Boolean = true,
-    phiMatrixMethod: PhiMatrixMethod = PhiMatrixMethod.APPROXIMATED,
-    processNoiseCovarianceMethod: ProcessNoiseCovarianceMethod = ProcessNoiseCovarianceMethod.BETTER,
-    quaternionStepIntegrator: QuaternionStepIntegratorType = QuaternionStepIntegratorType.SUH,
+    phiMatrixMethod: PhiMatrixMethod = PhiMatrixMethod.PRECISE,
+    processNoiseCovarianceMethod: ProcessNoiseCovarianceMethod = ProcessNoiseCovarianceMethod.PRECISE,
+    quaternionStepIntegrator: QuaternionStepIntegratorType = QuaternionStepIntegratorType.RUNGE_KUTTA,
     val gyroscopeNoisePsd: Double = DEFAULT_GYROSCOPE_NOISE_PSD,
     val accelerometerNoiseStandardDeviation: Double = DEFAULT_ACCELEROMETER_NOISE_STANDARD_DEVIATION,
     val magnetometerNoiseStandardDeviation: Double = DEFAULT_MAGNETOMETER_NOISE_STANDARD_DEVIATION,
@@ -90,6 +181,73 @@ class KalmanAbsoluteAttitudeProcessor(
         DEFAULT_EXTERNAL_ACCELERATION_COVARIANCE_MATRIX_ESTIMATION_METHOD,
     val processorListener: OnProcessedListener? = null,
 ) {
+
+    /**
+     * Current date. This is used to estimate magnetic field dip and declination angles at the
+     * provided location. If null, current date is assumed and the magnetic reference is refreshed
+     * once a day.
+     */
+    var currentDate: Date? = currentDate
+        set(value) {
+            field = value
+            estimatePropertiesDependingOnLocation()
+        }
+
+    /**
+     * Indicates whether the magnetometer is used (absolute attitude) or not (relative attitude).
+     * Changing this value resets the filter.
+     */
+    var useMagnetometer: Boolean = useMagnetometer
+        set(value) {
+            field = value
+            reset()
+        }
+
+    /**
+     * Maximum allowed difference between the norm of the measured specific force and the expected
+     * gravity norm, expressed in m/s^2. When exceeded (free fall, large dynamic acceleration) the
+     * accelerometer update is skipped and the external acceleration estimate is frozen.
+     */
+    var accelerationGate: Double = DEFAULT_ACCELERATION_GATE
+        @Throws(IllegalArgumentException::class)
+        set(value) {
+            require(value > 0.0 && value.isFinite())
+            field = value
+        }
+
+    /**
+     * Maximum allowed relative difference between the norm of the measured magnetic field and the
+     * norm of the reference field. Measurements beyond it are not used.
+     */
+    var magnetometerNormTolerance: Double = KalmanMagnetometerCorrector.DEFAULT_MAX_RELATIVE_NORM_DEVIATION
+        @Throws(IllegalArgumentException::class)
+        set(value) {
+            require(value >= 0.0 && value.isFinite())
+            field = value
+            magnetometerCorrector.maxRelativeNormDeviation = value
+        }
+
+    /**
+     * Maximum allowed difference, expressed in radians, between the magnetic dip angle of the
+     * measured field (using the current attitude estimate) and the reference dip angle.
+     * Measurements beyond it are not used.
+     */
+    var magneticDipTolerance: Double = DEFAULT_MAGNETIC_DIP_TOLERANCE
+        @Throws(IllegalArgumentException::class)
+        set(value) {
+            require(value > 0.0 && value.isFinite())
+            field = value
+        }
+
+    /**
+     * True to restrict the magnetometer correction to the heading (yaw) component of the attitude
+     * error, as proposed by Suh. If false the full attitude error is corrected.
+     */
+    var useYawOnlyMagnetometerGain: Boolean = true
+        set(value) {
+            field = value
+            magnetometerCorrector.yawOnlyGain = value
+        }
 
     /**
      * Gets or sets current device location.
@@ -148,8 +306,11 @@ class KalmanAbsoluteAttitudeProcessor(
         private set
 
     /**
-     * Returns magnetic flux density at current location expressed in local NED reference system.
-     * This is only available if World Magnetic Model is used, otherwise a zero triad is returned.
+     * Returns magnetic flux density reference expressed in local NED reference system and in
+     * Teslas (T).
+     * This is estimated with the World Magnetic Model if a location is available, otherwise it is
+     * derived from the first magnetometer measurement (or it is a zero triad if the magnetometer
+     * is not used or there is no measurement yet).
      */
     var magneticFluxDensity: MagneticFluxDensityTriad = MagneticFluxDensityTriad()
         private set
@@ -165,6 +326,26 @@ class KalmanAbsoluteAttitudeProcessor(
      * Time interval between measurements expressed in seconds (s).
      */
     var timeIntervalSeconds: Double = 0.0
+        private set
+
+    /**
+     * Indicates whether the attitude has been initialized (a first valid sample was processed).
+     */
+    var isInitialized: Boolean = false
+        private set
+
+    /**
+     * Indicates whether the accelerometer was used to correct the attitude in the last processed
+     * sample. It is false when the sample was gated (free fall or large dynamic acceleration).
+     */
+    var isLastAccelerometerUpdateAccepted: Boolean = false
+        private set
+
+    /**
+     * Indicates whether the magnetometer was used to correct the attitude in the last processed
+     * sample. It is false when the magnetometer is not used or the sample was gated.
+     */
+    var isLastMagnetometerUpdateAccepted: Boolean = false
         private set
 
     /**
@@ -249,44 +430,46 @@ class KalmanAbsoluteAttitudeProcessor(
     }
 
     /**
-     * Estimated device attitude expressed in ECEF coordinates respect to Earth.
+     * Estimated device attitude (body to ECEF) expressed in ECEF coordinates respect to Earth.
      */
     val ecefAttitude = Quaternion()
 
     /**
-     * Estimated device attitude expressed in leveled local NED coordinates respect to Earth.
+     * Estimated device attitude expressed in leveled local NED coordinates respect to Earth, that
+     * converts from local NED coordinates to body coordinates (inverse of [bodyAttitude]).
      */
     val nedAttitude = Quaternion()
 
     /**
-     * Estimated device attitude expressed in body coordinates.
+     * Estimated device attitude (body to local NED) expressed in body coordinates.
+     * This is the attitude of the device respect to the local navigation frame.
      */
     val bodyAttitude = Quaternion()
 
     /**
-     * Euler angles associated to estimated NED attitude.
+     * Euler angles associated to estimated body to NED attitude.
      * Array contains roll, pitch and yaw angles expressed in radians (rad) and following order
      * indicated here.
-     * This is only available if [computeCovariances] and [computeEulerAngles] are true.
+     * This is only available if [computeEulerAngles] is true.
      */
     val eulerAngles: DoubleArray?
-        get() = if (computeCovariances && computeEulerAngles) {
+        get() = if (computeEulerAngles) {
             internalEulerAngles
         } else {
             null
         }
 
     /**
-     * Gets Euler angles associated to estimated NED attitude.
+     * Gets Euler angles associated to estimated body to NED attitude.
      * Array contains roll, pitch and yaw angles expressed in radians (rad) and following order
      * indicated here.
-     * This is only available if [computeCovariances] and [computeEulerAngles] are true.
+     * This is only available if [computeEulerAngles] is true.
      *
      * @param result instance where result will be stored.
      * @return true if result was stored, false otherwise.
      */
     fun getEulerAngles(result: DoubleArray): Boolean {
-        return if (computeCovariances && computeEulerAngles) {
+        return if (computeEulerAngles) {
             internalEulerAngles.copyInto(result)
             true
         } else {
@@ -295,7 +478,7 @@ class KalmanAbsoluteAttitudeProcessor(
     }
 
     /**
-     * Error covariance of estimated quaternion attitude expressed in NED coordinates.
+     * Error covariance of estimated quaternion attitude (body to NED).
      * This is only available if [computeCovariances] is true.
      */
     val nedAttitudeCovariance: Matrix?
@@ -306,7 +489,7 @@ class KalmanAbsoluteAttitudeProcessor(
         }
 
     /**
-     * Gets error covariance of estimated quaternion attitude expressed in NED coordinates.
+     * Gets error covariance of estimated quaternion attitude (body to NED).
      * This is only available if [computeCovariances] is true.
      *
      * @param result instance where result will be stored.
@@ -349,12 +532,12 @@ class KalmanAbsoluteAttitudeProcessor(
     }
 
     /**
-     * Estimated gyroscope bias.
+     * Estimated gyroscope bias expressed in radians per second (rad/s).
      */
     val bg = Matrix(AngularSpeedTriad.COMPONENTS, 1)
 
     /**
-     * Estimated accelerometer bias.
+     * Estimated accelerometer bias expressed in meters per squared second (m/s^2).
      */
     val ba = Matrix(AccelerationTriad.COMPONENTS, 1)
 
@@ -371,6 +554,13 @@ class KalmanAbsoluteAttitudeProcessor(
         Matrix.identity(AccelerationTriad.COMPONENTS, AccelerationTriad.COMPONENTS)
 
     /**
+     * Gets the state error covariance matrix (9x9) of the filter after the last update.
+     * The covariance is symmetric and positive semi-definite.
+     */
+    val kalmanErrorCovariance: Matrix
+        get() = kalmanErrorCovCorrected
+
+    /**
      * Contains magnetic flux density at current location expressed in local NED reference system
      * used internally.
      * This is only available if World Magnetic Model is used, otherwise a zero triad is returned.
@@ -378,9 +568,14 @@ class KalmanAbsoluteAttitudeProcessor(
     private val nedMagneticFluxDensity = NEDMagneticFluxDensity()
 
     /**
-     * Column vector representing gravity in local leveled NED coordinates.
+     * Indicates whether the magnetic reference comes from the World Magnetic Model.
      */
-    private val nedGravityMatrix: Matrix = Matrix(AccelerationTriad.COMPONENTS, 1)
+    private var hasWmmReference = false
+
+    /**
+     * Time (milliseconds) used to estimate the World Magnetic Model reference.
+     */
+    private var referenceTimeMillis = 0L
 
     /**
      * Instance to be reused to compute year with fractional part when World Magnetic Model is
@@ -443,12 +638,12 @@ class KalmanAbsoluteAttitudeProcessor(
     private val ecefAMatrix = Matrix(AccelerationTriad.COMPONENTS, 1)
 
     /**
-     * Estimated covariance of leveled local NED attitude.
+     * Estimated covariance of the body to NED attitude quaternion.
      */
     private val internalNedQCovariance: Matrix = Matrix(Quaternion.N_PARAMS, Quaternion.N_PARAMS)
 
     /**
-     * Euler angles of estimated NED attitude.
+     * Euler angles of estimated attitude.
      * This is used internally and reused for performance reasons.
      */
     private val internalEulerAngles = DoubleArray(Quaternion.N_ANGLES)
@@ -470,9 +665,15 @@ class KalmanAbsoluteAttitudeProcessor(
     private val nedBodyAccelerationTriad: AccelerationTriad = AccelerationTriad()
 
     /**
-     * Contains magnetometer data expressed in NED coordinates respect to body.
+     * Contains magnetometer data expressed in NED coordinates respect to body and in Teslas.
      */
     private val nedBodyMagneticFluxDensityTriad: MagneticFluxDensityTriad =
+        MagneticFluxDensityTriad()
+
+    /**
+     * Contains magnetometer data in NED coordinates as provided (microteslas, hard iron removed).
+     */
+    private val rawNedBodyMagneticFluxDensityTriad: MagneticFluxDensityTriad =
         MagneticFluxDensityTriad()
 
     /**
@@ -481,36 +682,17 @@ class KalmanAbsoluteAttitudeProcessor(
     private var previousTimestamp: Long = -1L
 
     /**
-     * Contains predicted attitude respect to body for next step.
+     * Contains attitude respect to body.
      * Because rotation is defined respect to body, rotation converts from body coordinates
      * to leveled local NED coordinates respect to Earth:
-     * pn = previousBodyQ * pb
-     */
-    private val predictedBodyQ: Quaternion = Quaternion()
-
-    /**
-     * Contains predicted leveled local NED attitude respect to Earth for next step.
-     * Converts from leveled NED local coordinates to body NED coordinates.
-     */
-//    private val predictedNedQ: Quaternion = Quaternion()
-
-    /**
-     * Contains corrected attitude respect to body.
-     * Because rotation is defined respect to body, rotation converts from body coordinates
-     * to leveled local NED coordinates respect to Earth:
-     * pn = previousBodyQ * pb
+     * pn = bodyQ * pb
      */
     private val bodyQ: Quaternion = Quaternion()
 
     /**
-     * Contains corrected leveled local NED attitude respect to Earth.
+     * Contains leveled local NED attitude respect to Earth (inverse of [bodyQ]).
      */
     private val nedQ: Quaternion = Quaternion()
-
-    /**
-     * Contains corrected ECEF attitude respect to Earth.
-     */
-    private val ecefQ: Quaternion = Quaternion()
 
     /**
      * Continuous time process noise covariance matrix.
@@ -546,7 +728,11 @@ class KalmanAbsoluteAttitudeProcessor(
      */
     private val magnetometerCorrector = KalmanMagnetometerCorrector()
 
-    // x_hat__prev_prev
+    /**
+     * Leveling processor used to initialize roll and pitch from the first accelerometer sample.
+     */
+    private val levelingProcessor = LevelingProcessor()
+
     /**
      * Kalman state before prediction step.
      */
@@ -558,7 +744,6 @@ class KalmanAbsoluteAttitudeProcessor(
     private val kalmanErrorCovPrePredicted =
         Matrix(KALMAN_FILTER_DYNAMIC_PARAMETERS, KALMAN_FILTER_DYNAMIC_PARAMETERS)
 
-    // x_hat__next_prev
     /**
      * Kalman state after prediction step.
      */
@@ -570,7 +755,6 @@ class KalmanAbsoluteAttitudeProcessor(
     private val kalmanErrorCovPostPredicted =
         Matrix(KALMAN_FILTER_DYNAMIC_PARAMETERS, KALMAN_FILTER_DYNAMIC_PARAMETERS)
 
-    // x_hat_a__next_next
     /**
      * Corrected Kalman filter state after processing accelerometer measurement.
      */
@@ -582,7 +766,6 @@ class KalmanAbsoluteAttitudeProcessor(
     private val kalmanErrorCovAccelerometerCorrected =
         Matrix(KALMAN_FILTER_DYNAMIC_PARAMETERS, KALMAN_FILTER_DYNAMIC_PARAMETERS)
 
-    // x_hat__next_next
     /**
      * Corrected Kalman filter state after processing magnetometer measurement.
      */
@@ -595,25 +778,12 @@ class KalmanAbsoluteAttitudeProcessor(
         Matrix(KALMAN_FILTER_DYNAMIC_PARAMETERS, KALMAN_FILTER_DYNAMIC_PARAMETERS)
 
     /**
-     * Contains corrected NED attitude.
-     * Converts from leveled NED local coordinates to body NED coordinates.
+     * Rotation matrix of [bodyQ] (converts from body to local NED coordinates).
      */
-    private val nedRotationMatrix: Matrix = Matrix(Rotation3D.INHOM_COORDS, Rotation3D.INHOM_COORDS)
+    private val bodyRotationMatrix: Matrix = Matrix(Rotation3D.INHOM_COORDS, Rotation3D.INHOM_COORDS)
 
     /**
-     * Contains corrected inverse NED attitude.
-     * Converts from body NED coordinates to leveled NED local coordinates.
-     */
-    private val inverseNedRotationMatrix: Matrix =
-        Matrix(Rotation3D.INHOM_COORDS, Rotation3D.INHOM_COORDS)
-
-    /**
-     * Covariance of estimated quaternion axis coordinates error.
-     */
-    private val qeAxisCovariance: Matrix = Matrix(Quaternion.N_ANGLES, Quaternion.N_ANGLES)
-
-    /**
-     * Jacobian of estimated quaternion axis coordinates error.
+     * Jacobian of the attitude quaternion respect to the vector part of the error quaternion.
      */
     private val qeJacobian: Matrix = Matrix(Quaternion.N_PARAMS, Quaternion.N_ANGLES)
 
@@ -623,30 +793,14 @@ class KalmanAbsoluteAttitudeProcessor(
     private val transposedQeJacobian: Matrix = Matrix(Quaternion.N_ANGLES, Quaternion.N_PARAMS)
 
     /**
-     * Temporal matrix to estimate error quaternion covariance.
+     * Covariance of the vector part of the attitude error quaternion.
+     */
+    private val qeAxisCovariance: Matrix = Matrix(Quaternion.N_ANGLES, Quaternion.N_ANGLES)
+
+    /**
+     * Temporal matrix to estimate attitude quaternion covariance.
      */
     private val tmp1: Matrix = Matrix(Quaternion.N_PARAMS, Quaternion.N_ANGLES)
-
-    /**
-     * Estimated error quaternion covariance.
-     */
-    private val qeCovariance: Matrix = Matrix(Quaternion.N_PARAMS, Quaternion.N_PARAMS)
-
-    /**
-     * Jacobian of [predictedNedQ] respect to estimated error quaternion.
-     */
-    private val predictedNedQJacobian: Matrix = Matrix(Quaternion.N_PARAMS, Quaternion.N_PARAMS)
-
-    /**
-     * Transposed of [predictedNedQJacobian].
-     */
-    private val transposedPredictedNedQJacobian: Matrix =
-        Matrix(Quaternion.N_PARAMS, Quaternion.N_PARAMS)
-
-    /**
-     * Temporal matrix to estimate covariance of leveled local NED attitude.
-     */
-    private val tmp2: Matrix = Matrix(Quaternion.N_PARAMS, Quaternion.N_PARAMS)
 
     /**
      * Jacobian of conversion NED quaternion attitude into Euler angles.
@@ -672,41 +826,17 @@ class KalmanAbsoluteAttitudeProcessor(
     private val nedToEcefQ = Quaternion()
 
     /**
-     * Rotation quaternion to convert ECEF coordinates to local NED coordinates.
-     */
-    private val ecefToNedQ = Quaternion()
-
-    /**
-     * Temporary quaternion used internally.
+     * Temporary quaternions used internally.
      */
     private val tmpQ = Quaternion()
+    private val errorQ = Quaternion()
+    private val yawQ = Quaternion()
 
     /**
-     * Processes provided synced accelerometer, gyroscope and magnetometer measurement to obtain  a
-     * relative leveled attitude.
-     *
-     * @param syncedMeasurement measurement to be processed.
-     * @return true if a new attitude is estimated, false otherwise.
+     * Temporary vectors used internally.
      */
-    fun process(syncedMeasurement: AccelerometerGyroscopeAndMagnetometerSyncedSensorMeasurement):
-            Boolean {
-        val accelerometerMeasurement = syncedMeasurement.accelerometerMeasurement
-        val gyroscopeMeasurement = syncedMeasurement.gyroscopeMeasurement
-        val magnetometerMeasurement = syncedMeasurement.magnetometerMeasurement
-        return if (accelerometerMeasurement != null
-            && gyroscopeMeasurement != null
-            && magnetometerMeasurement != null
-        ) {
-            process(
-                accelerometerMeasurement,
-                gyroscopeMeasurement,
-                magnetometerMeasurement,
-                syncedMeasurement.timestamp
-            )
-        } else {
-            false
-        }
-    }
+    private val bodyMagneticMatrix = Matrix(MagneticFluxDensityTriad.COMPONENTS, 1)
+    private val nedMagneticMatrix = Matrix(MagneticFluxDensityTriad.COMPONENTS, 1)
 
     /**
      * Accelerometer sensor measurement expressed in local NED coordinates.
@@ -727,12 +857,57 @@ class KalmanAbsoluteAttitudeProcessor(
     private val nedMagnetometerMeasurement = MagnetometerSensorMeasurement()
 
     /**
-     * Processes provided accelerometer, gyroscope and magnetometer measurements at provided
-     * timestamp to obtain a relative leveled attitude.
+     * Processes provided synced accelerometer, gyroscope and magnetometer measurement to obtain
+     * an attitude.
+     *
+     * @param syncedMeasurement measurement to be processed.
+     * @return true if a new attitude is estimated, false otherwise.
+     */
+    fun process(syncedMeasurement: AccelerometerGyroscopeAndMagnetometerSyncedSensorMeasurement):
+            Boolean {
+        val accelerometerMeasurement = syncedMeasurement.accelerometerMeasurement
+        val gyroscopeMeasurement = syncedMeasurement.gyroscopeMeasurement
+        val magnetometerMeasurement = syncedMeasurement.magnetometerMeasurement
+        return if (accelerometerMeasurement != null
+            && gyroscopeMeasurement != null
+            && (magnetometerMeasurement != null || !useMagnetometer)
+        ) {
+            process(
+                accelerometerMeasurement,
+                gyroscopeMeasurement,
+                magnetometerMeasurement,
+                syncedMeasurement.timestamp
+            )
+        } else {
+            false
+        }
+    }
+
+    /**
+     * Processes provided synced accelerometer and gyroscope measurement to obtain a relative
+     * attitude (the magnetometer is not used).
+     *
+     * @param syncedMeasurement measurement to be processed.
+     * @return true if a new attitude is estimated, false otherwise.
+     */
+    fun process(syncedMeasurement: AccelerometerAndGyroscopeSyncedSensorMeasurement): Boolean {
+        val accelerometerMeasurement = syncedMeasurement.accelerometerMeasurement
+        val gyroscopeMeasurement = syncedMeasurement.gyroscopeMeasurement
+        return if (accelerometerMeasurement != null && gyroscopeMeasurement != null) {
+            process(accelerometerMeasurement, gyroscopeMeasurement, syncedMeasurement.timestamp)
+        } else {
+            false
+        }
+    }
+
+    /**
+     * Processes provided accelerometer and gyroscope measurements at provided timestamp to obtain
+     * an attitude, without using the magnetometer.
+     * If [useMagnetometer] is true the first sample cannot be used to initialize the attitude, so
+     * false is returned until a magnetometer measurement is provided.
      *
      * @param accelerometerMeasurement accelerometer measurement to be processed.
      * @param gyroscopeMeasurement gyroscope measurement to be processed.
-     * @param magnetometerMeasurement magnetometer measurement to be processed.
      * @param timestamp timestamp when both measurements are assumed to occur. If not provided,
      * this is assumed to be gyroscope timestamp.
      * @return true if a new attitude is estimated, false otherwise.
@@ -740,62 +915,175 @@ class KalmanAbsoluteAttitudeProcessor(
     fun process(
         accelerometerMeasurement: AccelerometerSensorMeasurement,
         gyroscopeMeasurement: GyroscopeSensorMeasurement,
-        magnetometerMeasurement: MagnetometerSensorMeasurement,
         timestamp: Long = gyroscopeMeasurement.timestamp
     ): Boolean {
-        val isFirst = updateTimeInterval(timestamp)
+        return process(accelerometerMeasurement, gyroscopeMeasurement, null, timestamp)
+    }
+
+    /**
+     * Processes provided accelerometer, gyroscope and magnetometer measurements at provided
+     * timestamp to obtain an attitude.
+     * The first valid sample initializes the attitude. Samples whose time interval respect to the
+     * previous one is zero or negative, or that contain non finite values, are ignored.
+     *
+     * @param accelerometerMeasurement accelerometer measurement to be processed.
+     * @param gyroscopeMeasurement gyroscope measurement to be processed.
+     * @param magnetometerMeasurement magnetometer measurement to be processed (expressed in
+     * microteslas, as provided by Android). It can be null, in which case no magnetometer
+     * correction is done on this sample (but it is required to initialize the attitude if
+     * [useMagnetometer] is true).
+     * @param timestamp timestamp when both measurements are assumed to occur. If not provided,
+     * this is assumed to be gyroscope timestamp.
+     * @return true if a new attitude is estimated, false otherwise.
+     */
+    fun process(
+        accelerometerMeasurement: AccelerometerSensorMeasurement,
+        gyroscopeMeasurement: GyroscopeSensorMeasurement,
+        magnetometerMeasurement: MagnetometerSensorMeasurement?,
+        timestamp: Long = gyroscopeMeasurement.timestamp
+    ): Boolean {
         processMeasurement(
             gyroscopeMeasurement,
             nedGyroscopeMeasurement,
             nedBodyAngularSpeedTriad
         )
-        return if (isFirst) {
-            initKalmanErrorCov()
-            false
-        } else {
-            processMeasurement(
-                accelerometerMeasurement,
-                nedAccelerometerMeasurement,
-                nedBodyAccelerationTriad
-            )
+        processMeasurement(
+            accelerometerMeasurement,
+            nedAccelerometerMeasurement,
+            nedBodyAccelerationTriad
+        )
+        val hasMagnetometer = useMagnetometer && magnetometerMeasurement != null
+        if (hasMagnetometer && magnetometerMeasurement != null) {
             processMeasurement(
                 magnetometerMeasurement,
                 nedMagnetometerMeasurement,
-                nedBodyMagneticFluxDensityTriad
+                rawNedBodyMagneticFluxDensityTriad
             )
-
-            predict()
-            correctAccelerometer()
-            //correctMagnetometer()
-
-            //processCovariance()
-
-            true
+            convertToTeslas(rawNedBodyMagneticFluxDensityTriad, nedBodyMagneticFluxDensityTriad)
         }
+
+        if (!areFinite(nedBodyAngularSpeedTriad) || !areFinite(nedBodyAccelerationTriad)) {
+            return false
+        }
+        val magnetometerValid = hasMagnetometer && areFinite(nedBodyMagneticFluxDensityTriad)
+
+        if (!isInitialized) {
+            if (useMagnetometer && !magnetometerValid) {
+                return false
+            }
+            if (!initializeAttitude(magnetometerValid)) {
+                return false
+            }
+            previousTimestamp = timestamp
+            timeIntervalSeconds = 0.0
+            isInitialized = true
+            publish()
+            return true
+        }
+
+        val dt = TimeConverter.nanosecondToSecond((timestamp - previousTimestamp).toDouble())
+        if (!(dt > 0.0) || !dt.isFinite()) {
+            return false
+        }
+        timeIntervalSeconds = dt
+        previousTimestamp = timestamp
+
+        refreshMagneticReferenceIfStale()
+
+        val dbgPrior = Matrix(kalmanErrorCovCorrected)
+        predict()
+        if (dbgCount in 20..24) { val pp = kalmanErrorCovCorrected; println("DBGQ|prior Pxx=%.3e Pxb=%.3e Pbb=%.3e|post Pxx=%.3e Pxb=%.3e Pbb=%.3e|dt=%.4f".format(dbgPrior.getElementAt(0,0),dbgPrior.getElementAt(0,3),dbgPrior.getElementAt(3,3),pp.getElementAt(0,0),pp.getElementAt(0,3),pp.getElementAt(3,3), timeIntervalSeconds)) }
+        symmetrize(kalmanErrorCovCorrected)
+
+        if (abs(accelerationNorm() - gravityNorm) <= accelerationGate) {
+            correctAccelerometer()
+            isLastAccelerometerUpdateAccepted = true
+        } else {
+            skipAccelerometer()
+            isLastAccelerometerUpdateAccepted = false
+        }
+        symmetrize(kalmanErrorCovAccelerometerCorrected)
+
+        isLastMagnetometerUpdateAccepted = false
+        if (magnetometerValid && isMagnetometerDipAccepted()) {
+            correctMagnetometer()
+            isLastMagnetometerUpdateAccepted = magnetometerCorrector.isLastUpdateAccepted
+        } else {
+            kalmanStateCorrected.copyFrom(kalmanStateAccelerometerCorrected)
+            kalmanErrorCovCorrected.copyFrom(kalmanErrorCovAccelerometerCorrected)
+        }
+        symmetrize(kalmanErrorCovCorrected)
+
+        dbgCount++
+        if (dbgCount % 25 == 1) println("DBGP|n=$dbgCount|P=" + (0..8).joinToString(","){"%.2e".format(kalmanErrorCovCorrected.getElementAt(it,it))} + "|qd=" + (0..8).joinToString(","){"%.2e".format(gyroscopePredictor.kalmanErrorCovPostPredicted.getElementAt(it,it))} + "|Pxbx=%.2e Pxby=%.2e Pybx=%.2e Pyby=%.2e Pxy=%.2e".format(kalmanErrorCovCorrected.getElementAt(0,3),kalmanErrorCovCorrected.getElementAt(0,4),kalmanErrorCovCorrected.getElementAt(1,3),kalmanErrorCovCorrected.getElementAt(1,4),kalmanErrorCovCorrected.getElementAt(0,1)) + "|bg=" + (3..8).joinToString(","){"%.4f".format(kalmanStateCorrected.getElementAtIndex(it))})
+        publish()
+        return true
     }
+    private var dbgCount = 0
 
     /**
-     * Resets internal parameter.
+     * Resets internal parameters so that the filter returns to its initial state: attitude,
+     * biases, predictor state, history of residuals used to estimate external acceleration and
+     * covariance are cleared. The next sample initializes the attitude again.
      */
     fun reset() {
+        isInitialized = false
+        isLastAccelerometerUpdateAccepted = false
+        isLastMagnetometerUpdateAccepted = false
         previousTimestamp = -1L
         timeIntervalSeconds = 0.0
+
+        // attitude
+        bodyQ.setFromEulerAngles(0.0, 0.0, 0.0)
+        bodyQ.inverse(nedQ)
+        bodyAttitude.fromQuaternion(bodyQ)
+        nedAttitude.fromQuaternion(nedQ)
+        ecefAttitude.fromQuaternion(nedToEcefQ)
 
         // reset Kalman filter matrices
         kalmanStatePrePredicted.initialize(0.0)
         kalmanStatePostPredicted.initialize(0.0)
-
-        kalmanErrorCovPrePredicted.initialize(0.0)
-        kalmanErrorCovPostPredicted.initialize(0.0)
-
+        kalmanStateAccelerometerCorrected.initialize(0.0)
         kalmanStateCorrected.initialize(0.0)
-        kalmanErrorCovCorrected.initialize(0.0)
+
+        kalmanErrorCovPostPredicted.initialize(0.0)
+        kalmanErrorCovAccelerometerCorrected.initialize(0.0)
 
         initKalmanErrorCov()
 
+        // biases
+        bg.initialize(0.0)
+        ba.initialize(0.0)
+
+        // predictor and correctors (including Suh's history of residuals)
+        gyroscopePredictor.reset()
         accelerometerCorrector.reset()
+        rg.copyFrom(gyroscopePredictor.rg)
+        q.copyFrom(gyroscopePredictor.q)
+        qbg.copyFrom(gyroscopePredictor.qbg)
+        qba.copyFrom(gyroscopePredictor.qba)
+
+        // external acceleration
+        bodyA.setValueCoordinates(0.0, 0.0, 0.0)
+        nedA.setValueCoordinates(0.0, 0.0, 0.0)
+        ecefA.setValueCoordinates(0.0, 0.0, 0.0)
+
+        // outputs
+        internalEulerAngles.fill(0.0)
+        internalNedQCovariance.initialize(0.0)
+        internalEulerCovariance.initialize(0.0)
+
+        // magnetic reference derived from measurements is discarded
+        estimatePropertiesDependingOnLocation()
     }
 
+    /**
+     * Initializes the state error covariance matrix with non-zero values: variance of the
+     * attitude error (0.2, uncertain), gyroscope bias (1e-7 (rad/s)^2, i.e. 3e-4 rad/s, the
+     * residual after Android's own calibration; the process noise lets it grow) and accelerometer
+     * bias (1e-3 (m/s^2)^2, i.e. 0.03 m/s^2). Large bias priors let the filter explain tilt
+     * prediction errors and slow external accelerations as bias, which made the attitude drift.
+     */
     fun initKalmanErrorCov() {
         val qErrorVar = 0.2
         Matrix.identity(kalmanErrorCovCorrected)
@@ -803,12 +1091,12 @@ class KalmanAbsoluteAttitudeProcessor(
             kalmanErrorCovCorrected.setElementAt(i, i, qErrorVar)
         }
 
-        val bgVar = 0.0005
+        val bgVar = 1e-7
         for (i in 3 until 6) {
             kalmanErrorCovCorrected.setElementAt(i, i, bgVar)
         }
 
-        val baVar = 0.05
+        val baVar = 1e-3
         for (i in 6 until 9) {
             kalmanErrorCovCorrected.setElementAt(i, i, baVar)
         }
@@ -818,20 +1106,117 @@ class KalmanAbsoluteAttitudeProcessor(
     }
 
     /**
-     * Updates current time interval estimation between gyroscope measurements.
+     * Initializes the attitude by leveling the first accelerometer sample and, if the magnetometer
+     * is used, by aligning the heading with the magnetic reference.
      *
-     * @param timestamp timestamp when measurements being processed are assumed to occur.
-     * @return true if it is the 1st measurement by the time interval estimator, false otherwise.
+     * @param magnetometerValid true if a valid magnetometer measurement is available.
+     * @return true if attitude was initialized, false if the accelerometer cannot be used.
      */
-    private fun updateTimeInterval(timestamp: Long): Boolean {
-        val isFirst = previousTimestamp <= 0
-        if (!isFirst) {
-            val diff = timestamp - previousTimestamp
-            timeIntervalSeconds = TimeConverter.nanosecondToSecond(diff.toDouble())
+    private fun initializeAttitude(magnetometerValid: Boolean): Boolean {
+        val fx = nedBodyAccelerationTriad.valueX
+        val fy = nedBodyAccelerationTriad.valueY
+        val fz = nedBodyAccelerationTriad.valueZ
+        if (sqrt(fx * fx + fy * fy + fz * fz) < MIN_NORM) {
+            return false
         }
-        previousTimestamp = timestamp
 
-        return isFirst
+        // roll and pitch (yaw = 0)
+        levelingProcessor.process(fx, fy, fz)
+        bodyQ.fromQuaternion(levelingProcessor.attitude)
+
+        if (magnetometerValid) {
+            nedBodyMagneticFluxDensityTriad.getValuesAsMatrix(bodyMagneticMatrix)
+            val norm = sqrt(
+                bodyMagneticMatrix.getElementAtIndex(0).let { it * it } +
+                        bodyMagneticMatrix.getElementAtIndex(1).let { it * it } +
+                        bodyMagneticMatrix.getElementAtIndex(2).let { it * it }
+            )
+            // tilt-compensated heading
+            bodyQ.toMatrixRotation(bodyRotationMatrix)
+            bodyRotationMatrix.multiply(bodyMagneticMatrix, nedMagneticMatrix)
+            val mn = nedMagneticMatrix.getElementAtIndex(0)
+            val me = nedMagneticMatrix.getElementAtIndex(1)
+            if (norm > MIN_NORM && sqrt(mn * mn + me * me) / norm >= MIN_HORIZONTAL_RATIO) {
+                val measuredHeading = atan2(me, mn)
+                val referenceHeading = if (hasWmmReference) {
+                    atan2(magneticFluxDensity.valueY, magneticFluxDensity.valueX)
+                } else {
+                    0.0
+                }
+                rotateAboutDown(referenceHeading - measuredHeading)
+            }
+
+            if (!hasWmmReference) {
+                // reference field derived from the measurement, with zero declination
+                bodyQ.toMatrixRotation(bodyRotationMatrix)
+                bodyRotationMatrix.multiply(bodyMagneticMatrix, nedMagneticMatrix)
+                magneticFluxDensity.setValueCoordinatesAndUnit(
+                    nedMagneticMatrix.getElementAtIndex(0),
+                    nedMagneticMatrix.getElementAtIndex(1),
+                    nedMagneticMatrix.getElementAtIndex(2),
+                    MagneticFluxDensityUnit.TESLA
+                )
+            }
+        }
+
+        bodyQ.normalize()
+        applyAttitude()
+
+        // filter state
+        kalmanStatePrePredicted.initialize(0.0)
+        kalmanStatePostPredicted.initialize(0.0)
+        kalmanStateAccelerometerCorrected.initialize(0.0)
+        kalmanStateCorrected.initialize(0.0)
+        initKalmanErrorCov()
+        kalmanErrorCovAccelerometerCorrected.copyFrom(kalmanErrorCovCorrected)
+
+        // seed the predictor with the current angular speed (zero time interval, no prediction)
+        gyroscopePredictor.nedBodyAngularSpeedTriad = nedBodyAngularSpeedTriad
+        gyroscopePredictor.timeIntervalSeconds = 0.0
+        gyroscopePredictor.kalmanStatePrePredicted = kalmanStateCorrected
+        gyroscopePredictor.kalmanErrorCovPrePredicted = kalmanErrorCovCorrected
+        gyroscopePredictor.previousBodyQ = bodyQ
+        gyroscopePredictor.predict()
+
+        isLastAccelerometerUpdateAccepted = false
+        isLastMagnetometerUpdateAccepted = false
+        return true
+    }
+
+    /**
+     * Rotates the attitude an angle about the local NED down axis (world frame rotation).
+     *
+     * @param angle angle to rotate expressed in radians.
+     */
+    private fun rotateAboutDown(angle: Double) {
+        yawQ.a = cos(angle / 2.0)
+        yawQ.b = 0.0
+        yawQ.c = 0.0
+        yawQ.d = sin(angle / 2.0)
+        Quaternion.product(yawQ, bodyQ, tmpQ)
+        bodyQ.fromQuaternion(tmpQ)
+    }
+
+    /**
+     * Gets the norm of the measured specific force.
+     */
+    private fun accelerationNorm(): Double {
+        val fx = nedBodyAccelerationTriad.valueX
+        val fy = nedBodyAccelerationTriad.valueY
+        val fz = nedBodyAccelerationTriad.valueZ
+        return sqrt(fx * fx + fy * fy + fz * fz)
+    }
+
+    /**
+     * Refreshes the World Magnetic Model reference if current date is not provided and the last
+     * reference is stale.
+     */
+    private fun refreshMagneticReferenceIfStale() {
+        if (currentDate == null && wmmEstimator != null && this.location != null &&
+            abs(System.currentTimeMillis() - referenceTimeMillis) > WMM_UPDATE_INTERVAL_MILLIS
+        ) {
+            estimatePropertiesDependingOnLocation()
+        }
     }
 
     /**
@@ -845,14 +1230,11 @@ class KalmanAbsoluteAttitudeProcessor(
         gyroscopePredictor.kalmanStatePrePredicted = kalmanStatePrePredicted
         gyroscopePredictor.kalmanErrorCovPrePredicted = kalmanErrorCovPrePredicted
         gyroscopePredictor.previousBodyQ = bodyQ
-//        gyroscopePredictor.nedQ = nedQ
         gyroscopePredictor.nedBodyAngularSpeedTriad = nedBodyAngularSpeedTriad
         gyroscopePredictor.timeIntervalSeconds = timeIntervalSeconds
 
         gyroscopePredictor.predict()
 
-        predictedBodyQ.fromQuaternion(gyroscopePredictor.predictedBodyQ)
-//        predictedNedQ.fromQuaternion(gyroscopePredictor.predictedNedQ)
         rg.copyFrom(gyroscopePredictor.rg)
         q.copyFrom(gyroscopePredictor.q)
         qbg.copyFrom(gyroscopePredictor.qbg)
@@ -862,85 +1244,62 @@ class KalmanAbsoluteAttitudeProcessor(
 
         kalmanStateCorrected.copyFrom(kalmanStatePostPredicted)
         kalmanErrorCovCorrected.copyFrom(kalmanErrorCovPostPredicted)
-        bodyQ.fromQuaternion(predictedBodyQ)
-        bodyQ.inverse(nedQ)
-        nedQ.normalize()
-//        nedQ.fromQuaternion(predictedNedQ)
-        // TODO: we need to notify body attitude and thus the inverse?
-//        nedQ.inverse(nedAttitude)
-        bodyAttitude.fromQuaternion(bodyQ)
-        nedAttitude.fromQuaternion(nedQ)
-//        convertNedToEcef(nedQ, ecefQ)
-//        ecefAttitude.fromQuaternion(ecefQ)
+        bodyQ.fromQuaternion(gyroscopePredictor.predictedBodyQ)
+        bodyQ.normalize()
+        applyAttitude()
     }
 
     /**
      * Corrects Kalman filter state using accelerometer measurements.
      */
     private fun correctAccelerometer() {
-        accelerometerCorrector.accelerometerNoiseStandardDeviation =
-            accelerometerNoiseStandardDeviation
-        accelerometerCorrector.gravityNorm = gravityNorm
-        // TODO: use nedQ before prediction instead of predictedNedQ?
+        accelerometerCorrector.restrictHeadingCorrection = !useMagnetometer
         accelerometerCorrector.predictedBodyQ = bodyQ
-//        accelerometerCorrector.predictedNedQ = nedQ //predictedNedQ
         accelerometerCorrector.nedBodyAccelerationTriad = nedBodyAccelerationTriad
-        accelerometerCorrector.kalmanErrorCovPostPredicted = kalmanErrorCovCorrected //kalmanErrorCovPostPredicted
-        accelerometerCorrector.kalmanStatePostPredicted = kalmanStateCorrected //kalmanStatePostPredicted
+        accelerometerCorrector.kalmanErrorCovPostPredicted = kalmanErrorCovCorrected
+        accelerometerCorrector.kalmanStatePostPredicted = kalmanStateCorrected
 
         accelerometerCorrector.correct()
-
-        // get results
 
         // Kalman filter state error covariance
         kalmanErrorCovAccelerometerCorrected.copyFrom(
             accelerometerCorrector.kalmanErrorCovAccelerometerCorrected
         )
 
-        // Kalman filter state
+        // Kalman filter state (error quaternion already injected and reset by the corrector)
         kalmanStateAccelerometerCorrected.copyFrom(
             accelerometerCorrector.kalmanStateAccelerometerCorrected
         )
 
-        kalmanStateCorrected.copyFrom(kalmanStateAccelerometerCorrected)
-        kalmanErrorCovCorrected.copyFrom(kalmanErrorCovAccelerometerCorrected)
-
         // attitude
         bodyQ.fromQuaternion(accelerometerCorrector.bodyQ)
-        bodyQ.inverse(nedQ)
-        nedQ.normalize()
-//        nedQ.fromQuaternion(accelerometerCorrector.nedQ)
-        bodyAttitude.fromQuaternion(bodyQ)
-        nedAttitude.fromQuaternion(nedQ)
-//        convertNedToEcef(nedQ, ecefQ)
-//        ecefAttitude.fromQuaternion(ecefQ)
-
-        // accelerometer bias
-        ba.copyFrom(accelerometerCorrector.ba)
-
-        // gyroscope bias
-        bg.copyFrom(accelerometerCorrector.bg)
+        bodyQ.normalize()
+        applyAttitude()
 
         if (computeExternalAcceleration) {
             // external acceleration in body coordinates
-            /*bodyA.copyFrom(accelerometerCorrector.externalAcceleration)
+            bodyA.copyFrom(accelerometerCorrector.externalAcceleration)
+            bodyA.getValuesAsMatrix(bodyAMatrix)
 
-            // convert boy external acceleration to leveled local NED coordinates respect to Earth
-            nedA.getValuesAsMatrix(bodyAMatrix)
-
-            nedQ.toMatrixRotation(nedRotationMatrix)
-            nedRotationMatrix.transpose(inverseNedRotationMatrix)
-            inverseNedRotationMatrix.multiply(bodyAMatrix, nedAMatrix)
+            // convert body external acceleration to leveled local NED coordinates respect to Earth
+            bodyQ.toMatrixRotation(bodyRotationMatrix)
+            bodyRotationMatrix.multiply(bodyAMatrix, nedAMatrix)
             nedA.setValueCoordinates(nedAMatrix)
 
             // convert leveled local NED coordinates to ECEF coordinates respect to Earth
             nedToEcefMatrix.multiply(nedAMatrix, ecefAMatrix)
-            ecefA.setValueCoordinates(ecefAMatrix)*/
+            ecefA.setValueCoordinates(ecefAMatrix)
         }
+    }
 
-        if (computeCovariances || computeEulerAngles || computeEulerAnglesCovariance) {
-            //predictedNedQJacobian.copyFrom(accelerometerCorrector.predictedNedQJacobian)
-        }
+    /**
+     * Skips the accelerometer update (the external acceleration estimate is kept frozen), only
+     * injecting the predicted attitude error into the attitude.
+     */
+    private fun skipAccelerometer() {
+        kalmanStateAccelerometerCorrected.copyFrom(kalmanStateCorrected)
+        kalmanErrorCovAccelerometerCorrected.copyFrom(kalmanErrorCovCorrected)
+        injectErrorState(kalmanStateAccelerometerCorrected)
     }
 
     /**
@@ -950,7 +1309,6 @@ class KalmanAbsoluteAttitudeProcessor(
         magnetometerCorrector.magnetometerNoiseStandardDeviation =
             magnetometerNoiseStandardDeviation
         magnetometerCorrector.correctedBodyQ = bodyQ
-//        magnetometerCorrector.correctedNedQ = nedQ
         magnetometerCorrector.nedBodyMagneticFluxDensityTriad = nedBodyMagneticFluxDensityTriad
         magnetometerCorrector.magneticFluxDensity = magneticFluxDensity
         magnetometerCorrector.kalmanErrorCovAccelerometerCorrected =
@@ -962,78 +1320,170 @@ class KalmanAbsoluteAttitudeProcessor(
         // get results
         kalmanStateCorrected.copyFrom(magnetometerCorrector.kalmanStateMagnetometerCorrected)
         kalmanErrorCovCorrected.copyFrom(magnetometerCorrector.kalmanErrorCovMagnetometerCorrected)
+
+        // inject attitude error into the attitude and reset it
+        injectErrorState(kalmanStateCorrected)
     }
 
     /**
-     * Processes covariances of estimated results.
+     * Injects the attitude error (first 3 elements of the state) into the attitude quaternion
+     * `q <- q * [1; q_e] / |.|` and sets it to zero.
+     *
+     * @param state Kalman state containing the attitude error, which is reset to zero.
+     */
+    private fun injectErrorState(state: Matrix) {
+        errorQ.a = 1.0
+        errorQ.b = state.getElementAtIndex(0)
+        errorQ.c = state.getElementAtIndex(1)
+        errorQ.d = state.getElementAtIndex(2)
+        Quaternion.product(bodyQ, errorQ, tmpQ)
+        bodyQ.fromQuaternion(tmpQ)
+        bodyQ.normalize()
+        for (i in 0 until Quaternion.N_ANGLES) {
+            state.setElementAtIndex(i, 0.0)
+        }
+        applyAttitude()
+    }
+
+    /**
+     * Checks whether the dip angle of the measured field, using current attitude, is close to the
+     * reference one.
+     *
+     * @return true if the magnetometer can be used, false otherwise.
+     */
+    private fun isMagnetometerDipAccepted(): Boolean {
+        val referenceNorm = magneticFluxDensity.norm
+        val measuredNorm = nedBodyMagneticFluxDensityTriad.norm
+        if (!(referenceNorm > 0.0) || !(measuredNorm > 0.0)) {
+            // reference or measurement not usable, let the corrector decide
+            return true
+        }
+
+        nedBodyMagneticFluxDensityTriad.getValuesAsMatrix(bodyMagneticMatrix)
+        bodyQ.toMatrixRotation(bodyRotationMatrix)
+        bodyRotationMatrix.multiply(bodyMagneticMatrix, nedMagneticMatrix)
+        val measuredDip = asin((nedMagneticMatrix.getElementAtIndex(2) / measuredNorm).coerceIn(-1.0, 1.0))
+        val referenceDip = asin((magneticFluxDensity.valueZ / referenceNorm).coerceIn(-1.0, 1.0))
+        return abs(measuredDip - referenceDip) <= magneticDipTolerance
+    }
+
+    /**
+     * Updates attitude outputs from [bodyQ].
+     */
+    private fun applyAttitude() {
+        bodyQ.inverse(nedQ)
+        nedQ.normalize()
+        bodyAttitude.fromQuaternion(bodyQ)
+        nedAttitude.fromQuaternion(nedQ)
+
+        // q_b_e = q_n_e * q_b_n
+        Quaternion.product(nedToEcefQ, bodyQ, tmpQ)
+        tmpQ.normalize()
+        ecefAttitude.fromQuaternion(tmpQ)
+    }
+
+    /**
+     * Publishes the results: biases, covariances, Euler angles and notifies the listener.
+     */
+    private fun publish() {
+        for (i in 0 until AngularSpeedTriad.COMPONENTS) {
+            bg.setElementAtIndex(i, kalmanStateCorrected.getElementAtIndex(3 + i))
+            ba.setElementAtIndex(i, kalmanStateCorrected.getElementAtIndex(6 + i))
+        }
+
+        processCovariance()
+
+        processorListener?.onProcessed(
+            this,
+            bodyAttitude,
+            eulerAngles,
+            nedAttitudeCovariance,
+            eulerAnglesCovariance,
+            bg,
+            ba
+        )
+    }
+
+    /**
+     * Processes covariances and Euler angles of estimated results.
      */
     private fun processCovariance() {
-        if (computeCovariances || computeEulerAngles || computeEulerAnglesCovariance) {
-            // process covariances
+        val computeEulerCovariance = computeCovariances && computeEulerAnglesCovariance
+        if (computeCovariances) {
+            // covariance of the vector part of the error quaternion
+            kalmanErrorCovCorrected.getSubmatrix(0, 0, 2, 2, qeAxisCovariance)
 
-            // TODO: isPositiveSemiDefinite covariance?
+            // q' = q * [1; q_e] -> d q' / d q_e is the left product matrix of q (vector columns)
+            val a = bodyQ.a
+            val b = bodyQ.b
+            val c = bodyQ.c
+            val d = bodyQ.d
+            qeJacobian.setElementAt(0, 0, -b)
+            qeJacobian.setElementAt(1, 0, a)
+            qeJacobian.setElementAt(2, 0, d)
+            qeJacobian.setElementAt(3, 0, -c)
 
-            // take only the part corresponding to ECEF quaternion covariance
-            kalmanErrorCovAccelerometerCorrected.getSubmatrix(0, 0, 2, 2, qeAxisCovariance)
+            qeJacobian.setElementAt(0, 1, -c)
+            qeJacobian.setElementAt(1, 1, -d)
+            qeJacobian.setElementAt(2, 1, a)
+            qeJacobian.setElementAt(3, 1, b)
+
+            qeJacobian.setElementAt(0, 2, -d)
+            qeJacobian.setElementAt(1, 2, c)
+            qeJacobian.setElementAt(2, 2, -b)
+            qeJacobian.setElementAt(3, 2, a)
+            qeJacobian.transpose(transposedQeJacobian)
 
             propagateUncertainty(
                 qeAxisCovariance,
                 qeJacobian,
                 tmp1,
                 transposedQeJacobian,
-                qeCovariance
-            )
-
-            predictedNedQJacobian.transpose(transposedPredictedNedQJacobian)
-
-            propagateUncertainty(
-                qeCovariance,
-                predictedNedQJacobian,
-                tmp2,
-                transposedPredictedNedQJacobian,
                 internalNedQCovariance
             )
+            symmetrize(internalNedQCovariance)
+        }
 
-            if (computeEulerAngles) {
-                if (computeEulerAnglesCovariance) {
-                    nedQ.toEulerAngles(internalEulerAngles, eulerJacobian)
-                    eulerJacobian.transpose(transposedEulerJacobian)
+        if (computeEulerAngles || computeEulerCovariance) {
+            if (computeEulerCovariance) {
+                bodyQ.toEulerAngles(internalEulerAngles, eulerJacobian)
+                eulerJacobian.transpose(transposedEulerJacobian)
 
-                    propagateUncertainty(
-                        internalNedQCovariance,
-                        eulerJacobian,
-                        tmp3,
-                        transposedEulerJacobian,
-                        internalEulerCovariance
-                    )
-                } else {
-                    nedQ.toEulerAngles(internalEulerAngles)
-                }
+                propagateUncertainty(
+                    internalNedQCovariance,
+                    eulerJacobian,
+                    tmp3,
+                    transposedEulerJacobian,
+                    internalEulerCovariance
+                )
+                symmetrize(internalEulerCovariance)
+            } else {
+                bodyQ.toEulerAngles(internalEulerAngles)
             }
         }
     }
 
     /**
      * Estimates properties that depend on current location, such as magnetic field dip angle,
-     * gravity norm, or ECEF-NED conversion matrix.
+     * gravity norm, magnetic reference or ECEF-NED conversion matrix.
      */
     private fun estimatePropertiesDependingOnLocation() {
         val wmmEstimator = this.wmmEstimator
         val location = this.location
 
+        hasWmmReference = false
         if (location != null) {
             location.toNEDPosition(nedPosition)
             if (wmmEstimator != null) {
-                magneticDip = wmmEstimator.getDip(
-                    nedPosition, year(calendar)
-                )
-                magneticDeclination = wmmEstimator.getDeclination(
-                    nedPosition, year(calendar)
-                )
+                referenceTimeMillis = currentDate?.time ?: System.currentTimeMillis()
+                val year = year(calendar, referenceTimeMillis)
+                magneticDip = wmmEstimator.getDip(nedPosition, year)
+                magneticDeclination = wmmEstimator.getDeclination(nedPosition, year)
 
-                wmmEstimator.estimate(nedPosition,
-                    year(calendar), nedMagneticFluxDensity)
+                // World Magnetic Model provides the field in Teslas
+                wmmEstimator.estimate(nedPosition, year, nedMagneticFluxDensity)
                 nedMagneticFluxDensity.getCoordinatesAsTriad(magneticFluxDensity)
+                hasWmmReference = true
             }
 
             NEDGravityEstimator.estimateGravity(nedPosition, nedGravity)
@@ -1052,23 +1502,19 @@ class KalmanAbsoluteAttitudeProcessor(
 
         nedToEcefQ.fromInhomogeneousMatrix(nedToEcefMatrix)
         nedToEcefQ.normalize()
-        nedToEcefQ.conjugate(ecefToNedQ)
 
-        if (wmmEstimator == null) {
+        if (!hasWmmReference) {
             magneticDip = 0.0
             magneticDeclination = 0.0
+            magneticFluxDensity.setValueCoordinatesAndUnit(
+                0.0,
+                0.0,
+                0.0,
+                MagneticFluxDensityUnit.TESLA
+            )
         }
 
-        nedGravityMatrix.initialize(0.0)
-        nedGravityMatrix.setElementAtIndex(2, gravityNorm)
-    }
-
-    /**
-     * Converts quaternion from NED to ECEF coordinates.
-     */
-    private fun convertNedToEcef(nedQuaternion: Quaternion, result: Quaternion) {
-        nedToEcefQ.multiply(nedQuaternion, tmpQ)
-        tmpQ.multiply(ecefToNedQ, result)
+        accelerometerCorrector.gravityNorm = gravityNorm
     }
 
     /**
@@ -1085,6 +1531,7 @@ class KalmanAbsoluteAttitudeProcessor(
         } else {
             null
         }
+        estimatePropertiesDependingOnLocation()
     }
 
     init {
@@ -1093,13 +1540,15 @@ class KalmanAbsoluteAttitudeProcessor(
         qbg.multiplyByScalar(BG)
         qba.multiplyByScalar(BG)
 
-        buildWMMEstimator()
-        this.location = location
+        accelerometerCorrector.accelerometerNoiseStandardDeviation =
+            accelerometerNoiseStandardDeviation
+        magnetometerCorrector.magnetometerNoiseStandardDeviation =
+            magnetometerNoiseStandardDeviation
+        magnetometerCorrector.maxRelativeNormDeviation = magnetometerNormTolerance
+        magnetometerCorrector.yawOnlyGain = useYawOnlyMagnetometerGain
 
-        for (i in 0 until Quaternion.N_ANGLES) {
-            qeJacobian.setElementAt(i + 1, i, 1.0)
-        }
-        qeJacobian.transpose(transposedQeJacobian)
+        buildWMMEstimator()
+        reset()
     }
 
     companion object {
@@ -1128,10 +1577,22 @@ class KalmanAbsoluteAttitudeProcessor(
         const val EARTH_GRAVITY = SensorManager.GRAVITY_EARTH.toDouble()
 
         /**
+         * Default maximum difference between the measured specific force norm and gravity
+         * expressed in m/s^2 (30% of gravity).
+         */
+        const val DEFAULT_ACCELERATION_GATE = 0.3 * EARTH_GRAVITY
+
+        /**
+         * Default maximum difference between measured and reference magnetic dip angles expressed
+         * in radians (20 degrees).
+         */
+        const val DEFAULT_MAGNETIC_DIP_TOLERANCE = 0.35
+
+        /**
          * Default external acceleration covariance matrix estimation method.
          */
         val DEFAULT_EXTERNAL_ACCELERATION_COVARIANCE_MATRIX_ESTIMATION_METHOD =
-            ExternalAccelerationCovarianceMatrixEstimationMethod.SUH //.ZEROES //.SABATINI //.SUH
+            ExternalAccelerationCovarianceMatrixEstimationMethod.SUH
 
         /**
          * Kalman filter's number of dynamic parameters.
@@ -1148,6 +1609,22 @@ class KalmanAbsoluteAttitudeProcessor(
          * Small value to avoid process noise bias components being stuck.
          */
         private const val BG = 1e-6
+
+        /**
+         * Minimum norm of a vector to be considered valid.
+         */
+        private const val MIN_NORM = 1e-12
+
+        /**
+         * Minimum ratio between horizontal component and norm of the magnetic field to compute
+         * a heading.
+         */
+        private const val MIN_HORIZONTAL_RATIO = 1e-3
+
+        /**
+         * Interval to refresh the World Magnetic Model reference (one day) in milliseconds.
+         */
+        private const val WMM_UPDATE_INTERVAL_MILLIS = 24L * 60L * 60L * 1000L
 
         /**
          * Processes an accelerometer measurement, taking into account their biases (if available).
@@ -1201,16 +1678,76 @@ class KalmanAbsoluteAttitudeProcessor(
         }
 
         /**
+         * Converts a magnetic flux density triad into Teslas.
+         * Android provides magnetometer measurements in microteslas while the World Magnetic
+         * Model reference and the magnetometer noise are expressed in Teslas.
+         *
+         * @param input triad with any magnetic flux density unit.
+         * @param result triad where values expressed in Teslas will be stored.
+         */
+        private fun convertToTeslas(input: MagneticFluxDensityTriad, result: MagneticFluxDensityTriad) {
+            val factor = MagneticFluxDensityConverter.convert(
+                1.0,
+                input.unit,
+                MagneticFluxDensityUnit.TESLA
+            )
+            result.setValueCoordinatesAndUnit(
+                input.valueX * factor,
+                input.valueY * factor,
+                input.valueZ * factor,
+                MagneticFluxDensityUnit.TESLA
+            )
+        }
+
+        /**
+         * Indicates whether all coordinates of an acceleration triad are finite.
+         */
+        private fun areFinite(triad: AccelerationTriad): Boolean {
+            return triad.valueX.isFinite() && triad.valueY.isFinite() && triad.valueZ.isFinite()
+        }
+
+        /**
+         * Indicates whether all coordinates of an angular speed triad are finite.
+         */
+        private fun areFinite(triad: AngularSpeedTriad): Boolean {
+            return triad.valueX.isFinite() && triad.valueY.isFinite() && triad.valueZ.isFinite()
+        }
+
+        /**
+         * Indicates whether all coordinates of a magnetic flux density triad are finite.
+         */
+        private fun areFinite(triad: MagneticFluxDensityTriad): Boolean {
+            return triad.valueX.isFinite() && triad.valueY.isFinite() && triad.valueZ.isFinite()
+        }
+
+        /**
+         * Makes a square matrix symmetric, as (P + P') / 2, and clamps its diagonal to be non
+         * negative, so that round-off does not make a covariance matrix lose its properties.
+         *
+         * @param matrix square matrix to be conditioned.
+         */
+        private fun symmetrize(matrix: Matrix) {
+            val n = matrix.rows
+            for (i in 0 until n) {
+                for (j in i + 1 until n) {
+                    val value = 0.5 * (matrix.getElementAt(i, j) + matrix.getElementAt(j, i))
+                    matrix.setElementAt(i, j, value)
+                    matrix.setElementAt(j, i, value)
+                }
+                matrix.setElementAt(i, i, max(matrix.getElementAt(i, i), 0.0))
+            }
+        }
+
+        /**
          * Gets year value with fractional part to be used for estimation using World Magnetic
          * Model.
          *
          * @param calendar containing current timestamp.
-         * @param currentDate timestamp when World Magnetic Model will be evaluated. If not defined
-         * current timestamp will be used.
+         * @param timeMillis timestamp when World Magnetic Model will be evaluated.
          * @return year with fractional part.
          */
-        private fun year(calendar: GregorianCalendar, currentDate: Date? = null): Double {
-            calendar.timeInMillis = currentDate?.time ?: System.currentTimeMillis()
+        private fun year(calendar: GregorianCalendar, timeMillis: Long): Double {
+            calendar.timeInMillis = timeMillis
             return WMMEarthMagneticFluxDensityEstimator.convertTime(calendar)
         }
 
@@ -1221,6 +1758,9 @@ class KalmanAbsoluteAttitudeProcessor(
          *
          * @param covariance input covariance whose uncertainty is being propagated
          * @param jacobian jacobian to propagate uncertainty of covariance.
+         * @param tmp temporary matrix.
+         * @param transposedJacobian transposed jacobian.
+         * @param result matrix where the propagated covariance is stored.
          */
         private fun propagateUncertainty(
             covariance: Matrix,
@@ -1230,8 +1770,7 @@ class KalmanAbsoluteAttitudeProcessor(
             result: Matrix
         ) {
             // As defined in: https://en.wikipedia.org/wiki/Propagation_of_uncertainty
-            // covariance propagation for a function converting quaternion to euler angles is:
-            // Cov`= J * Cov * J^T
+            // Cov' = J * Cov * J^T
 
             jacobian.multiply(covariance, tmp)
             tmp.multiply(transposedJacobian, result)
@@ -1247,19 +1786,26 @@ class KalmanAbsoluteAttitudeProcessor(
          * Called when a new attitude is processed.
          *
          * @param processor processor that raised this event.
-         * @param attitude estimated attitude expressed in NED coordinates.
-         * @param eulerAngles estimated Euler angles associated to estimated NED attitude.
-         * @param quaternionCovariance error covariance of quaternion attitude expressed in NED
-         * coordinates.
+         * @param attitude estimated attitude (body to local NED).
+         * @param eulerAngles estimated Euler angles associated to estimated attitude (roll, pitch
+         * and yaw in radians), or null if they are not computed.
+         * @param quaternionCovariance error covariance of quaternion attitude, or null if
+         * covariances are not computed.
          * @param eulerAnglesCovariance error covariance of Euler angles for NED attitude. Variance
-         * is expressed in radians^2
+         * is expressed in radians^2. Null if it is not computed.
+         * @param gyroscopeBias estimated gyroscope bias expressed in radians per second (rad/s) as
+         * a 3x1 column matrix.
+         * @param accelerometerBias estimated accelerometer bias expressed in meters per squared
+         * second (m/s^2) as a 3x1 column matrix.
          */
         fun onProcessed(
             processor: KalmanAbsoluteAttitudeProcessor,
             attitude: Quaternion,
             eulerAngles: DoubleArray?,
             quaternionCovariance: Matrix?,
-            eulerAnglesCovariance: Matrix?
+            eulerAnglesCovariance: Matrix?,
+            gyroscopeBias: Matrix,
+            accelerometerBias: Matrix
         )
     }
 }

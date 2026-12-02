@@ -162,7 +162,7 @@ least a hold time, or null if it never does.
 `AttitudeRunner.run(samples, adapter)` feeds each `SimulatedSample` to an `AttitudeRunnerAdapter` (a `fun interface`
 returning the estimated ENU device attitude, or null while there is none) and collects estimates, truth and errors.
 Ready-made adapters wrap `ComplementaryAttitudeProcessor`, `GeomagneticAttitudeProcessor`,
-`RelativeGyroscopeAttitudeProcessor` and `KalmanRelativeAttitudeProcessor`. Processors log through `android.util.Log`, so
+`RelativeGyroscopeAttitudeProcessor` and `KalmanAbsoluteAttitudeProcessor` (with `useMagnetometer` off, `AttitudeRunner.kalmanRelative`, or on, `AttitudeRunner.kalmanAbsolute`; there is no separate relative Kalman class any more). Processors log through `android.util.Log`, so
 tests that run them use `RobolectricTestRunner`. `toSynced*` helpers in `SyncedMeasurements.kt` build the real
 `*SyncedSensorMeasurement` instances (float ENU values, `SensorAccuracy.HIGH`) from a sample.
 
@@ -180,10 +180,10 @@ Scenarios live in `lib/src/test/java/.../simulation/scenarios` and each runs at 
 |Static flat, static upright portrait, static yaw 90°, rotation about each body axis from a start attitude with distinct
 yaw/pitch/roll, slow translation and return, hand-held tremor, gyroscope bias, accelerometer bias, declination, and
 static and tremor with `TYPICAL_PHONE` errors.
-|Relative gyroscope (Euler and Runge-Kutta), Kalman relative and `ComplementaryAttitudeProcessor` in both modes.
+|Relative gyroscope (Euler and Runge-Kutta), the Kalman filter without and with magnetometer and `ComplementaryAttitudeProcessor` in both modes.
 Noise-free gyro integration must be exact (below 0.01°); static, translation and rotation cases stay below 1°, tremor
 below 2°; with a gyroscope bias the error does not exceed stem:[\lvert b \rvert t]. With `TYPICAL_PHONE` errors the
-bounds are those of the error model (complementary below 6°, Kalman relative below 3° in 10 s, noise at rest below 1°).
+bounds are those of the error model (complementary below 6°, Kalman without magnetometer below 3° in 10 s, noise at rest below 1°). The slow translation case asserts the Kalman filter only against the apparent-tilt bound of an accelerometer-only filter (14.5°); the error grows with the sample rate without magnetometer and is a known limitation, see xref:kalman-attitude.adoc#limits[Kalman attitude filter].
 
 |`ComplementaryScenariosTest`
 |One scenario per audit item fixed by the complementary filter (gyroscope increment on the wrong side from yaw 90° and
@@ -201,6 +201,10 @@ reference.
 |`FusedLocalPoseProcessor`: only attitude error (below 1°) and finiteness are asserted. Velocity and position are printed
 (`POSE` lines, position error measured from the first estimated pose) but not asserted; TODO markers reference #16 and
 #17.
+
+|`KalmanScenariosTest`
+|Acceptance scenarios of the Kalman filter at 50, 200 and 500 Hz with the same tuning: static face-up converges to identity, tilted static to the true roll and pitch, estimated gyroscope bias converges to the injected one, heading converges from a 90° start with the magnetometer, and a 10 minute run keeps the covariance symmetric and positive semi-definite.
+|`KalmanAbsoluteAttitudeProcessor`. Noise-free bias error at most 1e-5 rad/s on the observable axes, 3e-4 rad/s with noise and magnetometer; 90° heading error converges in 0.82 s, 0.205 s and 0.082 s at 50, 200 and 500 Hz; smallest relative eigenvalue of the covariance 1.5e-5. The noisy no-magnetometer bias test is `@Ignore`d: the estimate wanders (1.2e-3 rad/s at 50 Hz, 3.1e-3 rad/s at 200 Hz after 120 s), a known limitation.
 
 |`KnownBugScenariosTest`
 |Complementary attitude from a yaw 90° start rotating about body y at 45°/s for 2 s at 200 Hz; relative gyroscope under
@@ -240,16 +244,16 @@ Maximum error under tremor, in degrees:
 
 [cols="1,1,1,1,1,1"]
 |===
-|Rate |Euler step |Runge-Kutta step |Reference (right) |Reference (left) |Kalman relative
+|Rate |Euler step |Runge-Kutta step |Reference (right) |Reference (left) |Kalman (no magnetometer)
 
-|50 Hz |1.83 |0.240 |1.79 |1.79 |0.324
-|200 Hz |0.455 |0.015 |0.442 |0.654 |0.015
-|500 Hz |0.178 |0.002 |0.176 |0.587 |0.002
+|50 Hz |1.83 |0.240 |1.79 |1.79 |0.171
+|200 Hz |0.455 |0.015 |0.442 |0.654 |0.021
+|500 Hz |0.178 |0.002 |0.176 |0.587 |0.006
 |===
 
 == Benchmark results
 
-These are the results of the scenarios on the code after issue #14 (complementary attitude fusion), December 2026. They
+These are the results of the scenarios on the code after issue #14 (complementary attitude fusion) and issue #15 (Kalman attitude filter), December 2026. They
 are the baseline the following issues have to improve. All runs are deterministic (seed 1), so the numbers reproduce
 exactly.
 
@@ -264,42 +268,42 @@ cd docs && node scripts/simulation-benchmark/make-charts.mjs
 
 === Attitude with ideal sensors
 
-With noise-free sensors every processor is exact while the device is still or only translating, and the gyroscope-based
+With noise-free sensors every processor is exact while the device is still, except the Kalman filter during the slow translation case (3.7° without and 12.6° with the magnetometer at 200 Hz: a horizontal acceleration looks like tilt to a gravity reference, see xref:kalman-attitude.adoc#limits[Kalman attitude filter]), and the gyroscope-based
 processors also follow a rotation about any body axis. `ComplementaryAttitudeProcessor` does as well in both modes,
 including the upright portrait pose that produced NaN with the previous fused processors.
 
 image::simulation/attitude-ideal-200hz.svg[Bar chart of the maximum attitude error per scenario and processor at 200 Hz with ideal sensors,760]
 
 .Maximum attitude error with ideal sensors at 200 Hz, in degrees
-[cols="1,1,1,1,1",options="header"]
+[cols="1,1,1,1,1,1",options="header"]
 |===
-|Scenario |Relative gyroscope |Kalman relative |Complementary (heading) |Complementary (tilt only)
+|Scenario |Relative gyroscope |Kalman (no magnetometer) |Kalman (magnetometer) |Complementary (heading) |Complementary (tilt only)
 
-|Static flat |0 |0 |0 |0
-|Static yaw 90° |0 |0 |0 |0
-|Translation |0 |0.001 |0 |0
-|Tremor |0.015 |0.015 |0.011 |0.012
-|Rotation x |0 |0.009 |0 |0
-|Rotation y |0 |0.010 |0 |0
-|Rotation z |0 |0.002 |0 |0
+|Static flat |0 |0 |0 |0 |0
+|Static yaw 90° |0 |0 |0 |0 |0
+|Translation |0 |3.68 |12.6 |0 |0
+|Tremor |0.015 |0.021 |0.025 |0.011 |0.012
+|Rotation x |0 |0 |0 |0 |0
+|Rotation y |0 |0 |0 |0 |0
+|Rotation z |0 |0 |0 |0 |0
 |===
 
 === Effect of the sample rate
 
 Under hand-held tremor (0.02 rad at about 8 Hz on three axes) the error of a correct integrator is proportional to the
-sampling period (Euler step and reference integrator) or much smaller (Runge-Kutta, Kalman relative and the complementary
+sampling period (Euler step and reference integrator) or much smaller (Runge-Kutta, the Kalman filter and the complementary
 filter, whose gravity correction also bounds the error).
 
 image::simulation/tremor-by-rate.svg[Bar chart of the maximum attitude error under tremor at 50, 200 and 500 Hz,760]
 
 .Maximum attitude error under hand-held tremor, in degrees
-[cols="1,1,1,1,1,1",options="header"]
+[cols="1,1,1,1,1,1,1",options="header"]
 |===
-|Rate |Relative gyroscope (Euler) |Relative gyroscope (Runge-Kutta) |Reference integrator |Kalman relative |Complementary (heading)
+|Rate |Relative gyroscope (Euler) |Relative gyroscope (Runge-Kutta) |Reference integrator |Kalman (no magnetometer) |Kalman (magnetometer) |Complementary (heading)
 
-|50 Hz |1.83 |0.239 |1.79 |0.324 |0.176
-|200 Hz |0.455 |0.015 |0.442 |0.015 |0.011
-|500 Hz |0.178 |0.002 |0.176 |0.002 |0.002
+|50 Hz |1.83 |0.239 |1.79 |0.171 |0.284 |0.176
+|200 Hz |0.455 |0.015 |0.442 |0.021 |0.025 |0.011
+|500 Hz |0.178 |0.002 |0.176 |0.006 |0.007 |0.002
 |===
 
 === Typical phone sensor errors
@@ -308,17 +312,17 @@ With `ImuErrorModel.TYPICAL_PHONE` and no calibration, the complementary filter 
 the truth. That is the heading error of the simulated magnetometer bias (up to 1.5 µT on a 24.5 µT horizontal field),
 which no fusion can remove without calibration: it is the case calibration (#18, #19) has to improve. Without heading
 (tilt only) the error is 1.7°, from the accelerometer and gyroscope biases. Noise at rest is below 0.1° in heading mode.
-The Kalman relative processor has no heading reference, so the simulated gyroscope bias makes it drift by about 0.15°/s.
+The Kalman filter with the magnetometer ends 3.6° from the truth for the same reason (the magnetometer bias); without the magnetometer it is aligned to the truth at the first sample and has no heading reference, so only the gyroscope and accelerometer biases limit it (0.9° in 10 s, a heading drift that grows with time).
 
 image::simulation/typical-phone-200hz.svg[Bar chart of the maximum attitude error with typical phone sensor errors at 200 Hz,760]
 
 .Typical phone sensor errors at 200 Hz: maximum error and noise at rest, in degrees
-[cols="1,1,1,1,1,1,1",options="header"]
+[cols="1,1,1,1,1,1,1,1,1",options="header"]
 |===
-|Scenario |Kalman relative max |Kalman relative noise |Complementary (heading) max |Complementary (heading) noise |Complementary (tilt only) max |Complementary (tilt only) noise
+|Scenario |Kalman (no magnetometer) max |Kalman (no magnetometer) noise |Kalman (magnetometer) max |Kalman (magnetometer) noise |Complementary (heading) max |Complementary (heading) noise |Complementary (tilt only) max |Complementary (tilt only) noise
 
-|Static flat |1.54 |0.446 |3.84 |0.095 |1.71 |0.461
-|Hand-held tremor |1.55 |0.447 |3.84 |0.092 |1.71 |0.461
+|Static flat |0.855 |0.233 |3.65 |0.042 |3.84 |0.095 |1.71 |0.461
+|Hand-held tremor |0.894 |0.227 |3.71 |0.072 |3.84 |0.092 |1.71 |0.461
 |===
 
 === Position

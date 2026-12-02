@@ -23,13 +23,14 @@ xref:sample-app.adoc[Sample app] for the purpose of each screen.
 |Leveling (roll and pitch) demos.
 |`MainActivity` buttons
 
-|`RelativeGyroscopeAttitudeEstimatorActivity`, `KalmanRelativeAttitudeActivity`
-|Relative attitude demos.
+|`RelativeGyroscopeAttitudeEstimatorActivity`
+|Relative attitude demo.
 |`MainActivity` buttons
 
 |`GeomagneticAttitudeEstimatorActivity`, `ComplementaryAttitudeEstimatorActivity`,
 `AttitudeEstimatorActivity`, `KalmanAbsoluteAttitudeActivity`
-|Absolute attitude demos.
+|Absolute attitude demos. `KalmanAbsoluteAttitudeActivity` has a "Use magnetometer" switch (off gives relative attitude) and
+shows the gyroscope and accelerometer biases and the attitude covariance trace.
 |`MainActivity` buttons
 
 |`PoseEstimatorActivity`, `LocalPoseEstimatorActivity`, `RelativePoseEstimatorActivity`

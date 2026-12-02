@@ -22,7 +22,12 @@ import com.irurueta.navigation.inertial.calibration.AccelerationTriad
 import kotlin.math.pow
 
 /**
- * Estimates external acceleration covariance matrix.
+ * Estimates external acceleration covariance matrix `Qab`.
+ *
+ * `Qab` is the covariance that models the unknown external (non gravitational) acceleration and
+ * is added to the accelerometer measurement noise, so that the Kalman gain decreases when the
+ * accelerometer is not measuring pure gravity. Subclasses implement Suh's and Sabatini's methods.
+ * Units: m/s^2 for the noise standard deviation and (m/s^2)^2 for the covariances.
  *
  * @property accelerometerNoiseStandardDeviation standard deviation for accelerometer noise
  * expressed in m/s^2.
@@ -96,8 +101,8 @@ abstract class ExternalAccelerationCovarianceMatrixEstimator(
     abstract fun estimate()
 
     /**
-     * Computes partial accelerometer residual covariance matrix.
-     * This is used to estimate external acceleration covariance matrix
+     * Computes partial accelerometer residual covariance matrix `S_a = H_a * P * H_a' + R_a`,
+     * which is used to estimate external acceleration covariance matrix.
      */
     protected fun computePartialAccelerometerResidualCovarianceMatrix() {
         ha.transpose(haTransposed)
@@ -128,12 +133,12 @@ abstract class ExternalAccelerationCovarianceMatrixEstimator(
         internal const val KALMAN_FILTER_DYNAMIC_PARAMETERS = 9
 
         /**
-         * Shifts contents of matrix by one column to the right.
+         * Shifts contents of matrix by one column to the right, circularly: the value of the last
+         * column wraps around to the first column of each row. This is used to age the stored
+         * accelerometer residuals (or singular values and means) by one sample.
          *
          * @param matrix matrix to be shifted.
          */
-
-        // shift one matrix column to the right
         fun circularShiftByOneColumn(matrix: Matrix) {
             val rows = matrix.rows
             val columns = matrix.columns

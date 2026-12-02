@@ -6,6 +6,7 @@
 ** xref:calibration.adoc[Calibration]
 ** xref:attitude-estimators.adoc[Attitude estimators]
 ** xref:complementary-attitude.adoc[Complementary attitude filter]
+** xref:kalman-attitude.adoc[Kalman attitude filter]
 ** xref:pose-estimators.adoc[Pose estimators]
 ** xref:zupt.adoc[ZUPT]
 ** xref:simulation-tests.adoc[Simulation tests]
