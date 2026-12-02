@@ -570,6 +570,78 @@ class KalmanAbsoluteAttitudeProcessorTest {
     }
 
     @Test
+    fun process_whenFirstSampleIsNotDominatedByGravity_isNotInitialized() {
+        val samples = SensorStreamSimulator.simulate(Trajectories.staticFlat(1.0), 50)
+        val processor = KalmanAbsoluteAttitudeProcessor()
+
+        val freeFall = samples[0].copy(accelerometer = doubleArrayOf(0.0, 0.0, 0.0))
+        assertFalse(feed(processor, freeFall))
+        assertFalse(processor.isInitialized)
+
+        val shaken = samples[1].copy(accelerometer = doubleArrayOf(5.0, 5.0, 20.0))
+        assertFalse(feed(processor, shaken))
+        assertFalse(processor.isInitialized)
+
+        assertTrue(feed(processor, samples[2]))
+        assertTrue(processor.isInitialized)
+        assertTrue(errorDeg(processor, samples[2]) < 0.5)
+    }
+
+    @Test
+    fun process_whenNoLocationAndFirstMagnetometerNormIsNotEarthField_isNotInitialized() {
+        val samples = SensorStreamSimulator.simulate(Trajectories.staticFlat(1.0), 50)
+        val processor = KalmanAbsoluteAttitudeProcessor()
+
+        // expressed in Teslas instead of microteslas
+        val tooSmall = samples[0].copy(
+            magnetometer = samples[0].magnetometer.map { it * 1e-6 }.toDoubleArray()
+        )
+        assertFalse(feed(processor, tooSmall))
+        assertFalse(processor.isInitialized)
+
+        // next to a magnet
+        val disturbed = samples[1].copy(
+            magnetometer = samples[1].magnetometer.map { it * 10.0 }.toDoubleArray()
+        )
+        assertFalse(feed(processor, disturbed))
+        assertFalse(processor.isInitialized)
+
+        assertTrue(feed(processor, samples[2]))
+        assertTrue(processor.isInitialized)
+    }
+
+    @Test
+    fun setters_whenNoLocationAndRunning_keepMagneticReferenceDerivedFromMeasurement() {
+        val start = ScenarioSupport.distinctStart()
+        val samples = SensorStreamSimulator.simulate(Trajectories.staticAt(start, 5.0), 50)
+        val processor = KalmanAbsoluteAttitudeProcessor()
+        for (i in 0 until 50) {
+            feed(processor, samples[i])
+        }
+        assertTrue(processor.isLastMagnetometerUpdateAccepted)
+        val referenceNorm = processor.magneticFluxDensity.norm
+        assertTrue(referenceNorm > 0.0)
+
+        // none of these provides a World Magnetic Model reference, the derived one is kept
+        processor.currentDate = Date()
+        processor.location = null
+        processor.useWorldMagneticModel = false
+        processor.useWorldMagneticModel = true
+        processor.worldMagneticModel = null
+
+        assertEquals(referenceNorm, processor.magneticFluxDensity.norm, 0.0)
+        for (i in 50 until 100) {
+            assertTrue(feed(processor, samples[i]))
+            assertTrue(processor.isLastMagnetometerUpdateAccepted)
+        }
+        assertTrue(errorDeg(processor, samples[99]) < 1.0)
+
+        // reset discards the derived reference
+        processor.reset()
+        assertEquals(0.0, processor.magneticFluxDensity.norm, 0.0)
+    }
+
+    @Test
     fun process_whenMagnetometerMissingOnFirstSample_returnsFalseUntilAvailable() {
         val samples = SensorStreamSimulator.simulate(Trajectories.staticFlat(1.0), 50)
         val processor = KalmanAbsoluteAttitudeProcessor()

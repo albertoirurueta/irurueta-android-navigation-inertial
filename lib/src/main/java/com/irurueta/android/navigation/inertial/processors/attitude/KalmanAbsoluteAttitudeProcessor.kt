@@ -923,8 +923,12 @@ class KalmanAbsoluteAttitudeProcessor(
     /**
      * Processes provided accelerometer, gyroscope and magnetometer measurements at provided
      * timestamp to obtain an attitude.
-     * The first valid sample initializes the attitude. Samples whose time interval respect to the
-     * previous one is zero or negative, or that contain non finite values, are ignored.
+     * The first valid sample initializes the attitude: its specific force must be within
+     * [accelerationGate] of gravity and, when there is no World Magnetic Model reference (no
+     * location), its magnetic field must have the magnitude of the Earth field (10 to 100
+     * microteslas), because it becomes the magnetic reference until the next [reset]. Samples
+     * whose time interval respect to the previous one is zero or negative, or that contain non
+     * finite values, are ignored.
      *
      * @param accelerometerMeasurement accelerometer measurement to be processed.
      * @param gyroscopeMeasurement gyroscope measurement to be processed.
@@ -1105,14 +1109,26 @@ class KalmanAbsoluteAttitudeProcessor(
      * is used, by aligning the heading with the magnetic reference.
      *
      * @param magnetometerValid true if a valid magnetometer measurement is available.
-     * @return true if attitude was initialized, false if the accelerometer cannot be used.
+     * @return true if attitude was initialized, false if the sample cannot be used (specific
+     * force not dominated by gravity, or implausible magnetic field when it is the reference).
      */
     private fun initializeAttitude(magnetometerValid: Boolean): Boolean {
         val fx = nedBodyAccelerationTriad.valueX
         val fy = nedBodyAccelerationTriad.valueY
         val fz = nedBodyAccelerationTriad.valueZ
-        if (sqrt(fx * fx + fy * fy + fz * fz) < MIN_NORM) {
+        val forceNorm = sqrt(fx * fx + fy * fy + fz * fz)
+        if (forceNorm < MIN_NORM || abs(forceNorm - gravityNorm) > accelerationGate) {
+            // the specific force is not dominated by gravity (free fall, shaking): leveling
+            // would be wrong, wait for a better sample
             return false
+        }
+        if (magnetometerValid && !hasWmmReference) {
+            // the first sample becomes the magnetic reference of the whole run, so it must at
+            // least have the magnitude of the Earth field
+            val fieldNorm = nedBodyMagneticFluxDensityTriad.norm
+            if (fieldNorm < MIN_EARTH_FIELD_NORM || fieldNorm > MAX_EARTH_FIELD_NORM) {
+                return false
+            }
         }
 
         // roll and pitch (yaw = 0)
@@ -1498,7 +1514,10 @@ class KalmanAbsoluteAttitudeProcessor(
         nedToEcefQ.fromInhomogeneousMatrix(nedToEcefMatrix)
         nedToEcefQ.normalize()
 
-        if (!hasWmmReference) {
+        // once initialized, the reference in use (derived from the first measurement when there
+        // is no World Magnetic Model reference) is kept: clearing it would make the magnetometer
+        // corrector reject every sample until the next reset
+        if (!hasWmmReference && !isInitialized) {
             magneticDip = 0.0
             magneticDeclination = 0.0
             magneticFluxDensity.setValueCoordinatesAndUnit(
@@ -1615,6 +1634,19 @@ class KalmanAbsoluteAttitudeProcessor(
          * a heading.
          */
         private const val MIN_HORIZONTAL_RATIO = 1e-3
+
+        /**
+         * Smallest norm of the magnetic field, expressed in Teslas, accepted to derive the
+         * magnetic reference from a measurement. The Earth field is between 22 and 67
+         * microteslas at the surface.
+         */
+        private const val MIN_EARTH_FIELD_NORM = 1e-5
+
+        /**
+         * Largest norm of the magnetic field, expressed in Teslas, accepted to derive the
+         * magnetic reference from a measurement.
+         */
+        private const val MAX_EARTH_FIELD_NORM = 1e-4
 
         /**
          * Interval to refresh the World Magnetic Model reference (one day) in milliseconds.

@@ -72,6 +72,13 @@ The first valid sample initialises the attitude by *leveling*: roll and pitch co
 heading (when no location is available the reference is derived from this first magnetometer sample, with zero declination).
 The initial covariance is
 
+A sample can only initialise the filter when its specific force is within `accelerationGate` of gravity, so a start in
+free fall or while the device is shaken waits for a quieter sample instead of leveling from a wrong vector. When the
+reference is derived from the first magnetometer sample, its norm must be between 10 and 100 microteslas (the Earth field
+is 22 to 67 microteslas); this rejects wrong units and strong disturbances, but not a moderate one, so start away from
+magnets or provide a location. Once initialised, the derived reference is kept until `reset()`: changing `currentDate`,
+`location` or the World Magnetic Model settings only replaces it when a World Magnetic Model reference becomes available.
+
 [stem]
 ++++
 P_0 = \operatorname{diag}(0.2 \, I_3, \; 10^{-7} \, I_3, \; 10^{-3} \, I_3)
