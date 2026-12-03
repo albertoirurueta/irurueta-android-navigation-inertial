@@ -46,11 +46,13 @@ import com.irurueta.android.navigation.inertial.processors.pose.zupt.ZuptSetting
 import com.irurueta.android.navigation.inertial.simulation.SensorFrame
 import com.irurueta.android.testutils.getPrivateProperty
 import com.irurueta.android.testutils.setPrivateProperty
+import com.irurueta.android.navigation.inertial.toNEDPosition
 import com.irurueta.geometry.EuclideanTransformation3D
 import com.irurueta.geometry.Quaternion
 import com.irurueta.navigation.frames.ECEFFrame
 import com.irurueta.navigation.frames.NEDFrame
 import com.irurueta.navigation.frames.NEDVelocity
+import com.irurueta.navigation.inertial.wmm.WMMEarthMagneticFluxDensityEstimator
 import com.irurueta.navigation.inertial.wmm.WorldMagneticModel
 import io.mockk.every
 import io.mockk.impl.annotations.MockK
@@ -126,7 +128,8 @@ class LocalPoseEstimatorTest {
             estimator.magnetometerNormTolerance,
             0.0
         )
-        assertFalse(estimator.useWorldMagneticModel)
+        assertTrue(estimator.useWorldMagneticModel)
+        assertEquals(0.0, estimator.rotationVectorDeclination, 0.0)
         assertNull(estimator.worldMagneticModel)
         assertNull(estimator.timestamp)
         assertEquals(ZuptSettings(), estimator.zuptSettings)
@@ -154,7 +157,7 @@ class LocalPoseEstimatorTest {
             GyroscopeSensorType.GYROSCOPE
         )
 
-        assertSame(initialVelocity, estimator.initialVelocity)
+        assertEquals(initialVelocity, estimator.initialVelocity)
         assertEquals(SensorDelay.GAME, estimator.sensorDelay)
 
         val collector = requireNotNull(estimator.rotationVectorCollector())
@@ -535,6 +538,87 @@ class LocalPoseEstimatorTest {
                 received
             )
         }
+    }
+
+    @Test
+    fun constructor_whenRotationVectorAndLocation_evaluatesDeclinationOnlyIfRequested() {
+        val date = Date(WMM_TIME_MILLIS)
+        val position = createLocation().toNEDPosition()
+        val expected = WMMEarthMagneticFluxDensityEstimator()
+            .getDeclination(position.latitude, position.longitude, position.height, date)
+        assertTrue(abs(expected) > 0.0)
+
+        val estimator = LocalPoseEstimator(context, createLocation(), timestamp = date)
+        assertEquals(expected, estimator.rotationVectorDeclination, 0.0)
+
+        // disabled, or a fused source (which applies the declination itself)
+        assertEquals(
+            0.0,
+            LocalPoseEstimator(
+                context, createLocation(), useWorldMagneticModel = false, timestamp = date
+            ).rotationVectorDeclination,
+            0.0
+        )
+        assertEquals(
+            0.0,
+            LocalPoseEstimator(
+                context,
+                createLocation(),
+                attitudeSource = AttitudeSource.COMPLEMENTARY,
+                timestamp = date
+            ).rotationVectorDeclination,
+            0.0
+        )
+    }
+
+    @Test
+    fun constructor_whenFusedSourceAndLocation_usesWorldMagneticModelByDefault() {
+        for (source in listOf(AttitudeSource.COMPLEMENTARY, AttitudeSource.KALMAN)) {
+            val estimator = LocalPoseEstimator(context, createLocation(), attitudeSource = source)
+            val used = estimator.complementaryProcessor()?.useWorldMagneticModel
+                ?: estimator.kalmanProcessor()?.useWorldMagneticModel
+            assertEquals(true, used)
+        }
+    }
+
+    @Test
+    fun measurement_whenRotationVectorAndLocation_refersAbsoluteFramesToTrueNorth() {
+        val date = Date(WMM_TIME_MILLIS)
+        val measurements = (0 until SAMPLES).map {
+            rotationVectorMeasurement(timestamp(it), FLAT_ATTITUDE, flatForce(ACCELERATION))
+        }
+        val trueNorth = LocalPoseEstimator(context, createLocation(), timestamp = date)
+        val magneticNorth = LocalPoseEstimator(
+            context, createLocation(), useWorldMagneticModel = false, timestamp = date
+        )
+        feedRotationVector(trueNorth, measurements)
+        feedRotationVector(magneticNorth, measurements)
+
+        // the pose relative to the start does not depend on the declination
+        val relative = trueNorth.poseProcessor().poseTransformation.translation
+        val relativeMagnetic = magneticNorth.poseProcessor().poseTransformation.translation
+        for (i in relative.indices) {
+            assertEquals(relativeMagnetic[i], relative[i], ABSOLUTE_ERROR)
+        }
+
+        // the displacement in local NED is rotated about the vertical by the declination
+        val ned = DoubleArray(3)
+        val nedMagnetic = DoubleArray(3)
+        trueNorth.poseProcessor().getNedDisplacement(ned)
+        magneticNorth.poseProcessor().getNedDisplacement(nedMagnetic)
+        val declination = trueNorth.rotationVectorDeclination
+        assertTrue(norm(nedMagnetic) > MIN_DRIFT)
+        assertEquals(
+            cos(declination) * nedMagnetic[0] - sin(declination) * nedMagnetic[1],
+            ned[0],
+            ABSOLUTE_ERROR
+        )
+        assertEquals(
+            sin(declination) * nedMagnetic[0] + cos(declination) * nedMagnetic[1],
+            ned[1],
+            ABSOLUTE_ERROR
+        )
+        assertEquals(nedMagnetic[2], ned[2], ABSOLUTE_ERROR)
     }
 
     @Test
@@ -1080,6 +1164,9 @@ class LocalPoseEstimatorTest {
 
         /** Minimum displacement (m) or speed (m/s) expected after accelerating for two seconds. */
         const val MIN_DRIFT = 0.1
+
+        /** Date at which the World Magnetic Model is evaluated: 1 July 2026 UTC. */
+        const val WMM_TIME_MILLIS = 1_782_864_000_000L
 
         /** Minimum change of latitude or longitude (rad) expected after drifting. */
         const val MIN_ANGLE_DRIFT = 1e-9

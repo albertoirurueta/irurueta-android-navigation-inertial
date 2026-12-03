@@ -204,7 +204,8 @@ directly with any other attitude, as the tests do with the true one.
 == ZUPT hook
 
 `zuptScore` is the likelihood, between 0 and 1, that the device is at rest. The integrated velocity is multiplied by
-stem:[1 - s]: 0 has no effect and 1 zeroes the velocity. `LocalPoseEstimator` computes it for every sample with the
+stem:[1 - s]: 0 has no effect and 1 zeroes the velocity. A value outside that range is clamped to it and NaN counts as
+0. `LocalPoseEstimator` computes it for every sample with the
 processor that `ZuptProcessorBuilder` builds from `zuptSettings` (`ZuptProcessorType.NONE` by default, which always
 gives 0); see xref:zupt.adoc[ZUPT]. Only the velocity is scaled: the position already integrated is kept. The detection
 itself is unchanged by this pipeline and its known problems are tracked in issue #17.
@@ -222,8 +223,8 @@ itself is unchanged by this pipeline and its known problems are tracked in issue
 |Only used to evaluate gravity (WGS84 instead of standard gravity) and to derive the absolute frames. Copied.
 
 |`initialVelocity` (default zero)
-|Velocity of the device at the first sample, in the local navigation frame (NED), m/s. Read at the first sample after
-construction or `reset()`. Leave it at zero unless the device is known to be moving when the estimation starts: an
+|Velocity of the device at the first sample, in the local navigation frame (NED), m/s. The instance is copied at
+construction, like the location, so every run starts from the configured value. Leave it at zero unless the device is known to be moving when the estimation starts: an
 error here grows linearly into the position.
 
 |`processorListener`
@@ -232,6 +233,10 @@ error here grows linearly into the position.
 |`zuptScore` (argument of `process`, default 0)
 |See <<ZUPT hook>>.
 |===
+
+A sample whose attitude is not finite or has zero norm, or whose specific force is not finite, is ignored: `process`
+returns `false` and the state is left unchanged, so one bad sample cannot turn the pose into NaN. The next valid sample
+is integrated over the whole gap.
 
 `reset()` discards the timestamp, the attitude, the initial heading, the velocity and the displacement, so the next
 sample starts again at the configured initial location with `initialVelocity`. `timeIntervalSeconds` is the time between
@@ -264,8 +269,12 @@ linear acceleration less, which is the main error of this source during motion. 
 `IllegalArgumentException`.
 
 |`useWorldMagneticModel`, `worldMagneticModel`, `timestamp`
-|Refer the heading of the fused sources to true north instead of magnetic north. They need an initial location and are
-ignored by `ROTATION_VECTOR`.
+|`useWorldMagneticModel` is `true` by default: the heading of every attitude source, and therefore the absolute NED and
+ECEF frames, refer to true north. The fused sources apply the magnetic declination themselves; for `ROTATION_VECTOR`,
+which Android refers to magnetic north, the estimator rotates the attitude about the vertical by the declination
+stem:[D] of the World Magnetic Model, evaluated once at `initialLocation` and `timestamp`:
+stem:[q_{true} = R_{down}(D) \otimes q_{magnetic}]. All three are ignored without an initial location. The pose relative
+to the start does not change with the declination.
 
 |`zuptSettings` (default: no ZUPT)
 |See <<ZUPT hook>>.
@@ -383,8 +392,9 @@ the start frame.
 The pipeline has no way to observe these errors by itself. No calibration is applied beyond the bias Android reports
 for the uncalibrated sensor types.
 * *Heading.* The start frame depends on the heading of the first sample only; a later heading error of the attitude
-  source rotates the measured acceleration and therefore the trajectory. With `ROTATION_VECTOR` and without the World
-  Magnetic Model the north of the absolute frames is magnetic north.
+  source rotates the measured acceleration and therefore the trajectory. When `useWorldMagneticModel` is `false`, or
+  there is no initial location, the north of the attitude is magnetic north; the declination is evaluated once, so it is
+  not updated if the device travels far or the estimator runs for years.
 * *Face down start.* The initial heading falls back to zero (see <<Start frame: quaternion heading removal>>).
 * *Not validated on a device.* The numbers above come from simulation. 6DoF with real phone sensors is expected to
   drift by meters within seconds.

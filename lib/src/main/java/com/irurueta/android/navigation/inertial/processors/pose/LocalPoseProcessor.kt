@@ -130,14 +130,14 @@ import kotlin.math.sqrt
  * @param initialLocation location of the device at the first sample, or `null` when unknown. It
  * is only used to evaluate gravity and to derive absolute frames. The instance is copied: it is
  * never modified, and later changes made to it by the caller have no effect on this processor.
- * @property initialVelocity velocity of the device at the first sample, in the local navigation
- * frame (NED) and m/s. It is read when the first sample after construction or [reset] is
- * processed. Defaults to zero (device at rest).
+ * @param initialVelocity velocity of the device at the first sample, in the local navigation
+ * frame (NED) and m/s. Defaults to zero (device at rest). The instance is copied, like the
+ * location: later changes made to it by the caller have no effect on this processor.
  * @property processorListener listener notified every time a new pose is available, or `null`.
  */
 class LocalPoseProcessor(
     initialLocation: Location? = null,
-    val initialVelocity: NEDVelocity = NEDVelocity(),
+    initialVelocity: NEDVelocity = NEDVelocity(),
     var processorListener: OnProcessedListener? = null
 ) {
     /**
@@ -145,6 +145,14 @@ class LocalPoseProcessor(
      * It is never written after construction: the estimated position is not stored into it.
      */
     val initialLocation: Location? = initialLocation?.let { Location(it) }
+
+    /**
+     * Copy of the velocity given at construction: velocity of the device at the first sample, in
+     * the local navigation frame (NED) and m/s. Every run starts from the values it had at
+     * construction, even if this instance is modified afterwards.
+     */
+    val initialVelocity: NEDVelocity =
+        NEDVelocity(initialVelocity.vn, initialVelocity.ve, initialVelocity.vd)
 
     /**
      * Norm of gravity used to compensate the accelerometer, in m/s².
@@ -232,6 +240,15 @@ class LocalPoseProcessor(
      * ECEF frame reused by [getNedFrame].
      */
     private val ecefFrame = ECEFFrame()
+
+    /** North component of the configured initial velocity, m/s. */
+    private val initialVn = initialVelocity.vn
+
+    /** East component of the configured initial velocity, m/s. */
+    private val initialVe = initialVelocity.ve
+
+    /** Down component of the configured initial velocity, m/s. */
+    private val initialVd = initialVelocity.vd
 
     /**
      * Whether a first sample has been processed since construction or the last [reset].
@@ -425,7 +442,8 @@ class LocalPoseProcessor(
      *
      * The first sample after construction or [reset] only initialises the state (start position,
      * initial heading, [initialVelocity]) and returns `false`. A sample whose timestamp is not
-     * greater than the previous one is ignored and leaves the state unchanged.
+     * greater than the previous one, whose attitude is not finite or has zero norm, or whose
+     * specific force is not finite, is ignored and leaves the state unchanged.
      *
      * @param attitude attitude of the device for this sample, as a body-to-navigation (NED)
      * quaternion, which is what the attitude processors of this library output. It does not need
@@ -436,9 +454,9 @@ class LocalPoseProcessor(
      * @param timestamp time of the sample in nanoseconds, from a monotonic clock.
      * @param zuptScore likelihood between 0.0 and 1.0 that the device is at rest. The integrated
      * velocity is multiplied by `1 - zuptScore`, so 0.0 has no effect and 1.0 zeroes the
-     * velocity.
+     * velocity. Values outside that range are clamped to it and NaN is taken as 0.0.
      * @return `true` if a new pose was computed (and the listener notified), `false` for the
-     * first sample or when the timestamp did not advance.
+     * first sample, when the timestamp did not advance or when the sample is not valid.
      */
     fun process(
         attitude: Quaternion,
@@ -456,7 +474,9 @@ class LocalPoseProcessor(
             return false
         }
 
-        computeAcceleration(attitude, accelerometerMeasurement)
+        if (!computeAcceleration(attitude, accelerometerMeasurement)) {
+            return false
+        }
 
         val previousVn = vn
         val previousVe = ve
@@ -464,7 +484,7 @@ class LocalPoseProcessor(
 
         // trapezoidal integration of acceleration, then zero-velocity scaling
         val halfDt = 0.5 * dt
-        val keep = 1.0 - zuptScore
+        val keep = 1.0 - if (zuptScore.isNaN()) 0.0 else zuptScore.coerceIn(0.0, 1.0)
         vn = (previousVn + halfDt * (previousAn + an)) * keep
         ve = (previousVe + halfDt * (previousAe + ae)) * keep
         vd = (previousVd + halfDt * (previousAd + ad)) * keep
@@ -501,9 +521,9 @@ class LocalPoseProcessor(
         cosHeading = 1.0
         sinHeading = 0.0
 
-        vn = initialVelocity.vn
-        ve = initialVelocity.ve
-        vd = initialVelocity.vd
+        vn = initialVn
+        ve = initialVe
+        vd = initialVd
 
         dn = 0.0
         de = 0.0
@@ -529,7 +549,10 @@ class LocalPoseProcessor(
         accelerometerMeasurement: AccelerometerSensorMeasurement,
         timestamp: Long
     ) {
-        computeAcceleration(attitude, accelerometerMeasurement)
+        if (!computeAcceleration(attitude, accelerometerMeasurement)) {
+            // not a valid sample: wait for the next one to start
+            return
+        }
 
         // initial heading: twist of the attitude about the down axis
         val a = nedAttitude.a
@@ -556,9 +579,9 @@ class LocalPoseProcessor(
         previousAe = ae
         previousAd = ad
 
-        vn = initialVelocity.vn
-        ve = initialVelocity.ve
-        vd = initialVelocity.vd
+        vn = initialVn
+        ve = initialVe
+        vd = initialVd
 
         dn = 0.0
         de = 0.0
@@ -575,18 +598,24 @@ class LocalPoseProcessor(
      * Stores the normalised attitude and computes the acceleration of the device in the local
      * navigation frame, `a_n = C_b^n f_b + [0, 0, g]`, into [an], [ae] and [ad].
      *
+     * Nothing is stored when the sample is not valid, so one bad sample cannot make the state
+     * NaN for the rest of the run.
+     *
      * @param attitude body-to-navigation attitude of the sample.
      * @param accelerometerMeasurement accelerometer measurement of the sample.
+     * @return `true` if the attitude and the acceleration were stored, `false` when the attitude
+     * is not finite or has zero norm, or the specific force is not finite.
      */
     private fun computeAcceleration(
         attitude: Quaternion,
         accelerometerMeasurement: AccelerometerSensorMeasurement
-    ) {
-        nedAttitude.a = attitude.a
-        nedAttitude.b = attitude.b
-        nedAttitude.c = attitude.c
-        nedAttitude.d = attitude.d
-        nedAttitude.normalize()
+    ): Boolean {
+        val squaredNorm = attitude.a * attitude.a + attitude.b * attitude.b +
+                attitude.c * attitude.c + attitude.d * attitude.d
+        if (!squaredNorm.isFinite() || squaredNorm < ATTITUDE_NORM_THRESHOLD) {
+            return false
+        }
+        val norm = sqrt(squaredNorm)
 
         // specific force in the body frame (NED-style axes), bias compensated
         accelerometerMeasurement.toNed(nedMeasurement)
@@ -594,12 +623,19 @@ class LocalPoseProcessor(
         val fx = specificForce.valueX
         val fy = specificForce.valueY
         val fz = specificForce.valueZ
+        if (!(fx.isFinite() && fy.isFinite() && fz.isFinite())) {
+            return false
+        }
 
         // rotate by C_b^n
-        val a = nedAttitude.a
-        val b = nedAttitude.b
-        val c = nedAttitude.c
-        val d = nedAttitude.d
+        val a = attitude.a / norm
+        val b = attitude.b / norm
+        val c = attitude.c / norm
+        val d = attitude.d / norm
+        nedAttitude.a = a
+        nedAttitude.b = b
+        nedAttitude.c = c
+        nedAttitude.d = d
 
         val qaa = a * a
         val qbb = b * b
@@ -616,6 +652,7 @@ class LocalPoseProcessor(
         ae = 2.0 * (qbc + qad) * fx + (qaa - qbb + qcc - qdd) * fy + 2.0 * (qcd - qab) * fz
         ad = 2.0 * (qbd - qac) * fx + 2.0 * (qcd + qab) * fy + (qaa - qbb - qcc + qdd) * fz +
                 gravityNorm
+        return true
     }
 
     /**
@@ -663,6 +700,11 @@ class LocalPoseProcessor(
          * Converts nanoseconds to seconds.
          */
         private const val NANOS_TO_SECONDS = 1e-9
+
+        /**
+         * Squared norm below which an attitude quaternion is rejected as not valid.
+         */
+        private const val ATTITUDE_NORM_THRESHOLD = 1e-12
 
         /**
          * Squared norm of the twist part of the initial attitude below which the heading is

@@ -38,13 +38,17 @@ import com.irurueta.android.navigation.inertial.processors.pose.LocalPoseProcess
 import com.irurueta.android.navigation.inertial.processors.pose.zupt.ZuptProcessor
 import com.irurueta.android.navigation.inertial.processors.pose.zupt.ZuptProcessorBuilder
 import com.irurueta.android.navigation.inertial.processors.pose.zupt.ZuptSettings
+import com.irurueta.android.navigation.inertial.toNEDPosition
 import com.irurueta.geometry.EuclideanTransformation3D
 import com.irurueta.geometry.Quaternion
 import com.irurueta.navigation.frames.ECEFFrame
 import com.irurueta.navigation.frames.NEDFrame
 import com.irurueta.navigation.frames.NEDVelocity
+import com.irurueta.navigation.inertial.wmm.WMMEarthMagneticFluxDensityEstimator
 import com.irurueta.navigation.inertial.wmm.WorldMagneticModel
 import java.util.Date
+import kotlin.math.cos
+import kotlin.math.sin
 
 /**
  * Estimates the 6DoF pose (attitude and position) of the device relative to where it started,
@@ -103,8 +107,8 @@ import java.util.Date
  *   (9.80665 m/s²),
  * - [getNedFrame] and [getEcefFrame] return the absolute position, velocity and attitude (they
  *   return `false` otherwise), and
- * - the fused attitude sources can use the World Magnetic Model ([useWorldMagneticModel]) so that
- *   the heading refers to true north instead of magnetic north.
+ * - the World Magnetic Model ([useWorldMagneticModel], on by default) refers the heading of
+ *   every attitude source to true north instead of magnetic north.
  *
  * The provided location is copied: the pose processor and the attitude processor each receive
  * their own copy, the instance given by the caller is never modified, and the estimated (drifted)
@@ -151,10 +155,13 @@ import java.util.Date
  * is [AttitudeSource.COMPLEMENTARY].
  * @property magnetometerNormTolerance relative tolerance of the magnetometer norm gate. Only used
  * when [attitudeSource] is [AttitudeSource.COMPLEMENTARY].
- * @property useWorldMagneticModel `true` to use the World Magnetic Model at [initialLocation] so
- * that the heading of the fused attitude refers to true north, `false` to refer it to magnetic
- * north. Ignored when [attitudeSource] is [AttitudeSource.ROTATION_VECTOR] or when there is no
- * initial location.
+ * @property useWorldMagneticModel `true` (default) to use the World Magnetic Model at
+ * [initialLocation] so that the heading, and therefore the absolute NED and ECEF frames, refer to
+ * true north; `false` to refer them to magnetic north. It applies to every attitude source: the
+ * fused sources apply the magnetic declination themselves, and for
+ * [AttitudeSource.ROTATION_VECTOR], which Android refers to magnetic north, the estimator
+ * rotates the attitude about the vertical by the declination evaluated once at construction.
+ * Ignored when there is no initial location. The pose relative to the start is not affected.
  * @property worldMagneticModel Earth's magnetic model, or `null` to use the default model. Only
  * used when [useWorldMagneticModel] is `true`.
  * @property timestamp date at which the World Magnetic Model is evaluated, or `null` to use the
@@ -185,7 +192,7 @@ class LocalPoseEstimator(
     val accelerationGate: Double = ComplementaryAttitudeProcessor.DEFAULT_ACCELERATION_GATE,
     val magnetometerNormTolerance: Double =
         ComplementaryAttitudeProcessor.DEFAULT_MAGNETOMETER_NORM_TOLERANCE,
-    val useWorldMagneticModel: Boolean = false,
+    val useWorldMagneticModel: Boolean = true,
     val worldMagneticModel: WorldMagneticModel? = null,
     val timestamp: Date? = null,
     val zuptSettings: ZuptSettings = ZuptSettings(),
@@ -240,6 +247,47 @@ class LocalPoseEstimator(
         if (attitudeSource == AttitudeSource.ROTATION_VECTOR) AttitudeProcessor() else null
 
     /**
+     * Magnetic declination applied to the attitude of the rotation vector, in radians (positive
+     * when magnetic north is east of true north). It is evaluated once with the World Magnetic
+     * Model at the initial location, and it is zero for the other attitude sources, without an
+     * initial location or when [useWorldMagneticModel] is `false`.
+     */
+    internal val rotationVectorDeclination: Double =
+        if (attitudeSource == AttitudeSource.ROTATION_VECTOR && useWorldMagneticModel &&
+            initialLocation != null
+        ) {
+            val position = initialLocation.toNEDPosition()
+            val estimator = worldMagneticModel?.let { WMMEarthMagneticFluxDensityEstimator(it) }
+                ?: WMMEarthMagneticFluxDensityEstimator()
+            estimator.getDeclination(
+                position.latitude, position.longitude, position.height, timestamp ?: Date()
+            )
+        } else {
+            0.0
+        }
+
+    /**
+     * Rotation about the down axis of the navigation frame by [rotationVectorDeclination], or
+     * `null` when there is no declination to apply.
+     */
+    private val declinationRotation: Quaternion? =
+        if (rotationVectorDeclination != 0.0) {
+            Quaternion(
+                cos(0.5 * rotationVectorDeclination),
+                0.0,
+                0.0,
+                sin(0.5 * rotationVectorDeclination)
+            )
+        } else {
+            null
+        }
+
+    /**
+     * Rotation vector attitude referred to true north, reused between samples.
+     */
+    private val trueNorthAttitude = Quaternion()
+
+    /**
      * Complementary attitude filter with its own copy of the initial location. Only created for
      * [AttitudeSource.COMPLEMENTARY].
      */
@@ -255,7 +303,7 @@ class LocalPoseEstimator(
             processor.location = initialLocation?.let { Location(it) }
             processor.currentDate = timestamp
             processor.worldMagneticModel = worldMagneticModel
-            processor.useWorldMagneticModel = useWorldMagneticModel
+            processor.useWorldMagneticModel = useWorldMagneticModel && initialLocation != null
             processor
         } else {
             null
@@ -277,7 +325,7 @@ class LocalPoseEstimator(
                 computeEulerAnglesCovariance = false
             )
             processor.worldMagneticModel = worldMagneticModel
-            processor.useWorldMagneticModel = useWorldMagneticModel
+            processor.useWorldMagneticModel = useWorldMagneticModel && initialLocation != null
             processor
         } else {
             null
@@ -474,7 +522,15 @@ class LocalPoseEstimator(
 
         synchronized(lock) {
             val zuptScore = rotationVectorZuptProcessor?.process(measurement) ?: 0.0
-            val attitude = processor.process(attitudeMeasurement)
+            val magneticAttitude = processor.process(attitudeMeasurement)
+            val declination = declinationRotation
+            val attitude = if (declination != null) {
+                // heading referred to true north: q_true = R_down(declination) ⊗ q_magnetic
+                Quaternion.product(declination, magneticAttitude, trueNorthAttitude)
+                trueNorthAttitude
+            } else {
+                magneticAttitude
+            }
             processPose(attitude, accelerometerMeasurement, measurement.timestamp, zuptScore)
         }
     }

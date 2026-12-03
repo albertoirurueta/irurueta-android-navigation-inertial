@@ -73,6 +73,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   with the complementary and the Kalman attitude sources included.
 - `LocalPoseEstimator` guards sample processing, the reset done by `start()` and its getters (`getVelocity`,
   `getNedFrame`, `getEcefFrame`, `timeIntervalSeconds`) with one lock, so the getters can be called from any thread.
+- `LocalPoseEstimator.useWorldMagneticModel` defaults to `true` and applies to every attitude source, so with an initial
+  location the absolute NED and ECEF frames refer to true north: the rotation vector attitude is rotated by the magnetic
+  declination of the World Magnetic Model at the initial location.
+- `LocalPoseProcessor` ignores a sample whose attitude or specific force is not finite (or whose attitude has zero norm)
+  instead of turning its state into NaN, clamps `zuptScore` to [0, 1] and copies `initialVelocity` at construction.
 - Sample app: the pose screen (`LocalPoseEstimatorActivity`) has an attitude-source selector, shows latitude, longitude
   and height when a location is available and works without the location permission.
 

@@ -76,7 +76,8 @@ class LocalPoseProcessorTest {
         assertEquals(LATITUDE_DEGREES, copy?.latitude ?: Double.NaN, 0.0)
         assertEquals(LONGITUDE_DEGREES, copy?.longitude ?: Double.NaN, 0.0)
         assertEquals(HEIGHT, copy?.altitude ?: Double.NaN, 0.0)
-        assertSame(initialVelocity, processor.initialVelocity)
+        assertNotSame(initialVelocity, processor.initialVelocity)
+        assertEquals(initialVelocity, processor.initialVelocity)
         assertSame(listener, processor.processorListener)
         assertEquals(0.0, processor.timeIntervalSeconds, 0.0)
 
@@ -633,18 +634,102 @@ class LocalPoseProcessorTest {
     }
 
     @Test
-    fun reset_whenInitialVelocityChanged_usesNewInitialVelocity() {
+    fun reset_whenCallerChangesInitialVelocity_keepsConfiguredInitialVelocity() {
         val initialVelocity = NEDVelocity()
         val processor = LocalPoseProcessor(initialVelocity = initialVelocity)
         run(processor, Quaternion(), ZERO, STEPS)
 
+        // neither the instance given at construction nor the exposed copy change a restart
         initialVelocity.setCoordinates(1.0, 0.0, 0.0)
+        processor.initialVelocity.setCoordinates(1.0, 0.0, 0.0)
         processor.reset()
 
-        assertArrayEquals(doubleArrayOf(0.0, 1.0, 0.0), velocity(processor), 0.0)
+        assertArrayEquals(doubleArrayOf(0.0, 0.0, 0.0), velocity(processor), 0.0)
 
         run(processor, Quaternion(), ZERO, STEPS)
-        assertEquals(DURATION, displacement(processor)[0], FLOAT_ERROR)
+        assertArrayEquals(doubleArrayOf(0.0, 0.0, 0.0), displacement(processor), FLOAT_ERROR)
+    }
+
+    @Test
+    fun process_whenZuptScoreIsOutOfRange_clampsIt() {
+        val acceleration = doubleArrayOf(ACCELERATION, 0.0, 0.0)
+
+        // above one behaves as one: velocity is zeroed, not reversed
+        val above = LocalPoseProcessor()
+        val last = run(above, Quaternion(), acceleration, STEPS)
+        above.process(
+            Quaternion(), measurement(Quaternion(), acceleration), last + INTERVAL_NANOS, 1.5
+        )
+        assertArrayEquals(doubleArrayOf(0.0, 0.0, 0.0), velocity(above), 0.0)
+
+        // negative and NaN behave as zero
+        val reference = LocalPoseProcessor()
+        run(reference, Quaternion(), acceleration, STEPS)
+        for (score in doubleArrayOf(-0.5, Double.NaN)) {
+            val processor = LocalPoseProcessor()
+            run(processor, Quaternion(), acceleration, STEPS, score)
+            assertArrayEquals(velocity(reference), velocity(processor), 0.0)
+            assertArrayEquals(displacement(reference), displacement(processor), 0.0)
+        }
+    }
+
+    @Test
+    fun process_whenAttitudeIsNotValid_ignoresSampleAndKeepsState() {
+        val acceleration = doubleArrayOf(ACCELERATION, 0.0, 0.0)
+        val measurement = measurement(Quaternion(), acceleration)
+        val invalid = listOf(
+            Quaternion(0.0, 0.0, 0.0, 0.0),
+            Quaternion(Double.NaN, 0.0, 0.0, 0.0),
+            Quaternion(1.0, Double.POSITIVE_INFINITY, 0.0, 0.0)
+        )
+        for (attitude in invalid) {
+            val processor = LocalPoseProcessor()
+            val last = run(processor, Quaternion(), acceleration, STEPS)
+            val velocityBefore = velocity(processor)
+            val displacementBefore = displacement(processor)
+
+            assertFalse(processor.process(attitude, measurement, last + INTERVAL_NANOS))
+
+            assertArrayEquals(velocityBefore, velocity(processor), 0.0)
+            assertArrayEquals(displacementBefore, displacement(processor), 0.0)
+
+            // the next valid sample is integrated over the whole gap
+            assertTrue(processor.process(Quaternion(), measurement, last + 2 * INTERVAL_NANOS))
+            assertTrue(velocity(processor).all { it.isFinite() })
+            assertTrue(displacement(processor).all { it.isFinite() })
+        }
+    }
+
+    @Test
+    fun process_whenSpecificForceIsNotFinite_ignoresSampleAndKeepsState() {
+        val acceleration = doubleArrayOf(ACCELERATION, 0.0, 0.0)
+        val processor = LocalPoseProcessor()
+        val last = run(processor, Quaternion(), acceleration, STEPS)
+        val velocityBefore = velocity(processor)
+        val notFinite = measurement(Quaternion(), acceleration)
+        notFinite.ax = Float.NaN
+
+        assertFalse(processor.process(Quaternion(), notFinite, last + INTERVAL_NANOS))
+
+        assertArrayEquals(velocityBefore, velocity(processor), 0.0)
+    }
+
+    @Test
+    fun process_whenFirstSampleIsNotValid_startsWithNextValidSample() {
+        val processor = LocalPoseProcessor()
+        val measurement = measurement(Quaternion(), ZERO)
+
+        assertFalse(
+            processor.process(Quaternion(0.0, 0.0, 0.0, 0.0), measurement, START_TIMESTAMP)
+        )
+        // this one initialises, the following one produces a pose
+        assertFalse(
+            processor.process(Quaternion(), measurement, START_TIMESTAMP + INTERVAL_NANOS)
+        )
+        assertTrue(
+            processor.process(Quaternion(), measurement, START_TIMESTAMP + 2 * INTERVAL_NANOS)
+        )
+        assertArrayEquals(doubleArrayOf(0.0, 0.0, 0.0), displacement(processor), FLOAT_ERROR)
     }
 
     /**
