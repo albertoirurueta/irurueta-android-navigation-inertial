@@ -209,7 +209,8 @@ static, translation of 1 m along east and return, and translation on three axes 
 and in the start frame (velocity). With the *true attitude* injected, position error below 1 cm and velocity error below
 1 cm/s for every scenario, start attitude and rate (the acceptance criterion of issue #16). With
 `ComplementaryAttitudeProcessor` (`TILT_AND_HEADING`) on ideal data, the static case keeps 1 cm; the moving cases assert
-the measured bounds of the attitude source: 2.2 m and 0.5 m/s (translation and return), 4.0 m and 0.7 m/s (translation
+the measured bounds of the attitude source (and, with `KalmanAbsoluteAttitudeProcessor` with magnetometer, the static
+case keeps 1 cm and the translation and return asserts 1.45 m and 0.72 m/s): 2.2 m and 0.5 m/s (translation and return), 4.0 m and 0.7 m/s (translation
 with rotation). A flat start at yaw 0°, 90° and 200° checks that the start frame is the initial device frame. After an
 injected accelerometer bias has drifted the position by more than 1 m, `reset()` returns the displacement to exactly
 zero and `getNedFrame` to the configured location. See <<Position>> and

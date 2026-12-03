@@ -69,7 +69,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   `timeIntervalSeconds` on the estimator.
 - Simulation fixture: `Trajectories.translationWithRotation` and a start attitude on
   `Trajectories.slowTranslationAndReturn`; `PoseScenariosTest` now asserts position and velocity against the truth (below
-  1 cm in 10 s with the true attitude, at 50, 200 and 500 Hz and from five start attitudes) and a restart after drift.
+  1 cm in 10 s with the true attitude, at 50, 200 and 500 Hz and from five start attitudes) and a restart after drift,
+  with the complementary and the Kalman attitude sources included.
+- `LocalPoseEstimator` guards sample processing, the reset done by `start()` and its getters (`getVelocity`,
+  `getNedFrame`, `getEcefFrame`, `timeIntervalSeconds`) with one lock, so the getters can be called from any thread.
 - Sample app: the pose screen (`LocalPoseEstimatorActivity`) has an attitude-source selector, shows latitude, longitude
   and height when a location is available and works without the location permission.
 

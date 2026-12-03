@@ -116,11 +116,15 @@ import java.util.Date
  * The estimator is driven by a sensor collector, which delivers events on its own background
  * thread, so listeners are notified on that thread and not on the main thread. Marshal to the UI
  * thread when updating views. The notified [EuclideanTransformation3D] is reused between
- * notifications: copy it if it must outlive the call. [getVelocity], [getNedFrame],
- * [getEcefFrame] and [timeIntervalSeconds] read the state of the processor without
- * synchronisation, so call them from within [OnPoseAvailableListener.onPoseAvailable] to obtain
- * values consistent with the notified pose. Listeners and the running flag are safe to replace or
- * read from other threads.
+ * notifications: copy it if it must outlive the call. Sample processing, the reset done by
+ * [start], [getVelocity], [getNedFrame], [getEcefFrame] and [timeIntervalSeconds] are guarded
+ * by one lock, so the getters can be called from any thread and always see the state of a
+ * complete sample. Call them from within [OnPoseAvailableListener.onPoseAvailable] to obtain
+ * values that belong to the notified pose. The listener is invoked while that lock is held:
+ * it must return quickly and must not wait for another thread that calls this estimator.
+ * A measurement that was already being delivered when [stop] was called may still be processed
+ * and notified; after a later [start] such a late sample can only become the first sample of
+ * the new run. Listeners and the running flag are safe to replace or read from other threads.
  *
  * @property context Android context used to access the system sensor services.
  * @param initialLocation location of the device when the estimator starts, or `null` when
@@ -207,7 +211,7 @@ class LocalPoseEstimator(
      * samples have been processed after [start].
      */
     val timeIntervalSeconds: Double
-        get() = poseProcessor.timeIntervalSeconds
+        get() = synchronized(lock) { poseProcessor.timeIntervalSeconds }
 
     /**
      * Indicates whether this estimator is running or not.
@@ -221,6 +225,12 @@ class LocalPoseEstimator(
      * its own copy of the initial location.
      */
     private val poseProcessor = LocalPoseProcessor(initialLocation, initialVelocity)
+
+    /**
+     * Guards the state of the processors, which is written on the collector thread by every
+     * sample and may be reset or read from other threads.
+     */
+    private val lock = Any()
 
     /**
      * Converts the Android rotation vector to NED. Only created for
@@ -385,7 +395,7 @@ class LocalPoseEstimator(
      */
     @Throws(IllegalArgumentException::class)
     fun getVelocity(result: DoubleArray) {
-        poseProcessor.getVelocity(result)
+        synchronized(lock) { poseProcessor.getVelocity(result) }
     }
 
     /**
@@ -397,7 +407,7 @@ class LocalPoseEstimator(
      * @return `true` if the frame was computed, `false` when there is no initial location.
      */
     fun getNedFrame(result: NEDFrame): Boolean {
-        return poseProcessor.getNedFrame(result)
+        return synchronized(lock) { poseProcessor.getNedFrame(result) }
     }
 
     /**
@@ -409,7 +419,7 @@ class LocalPoseEstimator(
      * @return `true` if the frame was computed, `false` when there is no initial location.
      */
     fun getEcefFrame(result: ECEFFrame): Boolean {
-        return poseProcessor.getEcefFrame(result)
+        return synchronized(lock) { poseProcessor.getEcefFrame(result) }
     }
 
     /**
@@ -417,14 +427,16 @@ class LocalPoseEstimator(
      * processor. The rotation vector source keeps no state, so it needs no reset.
      */
     private fun reset() {
-        poseProcessor.reset()
-        complementaryProcessor?.reset()
-        kalmanProcessor?.reset()
+        synchronized(lock) {
+            poseProcessor.reset()
+            complementaryProcessor?.reset()
+            kalmanProcessor?.reset()
 
-        if (attitudeSource == AttitudeSource.ROTATION_VECTOR) {
-            rotationVectorZuptProcessor = buildRotationVectorZuptProcessor()
-        } else {
-            fusedZuptProcessor = buildFusedZuptProcessor()
+            if (attitudeSource == AttitudeSource.ROTATION_VECTOR) {
+                rotationVectorZuptProcessor = buildRotationVectorZuptProcessor()
+            } else {
+                fusedZuptProcessor = buildFusedZuptProcessor()
+            }
         }
     }
 
@@ -460,9 +472,11 @@ class LocalPoseEstimator(
         val accelerometerMeasurement = measurement.accelerometerMeasurement ?: return
         val processor = rotationVectorProcessor ?: return
 
-        val zuptScore = rotationVectorZuptProcessor?.process(measurement) ?: 0.0
-        val attitude = processor.process(attitudeMeasurement)
-        processPose(attitude, accelerometerMeasurement, measurement.timestamp, zuptScore)
+        synchronized(lock) {
+            val zuptScore = rotationVectorZuptProcessor?.process(measurement) ?: 0.0
+            val attitude = processor.process(attitudeMeasurement)
+            processPose(attitude, accelerometerMeasurement, measurement.timestamp, zuptScore)
+        }
     }
 
     /**
@@ -476,19 +490,22 @@ class LocalPoseEstimator(
     ) {
         val accelerometerMeasurement = measurement.accelerometerMeasurement ?: return
 
-        // the ZUPT statistics are updated for every sample, also while the attitude converges
-        val zuptScore = fusedZuptProcessor?.process(measurement) ?: 0.0
+        synchronized(lock) {
+            // the ZUPT statistics are updated for every sample, also while the attitude converges
+            val zuptScore = fusedZuptProcessor?.process(measurement) ?: 0.0
 
-        val complementary = complementaryProcessor
-        val kalman = kalmanProcessor
-        val attitude = when {
-            complementary != null && complementary.process(measurement) ->
-                complementary.fusedAttitude
+            val complementary = complementaryProcessor
+            val kalman = kalmanProcessor
+            val attitude = when {
+                complementary != null && complementary.process(measurement) ->
+                    complementary.fusedAttitude
 
-            kalman != null && kalman.process(measurement) -> kalman.nedAttitude
-            else -> return
+                // bodyAttitude is body-to-NED; nedAttitude is its inverse
+                kalman != null && kalman.process(measurement) -> kalman.bodyAttitude
+                else -> return@synchronized
+            }
+            processPose(attitude, accelerometerMeasurement, measurement.timestamp, zuptScore)
         }
-        processPose(attitude, accelerometerMeasurement, measurement.timestamp, zuptScore)
     }
 
     /**

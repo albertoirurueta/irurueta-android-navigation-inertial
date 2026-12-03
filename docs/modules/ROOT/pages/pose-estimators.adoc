@@ -285,8 +285,11 @@ No location is needed for the relative pose. With one, gravity is evaluated at t
 *Threading.* Listeners are invoked on the collector background thread with reused instances: copy the
 `EuclideanTransformation3D` if it must outlive the call and marshal to the UI thread before updating views (see
 xref:sensor-collectors.adoc#threading[Threading]). `getVelocity`, `getNedFrame`, `getEcefFrame` and
-`timeIntervalSeconds` read the processor without synchronisation; call them from within `onPoseAvailable` to get values
-consistent with the notified pose. `LocalPoseProcessor` is not thread-safe and allocates nothing per sample.
+`timeIntervalSeconds` share one lock with the processing of a sample and with the reset done by `start()`, so they can be
+called from any thread and always return the state of a complete sample; call them from within `onPoseAvailable` to get
+the values of the notified pose. The listener runs while that lock is held, so it must return quickly and must not wait
+for another thread that calls the estimator. `LocalPoseProcessor` itself is not thread-safe and allocates nothing per
+sample.
 
 == Usage
 
@@ -340,6 +343,10 @@ the start frame.
   the filter corrects its tilt towards the accelerometer direction, which during a translation is gravity plus the linear
   acceleration (0.2 to 0.8 m/s^2^ here, below its acceleration gate), so a fraction of gravity leaks into the horizontal
   acceleration and is integrated twice.
+* *Kalman source on ideal data.* A static device stays within 0.008 mm from every start attitude. During the translation
+  and return the error is 1.28 m to 1.29 m (asserted bounds 1.45 m and 0.72 m/s), for the same reason: the filter takes
+  part of the linear acceleration for a change of tilt. The translation with rotation and the `ROTATION_VECTOR` source
+  (which needs a device) are not covered by a scenario.
 * *Restart.* After drifting more than 1 m with an injected accelerometer bias, `reset()` returns the displacement to
   exactly zero and `getNedFrame` to the configured latitude, longitude and height.
 

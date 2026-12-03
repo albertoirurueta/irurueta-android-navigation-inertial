@@ -649,7 +649,7 @@ class LocalPoseEstimatorTest {
             }
             val accelerometer = requireNotNull(measurement.accelerometerMeasurement)
             if (poseProcessor.process(
-                    attitudeProcessor.nedAttitude,
+                    attitudeProcessor.bodyAttitude,
                     accelerometer,
                     measurement.timestamp,
                     0.0

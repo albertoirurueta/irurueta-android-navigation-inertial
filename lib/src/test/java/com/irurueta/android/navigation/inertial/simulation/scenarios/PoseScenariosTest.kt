@@ -19,6 +19,7 @@ package com.irurueta.android.navigation.inertial.simulation.scenarios
 import android.location.Location
 import com.irurueta.android.navigation.inertial.ENUtoNEDConverter
 import com.irurueta.android.navigation.inertial.processors.attitude.ComplementaryAttitudeProcessor
+import com.irurueta.android.navigation.inertial.processors.attitude.KalmanAbsoluteAttitudeProcessor
 import com.irurueta.android.navigation.inertial.processors.pose.LocalPoseProcessor
 import com.irurueta.android.navigation.inertial.simulation.ImuErrorModel
 import com.irurueta.android.navigation.inertial.simulation.Metrics
@@ -50,7 +51,7 @@ import org.robolectric.RobolectricTestRunner
  * [LocalPoseProcessor.poseTransformation], whose heading is the heading of the device at the
  * first sample. Velocity is compared in the start frame.
  *
- * Two attitude sources feed the processor:
+ * Three attitude sources feed the processor:
  *
  * - **True attitude** (`sample.truth.attitude` converted to body-to-NED). It isolates the pose
  *   mechanisation: the position error must stay below 1 cm at every sample and at 10 s, for every
@@ -58,6 +59,8 @@ import org.robolectric.RobolectricTestRunner
  * - **[ComplementaryAttitudeProcessor]** in `TILT_AND_HEADING` mode, fed with the ideal
  *   accelerometer, gyroscope and magnetometer, as the estimator feeds it. 1 cm is asserted where
  *   it holds; elsewhere the measured bound is asserted, and it is a limit of the attitude source.
+ * - **[KalmanAbsoluteAttitudeProcessor]** with magnetometer, through its body-to-NED
+ *   `bodyAttitude`, in the same way (static and translation-and-return scenarios).
  *
  * A restart scenario checks that [LocalPoseProcessor.reset] begins again from the configured
  * initial location after the position has drifted.
@@ -144,6 +147,26 @@ class PoseScenariosTest {
             COMPLEMENTARY_ROTATION_POSITION_BOUND,
             COMPLEMENTARY_ROTATION_VELOCITY_BOUND
         ) { translationWithRotation(it) }
+    }
+
+    @Test
+    fun kalman_static_positionAndSpeedStayBelowOneCentimeter() {
+        // also guards the attitude convention: with the inverse (NED-to-body) attitude the
+        // upright start would not cancel gravity
+        checkAll("static", KALMAN, POSITION_TOLERANCE, SPEED_TOLERANCE) {
+            Trajectories.staticAt(it, DURATION_SECONDS)
+        }
+    }
+
+    @Test
+    fun kalman_translationAndReturn_positionErrorStaysBelowMeasuredBound() {
+        // 1 cm does not hold here because of the attitude source: see the comment of the bounds
+        checkAll(
+            "translationAndReturn",
+            KALMAN,
+            KALMAN_TRANSLATION_POSITION_BOUND,
+            KALMAN_TRANSLATION_VELOCITY_BOUND
+        ) { translationAndReturn(it) }
     }
 
     @Test
@@ -328,6 +351,23 @@ class PoseScenariosTest {
         if (name == TRUE_ATTITUDE) {
             return { sample -> ENUtoNEDConverter.convertAndReturnNew(sample.truth.attitude) }
         }
+        if (name == KALMAN) {
+            val kalman = KalmanAbsoluteAttitudeProcessor(
+                computeExternalAcceleration = false,
+                computeEulerAngles = false,
+                computeCovariances = false,
+                computeEulerAnglesCovariance = false
+            )
+            kalman.useWorldMagneticModel = false
+            return { sample ->
+                if (kalman.process(sample.toSyncedAccelerometerGyroscopeMagnetometer())) {
+                    // bodyAttitude is body-to-NED, as LocalPoseEstimator uses it
+                    Quaternion(kalman.bodyAttitude)
+                } else {
+                    null
+                }
+            }
+        }
         val processor =
             ComplementaryAttitudeProcessor(ComplementaryAttitudeProcessor.Mode.TILT_AND_HEADING)
         return { sample ->
@@ -440,6 +480,19 @@ class PoseScenariosTest {
         const val TRUE_ATTITUDE = "trueAttitude"
 
         const val COMPLEMENTARY = "complementary"
+
+        const val KALMAN = "kalman"
+
+        // Measured bounds of the Kalman attitude source (KalmanAbsoluteAttitudeProcessor with
+        // magnetometer and default noise parameters) on ideal data, plus a margin of about 10 %.
+        // Static: 0.008 mm, so the 1 cm criterion holds. During the translation the filter, like
+        // the complementary one, takes part of the linear acceleration for a tilt change.
+
+        /** Translation and return: measured 1.28 to 1.29 m (maximum). */
+        const val KALMAN_TRANSLATION_POSITION_BOUND = 1.45
+
+        /** Translation and return: measured 0.640 to 0.648 m/s. */
+        const val KALMAN_TRANSLATION_VELOCITY_BOUND = 0.72
 
         // Measured bounds of the complementary attitude source on ideal data (worst case over the
         // five start attitudes and the three rates, plus a margin of about 10 %). The pose
