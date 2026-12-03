@@ -27,8 +27,7 @@ import com.irurueta.android.navigation.inertial.estimators.pose.LocalPoseEstimat
 import com.irurueta.android.navigation.inertial.test.LocationActivity
 import com.irurueta.android.testutils.ConditionalIgnoreRule
 import com.irurueta.android.testutils.RequiresRealDevice
-import com.irurueta.geometry.Point3D
-import com.irurueta.navigation.frames.ECEFFrame
+import com.irurueta.geometry.EuclideanTransformation3D
 import io.mockk.spyk
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -36,6 +35,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import kotlin.math.sqrt
 
 class LocalPoseEstimatorTest {
 
@@ -58,12 +58,6 @@ class LocalPoseEstimatorTest {
 
     private var activity: LocationActivity? = null
 
-    @Suppress("MemberVisibilityCanBePrivate")
-    val origin: Point3D = Point3D.create()
-
-    @Suppress("MemberVisibilityCanBePrivate")
-    val translation: Point3D = Point3D.create()
-
     private var previousTimestamp = -1L
 
     @Before
@@ -85,10 +79,8 @@ class LocalPoseEstimatorTest {
             activity,
             location,
             sensorDelay = SensorDelay.FASTEST,
-            useAttitudeSensor = true,
-            useWorldMagneticModel = true,
-            estimatePoseTransformation = true,
-            poseAvailableListener = { _, currentEcefFrame, _, initialEcefFrame, timestamp, _ ->
+            attitudeSource = LocalPoseEstimator.AttitudeSource.ROTATION_VECTOR,
+            poseAvailableListener = { _, timestamp, poseTransformation ->
                 if (previousTimestamp < 0) {
                     previousTimestamp = timestamp
                     return@LocalPoseEstimator
@@ -96,7 +88,7 @@ class LocalPoseEstimatorTest {
 
                 // refresh only as much as display allows even though sensors might run at higher refresh rates
                 if (timestamp - previousTimestamp >= refreshIntervalNanos) {
-                    logTranslation(currentEcefFrame, initialEcefFrame)
+                    logTranslation(poseTransformation)
                     previousTimestamp = timestamp
 
                     syncHelper.notifyAll { completed++ }
@@ -146,10 +138,12 @@ class LocalPoseEstimatorTest {
         return currentLocation
     }
 
-    private fun logTranslation(currentEcefFrame: ECEFFrame, initialEcefFrame: ECEFFrame) {
-        currentEcefFrame.getPosition(translation)
-        initialEcefFrame.getPosition(origin)
-        val distance = translation.distanceTo(origin)
+    private fun logTranslation(poseTransformation: EuclideanTransformation3D) {
+        val translation = poseTransformation.translation
+        val distance = sqrt(
+            translation[0] * translation[0] + translation[1] * translation[1] +
+                    translation[2] * translation[2]
+        )
         Log.d("LocalPoseEstimatorTest", "Translation: $distance meters")
     }
 }

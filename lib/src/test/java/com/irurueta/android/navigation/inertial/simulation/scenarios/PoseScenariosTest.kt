@@ -18,114 +18,467 @@ package com.irurueta.android.navigation.inertial.simulation.scenarios
 
 import android.location.Location
 import com.irurueta.android.navigation.inertial.ENUtoNEDConverter
-import com.irurueta.android.navigation.inertial.processors.pose.FusedLocalPoseProcessor
+import com.irurueta.android.navigation.inertial.processors.attitude.ComplementaryAttitudeProcessor
+import com.irurueta.android.navigation.inertial.processors.pose.LocalPoseProcessor
+import com.irurueta.android.navigation.inertial.simulation.ImuErrorModel
 import com.irurueta.android.navigation.inertial.simulation.Metrics
 import com.irurueta.android.navigation.inertial.simulation.SensorStreamSimulator
+import com.irurueta.android.navigation.inertial.simulation.SimulatedSample
 import com.irurueta.android.navigation.inertial.simulation.Trajectories
 import com.irurueta.android.navigation.inertial.simulation.Trajectory
-import com.irurueta.android.navigation.inertial.simulation.toSyncedAccelerometerGravityGyroscopeMagnetometer
+import com.irurueta.android.navigation.inertial.simulation.toSyncedAccelerometerGyroscope
+import com.irurueta.android.navigation.inertial.simulation.toSyncedAccelerometerGyroscopeMagnetometer
 import com.irurueta.geometry.Quaternion
+import com.irurueta.navigation.frames.NEDFrame
+import com.irurueta.navigation.frames.NEDVelocity
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
 /**
- * Pose-level scenarios for [FusedLocalPoseProcessor] on static and translation-and-return
- * trajectories, at 50, 200 and 500 Hz.
+ * Ground-truth pose scenarios for [LocalPoseProcessor] at 50, 200 and 500 Hz, 10 s each, from five
+ * start attitudes: flat, upright portrait, yaw 90°, upright + yaw 90° and
+ * [ScenarioSupport.distinctStart].
  *
- * Only quantities that are currently valid are asserted: the attitude error (below 1°) and
- * finiteness of the outputs. The velocity at rest and the position error against the truth
- * (maximum and final, in meters) are printed in the `POSE|...` table lines but NOT asserted,
- * because they are known to be wrong (accelerometer bias sign, frames and zero-velocity
- * handling). The position error compares displacements from the first estimated pose: the
- * estimated latitude, longitude and height are converted with a local flat-earth approximation
- * around that first pose (accurate to well below a millimeter per meter of displacement) and
- * the truth is taken relative to the same sample.
+ * Three trajectories are run: static, translation along east and back, and a translation on the
+ * three axes while the device rotates. The estimated displacement is compared with the truth at
+ * every sample in two frames: the local NED frame fixed at the start
+ * ([LocalPoseProcessor.getNedDisplacement]) and the gravity-aligned start frame of
+ * [LocalPoseProcessor.poseTransformation], whose heading is the heading of the device at the
+ * first sample. Velocity is compared in the start frame.
  *
- * TODO(#16): assert position error against the truth once the local pose pipeline is rebuilt.
+ * Two attitude sources feed the processor:
+ *
+ * - **True attitude** (`sample.truth.attitude` converted to body-to-NED). It isolates the pose
+ *   mechanisation: the position error must stay below 1 cm at every sample and at 10 s, for every
+ *   start attitude and rate.
+ * - **[ComplementaryAttitudeProcessor]** in `TILT_AND_HEADING` mode, fed with the ideal
+ *   accelerometer, gyroscope and magnetometer, as the estimator feeds it. 1 cm is asserted where
+ *   it holds; elsewhere the measured bound is asserted, and it is a limit of the attitude source.
+ *
+ * A restart scenario checks that [LocalPoseProcessor.reset] begins again from the configured
+ * initial location after the position has drifted.
+ *
+ * Every run prints one `POSE|...` table line.
+ *
  * TODO(#17): assert drift bounds and zero-velocity noise at rest once zero-velocity updates are fixed.
  */
 @RunWith(RobolectricTestRunner::class)
 class PoseScenariosTest {
 
-    private fun check(scenario: String, trajectory: Trajectory) {
-        for (rate in ScenarioSupport.RATES_HZ) {
-            val location = Location("simulation").apply {
-                latitude = 40.0
-                longitude = -3.0
-                altitude = 600.0
-            }
-            val processor = FusedLocalPoseProcessor(location)
-            var maxAttitudeError = 0.0
-            var maxSpeed = 0.0
-            var finalSpeed = 0.0
-            var count = 0
-            var maxPositionError = 0.0
-            var finalPositionError = 0.0
-            // reference of the displacement: first estimated frame and the truth at that sample
-            var origin: DoubleArray? = null
-            var truthOrigin = DoubleArray(3)
-            for (sample in SensorStreamSimulator.simulate(trajectory, rate)) {
-                if (!processor.process(sample.toSyncedAccelerometerGravityGyroscopeMagnetometer())) {
-                    continue
-                }
-                count++
-                val frame = processor.currentNedFrame
-                val ned = Quaternion()
-                frame.getCoordinateTransformationRotation(ned)
-                val enu = Quaternion()
-                ENUtoNEDConverter.convert(ned, enu)
-                maxAttitudeError = maxOf(
-                    maxAttitudeError, Metrics.attitudeErrorRad(enu, sample.truth.attitude)
-                )
-                finalSpeed = Math.sqrt(frame.vn * frame.vn + frame.ve * frame.ve + frame.vd * frame.vd)
-                maxSpeed = maxOf(maxSpeed, finalSpeed)
-                // estimated displacement from the start, east-north-up, in meters
-                val start = origin ?: doubleArrayOf(frame.latitude, frame.longitude, frame.height)
-                    .also {
-                        origin = it
-                        truthOrigin = sample.truth.positionEnu.copyOf()
-                    }
-                val radius = EARTH_RADIUS + start[2]
-                val estimatedEnu = doubleArrayOf(
-                    (frame.longitude - start[1]) * radius * Math.cos(start[0]),
-                    (frame.latitude - start[0]) * radius,
-                    frame.height - start[2]
-                )
-                val truthEnu = DoubleArray(3) { sample.truth.positionEnu[it] - truthOrigin[it] }
-                finalPositionError = Metrics.positionError(estimatedEnu, truthEnu)
-                maxPositionError = maxOf(maxPositionError, finalPositionError)
-                assertTrue("$scenario $rate Hz: non finite speed", finalSpeed.isFinite())
-            }
-            println(
-                ("POSE|%s|%d Hz|n=%d|attitude max=%.4f deg|speed max=%.4f m/s|final speed=%.4f m/s" +
-                        "|position error max=%.4f m|final position error=%.4f m")
-                    .format(
-                        scenario, rate, count, Math.toDegrees(maxAttitudeError), maxSpeed,
-                        finalSpeed, maxPositionError, finalPositionError
-                    )
-            )
-            assertTrue("$scenario $rate Hz produced no pose", count > 0)
-            assertTrue(
-                "$scenario $rate Hz: attitude error ${Math.toDegrees(maxAttitudeError)} deg",
-                Math.toDegrees(maxAttitudeError) < 1.0
-            )
+    @Test
+    fun trueAttitude_static_positionAndSpeedStayBelowOneCentimeter() {
+        checkAll("static", TRUE_ATTITUDE, POSITION_TOLERANCE, SPEED_TOLERANCE) { start ->
+            Trajectories.staticAt(start, DURATION_SECONDS)
         }
     }
 
     @Test
-    fun static_attitudeTracksTruth() {
-        check("poseStatic", Trajectories.staticFlat(5.0))
+    fun trueAttitude_translationAndReturn_positionErrorStaysBelowOneCentimeter() {
+        checkAll("translationAndReturn", TRUE_ATTITUDE, POSITION_TOLERANCE, SPEED_TOLERANCE) {
+            translationAndReturn(it)
+        }
     }
 
     @Test
-    fun translationAndReturn_attitudeTracksTruth() {
-        check("poseTranslation", Trajectories.slowTranslationAndReturn(1.0, 4.0))
+    fun trueAttitude_translationWithRotation_positionErrorStaysBelowOneCentimeter() {
+        checkAll("translationWithRotation", TRUE_ATTITUDE, POSITION_TOLERANCE, SPEED_TOLERANCE) {
+            translationWithRotation(it)
+        }
+    }
+
+    @Test
+    fun trueAttitude_flatStarts_startFrameMatchesInitialDeviceAxes() {
+        // Independent check of the start frame: for a device lying flat the start frame is the
+        // initial device frame, so the published translation must be the true displacement
+        // expressed in the device axes of the first sample, whatever the yaw.
+        for (yawDegrees in doubleArrayOf(0.0, 90.0, 200.0)) {
+            val start = ScenarioSupport.axisAngle(UP, Math.toRadians(yawDegrees))
+            val samples = SensorStreamSimulator.simulate(translationAndReturn(start), 200)
+            val processor = LocalPoseProcessor()
+            for (sample in samples) {
+                processor.process(
+                    ENUtoNEDConverter.convertAndReturnNew(sample.truth.attitude),
+                    accelerometer(sample),
+                    sample.timestampNs
+                )
+                val expected = SensorStreamSimulator.rotateToDevice(start, sample.truth.positionEnu)
+                val error =
+                    Metrics.positionError(processor.poseTransformation.translation, expected)
+                assertTrue(
+                    "yaw $yawDegrees: start frame error $error m", error < POSITION_TOLERANCE
+                )
+            }
+        }
+    }
+
+    @Test
+    fun complementary_static_positionAndSpeedStayBelowOneCentimeter() {
+        checkAll("static", COMPLEMENTARY, POSITION_TOLERANCE, SPEED_TOLERANCE) { start ->
+            Trajectories.staticAt(start, DURATION_SECONDS)
+        }
+    }
+
+    @Test
+    fun complementary_translationAndReturn_positionErrorStaysBelowMeasuredBound() {
+        // 1 cm does not hold here because of the attitude source, not of the pose mechanisation:
+        // see the comment of the bounds
+        checkAll(
+            "translationAndReturn",
+            COMPLEMENTARY,
+            COMPLEMENTARY_TRANSLATION_POSITION_BOUND,
+            COMPLEMENTARY_TRANSLATION_VELOCITY_BOUND
+        ) { translationAndReturn(it) }
+    }
+
+    @Test
+    fun complementary_translationWithRotation_positionErrorStaysBelowMeasuredBound() {
+        // 1 cm does not hold here because of the attitude source, not of the pose mechanisation:
+        // see the comment of the bounds
+        checkAll(
+            "translationWithRotation",
+            COMPLEMENTARY,
+            COMPLEMENTARY_ROTATION_POSITION_BOUND,
+            COMPLEMENTARY_ROTATION_VELOCITY_BOUND
+        ) { translationWithRotation(it) }
+    }
+
+    @Test
+    fun reset_afterDrift_restartsFromInitialLocation() {
+        val location = Location("simulation").apply {
+            latitude = LATITUDE_DEGREES
+            longitude = LONGITUDE_DEGREES
+            altitude = HEIGHT_METERS
+        }
+        val processor = LocalPoseProcessor(location)
+        val displacement = DoubleArray(3)
+        val frame = NEDFrame()
+
+        // an accelerometer bias makes the position drift quadratically with time
+        val biased = SensorStreamSimulator.simulate(
+            Trajectories.staticFlat(RESTART_DRIFT_SECONDS),
+            200,
+            ImuErrorModel(accelerometerBias = doubleArrayOf(0.2, -0.1, 0.1))
+        )
+        for (sample in biased) {
+            processor.process(
+                ENUtoNEDConverter.convertAndReturnNew(sample.truth.attitude),
+                accelerometer(sample),
+                sample.timestampNs
+            )
+        }
+        processor.getNedDisplacement(displacement)
+        val drift = Metrics.positionError(displacement, DoubleArray(3))
+        assertTrue("position did not drift: $drift m", drift > RESTART_MIN_DRIFT_METERS)
+        assertTrue(processor.getNedFrame(frame))
+        assertTrue(
+            "frame did not move: ${frame.height} m",
+            Math.abs(frame.height - HEIGHT_METERS) > LOCATION_HEIGHT_TOLERANCE
+        )
+
+        processor.reset()
+
+        assertStartsAtInitialLocation("after reset", processor)
+
+        // a static stream, whose timestamps start again below the last one processed
+        val static = SensorStreamSimulator.simulate(Trajectories.staticFlat(1.0), 200)
+        assertFalse(
+            processor.process(
+                ENUtoNEDConverter.convertAndReturnNew(static[0].truth.attitude),
+                accelerometer(static[0]),
+                static[0].timestampNs
+            )
+        )
+        assertStartsAtInitialLocation("first sample after reset", processor)
+
+        assertTrue(
+            processor.process(
+                ENUtoNEDConverter.convertAndReturnNew(static[1].truth.attitude),
+                accelerometer(static[1]),
+                static[1].timestampNs
+            )
+        )
+        // one sample later only the mismatch between the WGS84 gravity at the location and the
+        // standard gravity of the simulator has been integrated: far below a millimeter
+        processor.getNedDisplacement(displacement)
+        assertTrue(Metrics.positionError(displacement, DoubleArray(3)) < 1e-3)
+    }
+
+    private fun translationAndReturn(start: Quaternion): Trajectory =
+        Trajectories.slowTranslationAndReturn(1.0, DURATION_SECONDS, start)
+
+    private fun translationWithRotation(start: Quaternion): Trajectory =
+        Trajectories.translationWithRotation(
+            amplitudesMeters = doubleArrayOf(1.0, 0.5, 0.25),
+            periodsSeconds = doubleArrayOf(10.0, 5.0, 2.5),
+            axis = doubleArrayOf(1.0, 2.0, 3.0),
+            rateRadPerSec = 0.5,
+            start = start,
+            duration = DURATION_SECONDS
+        )
+
+    /**
+     * Runs a scenario for every start attitude and rate, prints its table lines and asserts the
+     * bounds on the position error (in both frames) and on the velocity error.
+     */
+    private fun checkAll(
+        scenario: String,
+        source: String,
+        positionBound: Double,
+        velocityBound: Double,
+        trajectory: (Quaternion) -> Trajectory
+    ) {
+        for ((startName, start) in startAttitudes()) {
+            for (rate in ScenarioSupport.RATES_HZ) {
+                val samples = SensorStreamSimulator.simulate(trajectory(start), rate)
+                val run = run(samples, attitudeSource(source))
+                println(
+                    ("POSE|%s|%s|%d Hz|%s|n=%d|position error max=%.6f m" +
+                            "|final position error=%.6f m|start frame error max=%.6f m" +
+                            "|final start frame error=%.6f m|velocity error max=%.6f m/s" +
+                            "|final speed=%.6f m/s").format(
+                        scenario, startName, rate, source, run.count, run.maxNedError,
+                        run.finalNedError, run.maxStartError, run.finalStartError,
+                        run.maxVelocityError, run.finalSpeed
+                    )
+                )
+                val label = "$scenario, $startName, $rate Hz, $source"
+                assertEquals("$label: sample count", samples.size, run.count)
+                assertEquals(
+                    "$label: duration", DURATION_SECONDS, run.elapsedSeconds, 1e-6
+                )
+                assertTrue(
+                    "$label: position error ${run.maxNedError} m in local NED",
+                    run.maxNedError < positionBound
+                )
+                assertTrue(
+                    "$label: position error ${run.maxStartError} m in the start frame",
+                    run.maxStartError < positionBound
+                )
+                assertTrue(
+                    "$label: velocity error ${run.maxVelocityError} m/s",
+                    run.maxVelocityError < velocityBound
+                )
+            }
+        }
+    }
+
+    /**
+     * Feeds a stream to a new [LocalPoseProcessor] using the attitude of [source] and compares the
+     * displacement and velocity with the truth after every sample.
+     *
+     * The pose starts at the first sample for which the source has an attitude; the truth is
+     * taken relative to that sample, and its velocity is the initial velocity of the processor.
+     */
+    private fun run(
+        samples: List<SimulatedSample>,
+        source: (SimulatedSample) -> Quaternion?
+    ): PoseRun {
+        val result = PoseRun()
+        var processor: LocalPoseProcessor? = null
+        var startFrame: StartFrame? = null
+        val estimatedNed = DoubleArray(3)
+        val estimatedVelocity = DoubleArray(3)
+        for (sample in samples) {
+            val attitude = source(sample) ?: continue
+            val truth = sample.truth
+            val frame = startFrame
+                ?: StartFrame(truth.attitude, truth.positionEnu, sample.timestampNs)
+                    .also { startFrame = it }
+            val current = processor ?: LocalPoseProcessor(
+                initialVelocity = NEDVelocity(
+                    truth.velocityEnu[1], truth.velocityEnu[0], -truth.velocityEnu[2]
+                )
+            ).also { processor = it }
+
+            current.process(attitude, accelerometer(sample), sample.timestampNs)
+
+            val truthNed = frame.nedDisplacement(truth.positionEnu)
+            current.getNedDisplacement(estimatedNed)
+            result.finalNedError = Metrics.positionError(estimatedNed, truthNed)
+            result.maxNedError = maxOf(result.maxNedError, result.finalNedError)
+
+            result.finalStartError = Metrics.positionError(
+                current.poseTransformation.translation, frame.toStartFrame(truthNed)
+            )
+            result.maxStartError = maxOf(result.maxStartError, result.finalStartError)
+
+            current.getVelocity(estimatedVelocity)
+            val truthVelocity = frame.toStartFrame(
+                doubleArrayOf(truth.velocityEnu[1], truth.velocityEnu[0], -truth.velocityEnu[2])
+            )
+            result.maxVelocityError = maxOf(
+                result.maxVelocityError, Metrics.positionError(estimatedVelocity, truthVelocity)
+            )
+            result.finalSpeed = Metrics.positionError(estimatedVelocity, DoubleArray(3))
+            result.elapsedSeconds = (sample.timestampNs - frame.timestampNs) * 1e-9
+            result.count++
+        }
+        return result
+    }
+
+    /**
+     * Builds a new attitude source returning the body-to-NED attitude of a sample, or `null`
+     * when it has none yet.
+     */
+    private fun attitudeSource(name: String): (SimulatedSample) -> Quaternion? {
+        if (name == TRUE_ATTITUDE) {
+            return { sample -> ENUtoNEDConverter.convertAndReturnNew(sample.truth.attitude) }
+        }
+        val processor =
+            ComplementaryAttitudeProcessor(ComplementaryAttitudeProcessor.Mode.TILT_AND_HEADING)
+        return { sample ->
+            if (processor.process(sample.toSyncedAccelerometerGyroscopeMagnetometer())) {
+                Quaternion(processor.fusedAttitude)
+            } else {
+                null
+            }
+        }
+    }
+
+    private fun accelerometer(sample: SimulatedSample) =
+        checkNotNull(sample.toSyncedAccelerometerGyroscope().accelerometerMeasurement)
+
+    private fun startAttitudes(): List<Pair<String, Quaternion>> {
+        val upright = ScenarioSupport.axisAngle(doubleArrayOf(1.0, 0.0, 0.0), Math.PI / 2.0)
+        val yaw = ScenarioSupport.axisAngle(UP, Math.PI / 2.0)
+        return listOf(
+            "flat" to Quaternion(1.0, 0.0, 0.0, 0.0),
+            "upright" to upright,
+            "yaw90" to yaw,
+            "upright+yaw90" to ScenarioSupport.multiply(yaw, upright),
+            "distinct" to ScenarioSupport.distinctStart()
+        )
+    }
+
+    private fun assertStartsAtInitialLocation(label: String, processor: LocalPoseProcessor) {
+        val displacement = DoubleArray(3)
+        processor.getNedDisplacement(displacement)
+        for (i in displacement.indices) {
+            assertEquals("$label: displacement", 0.0, displacement[i], 0.0)
+            assertEquals(
+                "$label: translation", 0.0, processor.poseTransformation.translation[i], 0.0
+            )
+        }
+
+        val frame = NEDFrame()
+        assertTrue(processor.getNedFrame(frame))
+        assertEquals(
+            "$label: latitude", Math.toRadians(LATITUDE_DEGREES), frame.latitude,
+            LOCATION_ANGLE_TOLERANCE
+        )
+        assertEquals(
+            "$label: longitude", Math.toRadians(LONGITUDE_DEGREES), frame.longitude,
+            LOCATION_ANGLE_TOLERANCE
+        )
+        assertEquals("$label: height", HEIGHT_METERS, frame.height, LOCATION_HEIGHT_TOLERANCE)
+    }
+
+    /**
+     * Outcome of one run: errors against the truth, in meters and m/s.
+     */
+    private class PoseRun {
+        var count = 0
+        var elapsedSeconds = 0.0
+        var maxNedError = 0.0
+        var finalNedError = 0.0
+        var maxStartError = 0.0
+        var finalStartError = 0.0
+        var maxVelocityError = 0.0
+        var finalSpeed = 0.0
+    }
+
+    /**
+     * True start frame of a run: origin at the true position of the first sample and heading equal
+     * to the true heading of the device at that sample, i.e. the twist about the down axis of the
+     * true body-to-NED attitude `(a, b, c, d)`: `q_h = (a, 0, 0, d) / sqrt(a² + d²)`.
+     */
+    private class StartFrame(
+        attitudeEnu: Quaternion,
+        originEnu: DoubleArray,
+        val timestampNs: Long
+    ) {
+        private val origin = originEnu.copyOf()
+        private val cosHeading: Double
+        private val sinHeading: Double
+
+        init {
+            val ned = ENUtoNEDConverter.convertAndReturnNew(attitudeEnu)
+            ned.normalize()
+            val squaredNorm = ned.a * ned.a + ned.d * ned.d
+            check(squaredNorm > 1e-6) { "start attitude is face down: heading is undefined" }
+            cosHeading = (ned.a * ned.a - ned.d * ned.d) / squaredNorm
+            sinHeading = 2.0 * ned.a * ned.d / squaredNorm
+        }
+
+        /** True displacement from the origin in local NED axes. */
+        fun nedDisplacement(positionEnu: DoubleArray) = doubleArrayOf(
+            positionEnu[1] - origin[1], positionEnu[0] - origin[0], -(positionEnu[2] - origin[2])
+        )
+
+        /** Rotates a NED vector into the start frame (`R(q_h)ᵀ v`) with ENU-style axes. */
+        fun toStartFrame(ned: DoubleArray): DoubleArray {
+            val forward = cosHeading * ned[0] + sinHeading * ned[1]
+            val right = -sinHeading * ned[0] + cosHeading * ned[1]
+            return doubleArrayOf(right, forward, -ned[2])
+        }
     }
 
     private companion object {
-        /** Mean Earth radius used by the local flat-earth conversion, in meters. */
-        const val EARTH_RADIUS = 6_371_008.8
+        /** Duration of every scenario, in seconds. */
+        const val DURATION_SECONDS = 10.0
+
+        /** Acceptance bound of the position error, in meters. */
+        const val POSITION_TOLERANCE = 0.01
+
+        /** Acceptance bound of the velocity error (speed at rest), in m/s. */
+        const val SPEED_TOLERANCE = 0.01
+
+        const val TRUE_ATTITUDE = "trueAttitude"
+
+        const val COMPLEMENTARY = "complementary"
+
+        // Measured bounds of the complementary attitude source on ideal data (worst case over the
+        // five start attitudes and the three rates, plus a margin of about 10 %). The pose
+        // mechanisation is not the cause: with the true attitude the same trajectories stay below
+        // 0.2 mm. The cause is the attitude source: ComplementaryAttitudeProcessor corrects its
+        // tilt towards the accelerometer direction, which during a translation is gravity plus
+        // the linear acceleration (0.2 to 0.8 m/s² in these trajectories, below its acceleration
+        // gate of 10 % of gravity), so the estimated tilt follows the acceleration, a fraction of
+        // gravity leaks into the horizontal acceleration and it is integrated twice.
+
+        /** Translation and return: measured 1.97 to 1.99 m (maximum), 1.86 to 1.88 m at 10 s. */
+        const val COMPLEMENTARY_TRANSLATION_POSITION_BOUND = 2.2
+
+        /** Translation and return: measured 0.455 to 0.457 m/s. */
+        const val COMPLEMENTARY_TRANSLATION_VELOCITY_BOUND = 0.5
+
+        /** Translation with rotation: measured 3.64 to 3.68 m (maximum, reached at 10 s). */
+        const val COMPLEMENTARY_ROTATION_POSITION_BOUND = 4.0
+
+        /** Translation with rotation: measured 0.618 to 0.629 m/s. */
+        const val COMPLEMENTARY_ROTATION_VELOCITY_BOUND = 0.7
+
+        const val LATITUDE_DEGREES = 40.0
+        const val LONGITUDE_DEGREES = -3.0
+        const val HEIGHT_METERS = 600.0
+
+        /** Tolerance of the latitude and longitude of the restart scenario, in radians (< 1 mm). */
+        const val LOCATION_ANGLE_TOLERANCE = 1e-10
+
+        /** Tolerance of the height of the restart scenario, in meters. */
+        const val LOCATION_HEIGHT_TOLERANCE = 1e-6
+
+        /** Time the biased stream of the restart scenario runs, in seconds. */
+        const val RESTART_DRIFT_SECONDS = 5.0
+
+        /** Minimum drift, in meters, the restart scenario requires before resetting. */
+        const val RESTART_MIN_DRIFT_METERS = 1.0
+
+        /** ENU up axis. */
+        val UP = doubleArrayOf(0.0, 0.0, 1.0)
     }
 }

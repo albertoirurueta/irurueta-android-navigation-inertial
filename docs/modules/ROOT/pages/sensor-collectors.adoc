@@ -74,13 +74,10 @@ Available combinations:
 * `AccelerometerAndGyroscopeSyncedSensorCollector`
 * `AccelerometerAndMagnetometerSyncedSensorCollector`
 * `AccelerometerGyroscopeAndMagnetometerSyncedSensorCollector`
-* `AccelerometerGravityAndGyroscopeSyncedSensorCollector`
 * `AccelerometerGravityAndMagnetometerSyncedSensorCollector`
-* `AccelerometerGravityGyroscopeAndMagnetometerSyncedSensorCollector`
 * `GravityAndGyroscopeSyncedSensorCollector`
 * `GravityAndMagnetometerSyncedSensorCollector`
 * `GravityGyroscopeAndMagnetometerSyncedSensorCollector`
-* `AttitudeAndAccelerometerSyncedSensorCollector`
 * `AttitudeAccelerometerAndGyroscopeSyncedSensorCollector`
 
 Each produces the matching synced measurement in `collectors.measurements` (for example

@@ -95,7 +95,8 @@ Loan, and `BetterProcessNoiseCovarianceIntegrator`) and external-acceleration co
 xref:kalman-attitude.adoc[Kalman attitude filter].
 
 |`processors.pose`
-|ECEF absolute, local plane and relative pose processors.
+|`LocalPoseProcessor`, the single 6DoF pose processor: a strapdown mechanisation in a local tangent plane with the
+attitude injected per sample (see xref:pose-estimators.adoc[Pose estimators]).
 
 |`processors.pose.zupt`
 |ZUPT processors and settings (see xref:zupt.adoc[ZUPT]).
@@ -104,6 +105,7 @@ xref:kalman-attitude.adoc[Kalman attitude filter].
 |Attitude estimators (see xref:attitude-estimators.adoc[Attitude estimators]).
 
 |`estimators.pose`
-|Pose estimators (see xref:pose-estimators.adoc[Pose estimators]).
+|`LocalPoseEstimator`, the single pose estimator, with a selectable attitude source (see
+xref:pose-estimators.adoc[Pose estimators]).
 
 |===

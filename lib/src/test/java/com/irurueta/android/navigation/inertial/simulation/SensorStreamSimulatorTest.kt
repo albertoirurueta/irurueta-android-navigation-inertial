@@ -219,17 +219,17 @@ class SensorStreamSimulatorTest {
     fun syncedHelpers_buildMeasurementsInEnuFloats() {
         val s = SensorStreamSimulator.simulate(Trajectories.staticUprightPortrait(1.0), 50)[3]
 
-        val agm = s.toSyncedAccelerometerGravityGyroscopeMagnetometer()
+        val agm = s.toSyncedAccelerometerGyroscopeMagnetometer()
         assertEquals(s.timestampNs, agm.timestamp)
         assertEquals(g.toFloat(), agm.accelerometerMeasurement?.ay ?: 0.0f, 1e-4f)
-        assertEquals(g.toFloat(), agm.gravityMeasurement?.gy ?: 0.0f, 1e-4f)
         assertEquals(s.magnetometer[0].toFloat(), agm.magnetometerMeasurement?.bx ?: 0.0f, 1e-4f)
+
+        val ggm = s.toSyncedGravityGyroscopeMagnetometer()
+        assertEquals(s.timestampNs, ggm.timestamp)
+        assertEquals(g.toFloat(), ggm.gravityMeasurement?.gy ?: 0.0f, 1e-4f)
 
         assertEquals(s.timestampNs, s.toSyncedAccelerometerGyroscope().timestamp)
         assertEquals(s.timestampNs, s.toSyncedGravityGyroscope().timestamp)
-        assertEquals(s.timestampNs, s.toSyncedAccelerometerGravityGyroscope().timestamp)
-        assertEquals(s.timestampNs, s.toSyncedAccelerometerGyroscopeMagnetometer().timestamp)
-        assertEquals(s.timestampNs, s.toSyncedGravityGyroscopeMagnetometer().timestamp)
     }
 
     @Test

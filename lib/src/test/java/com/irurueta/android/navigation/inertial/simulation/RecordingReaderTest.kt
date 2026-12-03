@@ -184,7 +184,7 @@ class RecordingReaderTest {
         assertEquals(6L, frame.timestampNs)
         assertNotNull(frame.gravity)
         assertNotNull(frame.accelerometerBias)
-        assertTrue(frame.toAccelerometerGravityGyroscopeMagnetometer().timestamp == 6L)
+        assertTrue(frame.toAccelerometerGyroscopeMagnetometer().timestamp == 6L)
         assertEquals(
             0.03f, frame.toGravityGyroscopeMagnetometer().gyroscopeMeasurement?.bz ?: 0.0f, 1e-6f
         )

@@ -27,7 +27,8 @@ const SERIES = {
   relativeGyroscopeRUNGE_KUTTA: { label: 'Relative gyroscope (Runge-Kutta)', color: '#2a78d6' },
   referenceGyroscope: { label: 'Reference integrator', color: '#e87ba4' },
   poseStatic: { label: 'Static', color: '#2a78d6' },
-  poseTranslation: { label: 'Translation and return', color: '#eb6834' }
+  poseTranslation: { label: 'Translation and return', color: '#eb6834' },
+  poseRotation: { label: 'Translation with rotation', color: '#1baf7a' }
 }
 const INK = '#0b0b0b'
 const MUTED = '#6b6a63'
@@ -51,8 +52,9 @@ export function parseResults (text) {
       }
       rows.push(row)
     } else if (fields[0] === 'POSE') {
-      const row = { kind: 'pose', scenario: fields[1], rate: parseInt(fields[2]), series: fields[1] }
-      for (const f of fields.slice(3)) {
+      // POSE|<scenario>|<start attitude>|<rate> Hz|<attitude source>|key=value|...
+      const row = { kind: 'pose', scenario: fields[1], start: fields[2], rate: parseInt(fields[3]), series: fields[4] }
+      for (const f of fields.slice(5)) {
         const [key, value] = f.split('=')
         row[key.trim()] = parseFloat(value)
       }
@@ -219,19 +221,30 @@ function main () {
     ['Scenario', ...typicalSeries.flatMap(p => [`${SERIES[p].label} max`, `${SERIES[p].label} noise`])],
     typical.map(g => [g.label, ...typicalSeries.flatMap(p => [format(find(g.key, 200, p)?.max ?? NaN), format(find(g.key, 200, p)?.noise ?? NaN)])])))
 
-  // 4. pose position error
-  const poseSeries = ['poseStatic', 'poseTranslation']
+  // 4. pose position error: worst case over the start attitudes, per scenario, rate and attitude source
+  const poseScenarios = { poseStatic: 'static', poseTranslation: 'translationAndReturn', poseRotation: 'translationWithRotation' }
+  const poseSeries = Object.keys(poseScenarios)
+  const poseWorst = (series, rate, source, key) => {
+    const values = rows
+      .filter(r => r.kind === 'pose' && r.scenario === poseScenarios[series] && r.rate === rate && r.series === source)
+      .map(r => r[key])
+    return values.length > 0 ? Math.max(...values) : undefined
+  }
   writeFileSync(join(outputDir, 'pose-position.svg'), barChart({
-    title: 'Local pose: position error at the end of the run, ideal sensors',
-    subtitle: 'Static for 5 s; 1 m out and back in 4 s. The truth ends where it started in both.',
+    title: 'Local pose: maximum position error in 10 s, ideal sensors, complementary attitude',
+    subtitle: 'Worst start attitude. With the true attitude every bar is below 0.2 mm: the error is the attitude source.',
     unit: 'meters',
     groups: rates,
     series: poseSeries,
-    value: (g, s) => find(s, g.key, s)?.['final position error']
+    value: (g, s) => poseWorst(s, g.key, 'complementary', 'position error max')
   }))
-  tables.push(table('Local pose with ideal sensors: final position error in meters and final speed in m/s',
-    ['Rate', ...poseSeries.flatMap(p => [`${SERIES[p].label} position`, `${SERIES[p].label} speed`])],
-    rates.map(g => [g.label, ...poseSeries.flatMap(p => [format(find(p, g.key, p)?.['final position error'] ?? NaN), format(find(p, g.key, p)?.['final speed'] ?? NaN)])])))
+  const millimeters = v => v === undefined ? 'NaN' : (v * 1000).toFixed(3)
+  tables.push(table('Local pose with the true attitude: maximum position error in millimeters (worst start attitude)',
+    ['Rate', ...poseSeries.map(p => SERIES[p].label)],
+    rates.map(g => [g.label, ...poseSeries.map(p => millimeters(poseWorst(p, g.key, 'trueAttitude', 'position error max')))])))
+  tables.push(table('Local pose with the complementary attitude source: maximum position error in meters and maximum velocity error in m/s (worst start attitude)',
+    ['Rate', ...poseSeries.flatMap(p => [`${SERIES[p].label} position`, `${SERIES[p].label} velocity`])],
+    rates.map(g => [g.label, ...poseSeries.flatMap(p => [format(poseWorst(p, g.key, 'complementary', 'position error max') ?? NaN), format(poseWorst(p, g.key, 'complementary', 'velocity error max') ?? NaN)])])))
 
   console.log(tables.join('\n'))
 }

@@ -126,9 +126,14 @@ stem:[\sigma = \sqrt{S f_s}]. Gyroscope g-dependent bias and quantization are no
 
 `Trajectories` builds analytic `Trajectory` objects (`truthAt`, `angularRateDevice`, `accelerationEnu`):
 `staticAt`, `staticFlat`, `staticUprightPortrait`, `staticYaw(degrees)`, `rotationAboutBodyAxis(axis, rate, start,
-duration)` (stem:[q = q_0 \otimes \exp(\omega t)]), `slowTranslationAndReturn(amplitude, period)` (smooth cosine profile
-that ends at the origin with zero velocity) and `handHeldTremor(seed, amplitude, frequency)` (small attitude wobble, no
-net translation). `TrajectoriesTest` checks that finite differences of attitude and position match the analytic rates.
+duration)` (stem:[q = q_0 \otimes \exp(\omega t)]), `slowTranslationAndReturn(amplitude, period, attitude)` (smooth
+cosine profile along east that ends at the origin with zero velocity, held at a constant start attitude, flat by
+default), `translationWithRotation(amplitudes, periods, axis, rate, start, duration)` (the same cosine profile on each of
+the east, north and up axes, with its own amplitude and period and zero initial velocity, while the device rotates at a
+constant body rate, stem:[q = q_0 \otimes \exp(\omega t)]; translation and rotation are independent, so the specific
+force seen by the device mixes both) and `handHeldTremor(seed, amplitude, frequency)` (small attitude wobble, no
+net translation). `TrajectoriesTest` checks that finite differences of attitude and position match the analytic rates and
+that the start attitude is honoured.
 
 == Metrics
 
@@ -197,10 +202,19 @@ reference.
 |`GeomagneticAttitudeProcessor`: absolute yaw within 2°; a spike does not move the output.
 
 |`PoseScenariosTest`
-|Static and translation-and-return.
-|`FusedLocalPoseProcessor`: only attitude error (below 1°) and finiteness are asserted. Velocity and position are printed
-(`POSE` lines, position error measured from the first estimated pose) but not asserted; TODO markers reference #16 and
-#17.
+|10 s each, from five start attitudes (flat, upright portrait, yaw 90°, upright and yaw 90°, distinct yaw/pitch/roll):
+static, translation of 1 m along east and return, and translation on three axes (1 m, 0.5 m and 0.25 m with periods of
+10 s, 5 s and 2.5 s) while rotating at 0.5 rad/s about the body axis `[1, 2, 3]`. Plus a restart after drift.
+|`LocalPoseProcessor`, compared with the truth at every sample in the local NED frame and in the start frame (position)
+and in the start frame (velocity). With the *true attitude* injected, position error below 1 cm and velocity error below
+1 cm/s for every scenario, start attitude and rate (the acceptance criterion of issue #16). With
+`ComplementaryAttitudeProcessor` (`TILT_AND_HEADING`) on ideal data, the static case keeps 1 cm; the moving cases assert
+the measured bounds of the attitude source: 2.2 m and 0.5 m/s (translation and return), 4.0 m and 0.7 m/s (translation
+with rotation). A flat start at yaw 0°, 90° and 200° checks that the start frame is the initial device frame. After an
+injected accelerometer bias has drifted the position by more than 1 m, `reset()` returns the displacement to exactly
+zero and `getNedFrame` to the configured location. See <<Position>> and
+xref:pose-estimators.adoc#accuracy[Pose estimators]. A TODO marker references #17 (drift bounds with zero-velocity
+updates).
 
 |`KalmanScenariosTest`
 |Acceptance scenarios of the Kalman filter at 50, 200 and 500 Hz with the same tuning: static face-up converges to identity, tilted static to the true roll and pitch, estimated gyroscope bias converges to the injected one (with and without magnetometer, with and without noise), heading converges from a 90° start with the magnetometer, and 10 minute runs at 50 and 500 Hz, with and without magnetometer, keep the covariance symmetric and positive semi-definite.
@@ -219,7 +233,8 @@ xref:complementary-attitude.adoc#device-validation[Device validation procedure].
 |===
 
 Each run prints a `SCENARIO` line (RMSE, maximum, noise at rest and convergence time: the first time the error stays below
-1° for one second) and each pose run a `POSE` line (attitude, speed and position error). <<Benchmark results>> is drawn
+1° for one second) and each pose run a `POSE` line (scenario, start attitude, rate, attitude source, maximum and final
+position error in local NED and in the start frame, maximum velocity error and final speed). <<Benchmark results>> is drawn
 from those lines.
 
 Cases that are known to be wrong are documented in the test KDoc and not asserted as correct, or listed as an
@@ -253,7 +268,7 @@ Maximum error under tremor, in degrees:
 
 == Benchmark results
 
-These are the results of the scenarios on the code after issue #14 (complementary attitude fusion) and issue #15 (Kalman attitude filter), December 2026. They
+These are the results of the scenarios on the code after issue #14 (complementary attitude fusion), issue #15 (Kalman attitude filter) and issue #16 (single local pose pipeline), December 2026. They
 are the baseline the following issues have to improve. All runs are deterministic (seed 1), so the numbers reproduce
 exactly.
 
@@ -327,21 +342,45 @@ image::simulation/typical-phone-200hz.svg[Bar chart of the maximum attitude erro
 
 === Position
 
-`FusedLocalPoseProcessor` is 0.2 m to 0.3 m away from the truth after 4 s to 5 s, with ideal sensors and a device that
-ends where it started. It also reports a speed of 0.1 m/s for a device that is still. This is the drift #16 and #17
-address; the position is not asserted until then.
+`LocalPoseProcessor` runs for 10 s per scenario. The numbers are the worst case over the five start attitudes, which
+differ by less than 0.1 %: the mechanisation does not depend on the start attitude.
 
-image::simulation/pose-position.svg[Bar chart of the final position error of the local pose processor at 50, 200 and 500 Hz,760]
+With the *true attitude* the position error stays four orders of magnitude or more below the 1 cm criterion of
+issue #16. The static value is the rounding of the float sensor values; the moving ones are the second-order error of the
+trapezoidal rule, which shrinks with the square of the sampling period.
 
-.Local pose with ideal sensors: final position error in meters and final speed in m/s
-[cols="1,1,1,1,1",options="header"]
+.Local pose with the true attitude: maximum position error in millimeters (worst start attitude)
+[cols="1,1,1,1",options="header"]
 |===
-|Rate |Static position |Static speed |Translation and return position |Translation and return speed
+|Rate |Static |Translation and return |Translation with rotation
 
-|50 Hz |0.329 |0.132 |0.217 |0.105
-|200 Hz |0.329 |0.132 |0.211 |0.105
-|500 Hz |0.329 |0.132 |0.211 |0.105
+|50 Hz |0.009 |0.026 |0.111
+|200 Hz |0.009 |0.008 |0.007
+|500 Hz |0.009 |0.008 |0.001
 |===
+
+With the *complementary attitude source* (`TILT_AND_HEADING`, ideal sensors, default settings) a static device is as
+exact (0.008 mm), but a moving one is meters away after 10 s. The pose mechanisation is not the cause: the filter
+corrects its tilt towards the accelerometer direction, which during a translation is gravity plus the linear acceleration
+(0.2 to 0.8 m/s^2^ in these trajectories, below its acceleration gate of 10 % of gravity), so the estimated tilt follows
+the acceleration, a fraction of gravity leaks into the horizontal acceleration and it is integrated twice. The error does
+not improve with the rate. This is the limit an attitude source imposes on 6DoF, and what the test asserts as measured
+bounds (2.2 m and 0.5 m/s; 4.0 m and 0.7 m/s).
+
+image::simulation/pose-position.svg[Bar chart of the maximum position error of the local pose processor with the complementary attitude source at 50, 200 and 500 Hz,760]
+
+.Local pose with the complementary attitude source: maximum position error in meters and maximum velocity error in m/s (worst start attitude)
+[cols="1,1,1,1,1,1,1",options="header"]
+|===
+|Rate |Static position |Static velocity |Translation and return position |Translation and return velocity |Translation with rotation position |Translation with rotation velocity
+
+|50 Hz |0 |0 |1.97 |0.456 |3.64 |0.625
+|200 Hz |0 |0 |1.98 |0.457 |3.67 |0.628
+|500 Hz |0 |0 |1.99 |0.457 |3.68 |0.629
+|===
+
+The static columns are 0.008 mm and 0.002 mm/s. Zero-velocity updates are not applied in these runs (`zuptScore` is 0);
+drift bounds with them belong to #17.
 
 == Recordings
 
@@ -392,7 +431,8 @@ recorded rotation vector is the reference of `DeviceRecordingReplayTest`, which 
 
 == Referencing the fixture from later issues
 
-Issues #15 to #17 should state acceptance criteria in terms of the fixture: name the scenario and rate (for example
+Later issues (#17 onwards) should state acceptance criteria in terms of the fixture: name the scenario and rate (for example
 "`AttitudeScenariosTest` rotation about body y at 50, 200 and 500 Hz"), the metric (`attitudeErrorRad` maximum or RMSE,
 convergence time, position error) and the threshold, and require the `@Ignore` of the related known-bug scenario to be
-removed and passing. #16 and #17 add position and velocity thresholds to `PoseScenariosTest`.
+removed and passing. #16 added position and velocity thresholds to `PoseScenariosTest`; #17 adds drift bounds with
+zero-velocity updates.

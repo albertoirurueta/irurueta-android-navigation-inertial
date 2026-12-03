@@ -4,7 +4,8 @@ NOTE: This documentation was generated with the assistance of AI. Please report 
 
 The library module has no user interface of its own. The repository's sample app (`app/`) is built with Android
 Views: a launcher `MainActivity` with one button per estimator configuration, and one activity per estimator that
-draws the estimated attitude on a 3D cube (`CubeTextureView`) together with roll, pitch and yaw text views. See
+draws the estimated attitude on a 3D cube (`CubeTextureView`) together with roll, pitch and yaw text views. The pose
+screen also shows the position and keeps the cube fixed in a virtual scene. See
 xref:sample-app.adoc[Sample app] for the purpose of each screen.
 
 == Screens
@@ -33,9 +34,10 @@ xref:sample-app.adoc[Sample app] for the purpose of each screen.
 shows the gyroscope and accelerometer biases and the attitude covariance trace.
 |`MainActivity` buttons
 
-|`PoseEstimatorActivity`, `LocalPoseEstimatorActivity`, `RelativePoseEstimatorActivity`
-|Pose estimation demos.
-|`MainActivity` buttons
+|`LocalPoseEstimatorActivity`
+|Pose (6DoF) demo with an attitude-source selector; shows the relative position and, with a location, latitude,
+longitude and height. See xref:ui/screens/LocalPoseEstimatorActivity.adoc[Pose estimator screen].
+|`MainActivity` "Local Pose Estimator" button
 
 |`SensorRecorderActivity` (`SensorRecorderScreen`, Compose)
 |Records raw sensor streams to CSV for the test fixture. See xref:ui/screens/SensorRecorderScreen.adoc[Sensor recorder screen].
@@ -51,7 +53,8 @@ shows the gyroscope and accelerometer biases and the attitude covariance trace.
 |Used by
 
 |`CubeTextureView` (`com.irurueta:irurueta-android-gl-cube`)
-|Renders a 3D cube oriented with the estimated attitude.
+|Renders a 3D cube oriented with the estimated attitude. In the pose screen its camera follows the estimated pose, so
+the cube stays fixed in the virtual scene.
 |Every estimator activity
 |===
 

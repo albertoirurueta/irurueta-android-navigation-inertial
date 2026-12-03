@@ -59,7 +59,8 @@ The library manifest declares the following permissions, which are merged into y
 
 |`ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION`, `ACCESS_BACKGROUND_LOCATION`
 |Used by `LocationService`. A location is optional for most attitude estimators (it improves gravity and magnetic
-declination accuracy) and required by `LocalPoseEstimator` and `EcefAbsolutePoseEstimator`.
+declination accuracy) and for `LocalPoseEstimator`, which estimates the pose relative to the start without one and
+needs it only for the gravity model and the absolute NED/ECEF frames.
 
 |`HIGH_SAMPLING_RATE_SENSORS`
 |Allows high sensor sampling rates, such as those requested with `SensorDelay.FASTEST`.

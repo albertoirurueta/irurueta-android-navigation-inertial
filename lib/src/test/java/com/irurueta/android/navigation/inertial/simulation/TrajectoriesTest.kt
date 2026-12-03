@@ -16,6 +16,7 @@
 package com.irurueta.android.navigation.inertial.simulation
 
 import com.irurueta.geometry.Quaternion
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Test
@@ -23,49 +24,6 @@ import kotlin.math.PI
 import kotlin.math.sqrt
 
 class TrajectoriesTest {
-
-    private fun arr(q: Quaternion) = doubleArrayOf(q.a, q.b, q.c, q.d)
-
-    private fun mul(p: DoubleArray, q: DoubleArray) = doubleArrayOf(
-        p[0] * q[0] - p[1] * q[1] - p[2] * q[2] - p[3] * q[3],
-        p[0] * q[1] + p[1] * q[0] + p[2] * q[3] - p[3] * q[2],
-        p[0] * q[2] - p[1] * q[3] + p[2] * q[0] + p[3] * q[1],
-        p[0] * q[3] + p[1] * q[2] - p[2] * q[1] + p[3] * q[0]
-    )
-
-    private fun conj(q: DoubleArray) = doubleArrayOf(q[0], -q[1], -q[2], -q[3])
-
-    private fun rotate(q: Quaternion, v: DoubleArray): DoubleArray {
-        val r = mul(mul(arr(q), doubleArrayOf(0.0, v[0], v[1], v[2])), conj(arr(q)))
-        return doubleArrayOf(r[1], r[2], r[3])
-    }
-
-    /** Body rate from central finite difference: 2 * vec(q(t-h)^-1 ⊗ q(t+h)) / (2h). */
-    private fun finiteDifferenceRate(traj: Trajectory, t: Double, h: Double): DoubleArray {
-        val qa = arr(traj.truthAt(t - h).attitude)
-        val qb = arr(traj.truthAt(t + h).attitude)
-        val d = mul(conj(qa), qb)
-        val sign = if (d[0] < 0.0) -1.0 else 1.0
-        return DoubleArray(3) { 2.0 * sign * d[it + 1] / (2.0 * h) }
-    }
-
-    private fun assertUnit(q: Quaternion) {
-        val n = sqrt(q.a * q.a + q.b * q.b + q.c * q.c + q.d * q.d)
-        assertEquals(1.0, n, 1e-12)
-    }
-
-    private fun assertRateMatches(traj: Trajectory, tol: Double) {
-        var t = 0.5
-        while (t < traj.durationSeconds - 0.5) {
-            val fd = finiteDifferenceRate(traj, t, 1e-5)
-            val rate = traj.angularRateDevice(t)
-            for (i in 0..2) {
-                assertEquals(rate[i], fd[i], tol)
-            }
-            assertUnit(traj.truthAt(t).attitude)
-            t += 0.37
-        }
-    }
 
     @Test
     fun quaternionConvention_matchesLibraryAxisAngle() {
@@ -191,6 +149,151 @@ class TrajectoriesTest {
     }
 
     @Test
+    fun slowTranslationAndReturn_startAttitude_isHonouredWithSameEnuMotion() {
+        val attitude = Trajectories.staticUprightPortrait().truthAt(0.0).attitude
+        val flat = Trajectories.slowTranslationAndReturn(0.5, 4.0)
+        val traj = Trajectories.slowTranslationAndReturn(0.5, 4.0, attitude)
+        assertEquals(4.0, traj.durationSeconds, 0.0)
+        for (t in listOf(0.0, 0.7, 2.0, 3.1, 4.0)) {
+            val expected = flat.truthAt(t)
+            val truth = traj.truthAt(t)
+            assertQuaternionEquals(attitude, truth.attitude, 0.0)
+            assertQuaternionEquals(Quaternion(1.0, 0.0, 0.0, 0.0), expected.attitude, 0.0)
+            assertArrayEquals(expected.positionEnu, truth.positionEnu, 0.0)
+            assertArrayEquals(expected.velocityEnu, truth.velocityEnu, 0.0)
+            assertArrayEquals(flat.accelerationEnu(t), traj.accelerationEnu(t), 0.0)
+            assertArrayEquals(doubleArrayOf(0.0, 0.0, 0.0), traj.angularRateDevice(t), 0.0)
+        }
+    }
+
+    @Test
+    fun slowTranslationAndReturn_startAttitude_isNotAliased() {
+        val attitude = Trajectories.staticYaw(90.0).truthAt(0.0).attitude
+        val expected = Quaternion(attitude.a, attitude.b, attitude.c, attitude.d)
+        val traj = Trajectories.slowTranslationAndReturn(0.5, 4.0, attitude)
+        // neither later changes of the argument nor of a returned state alter the trajectory
+        attitude.a = 1.0
+        attitude.d = 0.0
+        traj.truthAt(1.0).attitude.a = 0.0
+        assertQuaternionEquals(expected, traj.truthAt(1.0).attitude, 0.0)
+    }
+
+    @Test
+    fun translationWithRotation_velocityAndAccelerationAreDerivatives() {
+        val traj = newTranslationWithRotation()
+        assertEquals(TRANSLATION_ROTATION_DURATION, traj.durationSeconds, 0.0)
+        val h = 1e-5
+        var t = 0.3
+        while (t < TRANSLATION_ROTATION_DURATION - 0.3) {
+            val p1 = traj.truthAt(t - h)
+            val p2 = traj.truthAt(t + h)
+            val v = traj.truthAt(t).velocityEnu
+            val a = traj.accelerationEnu(t)
+            for (i in 0..2) {
+                assertEquals(v[i], (p2.positionEnu[i] - p1.positionEnu[i]) / (2.0 * h), 1e-7)
+                assertEquals(a[i], (p2.velocityEnu[i] - p1.velocityEnu[i]) / (2.0 * h), 1e-6)
+            }
+            t += 0.31
+        }
+    }
+
+    @Test
+    fun translationWithRotation_movesOnTheThreeAxes() {
+        val traj = newTranslationWithRotation()
+        // each axis peaks at its amplitude at half its period
+        for (i in 0..2) {
+            val peak = traj.truthAt(PERIODS[i] / 2.0)
+            assertEquals(AMPLITUDES[i], peak.positionEnu[i], 1e-12)
+            assertEquals(0.0, peak.velocityEnu[i], 1e-12)
+            val w = 2.0 * PI / PERIODS[i]
+            assertEquals(AMPLITUDES[i] / 2.0 * w * w, traj.accelerationEnu(0.0)[i], 1e-12)
+        }
+    }
+
+    @Test
+    fun translationWithRotation_startsAtOriginAtRestAndReturns() {
+        val traj = newTranslationWithRotation()
+        val start = traj.truthAt(0.0)
+        assertArrayEquals(doubleArrayOf(0.0, 0.0, 0.0), start.positionEnu, 0.0)
+        assertArrayEquals(doubleArrayOf(0.0, 0.0, 0.0), start.velocityEnu, 0.0)
+        // 12 s is a common multiple of the three periods
+        val end = traj.truthAt(TRANSLATION_ROTATION_DURATION)
+        assertArrayEquals(doubleArrayOf(0.0, 0.0, 0.0), end.positionEnu, 1e-12)
+        assertArrayEquals(doubleArrayOf(0.0, 0.0, 0.0), end.velocityEnu, 1e-12)
+    }
+
+    @Test
+    fun translationWithRotation_rateMatchesFiniteDifferenceOfAttitude() {
+        val traj = newTranslationWithRotation()
+        assertRateMatches(traj, 1e-7)
+        val n = sqrt(ROTATION_AXIS.sumOf { it * it })
+        for (t in listOf(0.0, 1.0, 7.3)) {
+            val rate = traj.angularRateDevice(t)
+            for (i in 0..2) {
+                assertEquals(ROTATION_RATE * ROTATION_AXIS[i] / n, rate[i], 1e-12)
+            }
+        }
+    }
+
+    @Test
+    fun translationWithRotation_startAttitude_isHonoured() {
+        val start = newStartAttitude()
+        val traj = newTranslationWithRotation()
+        assertQuaternionEquals(start, traj.truthAt(0.0).attitude, 1e-12)
+
+        // same attitude as the pure rotation from the same start: q(t) = q0 ⊗ exp(ω t)
+        val rotation = Trajectories.rotationAboutBodyAxis(
+            ROTATION_AXIS, ROTATION_RATE, start, TRANSLATION_ROTATION_DURATION
+        )
+        for (t in listOf(0.4, 3.3, 9.9)) {
+            assertQuaternionEquals(rotation.truthAt(t).attitude, traj.truthAt(t).attitude, 1e-12)
+        }
+    }
+
+    @Test
+    fun translationWithRotation_defaults_startFlatAndLastDefaultDuration() {
+        val traj = Trajectories.translationWithRotation(
+            AMPLITUDES, PERIODS, doubleArrayOf(0.0, 0.0, 1.0), PI / 2.0
+        )
+        assertEquals(Trajectories.DEFAULT_DURATION_SECONDS, traj.durationSeconds, 0.0)
+        assertQuaternionEquals(Quaternion(1.0, 0.0, 0.0, 0.0), traj.truthAt(0.0).attitude, 0.0)
+        // 90 deg/s about device z for 1 s from flat: device x points north
+        val x = rotate(traj.truthAt(1.0).attitude, doubleArrayOf(1.0, 0.0, 0.0))
+        assertEquals(0.0, x[0], 1e-12)
+        assertEquals(1.0, x[1], 1e-12)
+        assertEquals(0.0, x[2], 1e-12)
+    }
+
+    @Test
+    fun translationWithRotation_invalidArguments_throw() {
+        val axis = doubleArrayOf(0.0, 0.0, 1.0)
+        assertThrows(IllegalArgumentException::class.java) {
+            Trajectories.translationWithRotation(doubleArrayOf(0.1, 0.2), PERIODS, axis, 1.0)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            Trajectories.translationWithRotation(AMPLITUDES, doubleArrayOf(4.0, 6.0), axis, 1.0)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            Trajectories.translationWithRotation(
+                AMPLITUDES, doubleArrayOf(4.0, 0.0, 3.0), axis, 1.0
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            Trajectories.translationWithRotation(
+                AMPLITUDES, doubleArrayOf(4.0, 6.0, -3.0), axis, 1.0
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            Trajectories.translationWithRotation(AMPLITUDES, PERIODS, doubleArrayOf(1.0, 0.0), 1.0)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            Trajectories.translationWithRotation(
+                AMPLITUDES, PERIODS, doubleArrayOf(0.0, 0.0, 0.0), 1.0
+            )
+        }
+    }
+
+    @Test
     fun handHeldTremor_rateMatchesFiniteDifferenceAndUnitQuaternion() {
         val start = Trajectories.staticYaw(40.0).truthAt(0.0).attitude
         val traj = Trajectories.handHeldTremor(7L, 0.05, 8.0, start, 5.0)
@@ -209,5 +312,76 @@ class TrajectoriesTest {
             assertEquals(sa.attitude.b, b.truthAt(t).attitude.b, 0.0)
         }
         assert(a.truthAt(1.3).attitude.b != c.truthAt(1.3).attitude.b)
+    }
+
+    private fun newStartAttitude() = Quaternion(0.8, 0.3, -0.4, 0.2).also { it.normalize() }
+
+    private fun newTranslationWithRotation() = Trajectories.translationWithRotation(
+        AMPLITUDES, PERIODS, ROTATION_AXIS, ROTATION_RATE, newStartAttitude(),
+        TRANSLATION_ROTATION_DURATION
+    )
+
+    private fun assertQuaternionEquals(expected: Quaternion, actual: Quaternion, tol: Double) {
+        assertArrayEquals(arr(expected), arr(actual), tol)
+    }
+
+    private fun arr(q: Quaternion) = doubleArrayOf(q.a, q.b, q.c, q.d)
+
+    private fun mul(p: DoubleArray, q: DoubleArray) = doubleArrayOf(
+        p[0] * q[0] - p[1] * q[1] - p[2] * q[2] - p[3] * q[3],
+        p[0] * q[1] + p[1] * q[0] + p[2] * q[3] - p[3] * q[2],
+        p[0] * q[2] - p[1] * q[3] + p[2] * q[0] + p[3] * q[1],
+        p[0] * q[3] + p[1] * q[2] - p[2] * q[1] + p[3] * q[0]
+    )
+
+    private fun conj(q: DoubleArray) = doubleArrayOf(q[0], -q[1], -q[2], -q[3])
+
+    private fun rotate(q: Quaternion, v: DoubleArray): DoubleArray {
+        val r = mul(mul(arr(q), doubleArrayOf(0.0, v[0], v[1], v[2])), conj(arr(q)))
+        return doubleArrayOf(r[1], r[2], r[3])
+    }
+
+    /** Body rate from central finite difference: 2 * vec(q(t-h)^-1 ⊗ q(t+h)) / (2h). */
+    private fun finiteDifferenceRate(traj: Trajectory, t: Double, h: Double): DoubleArray {
+        val qa = arr(traj.truthAt(t - h).attitude)
+        val qb = arr(traj.truthAt(t + h).attitude)
+        val d = mul(conj(qa), qb)
+        val sign = if (d[0] < 0.0) -1.0 else 1.0
+        return DoubleArray(3) { 2.0 * sign * d[it + 1] / (2.0 * h) }
+    }
+
+    private fun assertUnit(q: Quaternion) {
+        val n = sqrt(q.a * q.a + q.b * q.b + q.c * q.c + q.d * q.d)
+        assertEquals(1.0, n, 1e-12)
+    }
+
+    private fun assertRateMatches(traj: Trajectory, tol: Double) {
+        var t = 0.5
+        while (t < traj.durationSeconds - 0.5) {
+            val fd = finiteDifferenceRate(traj, t, 1e-5)
+            val rate = traj.angularRateDevice(t)
+            for (i in 0..2) {
+                assertEquals(rate[i], fd[i], tol)
+            }
+            assertUnit(traj.truthAt(t).attitude)
+            t += 0.37
+        }
+    }
+
+    private companion object {
+        /** Peak ENU displacement `[east, north, up]` of the combined trajectory, in meters. */
+        val AMPLITUDES = doubleArrayOf(0.3, -0.2, 0.1)
+
+        /** Period of each ENU axis of the combined trajectory, in seconds. */
+        val PERIODS = doubleArrayOf(4.0, 6.0, 3.0)
+
+        /** Body rotation axis (not normalized) of the combined trajectory. */
+        val ROTATION_AXIS = doubleArrayOf(1.0, 2.0, -3.0)
+
+        /** Body angular rate of the combined trajectory, in rad/s. */
+        const val ROTATION_RATE = 0.9
+
+        /** Duration of the combined trajectory: a common multiple of [PERIODS], in seconds. */
+        const val TRANSLATION_ROTATION_DURATION = 12.0
     }
 }

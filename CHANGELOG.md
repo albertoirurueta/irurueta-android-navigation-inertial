@@ -57,6 +57,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   converters) to get the reading without bias compensation. Calibration measurement generators and interval detectors use it.
 - Gitflow GitHub Actions workflows: `develop` (build and tests), `main` release, `sync` and `security` scans, plus
   Dependabot configuration.
+- `LocalPoseProcessor` (issue #16): the single 6DoF pose processor. It is a pure strapdown mechanisation in a local
+  tangent plane (`a_n = C_b^n f_b + [0, 0, g]`, trapezoidal integration of acceleration and velocity) with the attitude
+  injected per sample: `process(attitude, accelerometerMeasurement, timestamp, zuptScore)`. It publishes the pose relative
+  to the start in a gravity-aligned start frame (`poseTransformation`, ENU-style axes), the velocity (`getVelocity`), the
+  displacement in local NED (`getNedDisplacement`) and, when an initial location is given, the absolute `getNedFrame` and
+  `getEcefFrame` (`false` otherwise), meant for fusion with external position sources. Gravity is the WGS84 value at the
+  initial location or the standard gravity 9.80665 m/s². See the "Pose estimators" documentation page.
+- `LocalPoseEstimator.AttitudeSource` (`ROTATION_VECTOR`, `COMPLEMENTARY`, `KALMAN`) to choose the attitude that
+  `LocalPoseEstimator` integrates the accelerometer with, and `getVelocity`, `getNedFrame`, `getEcefFrame` and
+  `timeIntervalSeconds` on the estimator.
+- Simulation fixture: `Trajectories.translationWithRotation` and a start attitude on
+  `Trajectories.slowTranslationAndReturn`; `PoseScenariosTest` now asserts position and velocity against the truth (below
+  1 cm in 10 s with the true attitude, at 50, 200 and 500 Hz and from five start attitudes) and a restart after drift.
+- Sample app: the pose screen (`LocalPoseEstimatorActivity`) has an attitude-source selector, shows latitude, longitude
+  and height when a location is available and works without the location permission.
 
 ### Changed
 
@@ -99,6 +114,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The pose processors `Fused{Local,ECEFAbsolute,Relative}PoseProcessor` use a single `ComplementaryAttitudeProcessor`
   (`TILT_AND_HEADING` for local and ECEF, `TILT_ONLY` for relative) for both accelerometer and gravity input. They
   expose `tiltTimeConstant`, `headingTimeConstant`, `stepType` and `accelerationGate` instead of the removed settings.
+- **Breaking** (issue #16): `LocalPoseEstimator` is rebuilt on `LocalPoseProcessor`. `initialLocation` is now optional
+  (`null` gives the pose relative to the start only) and is copied instead of shared; the attitude is selected with
+  `attitudeSource` instead of `useAttitudeSensor`; the fused sources always use the accelerometer, gyroscope and
+  magnetometer collector; `OnPoseAvailableListener.onPoseAvailable` is now `(estimator, timestamp, poseTransformation)`,
+  without the current, previous and initial `ECEFFrame` arguments (use `getEcefFrame` or `getNedFrame`), and the pose is
+  always computed; `start()` resets the pose, the attitude filter and the ZUPT statistics, so a restart begins again
+  from the configured initial location. The published pose is relative to the start in a gravity-aligned frame whose
+  heading is the initial heading of the device.
+- `docs/scripts/simulation-benchmark/make-charts.mjs` reads the new `POSE` lines of `PoseScenariosTest` and draws the
+  position chart from the worst start attitude per scenario.
 
 ### Fixed
 
@@ -138,6 +163,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   is simply not called in that case.
 - Instrumented tests annotated with `@RequiresRealDevice` now declare `ConditionalIgnoreRule`, so they are actually
   skipped on emulators instead of running and failing there.
+- 6DoF pose (issue #16): translation and rotation are now expressed in the same frame. The displacement is integrated in
+  a local NED frame at the start position and the initial heading is applied once to both; previously the translation was
+  in the initial body frame and the rotation in a levelled frame, which only agreed when the phone started flat.
+- 6DoF pose (issue #16): the initial heading is removed with a quaternion swing-twist decomposition about the vertical
+  instead of Euler angles, so it is well defined with the phone upright. It is only singular with the device exactly
+  face down, where the heading falls back to zero.
+- 6DoF pose (issue #16): the initial `Location` is copied and never written. The drifted position was stored into the
+  instance shared by the pose and attitude processors, so a restart began from the drifted position and the drift fed
+  the gravity and magnetic models.
+- 6DoF pose (issue #16): gravity is the vector `[0, 0, g]` rotated by the attitude of the sample instead of the output
+  of a low-pass filter that lagged behind the motion.
+- 6DoF pose (issue #16): the pose is relative to the start pose: at the first sample the rotation is the tilt only and
+  the translation is zero. The initial attitude was stored but never used.
+- 6DoF pose (issue #16): the gravity norm is evaluated once at the initial location (or is the standard gravity) instead
+  of on a frame that was at latitude 0 for the first sample.
+- 6DoF pose (issue #16): acceleration and velocity are integrated with the trapezoidal rule instead of the rectangular
+  one.
 
 ### Removed
 
@@ -185,3 +227,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Removed sample activities `FusedGeomagneticAttitudeEstimatorActivity`, `DoubleFusedGeomagneticAttitudeEstimatorActivity`,
   `LeveledRelativeAttitudeEstimatorActivity`, `AccurateRelativeGyroscopeAttitudeEstimatorActivity` and
   `AccurateLevelingEstimatorActivity`; `ComplementaryAttitudeEstimatorActivity` replaces them.
+- **Breaking** (issue #16): removed pose estimators `EcefAbsolutePoseEstimator` and `RelativePoseEstimator`. Use
+  `LocalPoseEstimator`: its pose is relative to the start, and `getEcefFrame`/`getNedFrame` give the absolute frame when an
+  initial location is configured.
+- **Breaking** (issue #16): removed all former pose processors: `BaseLocalPoseProcessor`, `BaseECEFAbsolutePoseProcessor`,
+  `BaseRelativePoseProcessor`, `BaseFusedLocalPoseProcessor`, `BaseFusedECEFAbsolutePoseProcessor`,
+  `BaseFusedRelativePoseProcessor`, `AttitudeLocalPoseProcessor`, `AttitudeECEFAbsolutePoseProcessor`,
+  `AttitudeRelativePoseProcessor`, `FusedLocalPoseProcessor`, `FusedECEFAbsolutePoseProcessor` and
+  `FusedRelativePoseProcessor`. Use `LocalPoseProcessor`.
+- **Breaking** (issue #16): removed from `LocalPoseEstimator`: `useAttitudeSensor` (use `attitudeSource`),
+  `useAccelerometerForAttitudeEstimation` (the gravity-sensor variant no longer exists), `estimatePoseTransformation`
+  (always computed), `accelerometerAveragingFilter` and `useLeveledRelativeAttitudeRespectStart`.
+- **Breaking** (issue #16): removed the synced collectors that only the removed pose classes used,
+  `AccelerometerGravityAndGyroscopeSyncedSensorCollector`, `AttitudeAndAccelerometerSyncedSensorCollector` and
+  `AccelerometerGravityGyroscopeAndMagnetometerSyncedSensorCollector`, and their measurement types
+  `AccelerometerGravityAndGyroscopeSyncedSensorMeasurement`, `AttitudeAndAccelerometerSyncedSensorMeasurement` and
+  `AccelerometerGravityGyroscopeAndMagnetometerSyncedSensorMeasurement`.
+- Removed sample activities `PoseEstimatorActivity` (ECEF) and `RelativePoseEstimatorActivity`;
+  `LocalPoseEstimatorActivity` is the only pose screen.
