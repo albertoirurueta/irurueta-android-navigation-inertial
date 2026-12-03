@@ -21,9 +21,7 @@
         <activity android:name="com.irurueta.android.navigation.inertial.RelativeGyroscopeAttitudeEstimatorActivity"/>
         <activity android:name="com.irurueta.android.navigation.inertial.GeomagneticAttitudeEstimatorActivity"/>
         <activity android:name="com.irurueta.android.navigation.inertial.ComplementaryAttitudeEstimatorActivity"/>
-        <activity android:name="com.irurueta.android.navigation.inertial.PoseEstimatorActivity"/>
         <activity android:name="com.irurueta.android.navigation.inertial.LocalPoseEstimatorActivity"/>
-        <activity android:name="com.irurueta.android.navigation.inertial.RelativePoseEstimatorActivity"/>
         <activity android:name="com.irurueta.android.navigation.inertial.AttitudeEstimatorActivity"/>
         <activity android:name="com.irurueta.android.navigation.inertial.KalmanAbsoluteAttitudeActivity"/>
         <activity android:name="com.irurueta.android.navigation.inertial.SensorRecorderActivity"/>

@@ -5,8 +5,8 @@ NOTE: This documentation was generated with the assistance of AI. Please report 
 
 Integrating accelerometer measurements accumulates velocity errors even when the device is not moving. A ZUPT
 (Zero Velocity Update) detects periods in which the device is stationary and resets (or attenuates) the estimated
-velocity. The package `processors.pose.zupt` implements ZUPT processors that the
-xref:pose-estimators.adoc[pose estimators] use through their `zuptSettings` parameter.
+velocity. The package `processors.pose.zupt` implements ZUPT processors that
+xref:pose-estimators.adoc[`LocalPoseEstimator`] uses through its `zuptSettings` parameter.
 
 == How a ZUPT score is computed
 
@@ -69,7 +69,9 @@ where stem:[n_g, n_a, n_\omega] are `gravityNormalizationFactor`, `accelerometer
 
 == Effect on velocity
 
-Pose processors weight the predicted velocity with the ZUPT score stem:[s]:
+`LocalPoseEstimator` computes the score of every synchronised sample and passes it to
+`LocalPoseProcessor.process(attitude, accelerometerMeasurement, timestamp, zuptScore)`, which weights the velocity it
+has just integrated with the ZUPT score stem:[s]:
 
 [stem]
 ++++
@@ -77,6 +79,9 @@ Pose processors weight the predicted velocity with the ZUPT score stem:[s]:
 ++++
 
 so a score of `1.0` resets velocity to zero and a score of `0.0` keeps the predicted velocity stem:[\hat{\mathbf{v}}_k].
+Only the velocity is scaled; the position already integrated is kept. The estimator builds a new ZUPT processor on every
+`start()`, so no statistics of a previous run remain. Anyone calling `LocalPoseProcessor` directly can pass a score from
+any other detector (the default is `0.0`).
 
 == Settings and defaults
 
@@ -144,5 +149,5 @@ val zuptSettings = ZuptSettings(
     location = location,
     processorType = ZuptProcessorType.SOFT
 )
-val estimator = RelativePoseEstimator(context, zuptSettings = zuptSettings)
+val estimator = LocalPoseEstimator(context, zuptSettings = zuptSettings)
 ----

@@ -13,15 +13,16 @@ install it from source:
 
 == How it works
 
-`MainActivity` shows a scrollable list of buttons. Each button opens one estimator activity with a particular
-configuration passed as `Intent` extras (for example accelerometer or gravity for leveling, calibrated or
+`MainActivity` shows a scrollable list of buttons. Each button opens one estimator activity, most of them with a
+particular configuration passed as `Intent` extras (for example accelerometer or gravity for leveling, calibrated or
 uncalibrated sensor types, low-pass / mean / median averaging filter, accurate leveling or accurate gyroscope
-integration, World Magnetic Model on or off).
+integration, World Magnetic Model on or off). The pose screen takes no extras: its attitude source is chosen on the
+screen.
 
 Every estimator activity renders the estimated attitude on a 3D cube (`CubeTextureView` from
 `com.irurueta:irurueta-android-gl-cube`) and shows roll, pitch and yaw values. Activities that need a location
-(geomagnetic, fused, Kalman, accurate leveling, leveled relative and pose activities) obtain it with the
-library's `LocationService`.
+(geomagnetic, fused, Kalman, accurate leveling and leveled relative activities) obtain it with the
+library's `LocationService`. The pose activity uses a location when one is available but does not need it.
 
 Because estimator listeners run on the collector background thread, the activities copy the received attitude or pose
 and update the cube and text views on the UI thread through `UiThreadCoalescer`, which keeps only the latest update because sensors run faster than the display.
@@ -54,14 +55,15 @@ needed, because the location is only used for the magnetic reference); besides r
 gyroscope bias (rad/s), the accelerometer bias (m/s²) and the trace of the attitude covariance (º²); see
 xref:kalman-attitude.adoc[Kalman attitude filter]. It replaces the removed `KalmanRelativeAttitudeActivity`
 
-|`PoseEstimatorActivity`
-|`EcefAbsolutePoseEstimator`
-
 |`LocalPoseEstimatorActivity`
-|`LocalPoseEstimator`
-
-|`RelativePoseEstimatorActivity`
-|`RelativePoseEstimator`
+|`LocalPoseEstimator`, the only pose (6DoF) screen: a cube fixed in a virtual scene whose camera follows the estimated
+pose, roll, pitch and yaw, the x, y and z displacement from the start in meters and, when a location is available,
+latitude, longitude and height from `getNedFrame`. A selector chooses the attitude source (rotation vector,
+complementary or Kalman); changing it restarts the estimator, which resets the pose to the start. It works without the
+location permission (relative pose only) and restarts with the location when one arrives. It uses the soft ZUPT
+processor. See xref:pose-estimators.adoc[Pose estimators] and
+xref:ui/screens/LocalPoseEstimatorActivity.adoc[Pose estimator screen]. It replaces the removed `PoseEstimatorActivity`
+(ECEF) and `RelativePoseEstimatorActivity`
 |===
 
 The activity sources in `app/src/main/java/com/irurueta/android/navigation/inertial/` are a good reference for

@@ -19,383 +19,206 @@ package com.irurueta.android.navigation.inertial.estimators.pose
 import android.content.Context
 import android.location.Location
 import android.os.SystemClock
-import com.irurueta.android.navigation.inertial.collectors.AccelerometerGravityGyroscopeAndMagnetometerSyncedSensorCollector
 import com.irurueta.android.navigation.inertial.collectors.AccelerometerGyroscopeAndMagnetometerSyncedSensorCollector
 import com.irurueta.android.navigation.inertial.collectors.AttitudeAccelerometerAndGyroscopeSyncedSensorCollector
 import com.irurueta.android.navigation.inertial.collectors.SensorDelay
+import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerGyroscopeAndMagnetometerSyncedSensorMeasurement
+import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorType
+import com.irurueta.android.navigation.inertial.collectors.measurements.AttitudeAccelerometerAndGyroscopeSyncedSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.AttitudeSensorType
 import com.irurueta.android.navigation.inertial.collectors.measurements.GyroscopeSensorType
 import com.irurueta.android.navigation.inertial.collectors.measurements.MagnetometerSensorType
 import com.irurueta.android.navigation.inertial.collectors.measurements.SensorAccuracy
 import com.irurueta.android.navigation.inertial.collectors.measurements.SensorType
-import com.irurueta.android.navigation.inertial.processors.filters.AveragingFilter
-import com.irurueta.android.navigation.inertial.processors.filters.LowPassAveragingFilter
+import com.irurueta.android.navigation.inertial.processors.attitude.AttitudeProcessor
 import com.irurueta.android.navigation.inertial.processors.attitude.ComplementaryAttitudeProcessor
-import com.irurueta.android.navigation.inertial.processors.pose.AttitudeLocalPoseProcessor
-import com.irurueta.android.navigation.inertial.processors.pose.FusedLocalPoseProcessor
+import com.irurueta.android.navigation.inertial.processors.attitude.KalmanAbsoluteAttitudeProcessor
+import com.irurueta.android.navigation.inertial.processors.pose.LocalPoseProcessor
+import com.irurueta.android.navigation.inertial.processors.pose.zupt.ZuptProcessor
+import com.irurueta.android.navigation.inertial.processors.pose.zupt.ZuptProcessorBuilder
 import com.irurueta.android.navigation.inertial.processors.pose.zupt.ZuptSettings
+import com.irurueta.android.navigation.inertial.toNEDPosition
 import com.irurueta.geometry.EuclideanTransformation3D
+import com.irurueta.geometry.Quaternion
 import com.irurueta.navigation.frames.ECEFFrame
+import com.irurueta.navigation.frames.NEDFrame
 import com.irurueta.navigation.frames.NEDVelocity
-import com.irurueta.navigation.inertial.calibration.AccelerationTriad
+import com.irurueta.navigation.inertial.wmm.WMMEarthMagneticFluxDensityEstimator
 import com.irurueta.navigation.inertial.wmm.WorldMagneticModel
-import com.irurueta.units.Acceleration
-import com.irurueta.units.AccelerationUnit
 import java.util.Date
+import kotlin.math.cos
+import kotlin.math.sin
 
 /**
- * Estimates pose with 6DOF (Degrees of Freedom) containing absolute attitude and position using
- * local plane navigation.
+ * Estimates the 6DoF pose (attitude and position) of the device relative to where it started,
+ * using only the sensors of the phone.
  *
- * Threading: estimators are driven by sensor collectors, which deliver events on their own
- * background thread, so listeners are notified on that thread and not on the main thread. Marshal
- * to the UI thread when updating views. Listeners and the running flag are safe to replace from
- * other threads, but live-tunable setters of the underlying processors (gains, noise values,
- * filters, ...) are not synchronised against the processor and take effect on a best effort
- * basis.
+ * ## Data flow
  *
- * @property context Android context.
- * @param initialLocation initial device location.
- * @param initialVelocity initial velocity of device expressed in NED coordinates.
- * @property sensorDelay Delay of sensors between samples.
- * @property useAttitudeSensor true to use Android system attitude sensor, false to fuse
- * accelerometer/gravity + gyroscope + magnetometer sensors to estimate attitude.
- * @property useAccelerometerForAttitudeEstimation true to use accelerometer sensor for attitude
- * estimation, false to use system gravity sensor for leveling purposes. Regardless of this
- * values, pose estimator always uses the accelerometer sensor, however, it can be used both for
- * leveling and device motion, or only for device motion. This is ignored if [useAttitudeSensor] is
- * true.
- * @property accelerometerSensorType One of the supported accelerometer sensor types. It is
- * suggested to avoid using non-calibrated accelerometers.
- * @property magnetometerSensorType One of the supported magnetometer sensor types. This is ignored
- * if [useAttitudeSensor] is true.
- * @property accelerometerAveragingFilter an averaging filter for accelerometer samples to obtain
- * sensed gravity component of specific force. This is ignored if [useAttitudeSensor] is
- * true.
- * @property gyroscopeSensorType One of the supported gyroscope sensor types. It is suggested to
- * avoid using non-calibrated gyroscopes.
- * @param worldMagneticModel Earth's magnetic model. Null to use default model
- * when [useWorldMagneticModel] is true. If [useWorldMagneticModel] is false, this is ignored. This
- * is ignored if [useAttitudeSensor] is true.
- * @param timestamp Timestamp when World Magnetic Model will be evaluated to obtain current magnetic declination.
- * Only taken into account if [useWorldMagneticModel] is true. This is ignored if
- * [useAttitudeSensor] is true.
- * @param useWorldMagneticModel true so that world magnetic model is taken into account to
- * adjust attitude yaw angle by current magnetic declination based on current World Magnetic
- * Model, location and timestamp, false to ignore declination. This is ignored if
- * [useAttitudeSensor] is true.
- * @param tiltTimeConstant time constant in seconds of the gravity (tilt) correction of the
- * fused attitude. This is ignored if [useAttitudeSensor] is true.
- * @param headingTimeConstant time constant in seconds of the magnetic heading correction of the
- * fused attitude. This is ignored if [useAttitudeSensor] is true.
- * @param stepType gyroscope integration scheme. This is ignored if [useAttitudeSensor] is true.
- * @param accelerationGate maximum difference in m/s^2 between measured specific force norm and
- * expected gravity for the tilt correction to be applied. This is ignored if [useAttitudeSensor]
- * is true.
- * @param magnetometerNormTolerance relative tolerance of the magnetometer norm gate. This is
- * ignored if [useAttitudeSensor] is true.
- * @param estimatePoseTransformation true to estimate 3D metric pose transformation, false to
- * skip transformation computation.
- * @property poseAvailableListener notifies when a new estimated pose is available.
- * @property accuracyChangedListener listener to notify changes in accuracy.
- * @property zuptSettings settings for ZUPT (Zero Velocity Update) evaluation.
+ * ```
+ * synced sensor collector ──> attitude source ──> q (body to NED) ─┐
+ *            │                                                     ├─> LocalPoseProcessor ──> listener
+ *            ├──────────────> accelerometer measurement ───────────┤
+ *            └──────────────> ZUPT processor ──> zuptScore ────────┘
+ * ```
+ *
+ * For every synchronised sample delivered by the collector:
+ *
+ * 1. the attitude source selected with [attitudeSource] produces the body-to-navigation (NED)
+ *    attitude of the sample,
+ * 2. the ZUPT processor built from [zuptSettings] produces a score between 0 and 1 that says how
+ *    likely it is that the device is at rest,
+ * 3. [LocalPoseProcessor] integrates the accelerometer measurement with that attitude and score
+ *    (strapdown mechanisation in a local tangent plane, see its documentation for the equations,
+ *    the frames and the limits), and
+ * 4. the resulting pose is notified to [poseAvailableListener].
+ *
+ * The first sample after [start] only initialises the pose (start position and initial heading)
+ * and is not notified. Samples for which the attitude source has no attitude yet are skipped.
+ *
+ * ## Attitude sources
+ *
+ * - [AttitudeSource.ROTATION_VECTOR]: the attitude fused by Android (rotation vector sensor,
+ *   [AttitudeSensorType.ABSOLUTE_ATTITUDE]), converted to NED by [AttitudeProcessor]. Sensors:
+ *   rotation vector, accelerometer and gyroscope
+ *   ([AttitudeAccelerometerAndGyroscopeSyncedSensorCollector]).
+ * - [AttitudeSource.COMPLEMENTARY]: [ComplementaryAttitudeProcessor] in
+ *   [ComplementaryAttitudeProcessor.Mode.TILT_AND_HEADING] mode. Sensors: accelerometer, gyroscope
+ *   and magnetometer ([AccelerometerGyroscopeAndMagnetometerSyncedSensorCollector]).
+ * - [AttitudeSource.KALMAN]: [KalmanAbsoluteAttitudeProcessor] using the magnetometer, with its
+ *   default noise parameters. Sensors: the same as the complementary source.
+ *
+ * Only the collector and the attitude processor of the selected source are created, so only the
+ * sensors that source needs are requested from the system.
+ *
+ * ## Output
+ *
+ * The pose is relative to the start: origin at the position of the first sample, z axis up, and
+ * heading equal to the heading of the device at the first sample (ENU-style axes, which is what a
+ * renderer expects). The velocity ([getVelocity]) is expressed in the same frame. The position
+ * comes from a double integration, so it drifts within seconds; see [LocalPoseProcessor].
+ *
+ * ## What needs a location
+ *
+ * No location is required to estimate the relative pose. When [initialLocation] is provided:
+ *
+ * - gravity is evaluated with the WGS84 model at that location instead of the standard gravity
+ *   (9.80665 m/s²),
+ * - [getNedFrame] and [getEcefFrame] return the absolute position, velocity and attitude (they
+ *   return `false` otherwise), and
+ * - the World Magnetic Model ([useWorldMagneticModel], on by default) refers the heading of
+ *   every attitude source to true north instead of magnetic north.
+ *
+ * The provided location is copied: the pose processor and the attitude processor each receive
+ * their own copy, the instance given by the caller is never modified, and the estimated (drifted)
+ * position is never written back into any of them. Every [start] therefore begins again at the
+ * configured initial location.
+ *
+ * ## Threading
+ *
+ * The estimator is driven by a sensor collector, which delivers events on its own background
+ * thread, so listeners are notified on that thread and not on the main thread. Marshal to the UI
+ * thread when updating views. The notified [EuclideanTransformation3D] is reused between
+ * notifications: copy it if it must outlive the call. Sample processing, the reset done by
+ * [start], [getVelocity], [getNedFrame], [getEcefFrame] and [timeIntervalSeconds] are guarded
+ * by one lock, so the getters can be called from any thread and always see the state of a
+ * complete sample. Call them from within [OnPoseAvailableListener.onPoseAvailable] to obtain
+ * values that belong to the notified pose. The listener is invoked while that lock is held:
+ * it must return quickly and must not wait for another thread that calls this estimator.
+ * A measurement that was already being delivered when [stop] was called may still be processed
+ * and notified; after a later [start] such a late sample can only become the first sample of
+ * the new run. Listeners and the running flag are safe to replace or read from other threads.
+ *
+ * @property context Android context used to access the system sensor services.
+ * @param initialLocation location of the device when the estimator starts, or `null` when
+ * unknown. It is copied and never modified.
+ * @param initialVelocity velocity of the device when the estimator starts, in the local
+ * navigation frame (NED) and m/s. Defaults to zero (device at rest).
+ * @property sensorDelay delay between samples requested for every sensor.
+ * @property attitudeSource source of the attitude used to integrate the accelerometer.
+ * @property accelerometerSensorType accelerometer variant to sample. Uncalibrated types also
+ * provide the estimated bias, which is subtracted from every measurement.
+ * @property gyroscopeSensorType gyroscope variant to sample. Uncalibrated types also provide the
+ * estimated bias, which is subtracted from every measurement.
+ * @property magnetometerSensorType magnetometer variant to sample. Uncalibrated types also provide
+ * the estimated hard iron offset, which is subtracted from every measurement. Ignored when
+ * [attitudeSource] is [AttitudeSource.ROTATION_VECTOR].
+ * @property tiltTimeConstant time constant in seconds of the gravity (tilt) correction. Only used
+ * when [attitudeSource] is [AttitudeSource.COMPLEMENTARY].
+ * @property headingTimeConstant time constant in seconds of the magnetic heading correction. Only
+ * used when [attitudeSource] is [AttitudeSource.COMPLEMENTARY].
+ * @property stepType gyroscope integration scheme. Only used when [attitudeSource] is
+ * [AttitudeSource.COMPLEMENTARY].
+ * @property accelerationGate maximum difference in m/s² between the measured specific force norm
+ * and the expected gravity for the tilt correction to be applied. Only used when [attitudeSource]
+ * is [AttitudeSource.COMPLEMENTARY].
+ * @property magnetometerNormTolerance relative tolerance of the magnetometer norm gate. Only used
+ * when [attitudeSource] is [AttitudeSource.COMPLEMENTARY].
+ * @property useWorldMagneticModel `true` (default) to use the World Magnetic Model at
+ * [initialLocation] so that the heading, and therefore the absolute NED and ECEF frames, refer to
+ * true north; `false` to refer them to magnetic north. It applies to every attitude source: the
+ * fused sources apply the magnetic declination themselves, and for
+ * [AttitudeSource.ROTATION_VECTOR], which Android refers to magnetic north, the estimator
+ * rotates the attitude about the vertical by the declination evaluated once at construction.
+ * Ignored when there is no initial location. The pose relative to the start is not affected.
+ * @property worldMagneticModel Earth's magnetic model, or `null` to use the default model. Only
+ * used when [useWorldMagneticModel] is `true`.
+ * @property timestamp date at which the World Magnetic Model is evaluated, or `null` to use the
+ * current date. Only used when [useWorldMagneticModel] is `true`.
+ * @property zuptSettings settings of the ZUPT (zero velocity update) evaluation. By default no
+ * zero velocity update is made.
+ * @property poseAvailableListener listener notified when a new pose is available.
+ * @property accuracyChangedListener listener notified when the accuracy of a sensor changes.
+ * @throws IllegalArgumentException if [attitudeSource] is [AttitudeSource.COMPLEMENTARY] and
+ * [tiltTimeConstant], [headingTimeConstant], [accelerationGate] or [magnetometerNormTolerance] is
+ * not valid (zero, negative or not finite).
  */
 class LocalPoseEstimator(
     val context: Context,
-    initialLocation: Location,
+    initialLocation: Location? = null,
     initialVelocity: NEDVelocity = NEDVelocity(),
     val sensorDelay: SensorDelay = SensorDelay.FASTEST,
-    val useAttitudeSensor: Boolean = true,
-    val useAccelerometerForAttitudeEstimation: Boolean = false,
+    val attitudeSource: AttitudeSource = AttitudeSource.ROTATION_VECTOR,
     val accelerometerSensorType: AccelerometerSensorType =
         AccelerometerSensorType.ACCELEROMETER_UNCALIBRATED,
+    val gyroscopeSensorType: GyroscopeSensorType = GyroscopeSensorType.GYROSCOPE_UNCALIBRATED,
     val magnetometerSensorType: MagnetometerSensorType =
         MagnetometerSensorType.MAGNETOMETER_UNCALIBRATED,
-    val accelerometerAveragingFilter: AveragingFilter<AccelerationUnit, Acceleration, AccelerationTriad> = LowPassAveragingFilter(),
-    val gyroscopeSensorType: GyroscopeSensorType = GyroscopeSensorType.GYROSCOPE_UNCALIBRATED,
-    worldMagneticModel: WorldMagneticModel? = null,
-    timestamp: Date? = null,
-    useWorldMagneticModel: Boolean = false,
-    tiltTimeConstant: Double = ComplementaryAttitudeProcessor.DEFAULT_TILT_TIME_CONSTANT,
-    headingTimeConstant: Double = ComplementaryAttitudeProcessor.DEFAULT_HEADING_TIME_CONSTANT,
-    stepType: ComplementaryAttitudeProcessor.StepType =
+    val tiltTimeConstant: Double = ComplementaryAttitudeProcessor.DEFAULT_TILT_TIME_CONSTANT,
+    val headingTimeConstant: Double = ComplementaryAttitudeProcessor.DEFAULT_HEADING_TIME_CONSTANT,
+    val stepType: ComplementaryAttitudeProcessor.StepType =
         ComplementaryAttitudeProcessor.StepType.RUNGE_KUTTA,
-    accelerationGate: Double = ComplementaryAttitudeProcessor.DEFAULT_ACCELERATION_GATE,
-    magnetometerNormTolerance: Double =
+    val accelerationGate: Double = ComplementaryAttitudeProcessor.DEFAULT_ACCELERATION_GATE,
+    val magnetometerNormTolerance: Double =
         ComplementaryAttitudeProcessor.DEFAULT_MAGNETOMETER_NORM_TOLERANCE,
-    estimatePoseTransformation: Boolean = false,
+    val useWorldMagneticModel: Boolean = true,
+    val worldMagneticModel: WorldMagneticModel? = null,
+    val timestamp: Date? = null,
+    val zuptSettings: ZuptSettings = ZuptSettings(),
     @Volatile var poseAvailableListener: OnPoseAvailableListener? = null,
-    @Volatile var accuracyChangedListener: OnAccuracyChangedListener? = null,
-    val zuptSettings: ZuptSettings = ZuptSettings()
+    @Volatile var accuracyChangedListener: OnAccuracyChangedListener? = null
 ) {
     /**
-     * Internal processor using fused attitude estimation with gravity + pose estimation.
-     */
-    private val fusedProcessor =
-        FusedLocalPoseProcessor(
-            initialLocation, initialVelocity, estimatePoseTransformation,
-            zuptSettings = zuptSettings
-        )
-
-    /**
-     * Internal processor using attitude sensor + pose estimation.
-     */
-    private val attitudeProcessor =
-        AttitudeLocalPoseProcessor(
-            initialLocation,
-            initialVelocity,
-            estimatePoseTransformation,
-            zuptSettings = zuptSettings
-        )
-
-    /**
-     * Measurement syncer for internal [fusedProcessor].
-     */
-    private val fusedCollector = AccelerometerGravityGyroscopeAndMagnetometerSyncedSensorCollector(
-        context,
-        accelerometerSensorType = accelerometerSensorType,
-        gyroscopeSensorType = gyroscopeSensorType,
-        magnetometerSensorType = magnetometerSensorType,
-        accelerometerSensorDelay = sensorDelay,
-        gravitySensorDelay = sensorDelay,
-        gyroscopeSensorDelay = sensorDelay,
-        magnetometerSensorDelay = sensorDelay,
-        accuracyChangedListener = { _, sensorType, accuracy ->
-            notifyAccuracyChanged(sensorType, accuracy)
-        },
-        measurementListener = { _, measurement ->
-            if (fusedProcessor.process(measurement)) {
-                val poseTransformation = if (estimatePoseTransformation) {
-                    fusedProcessor.poseTransformation
-                } else {
-                    null
-                }
-                notifyPose(
-                    fusedProcessor.currentEcefFrame,
-                    fusedProcessor.previousEcefFrame,
-                    fusedProcessor.initialEcefFrame,
-                    measurement.timestamp,
-                    poseTransformation
-                )
-            }
-        }
-    )
-
-    /**
-     * Measurement syncer for internal [fusedProcessor].
-     */
-    private val accelerometerFusedCollector =
-        AccelerometerGyroscopeAndMagnetometerSyncedSensorCollector(
-            context,
-            accelerometerSensorType = accelerometerSensorType,
-            gyroscopeSensorType = gyroscopeSensorType,
-            magnetometerSensorType = magnetometerSensorType,
-            accelerometerSensorDelay = sensorDelay,
-            gyroscopeSensorDelay = sensorDelay,
-            magnetometerSensorDelay = sensorDelay,
-            accuracyChangedListener = { _, sensorType, accuracy ->
-                notifyAccuracyChanged(sensorType, accuracy)
-            },
-            measurementListener = { _, measurement ->
-                if (fusedProcessor.process(measurement)) {
-                    val poseTransformation = if (estimatePoseTransformation) {
-                        fusedProcessor.poseTransformation
-                    } else {
-                        null
-                    }
-                    notifyPose(
-                        fusedProcessor.currentEcefFrame,
-                        fusedProcessor.previousEcefFrame,
-                        fusedProcessor.initialEcefFrame,
-                        measurement.timestamp,
-                        poseTransformation
-                    )
-                }
-            }
-        )
-
-    /**
-     * Measurement syncer for internal [attitudeProcessor].
-     */
-    private val attitudeCollector = AttitudeAccelerometerAndGyroscopeSyncedSensorCollector(
-        context,
-        attitudeSensorType = AttitudeSensorType.ABSOLUTE_ATTITUDE,
-        accelerometerSensorType = accelerometerSensorType,
-        gyroscopeSensorType = gyroscopeSensorType,
-        attitudeSensorDelay = sensorDelay,
-        accelerometerSensorDelay = sensorDelay,
-        gyroscopeSensorDelay = sensorDelay,
-        accuracyChangedListener = { _, sensorType, accuracy ->
-            notifyAccuracyChanged(sensorType, accuracy)
-        },
-        measurementListener = { _, measurement ->
-            if (attitudeProcessor.process(measurement)) {
-                val poseTransformation = if (estimatePoseTransformation) {
-                    attitudeProcessor.poseTransformation
-                } else {
-                    null
-                }
-                notifyPose(
-                    attitudeProcessor.currentEcefFrame,
-                    attitudeProcessor.previousEcefFrame,
-                    attitudeProcessor.initialEcefFrame,
-                    measurement.timestamp,
-                    poseTransformation
-                )
-            }
-        }
-    )
-
-    /**
-     * Gets initial device location.
-     */
-    val initialLocation: Location
-        get() = if (useAttitudeSensor) {
-            attitudeProcessor.initialLocation
-        } else {
-            fusedProcessor.initialLocation
-        }
-
-    /**
-     * Gets initial device velocity.
+     * Velocity of the device when the estimator starts, in the local navigation frame (NED) and
+     * m/s.
      */
     val initialVelocity: NEDVelocity
-        get() = if (useAttitudeSensor) {
-            attitudeProcessor.initialVelocity
-        } else {
-            fusedProcessor.initialVelocity
-        }
+        get() = poseProcessor.initialVelocity
 
     /**
-     * True to estimate 3D metric pose transformation, false otherwise.
+     * Copy of the location given at construction, or `null` when none was given. A new copy is
+     * returned on every call, so modifying it has no effect on this estimator.
      */
-    val estimatePoseTransformation: Boolean
-        get() = if (useAttitudeSensor) {
-            attitudeProcessor.estimatePoseTransformation
-        } else {
-            fusedProcessor.estimatePoseTransformation
-        }
+    val initialLocation: Location?
+        get() = poseProcessor.initialLocation?.let { Location(it) }
 
     /**
-     * Indicates whether world magnetic model is taken into account to adjust attitude yaw angle by
-     * current magnetic declination based on current World Magnetic Model, location and timestamp.
-     * If null, the default model is used if [useWorldMagneticModel] is
-     * true. If [useWorldMagneticModel] is false, this is ignored.
+     * Time elapsed between the last two processed samples, in seconds. It is zero until two
+     * samples have been processed after [start].
      */
-    var worldMagneticModel: WorldMagneticModel? = worldMagneticModel
-        private set(value) {
-            fusedProcessor.worldMagneticModel = value
-            field = value
-        }
-
-    /**
-     * True to take the world magnetic model into account to adjust attitude yaw angle by current
-     * magnetic declination based on current World Magnetic Model, location and timestamp, false to
-     * ignore declination. This is ignored if [useAttitudeSensor] is true.
-     */
-    var useWorldMagneticModel: Boolean = useWorldMagneticModel
-        private set(value) {
-            fusedProcessor.useWorldMagneticModel = value
-            field = value
-        }
-
-    /**
-     * Timestamp being used when World Magnetic Model is evaluated to obtain current magnetic
-     * declination. This is only taken into account if [useWorldMagneticModel] is true.
-     * If not defined, current date is assumed.
-     */
-    var timestamp: Date? = timestamp
-        set(value) {
-            fusedProcessor.currentDate = value
-            field = value
-        }
-
-    /**
-     * Time interval expressed in seconds between consecutive measurements, or null if
-     * [useAttitudeSensor] is true, since the time interval is not tracked by the attitude sensor
-     * processor.
-     */
-    val timeIntervalSeconds: Double?
-        get() = if (useAttitudeSensor) {
-            null
-        } else {
-            fusedProcessor.timeIntervalSeconds
-        }
-
-    /**
-     * True indicates that attitude is leveled and expressed respect to estimator start.
-     * False indicates that attitude is absolute.
-     *
-     * @throws IllegalStateException if estimator is running
-     */
-    var useLeveledRelativeAttitudeRespectStart = true
-        @Throws(IllegalStateException::class)
-        set(value) {
-            check(!running)
-
-            fusedProcessor.useLeveledRelativeAttitudeRespectStart = value
-            attitudeProcessor.useLeveledRelativeAttitudeRespectStart = value
-            field = value
-        }
-
-    /**
-     * Time constant in seconds of the gravity (tilt) correction of the fused attitude.
-     *
-     * @throws IllegalArgumentException if value is zero or negative.
-     */
-    var tiltTimeConstant: Double = tiltTimeConstant
-        @Throws(IllegalArgumentException::class)
-        set(value) {
-            fusedProcessor.tiltTimeConstant = value
-            field = value
-        }
-
-    /**
-     * Time constant in seconds of the magnetic heading correction of the fused attitude.
-     *
-     * @throws IllegalArgumentException if value is zero or negative.
-     */
-    var headingTimeConstant: Double = headingTimeConstant
-        @Throws(IllegalArgumentException::class)
-        set(value) {
-            fusedProcessor.headingTimeConstant = value
-            field = value
-        }
-
-    /**
-     * Gyroscope integration scheme.
-     */
-    var stepType: ComplementaryAttitudeProcessor.StepType = stepType
-        set(value) {
-            fusedProcessor.stepType = value
-            field = value
-        }
-
-    /**
-     * Maximum difference in m/s^2 between measured specific force norm and expected gravity for
-     * the tilt correction to be applied.
-     *
-     * @throws IllegalArgumentException if value is zero or negative.
-     */
-    var accelerationGate: Double = accelerationGate
-        @Throws(IllegalArgumentException::class)
-        set(value) {
-            fusedProcessor.accelerationGate = value
-            field = value
-        }
-
-    /**
-     * Relative tolerance of the magnetometer norm gate.
-     *
-     * @throws IllegalArgumentException if value is zero or negative.
-     */
-    var magnetometerNormTolerance: Double = magnetometerNormTolerance
-        @Throws(IllegalArgumentException::class)
-        set(value) {
-            fusedProcessor.magnetometerNormTolerance = value
-            field = value
-        }
+    val timeIntervalSeconds: Double
+        get() = synchronized(lock) { poseProcessor.timeIntervalSeconds }
 
     /**
      * Indicates whether this estimator is running or not.
@@ -405,116 +228,423 @@ class LocalPoseEstimator(
         private set
 
     /**
+     * Processor integrating the accelerometer with the attitude of the selected source. It holds
+     * its own copy of the initial location.
+     */
+    private val poseProcessor = LocalPoseProcessor(initialLocation, initialVelocity)
+
+    /**
+     * Guards the state of the processors, which is written on the collector thread by every
+     * sample and may be reset or read from other threads.
+     */
+    private val lock = Any()
+
+    /**
+     * Converts the Android rotation vector to NED. Only created for
+     * [AttitudeSource.ROTATION_VECTOR].
+     */
+    private val rotationVectorProcessor: AttitudeProcessor? =
+        if (attitudeSource == AttitudeSource.ROTATION_VECTOR) AttitudeProcessor() else null
+
+    /**
+     * Magnetic declination applied to the attitude of the rotation vector, in radians (positive
+     * when magnetic north is east of true north). It is evaluated once with the World Magnetic
+     * Model at the initial location, and it is zero for the other attitude sources, without an
+     * initial location or when [useWorldMagneticModel] is `false`.
+     */
+    internal val rotationVectorDeclination: Double =
+        if (attitudeSource == AttitudeSource.ROTATION_VECTOR && useWorldMagneticModel &&
+            initialLocation != null
+        ) {
+            val position = initialLocation.toNEDPosition()
+            val estimator = worldMagneticModel?.let { WMMEarthMagneticFluxDensityEstimator(it) }
+                ?: WMMEarthMagneticFluxDensityEstimator()
+            estimator.getDeclination(
+                position.latitude, position.longitude, position.height, timestamp ?: Date()
+            )
+        } else {
+            0.0
+        }
+
+    /**
+     * Rotation about the down axis of the navigation frame by [rotationVectorDeclination], or
+     * `null` when there is no declination to apply.
+     */
+    private val declinationRotation: Quaternion? =
+        if (rotationVectorDeclination != 0.0) {
+            Quaternion(
+                cos(0.5 * rotationVectorDeclination),
+                0.0,
+                0.0,
+                sin(0.5 * rotationVectorDeclination)
+            )
+        } else {
+            null
+        }
+
+    /**
+     * Rotation vector attitude referred to true north, reused between samples.
+     */
+    private val trueNorthAttitude = Quaternion()
+
+    /**
+     * Complementary attitude filter with its own copy of the initial location. Only created for
+     * [AttitudeSource.COMPLEMENTARY].
+     */
+    private val complementaryProcessor: ComplementaryAttitudeProcessor? =
+        if (attitudeSource == AttitudeSource.COMPLEMENTARY) {
+            val processor =
+                ComplementaryAttitudeProcessor(ComplementaryAttitudeProcessor.Mode.TILT_AND_HEADING)
+            processor.tiltTimeConstant = tiltTimeConstant
+            processor.headingTimeConstant = headingTimeConstant
+            processor.stepType = stepType
+            processor.accelerationGate = accelerationGate
+            processor.magnetometerNormTolerance = magnetometerNormTolerance
+            processor.location = initialLocation?.let { Location(it) }
+            processor.currentDate = timestamp
+            processor.worldMagneticModel = worldMagneticModel
+            processor.useWorldMagneticModel = useWorldMagneticModel && initialLocation != null
+            processor
+        } else {
+            null
+        }
+
+    /**
+     * Kalman attitude filter with its own copy of the initial location. Only created for
+     * [AttitudeSource.KALMAN].
+     */
+    private val kalmanProcessor: KalmanAbsoluteAttitudeProcessor? =
+        if (attitudeSource == AttitudeSource.KALMAN) {
+            val processor = KalmanAbsoluteAttitudeProcessor(
+                location = initialLocation?.let { Location(it) },
+                currentDate = timestamp,
+                useMagnetometer = true,
+                computeExternalAcceleration = false,
+                computeEulerAngles = false,
+                computeCovariances = false,
+                computeEulerAnglesCovariance = false
+            )
+            processor.worldMagneticModel = worldMagneticModel
+            processor.useWorldMagneticModel = useWorldMagneticModel && initialLocation != null
+            processor
+        } else {
+            null
+        }
+
+    /**
+     * ZUPT processor for the measurements of [rotationVectorCollector]. It is rebuilt by every
+     * [start] so that no statistics of a previous run remain. Only created for
+     * [AttitudeSource.ROTATION_VECTOR].
+     */
+    @Volatile
+    private var rotationVectorZuptProcessor:
+            ZuptProcessor<AttitudeAccelerometerAndGyroscopeSyncedSensorMeasurement>? =
+        if (attitudeSource == AttitudeSource.ROTATION_VECTOR) {
+            buildRotationVectorZuptProcessor()
+        } else {
+            null
+        }
+
+    /**
+     * ZUPT processor for the measurements of [fusedCollector]. It is rebuilt by every [start] so
+     * that no statistics of a previous run remain. Only created for the fused sources
+     * ([AttitudeSource.COMPLEMENTARY] and [AttitudeSource.KALMAN]).
+     */
+    @Volatile
+    private var fusedZuptProcessor:
+            ZuptProcessor<AccelerometerGyroscopeAndMagnetometerSyncedSensorMeasurement>? =
+        if (attitudeSource != AttitudeSource.ROTATION_VECTOR) {
+            buildFusedZuptProcessor()
+        } else {
+            null
+        }
+
+    /**
+     * Collector of the Android rotation vector, the accelerometer and the gyroscope. Only created
+     * for [AttitudeSource.ROTATION_VECTOR].
+     */
+    private val rotationVectorCollector: AttitudeAccelerometerAndGyroscopeSyncedSensorCollector? =
+        if (attitudeSource == AttitudeSource.ROTATION_VECTOR) {
+            AttitudeAccelerometerAndGyroscopeSyncedSensorCollector(
+                context,
+                attitudeSensorType = AttitudeSensorType.ABSOLUTE_ATTITUDE,
+                accelerometerSensorType = accelerometerSensorType,
+                gyroscopeSensorType = gyroscopeSensorType,
+                attitudeSensorDelay = sensorDelay,
+                accelerometerSensorDelay = sensorDelay,
+                gyroscopeSensorDelay = sensorDelay,
+                accuracyChangedListener = { _, type, accuracy -> notifyAccuracy(type, accuracy) },
+                measurementListener = { _, measurement -> processRotationVector(measurement) }
+            )
+        } else {
+            null
+        }
+
+    /**
+     * Collector of the accelerometer, the gyroscope and the magnetometer. Only created for the
+     * fused sources ([AttitudeSource.COMPLEMENTARY] and [AttitudeSource.KALMAN]).
+     */
+    private val fusedCollector: AccelerometerGyroscopeAndMagnetometerSyncedSensorCollector? =
+        if (attitudeSource != AttitudeSource.ROTATION_VECTOR) {
+            AccelerometerGyroscopeAndMagnetometerSyncedSensorCollector(
+                context,
+                accelerometerSensorType = accelerometerSensorType,
+                gyroscopeSensorType = gyroscopeSensorType,
+                magnetometerSensorType = magnetometerSensorType,
+                accelerometerSensorDelay = sensorDelay,
+                gyroscopeSensorDelay = sensorDelay,
+                magnetometerSensorDelay = sensorDelay,
+                accuracyChangedListener = { _, type, accuracy -> notifyAccuracy(type, accuracy) },
+                measurementListener = { _, measurement -> processFused(measurement) }
+            )
+        } else {
+            null
+        }
+
+    /**
      * Starts this estimator.
      *
-     * @param startTimestamp monotonically increasing timestamp when collector starts. If not
-     * provided, system clock is used by default, otherwise, the value can be provided to sync
-     * multiple sensor collector instances.
-     * @return true if estimator successfully started, false otherwise.
-     * @throws IllegalStateException if estimator is already running.
+     * The pose, the attitude filter and the ZUPT statistics are reset before the sensors are
+     * started, so the estimation begins again at the configured initial location and velocity,
+     * whatever a previous run estimated.
+     *
+     * @param startTimestamp monotonically increasing timestamp when the collector starts. If not
+     * provided the system clock is used, otherwise the value can be provided to sync multiple
+     * sensor collector instances.
+     * @return `true` if the estimator successfully started, `false` otherwise (for example when a
+     * required sensor is not available).
+     * @throws IllegalStateException if the estimator is already running.
      */
     @Throws(IllegalStateException::class)
     fun start(startTimestamp: Long = SystemClock.elapsedRealtimeNanos()): Boolean {
-        check(!running)
+        check(!running) { "estimator is already running" }
 
-        running = if (useAttitudeSensor) {
-            attitudeProcessor.reset()
-            attitudeCollector.start(startTimestamp)
-        } else {
-            if (useAccelerometerForAttitudeEstimation) {
-                fusedProcessor.reset()
-                accelerometerFusedCollector.start(startTimestamp)
-            } else {
-                fusedProcessor.reset()
-                fusedCollector.start(startTimestamp)
-            }
-        }
-
+        reset()
+        running = rotationVectorCollector?.start(startTimestamp)
+            ?: fusedCollector?.start(startTimestamp) ?: false
         return running
     }
 
     /**
-     * Stops this estimator.
+     * Stops this estimator. The last estimated pose remains available until the next [start].
      */
     fun stop() {
-        fusedCollector.stop()
-        accelerometerFusedCollector.stop()
-        attitudeCollector.stop()
+        rotationVectorCollector?.stop()
+        fusedCollector?.stop()
         running = false
     }
 
     /**
-     * Notifies changes in sensor accuracy.
+     * Gets the current velocity of the device expressed in the frame of the notified pose (start
+     * frame with ENU-style axes), in m/s.
+     *
+     * @param result array of length 3 where the x, y and z components will be stored.
+     * @throws IllegalArgumentException if the provided array does not have length 3.
      */
-    private fun notifyAccuracyChanged(
-        sensorType: SensorType,
-        accuracy: SensorAccuracy?
-    ) {
-        accuracyChangedListener?.onAccuracyChanged(this, sensorType, accuracy)
+    @Throws(IllegalArgumentException::class)
+    fun getVelocity(result: DoubleArray) {
+        synchronized(lock) { poseProcessor.getVelocity(result) }
     }
 
     /**
-     * Notifies pose.
+     * Gets the absolute position (latitude, longitude, height), velocity and attitude of the
+     * device as a geodetic NED frame. It requires an initial location.
+     *
+     * @param result instance where the frame will be stored. It is left untouched when this
+     * method returns `false`.
+     * @return `true` if the frame was computed, `false` when there is no initial location.
      */
-    private fun notifyPose(
-        currentEcefFrame: ECEFFrame,
-        previousEcefFrame: ECEFFrame,
-        initialEcefFrame: ECEFFrame,
+    fun getNedFrame(result: NEDFrame): Boolean {
+        return synchronized(lock) { poseProcessor.getNedFrame(result) }
+    }
+
+    /**
+     * Gets the absolute position, velocity and attitude of the device as an ECEF frame. It
+     * requires an initial location.
+     *
+     * @param result instance where the frame will be stored. It is left untouched when this
+     * method returns `false`.
+     * @return `true` if the frame was computed, `false` when there is no initial location.
+     */
+    fun getEcefFrame(result: ECEFFrame): Boolean {
+        return synchronized(lock) { poseProcessor.getEcefFrame(result) }
+    }
+
+    /**
+     * Resets the pose processor, the attitude filter of the selected source and the ZUPT
+     * processor. The rotation vector source keeps no state, so it needs no reset.
+     */
+    private fun reset() {
+        synchronized(lock) {
+            poseProcessor.reset()
+            complementaryProcessor?.reset()
+            kalmanProcessor?.reset()
+
+            if (attitudeSource == AttitudeSource.ROTATION_VECTOR) {
+                rotationVectorZuptProcessor = buildRotationVectorZuptProcessor()
+            } else {
+                fusedZuptProcessor = buildFusedZuptProcessor()
+            }
+        }
+    }
+
+    /**
+     * Builds a ZUPT processor for the measurements of the rotation vector collector.
+     *
+     * @return a new processor configured with [zuptSettings].
+     */
+    private fun buildRotationVectorZuptProcessor() =
+        ZuptProcessorBuilder<AttitudeAccelerometerAndGyroscopeSyncedSensorMeasurement>(zuptSettings)
+            .build()
+
+    /**
+     * Builds a ZUPT processor for the measurements of the fused collector.
+     *
+     * @return a new processor configured with [zuptSettings].
+     */
+    private fun buildFusedZuptProcessor() =
+        ZuptProcessorBuilder<AccelerometerGyroscopeAndMagnetometerSyncedSensorMeasurement>(
+            zuptSettings
+        ).build()
+
+    /**
+     * Processes a measurement of the rotation vector collector: converts the Android attitude to
+     * NED and integrates the accelerometer with it.
+     *
+     * @param measurement synchronised measurement delivered by the collector.
+     */
+    private fun processRotationVector(
+        measurement: AttitudeAccelerometerAndGyroscopeSyncedSensorMeasurement
+    ) {
+        val attitudeMeasurement = measurement.attitudeMeasurement ?: return
+        val accelerometerMeasurement = measurement.accelerometerMeasurement ?: return
+        val processor = rotationVectorProcessor ?: return
+
+        synchronized(lock) {
+            val zuptScore = rotationVectorZuptProcessor?.process(measurement) ?: 0.0
+            val magneticAttitude = processor.process(attitudeMeasurement)
+            val declination = declinationRotation
+            val attitude = if (declination != null) {
+                // heading referred to true north: q_true = R_down(declination) ⊗ q_magnetic
+                Quaternion.product(declination, magneticAttitude, trueNorthAttitude)
+                trueNorthAttitude
+            } else {
+                magneticAttitude
+            }
+            processPose(attitude, accelerometerMeasurement, measurement.timestamp, zuptScore)
+        }
+    }
+
+    /**
+     * Processes a measurement of the fused collector: updates the complementary or Kalman
+     * attitude filter and, when it has an attitude, integrates the accelerometer with it.
+     *
+     * @param measurement synchronised measurement delivered by the collector.
+     */
+    private fun processFused(
+        measurement: AccelerometerGyroscopeAndMagnetometerSyncedSensorMeasurement
+    ) {
+        val accelerometerMeasurement = measurement.accelerometerMeasurement ?: return
+
+        synchronized(lock) {
+            // the ZUPT statistics are updated for every sample, also while the attitude converges
+            val zuptScore = fusedZuptProcessor?.process(measurement) ?: 0.0
+
+            val complementary = complementaryProcessor
+            val kalman = kalmanProcessor
+            val attitude = when {
+                complementary != null && complementary.process(measurement) ->
+                    complementary.fusedAttitude
+
+                // bodyAttitude is body-to-NED; nedAttitude is its inverse
+                kalman != null && kalman.process(measurement) -> kalman.bodyAttitude
+                else -> return@synchronized
+            }
+            processPose(attitude, accelerometerMeasurement, measurement.timestamp, zuptScore)
+        }
+    }
+
+    /**
+     * Integrates one sample and notifies the pose when a new one is available.
+     *
+     * @param attitude body-to-navigation (NED) attitude of the sample.
+     * @param accelerometerMeasurement accelerometer measurement of the sample.
+     * @param timestamp time of the sample in nanoseconds.
+     * @param zuptScore likelihood between 0.0 and 1.0 that the device is at rest.
+     */
+    private fun processPose(
+        attitude: Quaternion,
+        accelerometerMeasurement: AccelerometerSensorMeasurement,
         timestamp: Long,
-        poseTransformation: EuclideanTransformation3D?
+        zuptScore: Double
     ) {
-        poseAvailableListener?.onPoseAvailable(
-            this,
-            currentEcefFrame,
-            previousEcefFrame,
-            initialEcefFrame,
-            timestamp,
-            poseTransformation
-        )
-    }
-
-    init {
-        this.worldMagneticModel = worldMagneticModel
-        this.useWorldMagneticModel = useWorldMagneticModel
-        this.timestamp = timestamp
-        this.tiltTimeConstant = tiltTimeConstant
-        this.headingTimeConstant = headingTimeConstant
-        this.stepType = stepType
-        this.accelerationGate = accelerationGate
-        this.magnetometerNormTolerance = magnetometerNormTolerance
+        if (poseProcessor.process(attitude, accelerometerMeasurement, timestamp, zuptScore)) {
+            poseAvailableListener?.onPoseAvailable(
+                this,
+                timestamp,
+                poseProcessor.poseTransformation
+            )
+        }
     }
 
     /**
-     * Interface to notify when a new pose is available.
+     * Notifies the accuracy reported by the collector.
+     *
+     * @param type sensor that has changed its accuracy.
+     * @param accuracy new accuracy.
+     */
+    private fun notifyAccuracy(type: SensorType, accuracy: SensorAccuracy?) {
+        accuracyChangedListener?.onAccuracyChanged(this, type, accuracy)
+    }
+
+    /**
+     * Source of the attitude used by [LocalPoseEstimator] to integrate the accelerometer.
+     */
+    enum class AttitudeSource {
+        /**
+         * Attitude fused by Android (rotation vector sensor). Uses the rotation vector, the
+         * accelerometer and the gyroscope.
+         */
+        ROTATION_VECTOR,
+
+        /**
+         * Attitude estimated by [ComplementaryAttitudeProcessor] with tilt and heading
+         * corrections. Uses the accelerometer, the gyroscope and the magnetometer.
+         */
+        COMPLEMENTARY,
+
+        /**
+         * Attitude estimated by [KalmanAbsoluteAttitudeProcessor] with the magnetometer. Uses the
+         * accelerometer, the gyroscope and the magnetometer.
+         */
+        KALMAN
+    }
+
+    /**
+     * Listener notified when a new pose is available.
      */
     fun interface OnPoseAvailableListener {
         /**
-         * Called when a new pose is available.
+         * Called on the thread of the sensor collector every time a new pose is available.
          *
          * @param estimator pose estimator that raised this event.
-         * @param currentFrame current ECEF frame containing device position, velocity and attitude.
-         * @param previousFrame ECEF frame of previous measurement.
-         * @param initialFrame initial ECEF frame when estimator was started.
-         * @param timestamp time in nanoseconds at which the measurement was made. Each measurement
-         * will be monotonically increasing using the same time base as
-         * [SystemClock.elapsedRealtimeNanos].
-         * @param poseTransformation 3D metric transformation containing leveled attitude and
-         * translation variation since this estimator started expressed in ENU system of
-         * coordinates.
+         * @param timestamp time in nanoseconds at which the measurement was made, monotonically
+         * increasing and using the same time base as [SystemClock.elapsedRealtimeNanos].
+         * @param poseTransformation pose of the device relative to the start, in the start frame
+         * with ENU-style axes: the rotation converts device coordinates into start-frame
+         * coordinates and the translation is the displacement from the start position in meters.
+         * The instance is reused: copy it if it must outlive the call.
          */
         fun onPoseAvailable(
             estimator: LocalPoseEstimator,
-            currentFrame: ECEFFrame,
-            previousFrame: ECEFFrame,
-            initialFrame: ECEFFrame,
             timestamp: Long,
-            poseTransformation: EuclideanTransformation3D?
+            poseTransformation: EuclideanTransformation3D
         )
     }
 
     /**
-     * Interface to notify when sensor (either accelerometer, gravity or magnetometer) accuracy
-     * changes.
+     * Listener notified when the accuracy of a sensor (rotation vector, accelerometer, gyroscope
+     * or magnetometer) changes.
      */
     fun interface OnAccuracyChangedListener {
         /**

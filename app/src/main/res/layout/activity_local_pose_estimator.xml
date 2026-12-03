@@ -8,7 +8,8 @@
     <com.irurueta.android.gl.cube.CubeTextureView
         android:id="@+id/cube"
         android:layout_width="match_parent"
-        android:layout_height="match_parent"/>
+        android:layout_height="match_parent"
+        android:contentDescription="@string/pose_cube_description"/>
     <androidx.appcompat.widget.AppCompatTextView
         android:id="@+id/roll"
         android:layout_width="wrap_content"
@@ -58,4 +59,74 @@
         tools:text="@string/z_pos_meters"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toBottomOf="@id/y_pos"/>
+    <androidx.appcompat.widget.AppCompatTextView
+        android:id="@+id/latitude"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="24dp"
+        android:visibility="gone"
+        tools:text="@string/latitude_degrees"
+        tools:visibility="visible"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/z_pos"/>
+    <androidx.appcompat.widget.AppCompatTextView
+        android:id="@+id/longitude"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="24dp"
+        android:visibility="gone"
+        tools:text="@string/longitude_degrees"
+        tools:visibility="visible"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/latitude"/>
+    <androidx.appcompat.widget.AppCompatTextView
+        android:id="@+id/height"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="24dp"
+        android:visibility="gone"
+        tools:text="@string/height_meters"
+        tools:visibility="visible"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/longitude"/>
+
+    <androidx.appcompat.widget.AppCompatTextView
+        android:id="@+id/attitude_source_label"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="24dp"
+        android:labelFor="@id/attitude_source"
+        android:text="@string/attitude_source_label"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintBottom_toTopOf="@id/attitude_source"/>
+    <RadioGroup
+        android:id="@+id/attitude_source"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="24dp"
+        android:layout_marginBottom="24dp"
+        android:orientation="vertical"
+        android:contentDescription="@string/attitude_source_label"
+        android:checkedButton="@id/attitude_source_rotation_vector"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintBottom_toBottomOf="parent">
+        <androidx.appcompat.widget.AppCompatRadioButton
+            android:id="@+id/attitude_source_rotation_vector"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:minHeight="48dp"
+            android:text="@string/attitude_source_rotation_vector"/>
+        <androidx.appcompat.widget.AppCompatRadioButton
+            android:id="@+id/attitude_source_complementary"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:minHeight="48dp"
+            android:text="@string/attitude_source_complementary"/>
+        <androidx.appcompat.widget.AppCompatRadioButton
+            android:id="@+id/attitude_source_kalman"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:minHeight="48dp"
+            android:text="@string/attitude_source_kalman"/>
+    </RadioGroup>
 </androidx.constraintlayout.widget.ConstraintLayout>

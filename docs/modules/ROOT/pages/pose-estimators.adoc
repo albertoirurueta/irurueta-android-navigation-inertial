@@ -1,81 +1,434 @@
 = Pose estimators
+:stem: latexmath
 
 NOTE: This documentation was generated with the assistance of AI. Please report any inaccuracies.
 
-WARNING: Pose estimation from consumer IMU sensors drifts quickly because position is obtained by integrating
-accelerations twice. These estimators are experimental; use them together with
-xref:zupt.adoc[ZUPT] and calibrated sensors, and validate results for your use case.
+WARNING: Position obtained from a phone IMU alone drifts within seconds, because it comes from integrating the
+accelerometer twice. The pipeline described here is exact for ideal data (see <<accuracy>>), but with real sensors it
+is only useful for a few seconds unless it is corrected by something else (a xref:zupt.adoc[ZUPT], or an external
+position, see <<fusion>>).
 
-Pose estimators (package `estimators.pose`) estimate a 6DOF (Degrees of Freedom) pose: attitude plus position (and
-velocity). Internally they synchronize accelerometer, gyroscope and either the Android attitude sensor or
-gravity/magnetometer sensors with a synced collector, and run a pose processor from `processors.pose`.
+The library has one 6DoF pipeline:
 
-[cols="2,3,3",options="header"]
+* `LocalPoseProcessor` (package `processors.pose`) is the algorithm: a strapdown mechanisation in a local tangent
+  plane. It has no sensor access and no attitude filter; the attitude of every sample is given to it.
+* `LocalPoseEstimator` (package `estimators.pose`) collects the sensors, obtains the attitude from the source chosen
+  with `AttitudeSource`, computes the ZUPT score and feeds the processor.
+
+They replace the former ECEF-absolute, local and relative pose estimators and their twelve processors, which mixed
+frames and did not work (issue #16; see the changelog).
+
+== Data flow
+
+[mermaid]
+....
+flowchart LR
+    C["Synced sensor collector"] --> A["Attitude source\nROTATION_VECTOR / COMPLEMENTARY / KALMAN"]
+    C --> F["Accelerometer measurement\n(specific force, bias compensated)"]
+    C --> Z["ZUPT processor"]
+    A -- "q (body to NED)" --> P["LocalPoseProcessor"]
+    F --> P
+    Z -- "zuptScore" --> P
+    P --> O["Pose in the start frame\n+ velocity"]
+    P -. "needs an initial location" .-> G["NED / ECEF frame"]
+....
+
+For every synchronised sample:
+
+. the attitude source produces the body-to-navigation (NED) quaternion stem:[q] of the sample,
+. the ZUPT processor produces a score between 0 and 1,
+. `LocalPoseProcessor.process(attitude, accelerometerMeasurement, timestamp, zuptScore)` integrates the accelerometer
+  with that attitude and score, and
+. the pose is notified to the listener.
+
+The first sample only initialises the state (start position, initial heading, initial velocity) and is not notified.
+Samples for which the attitude source has no attitude yet are skipped.
+
+== Frames
+
+[cols="1,4",options="header"]
 |===
-|Estimator
 |Frame
-|Initial state
+|Definition
 
-|`LocalPoseEstimator`
-|Absolute attitude and position using local plane navigation.
-|`initialLocation` (required `Location`) and `initialVelocity` (`NEDVelocity`, zero by default).
+|Device
+|Android device frame: x to the right of the screen, y to its top, z out of the screen. Android reports the
+accelerometer in this frame.
 
-|`EcefAbsolutePoseEstimator`
-|Absolute attitude and position using ECEF (Earth-Centered, Earth-Fixed) navigation.
-|`initialLocation` (required `Location`) and `initialVelocity` (`NEDVelocity`, zero by default).
+|Body stem:[b]
+|The device frame with NED-style axes (x and y swapped, z negated), as produced by
+`AccelerometerSensorMeasurement.toNed`. The processor accepts measurements in either convention and converts them.
 
-|`RelativePoseEstimator`
-|Relative attitude and position respect to the start of the estimator.
-|`initialSpeed` (`SpeedTriad`, zero by default) and an optional `location` used for gravity.
+|Local navigation stem:[n]
+|North, East, Down axes whose origin is fixed at the position of the first processed sample (Groves section 2.1.3). It
+does not move with the device. Velocity and displacement are integrated in this frame; `getNedDisplacement` returns the
+displacement in it.
+
+|Start stem:[s]
+|Origin at the start position, gravity aligned, with its heading equal to the heading of the device at the first sample.
+The public pose (`poseTransformation`) and velocity (`getVelocity`) are expressed in this frame with ENU-style axes
+(z up), which is what a renderer expects. For a device that starts lying flat it is the device frame of the first
+sample.
+
+|Geodetic NED and ECEF
+|Absolute frames derived on request from the local state when an initial location is configured (`getNedFrame`,
+`getEcefFrame`); see <<absolute>>.
 |===
 
-== Attitude source
+The attitude stem:[q] is a Hamilton body-to-navigation quaternion with rotation matrix stem:[C_b^n], which is what the
+attitude processors of this library output.
 
-`useAttitudeSensor`:: `true` (default) to use the Android attitude (rotation vector) sensor; `false` to fuse
-accelerometer/gravity, gyroscope and magnetometer to estimate attitude. Most of the options below are ignored when
-it is `true`.
-`useAccelerometerForAttitudeEstimation`:: `true` to also use the accelerometer for leveling, `false` (default) to use
-the gravity sensor for leveling. The accelerometer is always used for device motion.
-`tiltTimeConstant`, `headingTimeConstant`, `stepType`, `accelerationGate`, `magnetometerNormTolerance`:: tuning of the
-complementary attitude filter (see xref:attitude-estimators.adoc[attitude estimators]).
-`useWorldMagneticModel`, `worldMagneticModel`, `timestamp`:: magnetic declination correction for absolute
-estimators.
-`accelerometerSensorType`, `gyroscopeSensorType`, `magnetometerSensorType`, `accelerometerAveragingFilter`:: as in
-xref:attitude-estimators.adoc[attitude estimators]. The documentation suggests avoiding non-calibrated
-accelerometers and gyroscopes for pose estimation, although the uncalibrated types are the defaults.
-`zuptSettings`:: ZUPT configuration (see xref:zupt.adoc[ZUPT]); defaults to no ZUPT.
+== Equations
 
-When the attitude is fused (`useAttitudeSensor` is `false`) the three estimators use a single
-`ComplementaryAttitudeProcessor` for both the accelerometer and the gravity sensor input: `TILT_AND_HEADING` mode in the
-local and ECEF estimators and `TILT_ONLY` mode (arbitrary heading) in the relative one. Its equations, parameters and
-limits are described in xref:complementary-attitude.adoc[Complementary attitude filter]. The previous interpolation,
-outlier and panic counter settings, the accurate integrator and leveling switches, the double-fused option and the
-`adjustGravityNorm` option of the local and ECEF estimators no longer exist (see the changelog).
+=== Acceleration in the navigation frame
 
-== Results
+The accelerometer measures the specific force stem:[f_b], not the acceleration: at rest it reads the reaction to gravity,
+so stem:[C_b^n f_b] is stem:[-g] on the down axis (Groves eq. 5.100). With stem:[g] the gravity norm, the acceleration of
+the device in the navigation frame is (Groves eq. 5.46 without the Earth-rotation and transport-rate terms):
 
-* `LocalPoseEstimator` and `EcefAbsolutePoseEstimator` notify `OnPoseAvailableListener.onPoseAvailable(estimator,
-  currentFrame, previousFrame, initialFrame, timestamp, poseTransformation)`, where the frames are `ECEFFrame`s
-  containing position, velocity and attitude, and `poseTransformation` is an optional `EuclideanTransformation3D`
-  with the leveled attitude and translation since start, in ENU coordinates (enabled with
-  `estimatePoseTransformation`).
-* Pose listeners are invoked on the collector background thread with reused instances; copy them and marshal to the UI
-  thread before updating views (see xref:sensor-collectors.adoc#threading[Threading]).
-* `RelativePoseEstimator` notifies `onPoseAvailable(estimator, timestamp, poseTransformation)` with an
-  `EuclideanTransformation3D`.
+[stem]
+++++
+a_n = C_b^n f_b + \begin{bmatrix} 0 \\ 0 \\ g \end{bmatrix}
+++++
+
+which is zero at rest. The bias of an uncalibrated accelerometer measurement, when present, is subtracted first
+(Android defines `uncalibrated = calibrated + bias`).
+
+=== Trapezoidal integration
+
+With stem:[\Delta t] the time between two consecutive samples (derived from the timestamps, never a constant),
+stem:[s] the ZUPT score, stem:[v] the velocity and stem:[d] the displacement from the start:
+
+[stem]
+++++
+\hat v_k = v_{k-1} + \tfrac{1}{2}\,(a_{k-1} + a_k)\,\Delta t, \qquad
+v_k = (1 - s)\,\hat v_k, \qquad
+d_k = d_{k-1} + \tfrac{1}{2}\,(v_{k-1} + v_k)\,\Delta t
+++++
+
+The trapezoidal rule uses the acceleration at both ends of the interval, so its error is second order in
+stem:[\Delta t]. The former processors used the rectangular rule, which lags by half a sample. A sample whose timestamp
+is not greater than the previous one is ignored and leaves the state unchanged.
+
+=== Gravity
+
+The gravity norm stem:[g] is evaluated once, when the processor is created:
+
+* with the WGS84 gravity model (`NEDGravityEstimator`, Groves eq. 2.134 to 2.139) at the latitude and height of the
+  initial location, when one is given;
+* otherwise the standard gravity 9.80665 m/s^2^.
+
+It always points along the down axis of the navigation frame and it is rotated by the attitude the processor already
+has. There is no low-pass gravity filter (which lagged behind the motion) and the gravity model is never evaluated at
+latitude 0 by default. The value is exposed as `gravityNorm`. Gravity varies by 0.5 % between the equator and the poles
+(9.780 to 9.832 m/s^2^); an error of 0.01 m/s^2^ in stem:[g] is a vertical error of 0.5 m after 10 s, so give a
+location when one is known.
+
+=== Start frame: quaternion heading removal
+
+The pose is published relative to the heading the device had at the first sample. That heading is the _twist_ about the
+down axis of the first attitude stem:[q_0 = (a, b, c, d)] (swing-twist decomposition):
+
+[stem]
+++++
+q_h = \frac{(a,\, 0,\, 0,\, d)}{\sqrt{a^2 + d^2}}
+++++
+
+and the published pose is
+
+[stem]
+++++
+\text{rotation} = q_h^{-1} \otimes q, \qquad \text{translation} = R(q_h)^T\, d
+++++
+
+both converted from NED-style to ENU-style axes with `ENUtoNEDConverter`. The velocity is rotated the same way. At the
+first sample the rotation contains only the tilt of the device (no rotation about the vertical) and the translation is
+zero.
+
+*Singularity.* The twist is undefined when stem:[a^2 + d^2 = 0], which only happens when the device is exactly face down
+(a rotation of 180° about a horizontal axis). When stem:[a^2 + d^2 < 10^{-12}] the heading falls back to zero, so the
+start frame is aligned with north. Unlike the Euler angles used before, the decomposition is well defined with the phone
+upright (pitch of ±90°), which is the usual way of holding it.
+
+[#absolute]
+=== Absolute NED and ECEF frames
+
+When an initial location is configured, the local state is mapped to ECEF with the navigation-to-ECEF rotation
+stem:[C_n^e] evaluated at the start position (Groves eq. 2.150), with stem:[p_0^e] the ECEF position of the initial
+location:
+
+[stem]
+++++
+p^e = p_0^e + C_n^e\, d, \qquad v^e = C_n^e\, v, \qquad C_b^e = C_n^e\, C_b^n
+++++
+
+`getEcefFrame(result)` returns that frame. `getNedFrame(result)` converts it to a geodetic NED frame (latitude and
+longitude in radians, height in meters, velocity and attitude with respect to the north, east and down directions at
+the current position). Both return `false`, leaving the result untouched, when there is no initial location. This is a
+derivation of the single local state, not a second navigation pipeline.
+
+The initial `Location` is copied at construction. It is never modified, later changes made to it by the caller have no
+effect, and the estimated (drifted) position is never written back into it.
+
+== Attitude sources
+
+`LocalPoseEstimator.AttitudeSource` selects where stem:[q] comes from. Only the collector and the attitude processor of
+the selected source are created, so only the sensors that source needs are requested.
+
+[cols="1,3,2",options="header"]
+|===
+|Source
+|Attitude
+|Sensors
+
+|`ROTATION_VECTOR` (default)
+|The attitude fused by Android (rotation vector sensor, `AttitudeSensorType.ABSOLUTE_ATTITUDE`), converted to NED by
+`AttitudeProcessor`.
+|Rotation vector, accelerometer, gyroscope (`AttitudeAccelerometerAndGyroscopeSyncedSensorCollector`).
+
+|`COMPLEMENTARY`
+|`ComplementaryAttitudeProcessor` in `TILT_AND_HEADING` mode; see
+xref:complementary-attitude.adoc[Complementary attitude filter].
+|Accelerometer, gyroscope, magnetometer (`AccelerometerGyroscopeAndMagnetometerSyncedSensorCollector`).
+
+|`KALMAN`
+|`KalmanAbsoluteAttitudeProcessor` with the magnetometer and its default noise parameters; see
+xref:kalman-attitude.adoc[Kalman attitude filter].
+|The same as `COMPLEMENTARY`.
+|===
+
+The pose can only be as good as the attitude: a tilt error stem:[\delta\theta] leaks stem:[g \sin\delta\theta] of gravity
+into the horizontal acceleration, which is then integrated twice (see <<limits>>). `LocalPoseProcessor` can also be used
+directly with any other attitude, as the tests do with the true one.
+
+== ZUPT hook
+
+`zuptScore` is the likelihood, between 0 and 1, that the device is at rest. The integrated velocity is multiplied by
+stem:[1 - s]: 0 has no effect and 1 zeroes the velocity. A value outside that range is clamped to it and NaN counts as
+0. `LocalPoseEstimator` computes it for every sample with the
+processor that `ZuptProcessorBuilder` builds from `zuptSettings` (`ZuptProcessorType.NONE` by default, which always
+gives 0); see xref:zupt.adoc[ZUPT]. Only the velocity is scaled: the position already integrated is kept. The detection
+itself is unchanged by this pipeline and its known problems are tracked in issue #17.
+
+== Parameters and their effect
+
+=== `LocalPoseProcessor`
+
+[cols="2,5",options="header"]
+|===
+|Parameter
+|Effect
+
+|`initialLocation` (default `null`)
+|Only used to evaluate gravity (WGS84 instead of standard gravity) and to derive the absolute frames. Copied.
+
+|`initialVelocity` (default zero)
+|Velocity of the device at the first sample, in the local navigation frame (NED), m/s. The instance is copied at
+construction, like the location, so every run starts from the configured value. Leave it at zero unless the device is known to be moving when the estimation starts: an
+error here grows linearly into the position.
+
+|`processorListener`
+|Notified by `process` every time it returns `true`.
+
+|`zuptScore` (argument of `process`, default 0)
+|See <<ZUPT hook>>.
+|===
+
+A sample whose attitude is not finite or has zero norm, or whose specific force is not finite, is ignored: `process`
+returns `false` and the state is left unchanged, so one bad sample cannot turn the pose into NaN. The next valid sample
+is integrated over the whole gap.
+
+`reset()` discards the timestamp, the attitude, the initial heading, the velocity and the displacement, so the next
+sample starts again at the configured initial location with `initialVelocity`. `timeIntervalSeconds` is the time between
+the last two processed samples.
+
+=== `LocalPoseEstimator`
+
+[cols="2,5",options="header"]
+|===
+|Parameter
+|Effect
+
+|`initialLocation`, `initialVelocity`
+|As above. The pose processor and the attitude processor each receive their own copy of the location.
+
+|`sensorDelay` (default `FASTEST`)
+|Requested rate of every sensor. A higher rate reduces the integration error during fast motion (see <<accuracy>>).
+
+|`attitudeSource` (default `ROTATION_VECTOR`)
+|See <<Attitude sources>>.
+
+|`accelerometerSensorType`, `gyroscopeSensorType`, `magnetometerSensorType` (default: uncalibrated types)
+|Sensor variants. Uncalibrated types also deliver the bias estimated by Android, which is subtracted. The magnetometer
+is ignored by `ROTATION_VECTOR`.
+
+|`tiltTimeConstant`, `headingTimeConstant`, `stepType`, `accelerationGate`, `magnetometerNormTolerance`
+|Tuning of the complementary filter, only used by `COMPLEMENTARY`; see
+xref:complementary-attitude.adoc[Complementary attitude filter]. A longer `tiltTimeConstant` makes the tilt follow the
+linear acceleration less, which is the main error of this source during motion. Invalid values throw
+`IllegalArgumentException`.
+
+|`useWorldMagneticModel`, `worldMagneticModel`, `timestamp`
+|`useWorldMagneticModel` is `true` by default: the heading of every attitude source, and therefore the absolute NED and
+ECEF frames, refer to true north. The fused sources apply the magnetic declination themselves; for `ROTATION_VECTOR`,
+which Android refers to magnetic north, the estimator rotates the attitude about the vertical by the declination
+stem:[D] of the World Magnetic Model, evaluated once at `initialLocation` and `timestamp`:
+stem:[q_{true} = R_{down}(D) \otimes q_{magnetic}]. All three are ignored without an initial location. The pose relative
+to the start does not change with the declination.
+
+|`zuptSettings` (default: no ZUPT)
+|See <<ZUPT hook>>.
+
+|`poseAvailableListener`, `accuracyChangedListener`
+|Notified on the collector thread.
+|===
+
+`start()` resets the pose processor, the attitude filter and the ZUPT statistics before starting the sensors, so a
+restart begins again at the configured initial location and velocity whatever a previous run estimated. It returns
+`false` when a required sensor is not available and throws `IllegalStateException` when already running. `stop()` keeps
+the last estimated pose available until the next `start()`.
+
+No location is needed for the relative pose. With one, gravity is evaluated at that location, `getNedFrame` and
+`getEcefFrame` return the absolute frame, and the fused sources can use the World Magnetic Model.
+
+*Threading.* Listeners are invoked on the collector background thread with reused instances: copy the
+`EuclideanTransformation3D` if it must outlive the call and marshal to the UI thread before updating views (see
+xref:sensor-collectors.adoc#threading[Threading]). `getVelocity`, `getNedFrame`, `getEcefFrame` and
+`timeIntervalSeconds` share one lock with the processing of a sample and with the reset done by `start()`, so they can be
+called from any thread and always return the state of a complete sample; call them from within `onPoseAvailable` to get
+the values of the notified pose. The listener runs while that lock is held, so it must return quickly and must not wait
+for another thread that calls the estimator. `LocalPoseProcessor` itself is not thread-safe and allocates nothing per
+sample.
+
+== Usage
 
 [source,kotlin]
 ----
 val estimator = LocalPoseEstimator(
     context,
-    initialLocation = location,
-    estimatePoseTransformation = true,
-    zuptSettings = ZuptSettings(processorType = ZuptProcessorType.ADAPTIVE),
-    poseAvailableListener = { _, currentFrame, _, _, timestamp, transformation ->
-        // currentFrame: ECEFFrame with position, velocity and attitude
+    initialLocation = location, // optional: null gives the relative pose only
+    attitudeSource = LocalPoseEstimator.AttitudeSource.ROTATION_VECTOR,
+    zuptSettings = ZuptSettings(processorType = ZuptProcessorType.SOFT),
+    poseAvailableListener = { estimator, timestamp, poseTransformation ->
+        // collector thread. poseTransformation: start frame, ENU-style axes, meters.
+        // The instance is reused: copy its rotation and translation if they must outlive the call.
+        val nedFrame = NEDFrame()
+        if (estimator.getNedFrame(nedFrame)) {
+            // nedFrame.latitude and nedFrame.longitude (radians), nedFrame.height (meters)
+        }
     }
 )
 estimator.start()
 // ...
 estimator.stop()
 ----
+
+The processor alone, with an attitude from any source:
+
+[source,kotlin]
+----
+val processor = LocalPoseProcessor(initialLocation = location)
+// for every sample; returns false for the first one and when the timestamp did not advance
+if (processor.process(nedAttitude, accelerometerMeasurement, timestampNanoseconds)) {
+    val pose = processor.poseTransformation
+}
+----
+
+[#accuracy]
+== Measured accuracy
+
+`PoseScenariosTest` (see xref:simulation-tests.adoc[Simulation tests]) runs the processor for 10 s at 50, 200 and 500 Hz
+on ideal simulated data from five start attitudes (flat, upright portrait, yaw 90°, upright and yaw 90°, and one with
+distinct yaw, pitch and roll), comparing the displacement with the truth at every sample in the local NED frame and in
+the start frame.
+
+* *True attitude.* The position error stays below 1 cm (the acceptance criterion of issue #16) at every sample, for every
+  start attitude and rate. The worst case is 0.111 mm, for a translation on three axes while the device rotates at 50 Hz
+  (0.007 mm at 200 Hz and 0.001 mm at 500 Hz, the second-order error of the trapezoidal rule). A static device stays
+  within 0.009 mm and a 1 m translation and return within 0.026 mm.
+* *Complementary source on ideal data.* A static device stays within 0.008 mm. During motion the error is 1.97 m to
+  1.99 m for the translation and return and 3.64 m to 3.68 m for the translation with rotation (asserted bounds 2.2 m and
+  4.0 m, with velocity bounds of 0.5 m/s and 0.7 m/s). This is a limit of the attitude source, not of the pose pipeline:
+  the filter corrects its tilt towards the accelerometer direction, which during a translation is gravity plus the linear
+  acceleration (0.2 to 0.8 m/s^2^ here, below its acceleration gate), so a fraction of gravity leaks into the horizontal
+  acceleration and is integrated twice.
+* *Kalman source on ideal data.* A static device stays within 0.008 mm from every start attitude. During the translation
+  and return the error is 1.28 m to 1.29 m (asserted bounds 1.45 m and 0.72 m/s), for the same reason: the filter takes
+  part of the linear acceleration for a change of tilt. The translation with rotation and the `ROTATION_VECTOR` source
+  (which needs a device) are not covered by a scenario.
+* *Restart.* After drifting more than 1 m with an injected accelerometer bias, `reset()` returns the displacement to
+  exactly zero and `getNedFrame` to the configured latitude, longitude and height.
+
+[#limits]
+== Assumptions and limits
+
+* *Flat earth.* The navigation frame is a tangent plane fixed at the start. Earth rotation (Coriolis) and transport rate
+  are ignored: about 10^-4^ m/s^2^ at walking speed, two orders of magnitude below the accelerometer bias of a phone. The
+  derived absolute frames use stem:[C_n^e] at the start, so the curvature of the Earth adds a height error of
+  stem:[d^2 / 2R] (0.8 mm at 100 m from the start). The pipeline is meant for displacements of tens of meters, not for
+  vehicle navigation.
+* *Constant gravity.* The norm is evaluated once and the direction is the down axis of the tangent plane.
+* *Drift.* Position is a double integration, so every error grows with time:
++
+[cols="2,2,2",options="header"]
+|===
+|Error source
+|Position error
+|After 10 s
+
+|Tilt error stem:[\delta\theta]
+|stem:[\tfrac{1}{2}\, g \sin(\delta\theta)\, t^2]
+|0.85 m for 0.1°
+
+|Accelerometer bias stem:[b]
+|stem:[\tfrac{1}{2}\, b\, t^2]
+|2 m for 0.04 m/s^2^
+
+|Initial velocity error stem:[\delta v]
+|stem:[\delta v\, t]
+|1 m for 0.1 m/s
+|===
++
+The pipeline has no way to observe these errors by itself. No calibration is applied beyond the bias Android reports
+for the uncalibrated sensor types.
+* *Heading.* The start frame depends on the heading of the first sample only; a later heading error of the attitude
+  source rotates the measured acceleration and therefore the trajectory. When `useWorldMagneticModel` is `false`, or
+  there is no initial location, the north of the attitude is magnetic north; the declination is evaluated once, so it is
+  not updated if the device travels far or the estimator runs for years.
+* *Face down start.* The initial heading falls back to zero (see <<Start frame: quaternion heading removal>>).
+* *Not validated on a device.* The numbers above come from simulation. 6DoF with real phone sensors is expected to
+  drift by meters within seconds.
+
+[#fusion]
+== Fusing the output with external positions
+
+The absolute NED and ECEF frames exist so that the inertial result can be combined with a position source that is
+accurate in the long term but slow or noisy (Wi-Fi or Bluetooth indoor positioning, GNSS, a known landmark). The IMU
+gives a smooth, high-rate displacement that is accurate for a few seconds; the external source bounds the drift. The
+library does not implement that fusion filter; it provides the inertial side in a frame the other source can use:
+
+. Create the estimator with the first external fix as `initialLocation`.
+. Between fixes, read `getEcefFrame` (or `getNedFrame`) within `onPoseAvailable`: it is the fix propagated by the
+  inertial displacement, stem:[p^e = p_0^e + C_n^e d].
+. When a new fix arrives at time stem:[t_f], re-anchor the inertial result. Either create a new estimator with the fix as
+  `initialLocation` (position, velocity and attitude filter start again; `initialVelocity` can carry the last NED
+  velocity of `getNedFrame` if it is trusted), or keep the estimator running and apply the correction as an offset in ECEF:
+  stem:[p_{fused}(t) = p_{fix} + \big(p^e(t) - p^e(t_f)\big)].
+. Weight both sources by their uncertainty: the inertial position error grows quadratically with the time since the last
+  anchor (table above), so even a fix with an error of several meters dominates after a few seconds. A Kalman filter
+  with position and velocity states, driven by the inertial acceleration and corrected by the fixes, is the usual
+  formulation (Groves chapter 14).
+
+ECEF is convenient because every source can be converted to it without knowing the start of the other; use the NED
+frame when latitude, longitude and height are needed.
+
+== References
+
+* P. D. Groves, _Principles of GNSS, Inertial, and Multisensor Integrated Navigation Systems_, 2nd ed.: section 2.1.3
+  (local navigation frame), section 2.2 (frame transformations, eq. 2.150 for stem:[C_n^e]), eq. 2.134 to 2.139 (gravity
+  model), sections 5.3 and 5.4 (navigation equations, eq. 5.46 and 5.100), chapter 14 (INS/GNSS integration) and
+  section 15.3 (zero-velocity updates).
+* The swing-twist decomposition of a quaternion: P. Dobrowolski, "Swing-twist decomposition in Clifford algebra", 2015,
+  https://arxiv.org/abs/1506.05481.
+* xref:complementary-attitude.adoc[Complementary attitude filter], xref:kalman-attitude.adoc[Kalman attitude filter],
+  xref:zupt.adoc[ZUPT] and xref:simulation-tests.adoc[Simulation tests].

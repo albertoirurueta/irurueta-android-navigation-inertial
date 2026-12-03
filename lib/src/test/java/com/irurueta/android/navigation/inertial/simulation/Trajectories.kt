@@ -135,24 +135,33 @@ object Trajectories {
     }
 
     /**
-     * Translation along the ENU east axis and back, with constant (identity, flat) attitude.
-     * Position is `p(t) = A/2 (1 - cos(2π t / T))`, hence it starts and ends at the origin with
-     * zero velocity, peaking at [amplitudeMeters] at `t = T/2`. Velocity is
+     * Translation along the ENU east axis and back, with constant attitude (identity, flat, by
+     * default). Position is `p(t) = A/2 (1 - cos(2π t / T))`, hence it starts and ends at the
+     * origin with zero velocity, peaking at [amplitudeMeters] at `t = T/2`. Velocity is
      * `v(t) = A π / T sin(2π t / T)` and acceleration `a(t) = A/2 (2π/T)² cos(2π t / T)`.
+     *
+     * The motion is defined in ENU, so it is the same whatever the [attitude]; only the device
+     * axes on which the sensors observe it change.
      *
      * @param amplitudeMeters peak displacement in meters.
      * @param periodSeconds duration of the whole out-and-back motion, in seconds (positive).
+     * @param attitude constant device-to-ENU attitude held during the whole motion.
      * @return trajectory whose duration equals [periodSeconds].
      * @throws IllegalArgumentException if [periodSeconds] is not positive.
      */
-    fun slowTranslationAndReturn(amplitudeMeters: Double, periodSeconds: Double): Trajectory {
+    fun slowTranslationAndReturn(
+        amplitudeMeters: Double,
+        periodSeconds: Double,
+        attitude: Quaternion = Quaternion(1.0, 0.0, 0.0, 0.0)
+    ): Trajectory {
         require(periodSeconds > 0.0) { "periodSeconds must be positive" }
         val w = 2.0 * PI / periodSeconds
+        val q = toArray(attitude)
         return object : Trajectory {
             override val durationSeconds = periodSeconds
 
             override fun truthAt(t: Double) = TruthState(
-                Quaternion(1.0, 0.0, 0.0, 0.0),
+                fromArray(q),
                 doubleArrayOf(amplitudeMeters / 2.0 * (1.0 - cos(w * t)), 0.0, 0.0),
                 doubleArrayOf(amplitudeMeters / 2.0 * w * sin(w * t), 0.0, 0.0)
             )
@@ -161,6 +170,68 @@ object Trajectories {
 
             override fun accelerationEnu(t: Double) =
                 doubleArrayOf(amplitudeMeters / 2.0 * w * w * cos(w * t), 0.0, 0.0)
+        }
+    }
+
+    /**
+     * Sinusoidal translation on the three ENU axes while the device rotates at a constant rate
+     * about a fixed body axis.
+     *
+     * Each ENU axis `i` (east, north, up) moves independently as
+     * `p_i(t) = A_i/2 (1 - cos(w_i t))` with `w_i = 2π / T_i`, so the device starts at the origin
+     * with zero velocity and comes back to it, again with zero velocity, every `T_i` seconds.
+     * Velocity is `v_i(t) = A_i/2 w_i sin(w_i t)` and acceleration
+     * `a_i(t) = A_i/2 w_i² cos(w_i t)`.
+     *
+     * Attitude is `q(t) = q0 ⊗ exp(ω t)`: body increments multiply on the right and the angular
+     * rate in the device frame is the constant `ω = rateRadPerSec * axis / |axis|`. Translation and
+     * rotation are independent (the translation is defined in ENU), so the specific force seen
+     * by the device mixes both.
+     *
+     * @param amplitudesMeters peak displacement `[east, north, up]` in meters.
+     * @param periodsSeconds period `[east, north, up]` of each axis motion, in seconds (positive).
+     * @param axis body rotation axis `[x, y, z]`; it is normalized (must not be zero).
+     * @param rateRadPerSec angular rate about [axis], in rad/s.
+     * @param start attitude at `t = 0` (device-to-ENU), identity (flat) by default.
+     * @param duration duration in seconds.
+     * @return trajectory.
+     * @throws IllegalArgumentException if [amplitudesMeters], [periodsSeconds] or [axis] do not
+     * have 3 elements, if any period is not positive or if [axis] is zero.
+     */
+    fun translationWithRotation(
+        amplitudesMeters: DoubleArray,
+        periodsSeconds: DoubleArray,
+        axis: DoubleArray,
+        rateRadPerSec: Double,
+        start: Quaternion = Quaternion(1.0, 0.0, 0.0, 0.0),
+        duration: Double = DEFAULT_DURATION_SECONDS
+    ): Trajectory {
+        require(amplitudesMeters.size == 3) { "amplitudesMeters must have 3 elements" }
+        require(periodsSeconds.size == 3) { "periodsSeconds must have 3 elements" }
+        require(periodsSeconds.all { it > 0.0 }) { "periodsSeconds must be positive" }
+        require(axis.size == 3) { "axis must have 3 elements" }
+        val norm = sqrt(axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2])
+        require(norm > 0.0) { "axis must not be zero" }
+        val halfAmplitude = DoubleArray(3) { amplitudesMeters[it] / 2.0 }
+        val w = DoubleArray(3) { 2.0 * PI / periodsSeconds[it] }
+        val rate = DoubleArray(3) { axis[it] / norm * rateRadPerSec }
+        val q0 = toArray(start)
+        return object : Trajectory {
+            override val durationSeconds = duration
+
+            override fun truthAt(t: Double): TruthState {
+                val dq = expRotationVector(DoubleArray(3) { rate[it] * t })
+                return TruthState(
+                    fromArray(multiply(q0, dq)),
+                    DoubleArray(3) { halfAmplitude[it] * (1.0 - cos(w[it] * t)) },
+                    DoubleArray(3) { halfAmplitude[it] * w[it] * sin(w[it] * t) }
+                )
+            }
+
+            override fun angularRateDevice(t: Double) = rate.copyOf()
+
+            override fun accelerationEnu(t: Double) =
+                DoubleArray(3) { halfAmplitude[it] * w[it] * w[it] * cos(w[it] * t) }
         }
     }
 

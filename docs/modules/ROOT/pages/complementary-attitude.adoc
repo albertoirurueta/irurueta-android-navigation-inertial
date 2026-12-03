@@ -5,8 +5,8 @@ NOTE: This documentation was generated with the assistance of AI. Please report 
 
 `ComplementaryAttitudeProcessor` (package `processors.attitude`) estimates the attitude of the device by fusing the
 gyroscope with the direction of gravity and, optionally, the Earth magnetic field. It is wrapped by
-`ComplementaryAttitudeEstimator` (package `estimators.attitude`), which collects the sensors, and it is the attitude
-source of the fused pose processors (see xref:pose-estimators.adoc[Pose estimators]).
+`ComplementaryAttitudeEstimator` (package `estimators.attitude`), which collects the sensors, and it is one of the
+attitude sources of `LocalPoseEstimator` (`AttitudeSource.COMPLEMENTARY`, see xref:pose-estimators.adoc[Pose estimators]).
 
 It replaces the former fused, leveled-relative and double-fused processors. Those applied the gyroscope increment on the
 wrong side of the quaternion, used per-sample gains whose time constant changed tenfold between 50 and 500 Hz, and

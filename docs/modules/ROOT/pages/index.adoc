@@ -27,8 +27,8 @@ attitude and pose estimators on them in real time.
   fused and double-fused attitude, and Kalman-filter based attitude. See
   xref:attitude-estimators.adoc[Attitude estimators], xref:complementary-attitude.adoc[Complementary attitude filter] and
   xref:kalman-attitude.adoc[Kalman attitude filter].
-* *Pose estimators* -- 6DOF (attitude + position) estimation in ECEF, local plane or relative frames. See
-  xref:pose-estimators.adoc[Pose estimators].
+* *Pose estimator* -- 6DOF (attitude + position) estimation relative to the start in a local tangent plane, with
+  absolute NED/ECEF frames derived when an initial location is given. See xref:pose-estimators.adoc[Pose estimators].
 * *ZUPT (Zero Velocity Update)* -- detection of stationary periods to limit velocity drift in pose estimation. See
   xref:zupt.adoc[ZUPT].
 * *Helpers and services* -- location, location permissions, sensor availability, gravity at a

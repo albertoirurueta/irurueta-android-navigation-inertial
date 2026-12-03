@@ -3,7 +3,8 @@
 NOTE: This documentation was generated with the assistance of AI. Please report any inaccuracies.
 
 The sample app has no navigation graph: `MainActivity` starts each estimator activity with an explicit `Intent`
-carrying the estimator configuration as extras, and the back action returns to `MainActivity`.
+carrying the estimator configuration as extras (the pose screen takes none), and the back action returns to
+`MainActivity`.
 
 [mermaid]
 ....
@@ -11,6 +12,6 @@ flowchart LR
     M["MainActivity"] --> LEV["Leveling\nLevelingEstimatorActivity"]
     M --> REL["Relative attitude\nRelativeGyroscope"]
     M --> ABS["Absolute attitude\nGeomagnetic / Complementary\nAttitudeEstimator / Kalman\n(magnetometer switch)"]
-    M --> POSE["Pose\nPoseEstimatorActivity\nLocalPose / RelativePose"]
+    M --> POSE["Pose\nLocalPoseEstimatorActivity\n(attitude-source selector)"]
     M --> REC["Sensor recorder\nSensorRecorderActivity"]
 ....

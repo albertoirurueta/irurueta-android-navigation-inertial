@@ -25,6 +25,12 @@ import com.irurueta.android.navigation.inertial.collectors.measurements.Attitude
 import com.irurueta.android.navigation.inertial.collectors.measurements.GyroscopeSensorType
 import com.irurueta.android.navigation.inertial.collectors.measurements.MagnetometerSensorType
 
+/**
+ * Launcher screen of the sample app. It shows one button per demo screen (leveling, relative and
+ * geomagnetic attitude, Android and Kalman attitude, complementary attitude, local pose and sensor
+ * recorder) and starts the screen of the pressed button with the sensor types and modes that
+ * screen is configured with. The screen itself estimates nothing.
+ */
 class MainActivity : AppCompatActivity() {
 
     private var gravityLevelingButton: AppCompatButton? = null
@@ -76,11 +82,7 @@ class MainActivity : AppCompatActivity() {
 
     private var kalmanAbsoluteAttitudeEstimatorButton: AppCompatButton? = null
 
-    private var poseEstimatorButton: AppCompatButton? = null
-
     private var localPoseEstimatorButton: AppCompatButton? = null
-
-    private var relativePoseEstimatorButton: AppCompatButton? = null
 
     private var complementaryGravityTiltAndHeadingButton: AppCompatButton? = null
 
@@ -529,24 +531,10 @@ class MainActivity : AppCompatActivity() {
             startActivity(intent)
         }
 
-        poseEstimatorButton =
-            findViewById(com.irurueta.android.navigation.inertial.app.R.id.pose_estimator_button)
-        poseEstimatorButton?.setOnClickListener {
-            val intent = Intent(this@MainActivity, PoseEstimatorActivity::class.java)
-            startActivity(intent)
-        }
-
         localPoseEstimatorButton =
             findViewById(com.irurueta.android.navigation.inertial.app.R.id.local_pose_estimator_button)
         localPoseEstimatorButton?.setOnClickListener {
             val intent = Intent(this@MainActivity, LocalPoseEstimatorActivity::class.java)
-            startActivity(intent)
-        }
-
-        relativePoseEstimatorButton =
-            findViewById(com.irurueta.android.navigation.inertial.app.R.id.relative_pose_estimator_button)
-        relativePoseEstimatorButton?.setOnClickListener {
-            val intent = Intent(this@MainActivity, RelativePoseEstimatorActivity::class.java)
             startActivity(intent)
         }
     }

@@ -17,116 +17,96 @@
 package com.irurueta.android.navigation.inertial.estimators.pose
 
 import android.content.Context
-import android.hardware.Sensor
-import android.hardware.SensorManager
 import android.location.Location
 import android.os.SystemClock
-import com.irurueta.android.navigation.inertial.collectors.AccelerometerGravityGyroscopeAndMagnetometerSyncedSensorCollector
 import com.irurueta.android.navigation.inertial.collectors.AccelerometerGyroscopeAndMagnetometerSyncedSensorCollector
 import com.irurueta.android.navigation.inertial.collectors.AttitudeAccelerometerAndGyroscopeSyncedSensorCollector
 import com.irurueta.android.navigation.inertial.collectors.SensorDelay
-import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerGravityGyroscopeAndMagnetometerSyncedSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerGyroscopeAndMagnetometerSyncedSensorMeasurement
+import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorType
 import com.irurueta.android.navigation.inertial.collectors.measurements.AttitudeAccelerometerAndGyroscopeSyncedSensorMeasurement
+import com.irurueta.android.navigation.inertial.collectors.measurements.AttitudeSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.AttitudeSensorType
+import com.irurueta.android.navigation.inertial.collectors.measurements.GyroscopeSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.GyroscopeSensorType
 import com.irurueta.android.navigation.inertial.collectors.measurements.MagnetometerSensorType
 import com.irurueta.android.navigation.inertial.collectors.measurements.SensorAccuracy
 import com.irurueta.android.navigation.inertial.collectors.measurements.SensorType
-import com.irurueta.android.navigation.inertial.processors.filters.LowPassAveragingFilter
-import com.irurueta.android.navigation.inertial.processors.filters.MedianAveragingFilter
+import com.irurueta.android.navigation.inertial.estimators.pose.LocalPoseEstimator.AttitudeSource
+import com.irurueta.android.navigation.inertial.processors.attitude.AttitudeProcessor
 import com.irurueta.android.navigation.inertial.processors.attitude.ComplementaryAttitudeProcessor
-import com.irurueta.android.navigation.inertial.processors.pose.AttitudeLocalPoseProcessor
-import com.irurueta.android.navigation.inertial.processors.pose.FusedLocalPoseProcessor
+import com.irurueta.android.navigation.inertial.processors.attitude.KalmanAbsoluteAttitudeProcessor
+import com.irurueta.android.navigation.inertial.processors.pose.LocalPoseProcessor
+import com.irurueta.android.navigation.inertial.processors.pose.zupt.NonAdaptiveZuptProcessor
+import com.irurueta.android.navigation.inertial.processors.pose.zupt.NoneZuptProcessor
+import com.irurueta.android.navigation.inertial.processors.pose.zupt.ZuptProcessor
+import com.irurueta.android.navigation.inertial.processors.pose.zupt.ZuptProcessorType
 import com.irurueta.android.navigation.inertial.processors.pose.zupt.ZuptSettings
+import com.irurueta.android.navigation.inertial.simulation.SensorFrame
 import com.irurueta.android.testutils.getPrivateProperty
 import com.irurueta.android.testutils.setPrivateProperty
+import com.irurueta.android.navigation.inertial.toNEDPosition
 import com.irurueta.geometry.EuclideanTransformation3D
+import com.irurueta.geometry.Quaternion
 import com.irurueta.navigation.frames.ECEFFrame
+import com.irurueta.navigation.frames.NEDFrame
 import com.irurueta.navigation.frames.NEDVelocity
-import com.irurueta.navigation.inertial.calibration.AccelerationTriad
+import com.irurueta.navigation.inertial.wmm.WMMEarthMagneticFluxDensityEstimator
 import com.irurueta.navigation.inertial.wmm.WorldMagneticModel
-import com.irurueta.statistics.UniformRandomizer
-import com.irurueta.units.Acceleration
-import com.irurueta.units.AccelerationUnit
-import io.mockk.Called
 import io.mockk.every
 import io.mockk.impl.annotations.MockK
 import io.mockk.junit4.MockKRule
-import io.mockk.justRun
+import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.spyk
 import io.mockk.verify
-import org.junit.Assert.*
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 import java.util.Date
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.math.sqrt
 
+@RunWith(RobolectricTestRunner::class)
 class LocalPoseEstimatorTest {
 
     @get:Rule
     val mockkRule = MockKRule(this)
 
-    @MockK(relaxUnitFun = true)
-    private lateinit var poseAvailableListener: LocalPoseEstimator.OnPoseAvailableListener
-
-    @MockK(relaxUnitFun = true)
-    private lateinit var accuracyChangedListener: LocalPoseEstimator.OnAccuracyChangedListener
-
-    @MockK
-    private lateinit var location: Location
-
     @MockK
     private lateinit var context: Context
 
-    @MockK
-    private lateinit var sensorManager: SensorManager
-
-    @MockK
-    private lateinit var accelerometerSensor: Sensor
-
-    @MockK
-    private lateinit var gravitySensor: Sensor
-
-    @MockK
-    private lateinit var gyroscopeSensor: Sensor
-
-    @MockK
-    private lateinit var magnetometerSensor: Sensor
-
-    @MockK
-    private lateinit var attitudeSensor: Sensor
-
     @Test
     fun constructor_whenRequiredProperties_setsDefaultValues() {
-        val initialLocation = getLocation()
-        val estimator = LocalPoseEstimator(context, initialLocation)
+        val estimator = LocalPoseEstimator(context)
 
-        // check
         assertSame(context, estimator.context)
-        assertSame(initialLocation, estimator.initialLocation)
+        assertNull(estimator.initialLocation)
         assertEquals(NEDVelocity(), estimator.initialVelocity)
         assertEquals(SensorDelay.FASTEST, estimator.sensorDelay)
-        assertTrue(estimator.useAttitudeSensor)
-        assertFalse(estimator.useAccelerometerForAttitudeEstimation)
+        assertEquals(AttitudeSource.ROTATION_VECTOR, estimator.attitudeSource)
         assertEquals(
             AccelerometerSensorType.ACCELEROMETER_UNCALIBRATED,
             estimator.accelerometerSensorType
         )
+        assertEquals(GyroscopeSensorType.GYROSCOPE_UNCALIBRATED, estimator.gyroscopeSensorType)
         assertEquals(
             MagnetometerSensorType.MAGNETOMETER_UNCALIBRATED,
             estimator.magnetometerSensorType
         )
-        assertNotNull(estimator.accelerometerAveragingFilter)
-        assertTrue(estimator.accelerometerAveragingFilter is LowPassAveragingFilter)
-        assertEquals(GyroscopeSensorType.GYROSCOPE_UNCALIBRATED, estimator.gyroscopeSensorType)
-        assertNull(estimator.worldMagneticModel)
-        assertNull(estimator.timestamp)
-        assertFalse(estimator.useWorldMagneticModel)
-        assertFalse(estimator.estimatePoseTransformation)
-        assertNull(estimator.poseAvailableListener)
-        assertNull(estimator.accuracyChangedListener)
         assertEquals(
             ComplementaryAttitudeProcessor.DEFAULT_TILT_TIME_CONSTANT,
             estimator.tiltTimeConstant,
@@ -148,1677 +128,1056 @@ class LocalPoseEstimatorTest {
             estimator.magnetometerNormTolerance,
             0.0
         )
-        assertNotNull(estimator.zuptSettings)
+        assertTrue(estimator.useWorldMagneticModel)
+        assertEquals(0.0, estimator.rotationVectorDeclination, 0.0)
+        assertNull(estimator.worldMagneticModel)
+        assertNull(estimator.timestamp)
+        assertEquals(ZuptSettings(), estimator.zuptSettings)
+        assertNull(estimator.poseAvailableListener)
+        assertNull(estimator.accuracyChangedListener)
+        assertEquals(0.0, estimator.timeIntervalSeconds, 0.0)
+        assertFalse(estimator.running)
+
+        val velocity = DoubleArray(3)
+        estimator.getVelocity(velocity)
+        assertArrayEquals(doubleArrayOf(0.0, 0.0, 0.0), velocity, 0.0)
     }
 
     @Test
-    fun constructor_whenAllProperties_setsExpectedValues() {
-        val initialLocation = getLocation()
-        val initialVelocity = NEDVelocity()
-        val accelerometerAveragingFilter =
-            MedianAveragingFilter<AccelerationUnit, Acceleration, AccelerationTriad>()
-        val worldMagneticModel = WorldMagneticModel()
-        val timestamp = Date()
-        val zuptSettings = ZuptSettings()
+    fun constructor_whenRotationVector_buildsOnlyRotationVectorPipeline() {
+        val location = createLocation()
+        val initialVelocity = NEDVelocity(1.0, 2.0, 3.0)
         val estimator = LocalPoseEstimator(
             context,
-            initialLocation,
+            location,
             initialVelocity,
-            SensorDelay.NORMAL,
-            useAttitudeSensor = false,
-            useAccelerometerForAttitudeEstimation = true,
+            SensorDelay.GAME,
+            AttitudeSource.ROTATION_VECTOR,
             AccelerometerSensorType.ACCELEROMETER,
-            MagnetometerSensorType.MAGNETOMETER,
-            accelerometerAveragingFilter,
-            GyroscopeSensorType.GYROSCOPE,
-            worldMagneticModel,
-            timestamp,
-            useWorldMagneticModel = true,
-            tiltTimeConstant = 2.5,
-            headingTimeConstant = 6.0,
+            GyroscopeSensorType.GYROSCOPE
+        )
+
+        assertEquals(initialVelocity, estimator.initialVelocity)
+        assertEquals(SensorDelay.GAME, estimator.sensorDelay)
+
+        val collector = requireNotNull(estimator.rotationVectorCollector())
+        assertEquals(AttitudeSensorType.ABSOLUTE_ATTITUDE, collector.attitudeSensorType)
+        assertEquals(AccelerometerSensorType.ACCELEROMETER, collector.accelerometerSensorType)
+        assertEquals(GyroscopeSensorType.GYROSCOPE, collector.gyroscopeSensorType)
+        assertEquals(SensorDelay.GAME, collector.attitudeSensorDelay)
+        assertEquals(SensorDelay.GAME, collector.accelerometerSensorDelay)
+        assertEquals(SensorDelay.GAME, collector.gyroscopeSensorDelay)
+        assertNotNull(collector.measurementListener)
+        assertNotNull(collector.accuracyChangedListener)
+
+        assertNull(estimator.fusedCollector())
+        assertNotNull(estimator.rotationVectorProcessor())
+        assertNull(estimator.complementaryProcessor())
+        assertNull(estimator.kalmanProcessor())
+        assertTrue(estimator.rotationVectorZuptProcessor() is NoneZuptProcessor)
+        assertNull(estimator.fusedZuptProcessor())
+    }
+
+    @Test
+    fun constructor_whenComplementary_buildsOnlyFusedPipelineWithComplementaryProcessor() {
+        val location = createLocation()
+        val worldMagneticModel = WorldMagneticModel()
+        val timestamp = Date()
+        val estimator = LocalPoseEstimator(
+            context,
+            location,
+            sensorDelay = SensorDelay.UI,
+            attitudeSource = AttitudeSource.COMPLEMENTARY,
+            accelerometerSensorType = AccelerometerSensorType.ACCELEROMETER,
+            gyroscopeSensorType = GyroscopeSensorType.GYROSCOPE,
+            magnetometerSensorType = MagnetometerSensorType.MAGNETOMETER,
+            tiltTimeConstant = 2.0,
+            headingTimeConstant = 8.0,
             stepType = ComplementaryAttitudeProcessor.StepType.EULER,
             accelerationGate = 0.5,
             magnetometerNormTolerance = 0.2,
-            estimatePoseTransformation = true,
-            poseAvailableListener,
-            accuracyChangedListener,
-            zuptSettings = zuptSettings
+            useWorldMagneticModel = true,
+            worldMagneticModel = worldMagneticModel,
+            timestamp = timestamp
         )
 
-        // check
-        assertSame(context, estimator.context)
-        assertSame(initialLocation, estimator.initialLocation)
-        assertSame(initialVelocity, estimator.initialVelocity)
-        assertEquals(SensorDelay.NORMAL, estimator.sensorDelay)
-        assertFalse(estimator.useAttitudeSensor)
-        assertTrue(estimator.useAccelerometerForAttitudeEstimation)
-        assertEquals(
-            AccelerometerSensorType.ACCELEROMETER,
-            estimator.accelerometerSensorType
-        )
-        assertEquals(
-            MagnetometerSensorType.MAGNETOMETER,
-            estimator.magnetometerSensorType
-        )
-        assertSame(accelerometerAveragingFilter, estimator.accelerometerAveragingFilter)
-        assertEquals(GyroscopeSensorType.GYROSCOPE, estimator.gyroscopeSensorType)
-        assertSame(worldMagneticModel, estimator.worldMagneticModel)
-        assertEquals(timestamp, estimator.timestamp)
-        assertTrue(estimator.useWorldMagneticModel)
-        assertTrue(estimator.estimatePoseTransformation)
-        assertSame(poseAvailableListener, estimator.poseAvailableListener)
-        assertSame(accuracyChangedListener, estimator.accuracyChangedListener)
-        assertEquals(2.5, estimator.tiltTimeConstant, 0.0)
-        assertEquals(6.0, estimator.headingTimeConstant, 0.0)
+        assertEquals(2.0, estimator.tiltTimeConstant, 0.0)
+        assertEquals(8.0, estimator.headingTimeConstant, 0.0)
         assertEquals(ComplementaryAttitudeProcessor.StepType.EULER, estimator.stepType)
         assertEquals(0.5, estimator.accelerationGate, 0.0)
         assertEquals(0.2, estimator.magnetometerNormTolerance, 0.0)
-        assertSame(zuptSettings, estimator.zuptSettings)
-
-        val fusedProcessor: FusedLocalPoseProcessor? =
-            estimator.getPrivateProperty("fusedProcessor")
-        requireNotNull(fusedProcessor)
-        assertSame(zuptSettings, fusedProcessor.zuptSettings)
-
-        assertSame(zuptSettings, fusedProcessor.zuptSettings)
-
-        val attitudeProcessor: AttitudeLocalPoseProcessor? =
-            estimator.getPrivateProperty("attitudeProcessor")
-        requireNotNull(attitudeProcessor)
-        assertSame(zuptSettings, attitudeProcessor.zuptSettings)
-    }
-
-    @Test
-    fun initialLocation_whenUseAttitudeSensor_returnsExpectedValue() {
-        val initialLocation = getLocation()
-        val estimator = LocalPoseEstimator(context, initialLocation, useAttitudeSensor = true)
-
-        val fusedProcessor: FusedLocalPoseProcessor? =
-            estimator.getPrivateProperty("fusedProcessor")
-        requireNotNull(fusedProcessor)
-        val fusedProcessorSpy = spyk(fusedProcessor)
-        estimator.setPrivateProperty("fusedProcessor", fusedProcessorSpy)
-
-        val attitudeProcessor: AttitudeLocalPoseProcessor? =
-            estimator.getPrivateProperty("attitudeProcessor")
-        requireNotNull(attitudeProcessor)
-        val attitudeProcessorSpy = spyk(attitudeProcessor)
-        estimator.setPrivateProperty("attitudeProcessor", attitudeProcessorSpy)
-
-        assertSame(initialLocation, estimator.initialLocation)
-
-        verify(exactly = 1) { attitudeProcessorSpy.initialLocation }
-        verify { fusedProcessorSpy wasNot Called }
-        verify { fusedProcessorSpy wasNot Called }
-
-        assertSame(initialLocation, attitudeProcessor.initialLocation)
-        assertSame(initialLocation, fusedProcessor.initialLocation)
-        assertSame(initialLocation, fusedProcessor.initialLocation)
-    }
-
-    @Test
-    fun initialLocation_whenNotUseAttitudeSensorAndUseAccelerometerForAttitudeEstimation_returnsExpectedValue() {
-        val initialLocation = getLocation()
-        val estimator = LocalPoseEstimator(
-            context,
-            initialLocation,
-            useAttitudeSensor = false,
-            useAccelerometerForAttitudeEstimation = true
-        )
-
-        val fusedProcessor: FusedLocalPoseProcessor? =
-            estimator.getPrivateProperty("fusedProcessor")
-        requireNotNull(fusedProcessor)
-        val fusedProcessorSpy = spyk(fusedProcessor)
-        estimator.setPrivateProperty("fusedProcessor", fusedProcessorSpy)
-
-        val attitudeProcessor: AttitudeLocalPoseProcessor? =
-            estimator.getPrivateProperty("attitudeProcessor")
-        requireNotNull(attitudeProcessor)
-        val attitudeProcessorSpy = spyk(attitudeProcessor)
-        estimator.setPrivateProperty("attitudeProcessor", attitudeProcessorSpy)
-
-        assertSame(initialLocation, estimator.initialLocation)
-
-        verify(exactly = 1) { fusedProcessorSpy.initialLocation }
-        verify { attitudeProcessorSpy wasNot Called }
-
-        assertSame(initialLocation, attitudeProcessor.initialLocation)
-        assertSame(initialLocation, fusedProcessor.initialLocation)
-        assertSame(initialLocation, fusedProcessor.initialLocation)
-    }
-
-    @Test
-    fun initialLocation_whenNotUseAttitudeSensorAndNotUseAccelerometerForAttitudeEstimation_returnsExpectedValue() {
-        val initialLocation = getLocation()
-        val estimator = LocalPoseEstimator(
-            context,
-            initialLocation,
-            useAttitudeSensor = false,
-            useAccelerometerForAttitudeEstimation = false
-        )
-
-        val fusedProcessor: FusedLocalPoseProcessor? =
-            estimator.getPrivateProperty("fusedProcessor")
-        requireNotNull(fusedProcessor)
-        val fusedProcessorSpy = spyk(fusedProcessor)
-        estimator.setPrivateProperty("fusedProcessor", fusedProcessorSpy)
-
-        val attitudeProcessor: AttitudeLocalPoseProcessor? =
-            estimator.getPrivateProperty("attitudeProcessor")
-        requireNotNull(attitudeProcessor)
-        val attitudeProcessorSpy = spyk(attitudeProcessor)
-        estimator.setPrivateProperty("attitudeProcessor", attitudeProcessorSpy)
-
-        assertSame(initialLocation, estimator.initialLocation)
-
-        verify(exactly = 1) { fusedProcessorSpy.initialLocation }
-        verify { attitudeProcessorSpy wasNot Called }
-
-        assertSame(initialLocation, attitudeProcessor.initialLocation)
-        assertSame(initialLocation, fusedProcessor.initialLocation)
-        assertSame(initialLocation, fusedProcessor.initialLocation)
-    }
-
-    @Test
-    fun initialVelocity_whenUseAttitudeSensor_returnsExpectedValue() {
-        val initialLocation = getLocation()
-        val initialVelocity = NEDVelocity()
-        val estimator = LocalPoseEstimator(
-            context,
-            initialLocation,
-            initialVelocity,
-            useAttitudeSensor = true
-        )
-
-        val fusedProcessor: FusedLocalPoseProcessor? =
-            estimator.getPrivateProperty("fusedProcessor")
-        requireNotNull(fusedProcessor)
-        val fusedProcessorSpy = spyk(fusedProcessor)
-        estimator.setPrivateProperty("fusedProcessor", fusedProcessorSpy)
-
-        val attitudeProcessor: AttitudeLocalPoseProcessor? =
-            estimator.getPrivateProperty("attitudeProcessor")
-        requireNotNull(attitudeProcessor)
-        val attitudeProcessorSpy = spyk(attitudeProcessor)
-        estimator.setPrivateProperty("attitudeProcessor", attitudeProcessorSpy)
-
-        assertSame(initialVelocity, estimator.initialVelocity)
-
-        verify(exactly = 1) { attitudeProcessorSpy.initialVelocity }
-        verify { fusedProcessorSpy wasNot Called }
-        verify { fusedProcessorSpy wasNot Called }
-
-        assertSame(initialVelocity, attitudeProcessor.initialVelocity)
-        assertSame(initialVelocity, fusedProcessor.initialVelocity)
-        assertSame(initialVelocity, fusedProcessor.initialVelocity)
-    }
-
-    @Test
-    fun initialVelocity_whenNotUseAttitudeSensorAndUseAccelerometerForAttitudeEstimation_returnsExpectedValue() {
-        val initialLocation = getLocation()
-        val initialVelocity = NEDVelocity()
-        val estimator = LocalPoseEstimator(
-            context,
-            initialLocation,
-            initialVelocity,
-            useAttitudeSensor = false,
-            useAccelerometerForAttitudeEstimation = true
-        )
-
-        val fusedProcessor: FusedLocalPoseProcessor? =
-            estimator.getPrivateProperty("fusedProcessor")
-        requireNotNull(fusedProcessor)
-        val fusedProcessorSpy = spyk(fusedProcessor)
-        estimator.setPrivateProperty("fusedProcessor", fusedProcessorSpy)
-
-        val attitudeProcessor: AttitudeLocalPoseProcessor? =
-            estimator.getPrivateProperty("attitudeProcessor")
-        requireNotNull(attitudeProcessor)
-        val attitudeProcessorSpy = spyk(attitudeProcessor)
-        estimator.setPrivateProperty("attitudeProcessor", attitudeProcessorSpy)
-
-        assertSame(initialVelocity, estimator.initialVelocity)
-
-        verify(exactly = 1) { fusedProcessorSpy.initialVelocity }
-        verify { attitudeProcessorSpy wasNot Called }
-
-        assertSame(initialVelocity, attitudeProcessor.initialVelocity)
-        assertSame(initialVelocity, fusedProcessor.initialVelocity)
-        assertSame(initialVelocity, fusedProcessor.initialVelocity)
-    }
-
-    @Test
-    fun initialVelocity_whenNotUseAttitudeSensorAndNotUseAccelerometerForAttitudeEstimation_returnsExpectedValue() {
-        val initialLocation = getLocation()
-        val initialVelocity = NEDVelocity()
-        val estimator = LocalPoseEstimator(
-            context,
-            initialLocation,
-            initialVelocity,
-            useAttitudeSensor = false,
-            useAccelerometerForAttitudeEstimation = false
-        )
-
-        val fusedProcessor: FusedLocalPoseProcessor? =
-            estimator.getPrivateProperty("fusedProcessor")
-        requireNotNull(fusedProcessor)
-        val fusedProcessorSpy = spyk(fusedProcessor)
-        estimator.setPrivateProperty("fusedProcessor", fusedProcessorSpy)
-
-        val attitudeProcessor: AttitudeLocalPoseProcessor? =
-            estimator.getPrivateProperty("attitudeProcessor")
-        requireNotNull(attitudeProcessor)
-        val attitudeProcessorSpy = spyk(attitudeProcessor)
-        estimator.setPrivateProperty("attitudeProcessor", attitudeProcessorSpy)
-
-        assertSame(initialVelocity, estimator.initialVelocity)
-
-        verify(exactly = 1) { fusedProcessorSpy.initialVelocity }
-        verify { attitudeProcessorSpy wasNot Called }
-
-        assertSame(initialVelocity, attitudeProcessor.initialVelocity)
-        assertSame(initialVelocity, fusedProcessor.initialVelocity)
-        assertSame(initialVelocity, fusedProcessor.initialVelocity)
-    }
-
-    @Test
-    fun estimatePoseTransformation_whenUseAttitudeSensor_returnsExpectedValue() {
-        val initialLocation = getLocation()
-        val estimator = LocalPoseEstimator(
-            context,
-            initialLocation,
-            useAttitudeSensor = true
-        )
-
-        val fusedProcessor: FusedLocalPoseProcessor? =
-            estimator.getPrivateProperty("fusedProcessor")
-        requireNotNull(fusedProcessor)
-        val fusedProcessorSpy = spyk(fusedProcessor)
-        estimator.setPrivateProperty("fusedProcessor", fusedProcessorSpy)
-
-        val attitudeProcessor: AttitudeLocalPoseProcessor? =
-            estimator.getPrivateProperty("attitudeProcessor")
-        requireNotNull(attitudeProcessor)
-        val attitudeProcessorSpy = spyk(attitudeProcessor)
-        estimator.setPrivateProperty("attitudeProcessor", attitudeProcessorSpy)
-
-        assertFalse(estimator.estimatePoseTransformation)
-
-        verify(exactly = 1) { attitudeProcessorSpy.estimatePoseTransformation }
-        verify { fusedProcessorSpy wasNot Called }
-        verify { fusedProcessorSpy wasNot Called }
-
-        assertFalse(attitudeProcessor.estimatePoseTransformation)
-        assertFalse(fusedProcessor.estimatePoseTransformation)
-        assertFalse(fusedProcessor.estimatePoseTransformation)
-    }
-
-    @Test
-    fun estimatePoseTransformation_whenNotUseAttitudeSensorAndUseAccelerometerForAttitudeEstimation_returnsExpectedValue() {
-        val initialLocation = getLocation()
-        val estimator = LocalPoseEstimator(
-            context,
-            initialLocation,
-            useAttitudeSensor = false,
-            useAccelerometerForAttitudeEstimation = true
-        )
-
-        val fusedProcessor: FusedLocalPoseProcessor? =
-            estimator.getPrivateProperty("fusedProcessor")
-        requireNotNull(fusedProcessor)
-        val fusedProcessorSpy = spyk(fusedProcessor)
-        estimator.setPrivateProperty("fusedProcessor", fusedProcessorSpy)
-
-        val attitudeProcessor: AttitudeLocalPoseProcessor? =
-            estimator.getPrivateProperty("attitudeProcessor")
-        requireNotNull(attitudeProcessor)
-        val attitudeProcessorSpy = spyk(attitudeProcessor)
-        estimator.setPrivateProperty("attitudeProcessor", attitudeProcessorSpy)
-
-        assertFalse(estimator.estimatePoseTransformation)
-
-        verify(exactly = 1) { fusedProcessorSpy.estimatePoseTransformation }
-        verify { attitudeProcessorSpy wasNot Called }
-
-        assertFalse(attitudeProcessor.estimatePoseTransformation)
-        assertFalse(fusedProcessor.estimatePoseTransformation)
-        assertFalse(fusedProcessor.estimatePoseTransformation)
-    }
-
-    @Test
-    fun estimatePoseTransformation_whenNotUseAttitudeSensorAndNotUseAccelerometerForAttitudeEstimation_returnsExpectedValue() {
-        val initialLocation = getLocation()
-        val estimator = LocalPoseEstimator(
-            context,
-            initialLocation,
-            useAttitudeSensor = false,
-            useAccelerometerForAttitudeEstimation = false
-        )
-
-        val fusedProcessor: FusedLocalPoseProcessor? =
-            estimator.getPrivateProperty("fusedProcessor")
-        requireNotNull(fusedProcessor)
-        val fusedProcessorSpy = spyk(fusedProcessor)
-        estimator.setPrivateProperty("fusedProcessor", fusedProcessorSpy)
-
-        val attitudeProcessor: AttitudeLocalPoseProcessor? =
-            estimator.getPrivateProperty("attitudeProcessor")
-        requireNotNull(attitudeProcessor)
-        val attitudeProcessorSpy = spyk(attitudeProcessor)
-        estimator.setPrivateProperty("attitudeProcessor", attitudeProcessorSpy)
-
-        assertFalse(estimator.estimatePoseTransformation)
-
-        verify(exactly = 1) { fusedProcessorSpy.estimatePoseTransformation }
-        verify { attitudeProcessorSpy wasNot Called }
-
-        assertFalse(attitudeProcessor.estimatePoseTransformation)
-        assertFalse(fusedProcessor.estimatePoseTransformation)
-        assertFalse(fusedProcessor.estimatePoseTransformation)
-    }
-
-    @Test
-    fun worldMagneticModel_returnsExpectedValue() {
-        val initialLocation = getLocation()
-        val worldMagneticModel = WorldMagneticModel()
-        val estimator = LocalPoseEstimator(
-            context,
-            initialLocation,
-            worldMagneticModel = worldMagneticModel
-        )
-
-        // check default value
-        assertSame(worldMagneticModel, estimator.worldMagneticModel)
-
-        val fusedProcessor: FusedLocalPoseProcessor? =
-            estimator.getPrivateProperty("fusedProcessor")
-        requireNotNull(fusedProcessor)
-        assertSame(worldMagneticModel, fusedProcessor.worldMagneticModel)
-
-        assertSame(worldMagneticModel, fusedProcessor.worldMagneticModel)
-
-    }
-
-    @Test
-    fun useWorldMagneticModel_returnsExpectedValue() {
-        val initialLocation = getLocation()
-        val estimator = LocalPoseEstimator(
-            context,
-            initialLocation,
-            useWorldMagneticModel = true
-        )
-
-        // check default value
         assertTrue(estimator.useWorldMagneticModel)
-
-        val fusedProcessor: FusedLocalPoseProcessor? =
-            estimator.getPrivateProperty("fusedProcessor")
-        requireNotNull(fusedProcessor)
-        assertTrue(fusedProcessor.useWorldMagneticModel)
-
-        assertTrue(fusedProcessor.useWorldMagneticModel)
-
-    }
-
-    @Test
-    fun timestamp_setsExpectedValue() {
-        val initialLocation = getLocation()
-        val estimator = LocalPoseEstimator(
-            context,
-            initialLocation
-        )
-
-        // check default value
-        assertNull(estimator.timestamp)
-
-        val fusedProcessor: FusedLocalPoseProcessor? =
-            estimator.getPrivateProperty("fusedProcessor")
-        requireNotNull(fusedProcessor)
-        val fusedProcessorSpy = spyk(fusedProcessor)
-        estimator.setPrivateProperty("fusedProcessor", fusedProcessorSpy)
-
-        assertNull(fusedProcessor.currentDate)
-        assertNull(fusedProcessor.currentDate)
-
-        // set new value
-        val timestamp = Date()
-        estimator.timestamp = timestamp
-
-        // check
+        assertSame(worldMagneticModel, estimator.worldMagneticModel)
         assertSame(timestamp, estimator.timestamp)
-        verify(exactly = 1) { fusedProcessorSpy.currentDate = timestamp }
-        verify(exactly = 1) { fusedProcessorSpy.currentDate = timestamp }
+
+        val collector = requireNotNull(estimator.fusedCollector())
+        assertEquals(AccelerometerSensorType.ACCELEROMETER, collector.accelerometerSensorType)
+        assertEquals(GyroscopeSensorType.GYROSCOPE, collector.gyroscopeSensorType)
+        assertEquals(MagnetometerSensorType.MAGNETOMETER, collector.magnetometerSensorType)
+        assertEquals(SensorDelay.UI, collector.accelerometerSensorDelay)
+        assertEquals(SensorDelay.UI, collector.gyroscopeSensorDelay)
+        assertEquals(SensorDelay.UI, collector.magnetometerSensorDelay)
+        assertNotNull(collector.measurementListener)
+        assertNotNull(collector.accuracyChangedListener)
+
+        val processor = requireNotNull(estimator.complementaryProcessor())
+        assertEquals(ComplementaryAttitudeProcessor.Mode.TILT_AND_HEADING, processor.mode)
+        assertEquals(2.0, processor.tiltTimeConstant, 0.0)
+        assertEquals(8.0, processor.headingTimeConstant, 0.0)
+        assertEquals(ComplementaryAttitudeProcessor.StepType.EULER, processor.stepType)
+        assertEquals(0.5, processor.accelerationGate, 0.0)
+        assertEquals(0.2, processor.magnetometerNormTolerance, 0.0)
+        assertTrue(processor.useWorldMagneticModel)
+        assertSame(worldMagneticModel, processor.worldMagneticModel)
+        assertSame(timestamp, processor.currentDate)
+
+        assertNull(estimator.rotationVectorCollector())
+        assertNull(estimator.rotationVectorProcessor())
+        assertNull(estimator.kalmanProcessor())
+        assertNull(estimator.rotationVectorZuptProcessor())
+        assertTrue(estimator.fusedZuptProcessor() is NoneZuptProcessor)
     }
 
     @Test
-    fun timeIntervalSeconds_whenUseAttitudeSensor_returnsNull() {
-        val initialLocation = getLocation()
-        val estimator =
-            LocalPoseEstimator(context, initialLocation, useAttitudeSensor = true)
-
-        val fusedProcessor: FusedLocalPoseProcessor? =
-            estimator.getPrivateProperty("fusedProcessor")
-        requireNotNull(fusedProcessor)
-        val fusedProcessorSpy = spyk(fusedProcessor)
-        estimator.setPrivateProperty("fusedProcessor", fusedProcessorSpy)
-
-        val attitudeProcessor: AttitudeLocalPoseProcessor? =
-            estimator.getPrivateProperty("attitudeProcessor")
-        requireNotNull(attitudeProcessor)
-        val attitudeProcessorSpy = spyk(attitudeProcessor)
-        estimator.setPrivateProperty("attitudeProcessor", attitudeProcessorSpy)
-
-        assertNull(estimator.timeIntervalSeconds)
-
-        verify { fusedProcessorSpy wasNot Called }
-        verify { fusedProcessorSpy wasNot Called }
-    }
-
-    @Test
-    fun timeIntervalSeconds_whenNotUseAttitudeSensorAndUseAccelerometerForAttitudeEstimation_returnsExpectedValue() {
-        val initialLocation = getLocation()
+    fun constructor_whenKalman_buildsOnlyFusedPipelineWithKalmanProcessor() {
+        val location = createLocation()
+        val worldMagneticModel = WorldMagneticModel()
+        val timestamp = Date()
         val estimator = LocalPoseEstimator(
             context,
-            initialLocation,
-            useAttitudeSensor = false,
-            useAccelerometerForAttitudeEstimation = true
+            location,
+            attitudeSource = AttitudeSource.KALMAN,
+            useWorldMagneticModel = true,
+            worldMagneticModel = worldMagneticModel,
+            timestamp = timestamp
         )
 
-        val fusedProcessor: FusedLocalPoseProcessor? =
-            estimator.getPrivateProperty("fusedProcessor")
-        requireNotNull(fusedProcessor)
-        val fusedProcessorSpy = spyk(fusedProcessor)
-        estimator.setPrivateProperty("fusedProcessor", fusedProcessorSpy)
+        assertNotNull(estimator.fusedCollector())
 
-        every { fusedProcessorSpy.timeIntervalSeconds }.returns(
-            TIME_INTERVAL
-        )
-        estimator.setPrivateProperty("fusedProcessor", fusedProcessorSpy)
+        val processor = requireNotNull(estimator.kalmanProcessor())
+        assertTrue(processor.useMagnetometer)
+        assertFalse(processor.computeExternalAcceleration)
+        assertFalse(processor.computeEulerAngles)
+        assertFalse(processor.computeCovariances)
+        assertFalse(processor.computeEulerAnglesCovariance)
+        assertTrue(processor.useWorldMagneticModel)
+        assertSame(worldMagneticModel, processor.worldMagneticModel)
+        assertSame(timestamp, processor.currentDate)
 
-        val attitudeProcessor: AttitudeLocalPoseProcessor? =
-            estimator.getPrivateProperty("attitudeProcessor")
-        requireNotNull(attitudeProcessor)
-        val attitudeProcessorSpy = spyk(attitudeProcessor)
-        estimator.setPrivateProperty("attitudeProcessor", attitudeProcessorSpy)
-
-        val timeIntervalSeconds = estimator.timeIntervalSeconds
-        requireNotNull(timeIntervalSeconds)
-        assertEquals(TIME_INTERVAL, timeIntervalSeconds, 0.0)
-
-        verify(exactly = 1) { fusedProcessorSpy.timeIntervalSeconds }
+        assertNull(estimator.rotationVectorCollector())
+        assertNull(estimator.rotationVectorProcessor())
+        assertNull(estimator.complementaryProcessor())
+        assertNull(estimator.rotationVectorZuptProcessor())
+        assertNotNull(estimator.fusedZuptProcessor())
     }
 
     @Test
-    fun timeIntervalSeconds_whenNotUseAttitudeSensorAndNotUseAccelerometerForAttitudeEstimation_returnsExpectedValue() {
-        val initialLocation = getLocation()
-        val estimator = LocalPoseEstimator(
-            context,
-            initialLocation,
-            useAttitudeSensor = false,
-            useAccelerometerForAttitudeEstimation = false
-        )
+    fun constructor_whenKalmanAndDefaultMagneticModel_doesNotUseWorldMagneticModel() {
+        val estimator = LocalPoseEstimator(context, attitudeSource = AttitudeSource.KALMAN)
 
-        val fusedProcessor: FusedLocalPoseProcessor? =
-            estimator.getPrivateProperty("fusedProcessor")
-        requireNotNull(fusedProcessor)
-        val fusedProcessorSpy = spyk(fusedProcessor)
-        every { fusedProcessorSpy.timeIntervalSeconds }.returns(
-            TIME_INTERVAL
-        )
-        estimator.setPrivateProperty("fusedProcessor", fusedProcessorSpy)
-
-        val attitudeProcessor: AttitudeLocalPoseProcessor? =
-            estimator.getPrivateProperty("attitudeProcessor")
-        requireNotNull(attitudeProcessor)
-        val attitudeProcessorSpy = spyk(attitudeProcessor)
-        estimator.setPrivateProperty("attitudeProcessor", attitudeProcessorSpy)
-
-        val timeIntervalSeconds = estimator.timeIntervalSeconds
-        requireNotNull(timeIntervalSeconds)
-        assertEquals(TIME_INTERVAL, timeIntervalSeconds, 0.0)
-
-        verify(exactly = 1) { fusedProcessorSpy.timeIntervalSeconds }
+        val processor = requireNotNull(estimator.kalmanProcessor())
+        assertFalse(processor.useWorldMagneticModel)
+        assertNull(processor.worldMagneticModel)
+        assertNull(processor.location)
     }
 
     @Test
-    fun useLeveledRelativeAttitudeRespectStart_setsExpectedValue() {
-        val initialLocation = getLocation()
-        val estimator = LocalPoseEstimator(
-            context,
-            initialLocation
-        )
+    fun constructor_whenZuptSettings_buildsZuptProcessorOfConfiguredType() {
+        val zuptSettings = ZuptSettings(processorType = ZuptProcessorType.NON_ADAPTIVE)
 
-        val fusedProcessor: FusedLocalPoseProcessor? =
-            estimator.getPrivateProperty("fusedProcessor")
-        requireNotNull(fusedProcessor)
-        val fusedProcessorSpy = spyk(fusedProcessor)
-        estimator.setPrivateProperty("fusedProcessor", fusedProcessorSpy)
-
-        val attitudeProcessor: AttitudeLocalPoseProcessor? =
-            estimator.getPrivateProperty("attitudeProcessor")
-        requireNotNull(attitudeProcessor)
-        val attitudeProcessorSpy = spyk(attitudeProcessor)
-        estimator.setPrivateProperty("attitudeProcessor", attitudeProcessorSpy)
-
-        // check default value
-        assertTrue(estimator.useLeveledRelativeAttitudeRespectStart)
-
-        assertTrue(fusedProcessor.useLeveledRelativeAttitudeRespectStart)
-        assertTrue(fusedProcessor.useLeveledRelativeAttitudeRespectStart)
-        assertTrue(attitudeProcessor.useLeveledRelativeAttitudeRespectStart)
-
-        // set new value
-        estimator.useLeveledRelativeAttitudeRespectStart = false
-
-        // check
-        assertFalse(estimator.useLeveledRelativeAttitudeRespectStart)
-
-        verify(exactly = 1) { fusedProcessorSpy.useLeveledRelativeAttitudeRespectStart = false }
-        verify(exactly = 1) {
-            fusedProcessorSpy.useLeveledRelativeAttitudeRespectStart = false
-        }
-        verify(exactly = 1) { attitudeProcessorSpy.useLeveledRelativeAttitudeRespectStart = false }
-    }
-
-    @Test
-    fun fusedSettings_setExpectedValuesOnProcessors() {
-        val initialLocation = getLocation()
-        val estimator = LocalPoseEstimator(context, initialLocation)
-
-        val fusedProcessor: FusedLocalPoseProcessor? =
-            estimator.getPrivateProperty("fusedProcessor")
-        requireNotNull(fusedProcessor)
-        estimator.tiltTimeConstant = 2.0
-        estimator.headingTimeConstant = 3.0
-        estimator.stepType = ComplementaryAttitudeProcessor.StepType.EULER
-        estimator.accelerationGate = 0.4
-        estimator.magnetometerNormTolerance = 0.1
-
-        assertEquals(2.0, estimator.tiltTimeConstant, 0.0)
-        assertEquals(3.0, estimator.headingTimeConstant, 0.0)
-        assertEquals(ComplementaryAttitudeProcessor.StepType.EULER, estimator.stepType)
-        assertEquals(0.4, estimator.accelerationGate, 0.0)
-        assertEquals(0.1, estimator.magnetometerNormTolerance, 0.0)
-
-        for (processor in listOf(fusedProcessor, fusedProcessor)) {
-            assertEquals(2.0, processor.tiltTimeConstant, 0.0)
-            assertEquals(3.0, processor.headingTimeConstant, 0.0)
-            assertEquals(ComplementaryAttitudeProcessor.StepType.EULER, processor.stepType)
-            assertEquals(0.4, processor.accelerationGate, 0.0)
-            assertEquals(0.1, processor.magnetometerNormTolerance, 0.0)
-        }
-
-        assertThrows(IllegalArgumentException::class.java) { estimator.tiltTimeConstant = 0.0 }
-        assertThrows(IllegalArgumentException::class.java) { estimator.headingTimeConstant = 0.0 }
-        assertThrows(IllegalArgumentException::class.java) { estimator.accelerationGate = 0.0 }
-        assertThrows(IllegalArgumentException::class.java) {
-            estimator.magnetometerNormTolerance = 0.0
-        }
-    }
-
-    @Test
-    fun constructor_whenFusedSettings_forwardsThemToProcessors() {
-        val initialLocation = getLocation()
-        val estimator = LocalPoseEstimator(
-            context,
-            initialLocation,
-            tiltTimeConstant = 2.5,
-            headingTimeConstant = 6.0,
-            stepType = ComplementaryAttitudeProcessor.StepType.EULER,
-            accelerationGate = 0.5,
-            magnetometerNormTolerance = 0.2
-        )
-
-        val fusedProcessor: FusedLocalPoseProcessor? =
-            estimator.getPrivateProperty("fusedProcessor")
-        requireNotNull(fusedProcessor)
-        for (processor in listOf(fusedProcessor, fusedProcessor)) {
-            assertEquals(2.5, processor.tiltTimeConstant, 0.0)
-            assertEquals(6.0, processor.headingTimeConstant, 0.0)
-            assertEquals(ComplementaryAttitudeProcessor.StepType.EULER, processor.stepType)
-            assertEquals(0.5, processor.accelerationGate, 0.0)
-            assertEquals(0.2, processor.magnetometerNormTolerance, 0.0)
-        }
-    }
-
-    @Test
-    fun start_whenRunning_throwsIllegalStateException() {
-        mockkStatic(SystemClock::class) {
-            val startTimestamp = System.nanoTime()
-            every { SystemClock.elapsedRealtimeNanos() }.returns(startTimestamp)
-
-            val initialLocation = getLocation()
+        for (source in AttitudeSource.entries) {
             val estimator = LocalPoseEstimator(
                 context,
-                initialLocation
+                attitudeSource = source,
+                zuptSettings = zuptSettings
             )
 
-            assertFalse(estimator.running)
+            assertSame(zuptSettings, estimator.zuptSettings)
+            val zuptProcessor = if (source == AttitudeSource.ROTATION_VECTOR) {
+                estimator.rotationVectorZuptProcessor()
+            } else {
+                estimator.fusedZuptProcessor()
+            }
+            assertTrue(zuptProcessor is NonAdaptiveZuptProcessor)
+        }
+    }
 
-            // set as running
-            estimator.setPrivateProperty("running", true)
+    @Test
+    fun constructor_whenComplementaryAndInvalidTuning_throwsIllegalArgumentException() {
+        assertThrows(IllegalArgumentException::class.java) {
+            LocalPoseEstimator(
+                context,
+                attitudeSource = AttitudeSource.COMPLEMENTARY,
+                tiltTimeConstant = 0.0
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            LocalPoseEstimator(
+                context,
+                attitudeSource = AttitudeSource.COMPLEMENTARY,
+                headingTimeConstant = -1.0
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            LocalPoseEstimator(
+                context,
+                attitudeSource = AttitudeSource.COMPLEMENTARY,
+                accelerationGate = 0.0
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            LocalPoseEstimator(
+                context,
+                attitudeSource = AttitudeSource.COMPLEMENTARY,
+                magnetometerNormTolerance = 0.0
+            )
+        }
+    }
 
-            assertTrue(estimator.running)
+    @Test
+    fun constructor_whenLocation_givesEveryProcessorItsOwnCopy() {
+        for (source in AttitudeSource.entries) {
+            val location = createLocation()
+            val estimator = LocalPoseEstimator(context, location, attitudeSource = source)
 
-            assertThrows(IllegalStateException::class.java) {
-                estimator.start()
+            val poseLocation = requireNotNull(estimator.poseProcessor().initialLocation)
+            assertNotSame(location, poseLocation)
+            assertLocation(poseLocation)
+
+            val exposed = requireNotNull(estimator.initialLocation)
+            assertNotSame(location, exposed)
+            assertNotSame(poseLocation, exposed)
+            assertLocation(exposed)
+
+            val attitudeLocation = when (source) {
+                AttitudeSource.ROTATION_VECTOR -> null
+                AttitudeSource.COMPLEMENTARY -> estimator.complementaryProcessor()?.location
+                AttitudeSource.KALMAN -> estimator.kalmanProcessor()?.location
+            }
+            if (source != AttitudeSource.ROTATION_VECTOR) {
+                assertNotSame(location, attitudeLocation)
+                assertNotSame(poseLocation, attitudeLocation)
+                assertLocation(requireNotNull(attitudeLocation))
             }
         }
     }
 
     @Test
-    fun start_whenUseAttitudeSensor_resetsProcessorAndStartsSyncer() {
-        val initialLocation = getLocation()
-        val estimator = LocalPoseEstimator(
-            context,
-            initialLocation,
-            useAttitudeSensor = true
-        )
+    fun initialLocation_whenReturnedCopyIsModified_doesNotAffectEstimator() {
+        val estimator = LocalPoseEstimator(context, createLocation())
 
-        val startTimestamp = System.nanoTime()
+        requireNotNull(estimator.initialLocation).latitude = 10.0
 
-        val fusedProcessor: FusedLocalPoseProcessor? =
-            estimator.getPrivateProperty("fusedProcessor")
-        requireNotNull(fusedProcessor)
-        val fusedProcessorSpy = spyk(fusedProcessor)
-        estimator.setPrivateProperty("fusedProcessor", fusedProcessorSpy)
-
-        val attitudeProcessor: AttitudeLocalPoseProcessor? =
-            estimator.getPrivateProperty("attitudeProcessor")
-        requireNotNull(attitudeProcessor)
-        val attitudeProcessorSpy = spyk(attitudeProcessor)
-        estimator.setPrivateProperty("attitudeProcessor", attitudeProcessorSpy)
-
-        val fusedCollector: AccelerometerGravityGyroscopeAndMagnetometerSyncedSensorCollector? =
-            estimator.getPrivateProperty("fusedCollector")
-        requireNotNull(fusedCollector)
-        val fusedCollectorSpy = spyk(fusedCollector)
-        estimator.setPrivateProperty("fusedCollector", fusedCollectorSpy)
-
-        val accelerometerFusedCollector: AccelerometerGyroscopeAndMagnetometerSyncedSensorCollector? =
-            estimator.getPrivateProperty("accelerometerFusedCollector")
-        requireNotNull(accelerometerFusedCollector)
-        val accelerometerFusedCollectorSpy = spyk(accelerometerFusedCollector)
-        estimator.setPrivateProperty("accelerometerFusedCollector", accelerometerFusedCollectorSpy)
-
-        val attitudeCollector: AttitudeAccelerometerAndGyroscopeSyncedSensorCollector? =
-            estimator.getPrivateProperty("attitudeCollector")
-        requireNotNull(attitudeCollector)
-        val attitudeCollectorSpy = spyk(attitudeCollector)
-        every { attitudeCollectorSpy.start(startTimestamp) }.returns(true)
-        estimator.setPrivateProperty("attitudeCollector", attitudeCollectorSpy)
-
-        assertTrue(estimator.start(startTimestamp))
-        assertTrue(estimator.running)
-
-        verify { attitudeProcessorSpy.reset() }
-        verify(exactly = 1) { attitudeCollectorSpy.start(startTimestamp) }
-        verify { fusedProcessorSpy wasNot Called }
-        verify { accelerometerFusedCollectorSpy wasNot Called }
-        verify { fusedProcessorSpy wasNot Called }
-        verify { fusedCollectorSpy wasNot Called }
+        assertLocation(requireNotNull(estimator.initialLocation))
     }
 
     @Test
-    fun start_whenNotUseAttitudeSensorUseAccelerometerForAttitudeEstimationAnd_resetsProcessorAndStartsSyncer() {
-        val initialLocation = getLocation()
-        val estimator = LocalPoseEstimator(
-            context,
-            initialLocation,
-            useAttitudeSensor = false,
-            useAccelerometerForAttitudeEstimation = true,
-        )
+    fun getNedFrame_whenNoLocation_returnsFalse() {
+        val estimator = LocalPoseEstimator(context)
+        val frame = NEDFrame()
 
-        val startTimestamp = System.nanoTime()
+        assertFalse(estimator.getNedFrame(frame))
 
-        val fusedProcessor: FusedLocalPoseProcessor? =
-            estimator.getPrivateProperty("fusedProcessor")
-        requireNotNull(fusedProcessor)
-        val fusedProcessorSpy = spyk(fusedProcessor)
-        estimator.setPrivateProperty("fusedProcessor", fusedProcessorSpy)
-
-        val attitudeProcessor: AttitudeLocalPoseProcessor? =
-            estimator.getPrivateProperty("attitudeProcessor")
-        requireNotNull(attitudeProcessor)
-        val attitudeProcessorSpy = spyk(attitudeProcessor)
-        estimator.setPrivateProperty("attitudeProcessor", attitudeProcessorSpy)
-
-        val fusedCollector: AccelerometerGravityGyroscopeAndMagnetometerSyncedSensorCollector? =
-            estimator.getPrivateProperty("fusedCollector")
-        requireNotNull(fusedCollector)
-        val fusedCollectorSpy = spyk(fusedCollector)
-        estimator.setPrivateProperty("fusedCollector", fusedCollectorSpy)
-
-        val accelerometerFusedCollector: AccelerometerGyroscopeAndMagnetometerSyncedSensorCollector? =
-            estimator.getPrivateProperty("accelerometerFusedCollector")
-        requireNotNull(accelerometerFusedCollector)
-        val accelerometerFusedSyncerSpy = spyk(accelerometerFusedCollector)
-        every { accelerometerFusedSyncerSpy.start(startTimestamp) }.returns(true)
-        estimator.setPrivateProperty("accelerometerFusedCollector", accelerometerFusedSyncerSpy)
-
-        val attitudeCollector: AttitudeAccelerometerAndGyroscopeSyncedSensorCollector? =
-            estimator.getPrivateProperty("attitudeCollector")
-        requireNotNull(attitudeCollector)
-        val attitudeCollectorSpy = spyk(attitudeCollector)
-        estimator.setPrivateProperty("attitudeCollector", attitudeCollectorSpy)
-
-        assertTrue(estimator.start(startTimestamp))
-        assertTrue(estimator.running)
-
-        verify { fusedProcessorSpy.reset() }
-        verify(exactly = 1) { accelerometerFusedSyncerSpy.start(startTimestamp) }
-        verify { attitudeProcessorSpy wasNot Called }
-        verify { attitudeCollectorSpy wasNot Called }
-        verify { fusedCollectorSpy wasNot Called }
+        assertEquals(NEDFrame(), frame)
     }
 
     @Test
-    fun start_whenNotUseAttitudeSensorNotUseAccelerometerForAttitudeEstimationAnd_resetsProcessorAndStartsSyncer() {
-        val initialLocation = getLocation()
-        val estimator = LocalPoseEstimator(
-            context,
-            initialLocation,
-            useAttitudeSensor = false,
-            useAccelerometerForAttitudeEstimation = false,
-        )
+    fun getEcefFrame_whenNoLocation_returnsFalse() {
+        val estimator = LocalPoseEstimator(context)
 
-        val startTimestamp = System.nanoTime()
-
-        val fusedProcessor: FusedLocalPoseProcessor? =
-            estimator.getPrivateProperty("fusedProcessor")
-        requireNotNull(fusedProcessor)
-        val fusedProcessorSpy = spyk(fusedProcessor)
-        estimator.setPrivateProperty("fusedProcessor", fusedProcessorSpy)
-
-        val attitudeProcessor: AttitudeLocalPoseProcessor? =
-            estimator.getPrivateProperty("attitudeProcessor")
-        requireNotNull(attitudeProcessor)
-        val attitudeProcessorSpy = spyk(attitudeProcessor)
-        estimator.setPrivateProperty("attitudeProcessor", attitudeProcessorSpy)
-
-        val fusedCollector: AccelerometerGravityGyroscopeAndMagnetometerSyncedSensorCollector? =
-            estimator.getPrivateProperty("fusedCollector")
-        requireNotNull(fusedCollector)
-        val fusedCollectorSpy = spyk(fusedCollector)
-        every { fusedCollectorSpy.start(startTimestamp) }.returns(true)
-        estimator.setPrivateProperty("fusedCollector", fusedCollectorSpy)
-
-        val accelerometerFusedCollector: AccelerometerGyroscopeAndMagnetometerSyncedSensorCollector? =
-            estimator.getPrivateProperty("accelerometerFusedCollector")
-        requireNotNull(accelerometerFusedCollector)
-        val accelerometerFusedCollectorSpy = spyk(accelerometerFusedCollector)
-        estimator.setPrivateProperty("accelerometerFusedCollector", accelerometerFusedCollectorSpy)
-
-        val attitudeCollector: AttitudeAccelerometerAndGyroscopeSyncedSensorCollector? =
-            estimator.getPrivateProperty("attitudeCollector")
-        requireNotNull(attitudeCollector)
-        val attitudeCollectorSpy = spyk(attitudeCollector)
-        estimator.setPrivateProperty("attitudeCollector", attitudeCollectorSpy)
-
-        assertTrue(estimator.start(startTimestamp))
-        assertTrue(estimator.running)
-
-        verify { fusedProcessorSpy.reset() }
-        verify(exactly = 1) { fusedCollectorSpy.start(startTimestamp) }
-        verify { attitudeProcessorSpy wasNot Called }
-        verify { attitudeCollectorSpy wasNot Called }
-        verify { accelerometerFusedCollectorSpy wasNot Called }
+        assertFalse(estimator.getEcefFrame(ECEFFrame()))
     }
 
     @Test
-    fun stop_stopsAllSyncers() {
-        every { context.getSystemService(Context.SENSOR_SERVICE) }.returns(sensorManager)
-        every { sensorManager.getDefaultSensor(AccelerometerSensorType.ACCELEROMETER_UNCALIBRATED.value) }
-            .returns(accelerometerSensor)
-        every { sensorManager.getDefaultSensor(Sensor.TYPE_GRAVITY) }
-            .returns(gravitySensor)
-        every { sensorManager.getDefaultSensor(GyroscopeSensorType.GYROSCOPE_UNCALIBRATED.value) }
-            .returns(gyroscopeSensor)
-        every { sensorManager.getDefaultSensor(MagnetometerSensorType.MAGNETOMETER_UNCALIBRATED.value) }
-            .returns(magnetometerSensor)
-        every { sensorManager.getDefaultSensor(AttitudeSensorType.ABSOLUTE_ATTITUDE.value) }
-            .returns(attitudeSensor)
-        justRun { sensorManager.unregisterListener(any(), any<Sensor>()) }
+    fun getNedFrame_whenLocation_returnsInitialLocation() {
+        val estimator = LocalPoseEstimator(context, createLocation())
+        val frame = NEDFrame()
 
-        val initialLocation = getLocation()
-        val estimator = LocalPoseEstimator(context, initialLocation)
+        assertTrue(estimator.getNedFrame(frame))
+        assertTrue(estimator.getEcefFrame(ECEFFrame()))
 
-        val startTimestamp = System.nanoTime()
-
-        val fusedCollector: AccelerometerGravityGyroscopeAndMagnetometerSyncedSensorCollector? =
-            estimator.getPrivateProperty("fusedCollector")
-        requireNotNull(fusedCollector)
-        val fusedSyncerSpy = spyk(fusedCollector)
-        every { fusedSyncerSpy.start(startTimestamp) }.returns(true)
-        estimator.setPrivateProperty("fusedCollector", fusedSyncerSpy)
-
-        val accelerometerFusedCollector: AccelerometerGyroscopeAndMagnetometerSyncedSensorCollector? =
-            estimator.getPrivateProperty("accelerometerFusedCollector")
-        requireNotNull(accelerometerFusedCollector)
-        val accelerometerFusedCollectorSpy = spyk(accelerometerFusedCollector)
-        estimator.setPrivateProperty("accelerometerFusedCollector", accelerometerFusedCollectorSpy)
-
-        val attitudeCollector: AttitudeAccelerometerAndGyroscopeSyncedSensorCollector? =
-            estimator.getPrivateProperty("attitudeCollector")
-        requireNotNull(attitudeCollector)
-        val attitudeCollectorSpy = spyk(attitudeCollector)
-        estimator.setPrivateProperty("attitudeCollector", attitudeCollectorSpy)
-
-        // stop
-        estimator.setPrivateProperty("running", true)
-        estimator.stop()
-        assertFalse(estimator.running)
-
-        verify(exactly = 1) { fusedSyncerSpy.stop() }
-        verify(exactly = 1) { accelerometerFusedCollectorSpy.stop() }
-        verify(exactly = 1) { attitudeCollectorSpy.stop() }
+        assertEquals(Math.toRadians(LATITUDE_DEGREES), frame.latitude, ANGLE_ERROR)
+        assertEquals(Math.toRadians(LONGITUDE_DEGREES), frame.longitude, ANGLE_ERROR)
+        assertEquals(HEIGHT, frame.height, HEIGHT_ERROR)
     }
 
     @Test
-    fun fusedCollector_whenAccuracyChangedAndNoListener_makesNoAction() {
-        val initialLocation = getLocation()
-        val estimator = LocalPoseEstimator(context, initialLocation)
+    fun getVelocity_whenWrongLength_throwsIllegalArgumentException() {
+        val estimator = LocalPoseEstimator(context)
 
-        val fusedCollector: AccelerometerGravityGyroscopeAndMagnetometerSyncedSensorCollector? =
-            estimator.getPrivateProperty("fusedCollector")
-        requireNotNull(fusedCollector)
-        val listener = fusedCollector.accuracyChangedListener
-        requireNotNull(listener)
-
-        // notify
-        listener.onAccuracyChanged(fusedCollector, SensorType.ABSOLUTE_ATTITUDE, SensorAccuracy.HIGH)
+        assertThrows(IllegalArgumentException::class.java) {
+            estimator.getVelocity(DoubleArray(2))
+        }
     }
 
     @Test
-    fun fusedCollector_whenAccuracyChangedAndListener_notifies() {
-        val initialLocation = getLocation()
-        val estimator = LocalPoseEstimator(
-            context,
-            initialLocation,
-            accuracyChangedListener = accuracyChangedListener
-        )
+    fun start_whenRunning_throwsIllegalStateException() {
+        for (source in AttitudeSource.entries) {
+            val estimator = LocalPoseEstimator(context, attitudeSource = source)
+            spyCollector(estimator, true)
+            assertTrue(estimator.start(START_TIMESTAMP))
 
-        val fusedCollector: AccelerometerGravityGyroscopeAndMagnetometerSyncedSensorCollector? =
-            estimator.getPrivateProperty("fusedCollector")
-        requireNotNull(fusedCollector)
-        val listener = fusedCollector.accuracyChangedListener
-        requireNotNull(listener)
+            assertThrows(IllegalStateException::class.java) { estimator.start(START_TIMESTAMP) }
+        }
+    }
 
-        // notify
-        listener.onAccuracyChanged(fusedCollector, SensorType.ABSOLUTE_ATTITUDE, SensorAccuracy.HIGH)
+    @Test
+    fun start_whenDefaultTimestamp_usesElapsedRealtime() {
+        mockkStatic(SystemClock::class) {
+            every { SystemClock.elapsedRealtimeNanos() }.returns(START_TIMESTAMP)
 
-        // check
-        verify(exactly = 1) {
-            accuracyChangedListener.onAccuracyChanged(
-                estimator,
-                SensorType.ABSOLUTE_ATTITUDE,
-                SensorAccuracy.HIGH
+            val estimator = LocalPoseEstimator(context)
+            val collector = spyCollector(estimator, true)
+
+            assertTrue(estimator.start())
+
+            verify(exactly = 1) { collector.start(START_TIMESTAMP) }
+        }
+    }
+
+    @Test
+    fun start_whenCollectorStartResult_setsRunningAccordingly() {
+        for (source in AttitudeSource.entries) {
+            for (succeeds in listOf(true, false)) {
+                val estimator = LocalPoseEstimator(context, attitudeSource = source)
+                val collector = spyCollector(estimator, succeeds)
+
+                assertEquals(succeeds, estimator.start(START_TIMESTAMP))
+
+                assertEquals(succeeds, estimator.running)
+                verify(exactly = 1) { collector.start(START_TIMESTAMP) }
+            }
+        }
+    }
+
+    @Test
+    fun start_resetsPoseAttitudeAndZuptProcessors() {
+        for (source in AttitudeSource.entries) {
+            val estimator = LocalPoseEstimator(context, attitudeSource = source)
+            spyCollector(estimator, true)
+            val poseProcessor = spyk(estimator.poseProcessor())
+            estimator.setPrivateProperty("poseProcessor", poseProcessor)
+            val complementary = estimator.complementaryProcessor()?.let { spyk(it) }
+            if (complementary != null) {
+                estimator.setPrivateProperty("complementaryProcessor", complementary)
+            }
+            val kalman = estimator.kalmanProcessor()?.let { spyk(it) }
+            if (kalman != null) {
+                estimator.setPrivateProperty("kalmanProcessor", kalman)
+            }
+            val rotationVectorZupt = estimator.rotationVectorZuptProcessor()
+            val fusedZupt = estimator.fusedZuptProcessor()
+
+            assertTrue(estimator.start(START_TIMESTAMP))
+
+            verify(exactly = 1) { poseProcessor.reset() }
+            if (complementary != null) {
+                verify(exactly = 1) { complementary.reset() }
+            }
+            if (kalman != null) {
+                verify(exactly = 1) { kalman.reset() }
+            }
+            if (source == AttitudeSource.ROTATION_VECTOR) {
+                assertNotNull(estimator.rotationVectorZuptProcessor())
+                assertNotSame(rotationVectorZupt, estimator.rotationVectorZuptProcessor())
+                assertNull(estimator.fusedZuptProcessor())
+            } else {
+                assertNotNull(estimator.fusedZuptProcessor())
+                assertNotSame(fusedZupt, estimator.fusedZuptProcessor())
+                assertNull(estimator.rotationVectorZuptProcessor())
+            }
+        }
+    }
+
+    @Test
+    fun stop_stopsCollectorAndClearsRunning() {
+        for (source in AttitudeSource.entries) {
+            val estimator = LocalPoseEstimator(context, attitudeSource = source)
+            val collector = spyCollector(estimator, true)
+            assertTrue(estimator.start(START_TIMESTAMP))
+
+            estimator.stop()
+
+            assertFalse(estimator.running)
+            verify(exactly = 1) { collector.stop() }
+        }
+    }
+
+    @Test
+    fun accuracyChanged_whenNoListener_makesNoAction() {
+        for (source in AttitudeSource.entries) {
+            val estimator = LocalPoseEstimator(context, attitudeSource = source)
+
+            estimator.notifyAccuracy(SensorType.GYROSCOPE_UNCALIBRATED, SensorAccuracy.LOW)
+        }
+    }
+
+    @Test
+    fun accuracyChanged_whenListener_forwardsSensorTypeAndAccuracy() {
+        for (source in AttitudeSource.entries) {
+            val received = ArrayList<Pair<SensorType, SensorAccuracy?>>()
+            var notifier: LocalPoseEstimator? = null
+            val estimator = LocalPoseEstimator(
+                context,
+                attitudeSource = source,
+                accuracyChangedListener = { e, type, accuracy ->
+                    notifier = e
+                    received.add(Pair(type, accuracy))
+                }
+            )
+
+            estimator.notifyAccuracy(SensorType.GYROSCOPE_UNCALIBRATED, SensorAccuracy.LOW)
+            estimator.notifyAccuracy(SensorType.ACCELEROMETER_UNCALIBRATED, SensorAccuracy.HIGH)
+
+            assertSame(estimator, notifier)
+            assertEquals(
+                listOf(
+                    Pair(SensorType.GYROSCOPE_UNCALIBRATED, SensorAccuracy.LOW),
+                    Pair(SensorType.ACCELEROMETER_UNCALIBRATED, SensorAccuracy.HIGH)
+                ),
+                received
             )
         }
     }
 
     @Test
-    fun fusedCollector_whenSyncedMeasurementAndNotProcessed_makesNoAction() {
-        val initialLocation = getLocation()
-        val estimator = LocalPoseEstimator(
-            context,
-            initialLocation,
-            poseAvailableListener = poseAvailableListener
+    fun constructor_whenRotationVectorAndLocation_evaluatesDeclinationOnlyIfRequested() {
+        val date = Date(WMM_TIME_MILLIS)
+        val position = createLocation().toNEDPosition()
+        val expected = WMMEarthMagneticFluxDensityEstimator()
+            .getDeclination(position.latitude, position.longitude, position.height, date)
+        assertTrue(abs(expected) > 0.0)
+
+        val estimator = LocalPoseEstimator(context, createLocation(), timestamp = date)
+        assertEquals(expected, estimator.rotationVectorDeclination, 0.0)
+
+        // disabled, or a fused source (which applies the declination itself)
+        assertEquals(
+            0.0,
+            LocalPoseEstimator(
+                context, createLocation(), useWorldMagneticModel = false, timestamp = date
+            ).rotationVectorDeclination,
+            0.0
         )
-
-        val fusedCollector: AccelerometerGravityGyroscopeAndMagnetometerSyncedSensorCollector? =
-            estimator.getPrivateProperty("fusedCollector")
-        requireNotNull(fusedCollector)
-        val listener = fusedCollector.measurementListener
-        requireNotNull(listener)
-
-        val fusedProcessor: FusedLocalPoseProcessor? =
-            estimator.getPrivateProperty("fusedProcessor")
-        requireNotNull(fusedProcessor)
-        val fusedProcessorSpy = spyk(fusedProcessor)
-        every { fusedProcessorSpy.process(any<AccelerometerGravityGyroscopeAndMagnetometerSyncedSensorMeasurement>()) }.returns(false)
-        estimator.setPrivateProperty("fusedProcessor", fusedProcessorSpy)
-
-        // notify measurement
-        val measurement = AccelerometerGravityGyroscopeAndMagnetometerSyncedSensorMeasurement()
-        listener.onMeasurement(fusedCollector, measurement)
-
-        // check
-        verify(exactly = 1) { fusedProcessorSpy.process(measurement) }
-        verify { poseAvailableListener wasNot Called }
+        assertEquals(
+            0.0,
+            LocalPoseEstimator(
+                context,
+                createLocation(),
+                attitudeSource = AttitudeSource.COMPLEMENTARY,
+                timestamp = date
+            ).rotationVectorDeclination,
+            0.0
+        )
     }
 
     @Test
-    fun fusedCollector_whenSyncedMeasurementProcessedNotEstimatePoseTransformationAndNoListener_makesExpectedCalls() {
-        val initialLocation = getLocation()
-        val estimator = LocalPoseEstimator(
-            context,
-            initialLocation,
-            estimatePoseTransformation = false
-        )
-
-        val fusedCollector: AccelerometerGravityGyroscopeAndMagnetometerSyncedSensorCollector? =
-            estimator.getPrivateProperty("fusedCollector")
-        requireNotNull(fusedCollector)
-        val listener = fusedCollector.measurementListener
-        requireNotNull(listener)
-
-        val fusedProcessor: FusedLocalPoseProcessor? =
-            estimator.getPrivateProperty("fusedProcessor")
-        requireNotNull(fusedProcessor)
-        val fusedProcessorSpy = spyk(fusedProcessor)
-        every { fusedProcessorSpy.process(any<AccelerometerGravityGyroscopeAndMagnetometerSyncedSensorMeasurement>()) }.returns(true)
-        estimator.setPrivateProperty("fusedProcessor", fusedProcessorSpy)
-
-        // notify measurement
-        val measurement = AccelerometerGravityGyroscopeAndMagnetometerSyncedSensorMeasurement()
-        listener.onMeasurement(fusedCollector, measurement)
-
-        // check
-        verify(exactly = 1) { fusedProcessorSpy.process(measurement) }
-        verify(inverse = true) { fusedProcessorSpy.poseTransformation }
-        verify(exactly = 1) { fusedProcessorSpy.currentEcefFrame }
-        verify(exactly = 1) { fusedProcessorSpy.previousEcefFrame }
-        verify(exactly = 1) { fusedProcessorSpy.initialEcefFrame }
-    }
-
-    @Test
-    fun fusedCollector_whenSyncedMeasurementProcessedEstimatePoseTransformationAndNoListener_makesExpectedCalls() {
-        val initialLocation = getLocation()
-        val estimator = LocalPoseEstimator(
-            context,
-            initialLocation,
-            estimatePoseTransformation = true
-        )
-
-        val fusedCollector: AccelerometerGravityGyroscopeAndMagnetometerSyncedSensorCollector? =
-            estimator.getPrivateProperty("fusedCollector")
-        requireNotNull(fusedCollector)
-        val listener = fusedCollector.measurementListener
-        requireNotNull(listener)
-
-        val fusedProcessor: FusedLocalPoseProcessor? =
-            estimator.getPrivateProperty("fusedProcessor")
-        requireNotNull(fusedProcessor)
-        val fusedProcessorSpy = spyk(fusedProcessor)
-        every { fusedProcessorSpy.process(any<AccelerometerGravityGyroscopeAndMagnetometerSyncedSensorMeasurement>()) }.returns(true)
-        estimator.setPrivateProperty("fusedProcessor", fusedProcessorSpy)
-
-        // notify measurement
-        val measurement = AccelerometerGravityGyroscopeAndMagnetometerSyncedSensorMeasurement()
-        listener.onMeasurement(fusedCollector, measurement)
-
-        // check
-        verify(exactly = 1) { fusedProcessorSpy.process(measurement) }
-        verify(exactly = 1) { fusedProcessorSpy.poseTransformation }
-        verify(exactly = 1) { fusedProcessorSpy.currentEcefFrame }
-        verify(exactly = 1) { fusedProcessorSpy.previousEcefFrame }
-        verify(exactly = 1) { fusedProcessorSpy.initialEcefFrame }
-    }
-
-    @Test
-    fun fusedCollector_whenSyncedMeasurementProcessedNotEstimatePoseTransformationAndListener_makesExpectedCalls() {
-        val initialLocation = getLocation()
-        val estimator = LocalPoseEstimator(
-            context,
-            initialLocation,
-            estimatePoseTransformation = false,
-            poseAvailableListener = poseAvailableListener
-        )
-
-        val fusedCollector: AccelerometerGravityGyroscopeAndMagnetometerSyncedSensorCollector? =
-            estimator.getPrivateProperty("fusedCollector")
-        requireNotNull(fusedCollector)
-        val listener = fusedCollector.measurementListener
-        requireNotNull(listener)
-
-        val fusedProcessor: FusedLocalPoseProcessor? =
-            estimator.getPrivateProperty("fusedProcessor")
-        requireNotNull(fusedProcessor)
-        val fusedProcessorSpy = spyk(fusedProcessor)
-        every { fusedProcessorSpy.process(any<AccelerometerGravityGyroscopeAndMagnetometerSyncedSensorMeasurement>()) }.returns(true)
-        val currentEcefFrame = ECEFFrame()
-        every { fusedProcessorSpy.currentEcefFrame }.returns(currentEcefFrame)
-        val previousEcefFrame = ECEFFrame()
-        every { fusedProcessorSpy.previousEcefFrame }.returns(previousEcefFrame)
-        val initialEcefFrame = ECEFFrame()
-        every { fusedProcessorSpy.initialEcefFrame }.returns(initialEcefFrame)
-        estimator.setPrivateProperty("fusedProcessor", fusedProcessorSpy)
-
-        // notify measurement
-        val timestamp = System.nanoTime()
-        val measurement =
-            AccelerometerGravityGyroscopeAndMagnetometerSyncedSensorMeasurement(timestamp = timestamp)
-        listener.onMeasurement(fusedCollector, measurement)
-
-        // check
-        verify(exactly = 1) { fusedProcessorSpy.process(measurement) }
-        verify(inverse = true) { fusedProcessorSpy.poseTransformation }
-        verify(exactly = 1) { fusedProcessorSpy.currentEcefFrame }
-        verify(exactly = 1) { fusedProcessorSpy.previousEcefFrame }
-        verify(exactly = 1) { fusedProcessorSpy.initialEcefFrame }
-        verify(exactly = 1) {
-            poseAvailableListener.onPoseAvailable(
-                estimator,
-                currentEcefFrame,
-                previousEcefFrame,
-                initialEcefFrame,
-                timestamp,
-                null
-            )
+    fun constructor_whenFusedSourceAndLocation_usesWorldMagneticModelByDefault() {
+        for (source in listOf(AttitudeSource.COMPLEMENTARY, AttitudeSource.KALMAN)) {
+            val estimator = LocalPoseEstimator(context, createLocation(), attitudeSource = source)
+            val used = estimator.complementaryProcessor()?.useWorldMagneticModel
+                ?: estimator.kalmanProcessor()?.useWorldMagneticModel
+            assertEquals(true, used)
         }
     }
 
     @Test
-    fun fusedCollector_whenSyncedMeasurementProcessedEstimatePoseTransformationAndListener_makesExpectedCalls() {
-        val initialLocation = getLocation()
+    fun measurement_whenRotationVectorAndLocation_refersAbsoluteFramesToTrueNorth() {
+        val date = Date(WMM_TIME_MILLIS)
+        val measurements = (0 until SAMPLES).map {
+            rotationVectorMeasurement(timestamp(it), FLAT_ATTITUDE, flatForce(ACCELERATION))
+        }
+        val trueNorth = LocalPoseEstimator(context, createLocation(), timestamp = date)
+        val magneticNorth = LocalPoseEstimator(
+            context, createLocation(), useWorldMagneticModel = false, timestamp = date
+        )
+        feedRotationVector(trueNorth, measurements)
+        feedRotationVector(magneticNorth, measurements)
+
+        // the pose relative to the start does not depend on the declination
+        val relative = trueNorth.poseProcessor().poseTransformation.translation
+        val relativeMagnetic = magneticNorth.poseProcessor().poseTransformation.translation
+        for (i in relative.indices) {
+            assertEquals(relativeMagnetic[i], relative[i], ABSOLUTE_ERROR)
+        }
+
+        // the displacement in local NED is rotated about the vertical by the declination
+        val ned = DoubleArray(3)
+        val nedMagnetic = DoubleArray(3)
+        trueNorth.poseProcessor().getNedDisplacement(ned)
+        magneticNorth.poseProcessor().getNedDisplacement(nedMagnetic)
+        val declination = trueNorth.rotationVectorDeclination
+        assertTrue(norm(nedMagnetic) > MIN_DRIFT)
+        assertEquals(
+            cos(declination) * nedMagnetic[0] - sin(declination) * nedMagnetic[1],
+            ned[0],
+            ABSOLUTE_ERROR
+        )
+        assertEquals(
+            sin(declination) * nedMagnetic[0] + cos(declination) * nedMagnetic[1],
+            ned[1],
+            ABSOLUTE_ERROR
+        )
+        assertEquals(nedMagnetic[2], ned[2], ABSOLUTE_ERROR)
+    }
+
+    @Test
+    fun measurement_whenRotationVector_integratesWithRotationVectorAttitude() {
+        val poses = ArrayList<Pose>()
+        var notifier: LocalPoseEstimator? = null
         val estimator = LocalPoseEstimator(
             context,
-            initialLocation,
-            estimatePoseTransformation = true,
-            poseAvailableListener = poseAvailableListener
+            poseAvailableListener = { e, timestamp, transformation ->
+                notifier = e
+                poses.add(Pose(timestamp, transformation))
+            }
         )
+        val measurements = (0 until SAMPLES).map {
+            rotationVectorMeasurement(timestamp(it), TILTED_ATTITUDE, tiltedForce(ACCELERATION))
+        }
 
-        val fusedCollector: AccelerometerGravityGyroscopeAndMagnetometerSyncedSensorCollector? =
-            estimator.getPrivateProperty("fusedCollector")
-        requireNotNull(fusedCollector)
-        val listener = fusedCollector.measurementListener
-        requireNotNull(listener)
+        feedRotationVector(estimator, measurements)
 
-        val fusedProcessor: FusedLocalPoseProcessor? =
-            estimator.getPrivateProperty("fusedProcessor")
-        requireNotNull(fusedProcessor)
-        val fusedProcessorSpy = spyk(fusedProcessor)
-        every { fusedProcessorSpy.process(any<AccelerometerGravityGyroscopeAndMagnetometerSyncedSensorMeasurement>()) }.returns(true)
-        val poseTransformation = EuclideanTransformation3D()
-        every { fusedProcessorSpy.poseTransformation }.returns(poseTransformation)
-        val currentEcefFrame = ECEFFrame()
-        every { fusedProcessorSpy.currentEcefFrame }.returns(currentEcefFrame)
-        val previousEcefFrame = ECEFFrame()
-        every { fusedProcessorSpy.previousEcefFrame }.returns(previousEcefFrame)
-        val initialEcefFrame = ECEFFrame()
-        every { fusedProcessorSpy.initialEcefFrame }.returns(initialEcefFrame)
-        estimator.setPrivateProperty("fusedProcessor", fusedProcessorSpy)
+        // reference: the same samples through the processors the source must use
+        val attitudeProcessor = AttitudeProcessor()
+        val poseProcessor = LocalPoseProcessor()
+        val expected = ArrayList<Pose>()
+        for (measurement in measurements) {
+            val attitude =
+                attitudeProcessor.process(requireNotNull(measurement.attitudeMeasurement))
+            val accelerometer = requireNotNull(measurement.accelerometerMeasurement)
+            if (poseProcessor.process(attitude, accelerometer, measurement.timestamp, 0.0)) {
+                expected.add(Pose(measurement.timestamp, poseProcessor.poseTransformation))
+            }
+        }
 
-        // notify measurement
-        val timestamp = System.nanoTime()
-        val measurement =
-            AccelerometerGravityGyroscopeAndMagnetometerSyncedSensorMeasurement(timestamp = timestamp)
-        listener.onMeasurement(fusedCollector, measurement)
+        assertSame(estimator, notifier)
+        // the first sample only initialises the pose
+        assertEquals(SAMPLES - 1, poses.size)
+        assertPosesEqual(expected, poses)
+        assertTrue(poses.last().translationNorm() > MIN_DRIFT)
+        assertEquals(INTERVAL_SECONDS, estimator.timeIntervalSeconds, ABSOLUTE_ERROR)
 
-        // check
-        verify(exactly = 1) { fusedProcessorSpy.process(measurement) }
-        verify(exactly = 1) { fusedProcessorSpy.poseTransformation }
-        verify(exactly = 1) { fusedProcessorSpy.currentEcefFrame }
-        verify(exactly = 1) { fusedProcessorSpy.previousEcefFrame }
-        verify(exactly = 1) { fusedProcessorSpy.initialEcefFrame }
-        verify(exactly = 1) {
-            poseAvailableListener.onPoseAvailable(
-                estimator,
-                currentEcefFrame,
-                previousEcefFrame,
-                initialEcefFrame,
-                timestamp,
-                poseTransformation
-            )
+        val velocity = DoubleArray(3)
+        estimator.getVelocity(velocity)
+        val expectedVelocity = DoubleArray(3)
+        poseProcessor.getVelocity(expectedVelocity)
+        assertArrayEquals(expectedVelocity, velocity, ABSOLUTE_ERROR)
+        assertTrue(norm(velocity) > MIN_DRIFT)
+    }
+
+    @Test
+    fun measurement_whenComplementary_integratesWithComplementaryAttitude() {
+        val poses = ArrayList<Pose>()
+        val estimator = LocalPoseEstimator(
+            context,
+            attitudeSource = AttitudeSource.COMPLEMENTARY,
+            poseAvailableListener = { _, timestamp, transformation ->
+                poses.add(Pose(timestamp, transformation))
+            }
+        )
+        val measurements = fusedMeasurements(ACCELERATION)
+
+        feedFused(estimator, measurements)
+
+        val attitudeProcessor =
+            ComplementaryAttitudeProcessor(ComplementaryAttitudeProcessor.Mode.TILT_AND_HEADING)
+        val poseProcessor = LocalPoseProcessor()
+        val expected = ArrayList<Pose>()
+        for (measurement in measurements) {
+            if (!attitudeProcessor.process(measurement)) {
+                continue
+            }
+            val accelerometer = requireNotNull(measurement.accelerometerMeasurement)
+            if (poseProcessor.process(
+                    attitudeProcessor.fusedAttitude,
+                    accelerometer,
+                    measurement.timestamp,
+                    0.0
+                )
+            ) {
+                expected.add(Pose(measurement.timestamp, poseProcessor.poseTransformation))
+            }
+        }
+
+        assertTrue(poses.isNotEmpty())
+        assertPosesEqual(expected, poses)
+    }
+
+    @Test
+    fun measurement_whenKalman_integratesWithKalmanAttitude() {
+        val poses = ArrayList<Pose>()
+        val estimator = LocalPoseEstimator(
+            context,
+            attitudeSource = AttitudeSource.KALMAN,
+            poseAvailableListener = { _, timestamp, transformation ->
+                poses.add(Pose(timestamp, transformation))
+            }
+        )
+        val measurements = fusedMeasurements(ACCELERATION)
+
+        feedFused(estimator, measurements)
+
+        val attitudeProcessor = KalmanAbsoluteAttitudeProcessor(
+            computeExternalAcceleration = false,
+            computeEulerAngles = false,
+            computeCovariances = false,
+            computeEulerAnglesCovariance = false
+        )
+        attitudeProcessor.useWorldMagneticModel = false
+        val poseProcessor = LocalPoseProcessor()
+        val expected = ArrayList<Pose>()
+        for (measurement in measurements) {
+            if (!attitudeProcessor.process(measurement)) {
+                continue
+            }
+            val accelerometer = requireNotNull(measurement.accelerometerMeasurement)
+            if (poseProcessor.process(
+                    attitudeProcessor.bodyAttitude,
+                    accelerometer,
+                    measurement.timestamp,
+                    0.0
+                )
+            ) {
+                expected.add(Pose(measurement.timestamp, poseProcessor.poseTransformation))
+            }
+        }
+
+        assertTrue(poses.isNotEmpty())
+        assertPosesEqual(expected, poses)
+    }
+
+    @Test
+    fun measurement_whenNoListener_stillUpdatesPose() {
+        for (source in AttitudeSource.entries) {
+            val estimator = LocalPoseEstimator(context, attitudeSource = source)
+
+            feed(estimator, ACCELERATION)
+
+            assertEquals(INTERVAL_SECONDS, estimator.timeIntervalSeconds, ABSOLUTE_ERROR)
         }
     }
 
     @Test
-    fun accelerometerFusedCollector_whenAccuracyChangedAndNoListener_makesNoAction() {
-        val initialLocation = getLocation()
-        val estimator = LocalPoseEstimator(context, initialLocation)
+    fun measurement_whenIncomplete_isIgnored() {
+        var notifications = 0
+        val rotationVectorEstimator =
+            LocalPoseEstimator(context, poseAvailableListener = { _, _, _ -> notifications++ })
+        val complete = rotationVectorMeasurement(START_TIMESTAMP, FLAT_ATTITUDE, flatForce(0.0))
+        feedRotationVector(
+            rotationVectorEstimator,
+            listOf(
+                AttitudeAccelerometerAndGyroscopeSyncedSensorMeasurement(
+                    null,
+                    complete.accelerometerMeasurement,
+                    complete.gyroscopeMeasurement,
+                    timestamp(0)
+                ),
+                AttitudeAccelerometerAndGyroscopeSyncedSensorMeasurement(
+                    complete.attitudeMeasurement,
+                    null,
+                    complete.gyroscopeMeasurement,
+                    timestamp(1)
+                )
+            )
+        )
 
-        val accelerometerFusedCollector: AccelerometerGyroscopeAndMagnetometerSyncedSensorCollector? =
-            estimator.getPrivateProperty("accelerometerFusedCollector")
-        requireNotNull(accelerometerFusedCollector)
-        val listener = accelerometerFusedCollector.accuracyChangedListener
-        requireNotNull(listener)
+        val fusedEstimator = LocalPoseEstimator(
+            context,
+            attitudeSource = AttitudeSource.COMPLEMENTARY,
+            poseAvailableListener = { _, _, _ -> notifications++ }
+        )
+        val fused = fusedMeasurements(0.0)
+        feedFused(
+            fusedEstimator,
+            listOf(
+                AccelerometerGyroscopeAndMagnetometerSyncedSensorMeasurement(
+                    null,
+                    fused[0].gyroscopeMeasurement,
+                    fused[0].magnetometerMeasurement,
+                    timestamp(0)
+                ),
+                // without gyroscope the attitude filter has no attitude
+                AccelerometerGyroscopeAndMagnetometerSyncedSensorMeasurement(
+                    fused[1].accelerometerMeasurement,
+                    null,
+                    fused[1].magnetometerMeasurement,
+                    timestamp(1)
+                )
+            )
+        )
 
-        // notify
-        listener.onAccuracyChanged(
-            accelerometerFusedCollector,
-            SensorType.ABSOLUTE_ATTITUDE,
+        assertEquals(0, notifications)
+        assertEquals(0.0, rotationVectorEstimator.timeIntervalSeconds, 0.0)
+        assertEquals(0.0, fusedEstimator.timeIntervalSeconds, 0.0)
+    }
+
+    @Test
+    fun measurement_whenZuptScore_passesItToPoseProcessor() {
+        for (source in AttitudeSource.entries) {
+            val estimator = LocalPoseEstimator(
+                context,
+                initialVelocity = NEDVelocity(1.0, 0.0, 0.0),
+                attitudeSource = source
+            )
+            if (source == AttitudeSource.ROTATION_VECTOR) {
+                val zupt =
+                    mockk<ZuptProcessor<AttitudeAccelerometerAndGyroscopeSyncedSensorMeasurement>>()
+                every { zupt.process(any()) }.returns(1.0)
+                estimator.setPrivateProperty("rotationVectorZuptProcessor", zupt)
+            } else {
+                val zupt =
+                    mockk<ZuptProcessor<AccelerometerGyroscopeAndMagnetometerSyncedSensorMeasurement>>()
+                every { zupt.process(any()) }.returns(1.0)
+                estimator.setPrivateProperty("fusedZuptProcessor", zupt)
+            }
+
+            feed(estimator, ACCELERATION)
+
+            // a score of one zeroes the velocity, whatever the initial velocity and acceleration
+            val velocity = DoubleArray(3)
+            estimator.getVelocity(velocity)
+            assertArrayEquals(doubleArrayOf(0.0, 0.0, 0.0), velocity, ABSOLUTE_ERROR)
+        }
+    }
+
+    @Test
+    fun measurement_whenDrifted_neverModifiesProvidedLocation() {
+        for (source in AttitudeSource.entries) {
+            val location = createLocation()
+            var last: Pose? = null
+            val estimator = LocalPoseEstimator(
+                context,
+                location,
+                attitudeSource = source,
+                poseAvailableListener = { _, timestamp, transformation ->
+                    last = Pose(timestamp, transformation)
+                }
+            )
+
+            feed(estimator, ACCELERATION)
+
+            assertTrue(requireNotNull(last).translationNorm() > MIN_DRIFT)
+            assertLocation(location)
+            assertLocation(requireNotNull(estimator.initialLocation))
+            assertLocation(requireNotNull(estimator.poseProcessor().initialLocation))
+            estimator.complementaryProcessor()?.let { assertLocation(requireNotNull(it.location)) }
+            estimator.kalmanProcessor()?.let { assertLocation(requireNotNull(it.location)) }
+        }
+    }
+
+    @Test
+    fun start_whenDriftedAndRestarted_beginsAgainAtInitialLocation() {
+        for (source in AttitudeSource.entries) {
+            val poses = ArrayList<Pose>()
+            val estimator = LocalPoseEstimator(
+                context,
+                createLocation(),
+                attitudeSource = source,
+                poseAvailableListener = { _, timestamp, transformation ->
+                    poses.add(Pose(timestamp, transformation))
+                }
+            )
+            val collector = spyCollector(estimator, true)
+
+            // start and drift
+            assertTrue(estimator.start(START_TIMESTAMP))
+            feed(estimator, ACCELERATION)
+            assertTrue(poses.last().translationNorm() > MIN_DRIFT)
+            val drifted = NEDFrame()
+            assertTrue(estimator.getNedFrame(drifted))
+            val initialLatitude = Math.toRadians(LATITUDE_DEGREES)
+            val initialLongitude = Math.toRadians(LONGITUDE_DEGREES)
+            assertTrue(
+                abs(drifted.latitude - initialLatitude) > MIN_ANGLE_DRIFT ||
+                        abs(drifted.longitude - initialLongitude) > MIN_ANGLE_DRIFT
+            )
+
+            // stop
+            estimator.stop()
+            assertFalse(estimator.running)
+            verify(exactly = 1) { collector.stop() }
+
+            // start again: the state is back at the initial location before any sample
+            assertTrue(estimator.start(RESTART_TIMESTAMP))
+            assertTrue(estimator.running)
+            val restarted = NEDFrame()
+            assertTrue(estimator.getNedFrame(restarted))
+            assertEquals(initialLatitude, restarted.latitude, ANGLE_ERROR)
+            assertEquals(initialLongitude, restarted.longitude, ANGLE_ERROR)
+            assertEquals(HEIGHT, restarted.height, HEIGHT_ERROR)
+            val velocity = DoubleArray(3)
+            estimator.getVelocity(velocity)
+            assertArrayEquals(doubleArrayOf(0.0, 0.0, 0.0), velocity, 0.0)
+            assertEquals(0.0, estimator.timeIntervalSeconds, 0.0)
+
+            // and the first poses of the second run are reported next to the start again
+            poses.clear()
+            feed(estimator, 0.0, RESTART_TIMESTAMP)
+            assertTrue(poses.isNotEmpty())
+            assertTrue(poses.first().translationNorm() < MAX_RESTART_TRANSLATION)
+            assertTrue(estimator.getNedFrame(restarted))
+            assertEquals(initialLatitude, restarted.latitude, MIN_ANGLE_DRIFT)
+            assertEquals(initialLongitude, restarted.longitude, MIN_ANGLE_DRIFT)
+        }
+    }
+
+    private fun LocalPoseEstimator.poseProcessor(): LocalPoseProcessor =
+        requireNotNull(getPrivateProperty("poseProcessor"))
+
+    private fun LocalPoseEstimator.rotationVectorProcessor(): AttitudeProcessor? =
+        getPrivateProperty("rotationVectorProcessor")
+
+    private fun LocalPoseEstimator.complementaryProcessor(): ComplementaryAttitudeProcessor? =
+        getPrivateProperty("complementaryProcessor")
+
+    private fun LocalPoseEstimator.kalmanProcessor(): KalmanAbsoluteAttitudeProcessor? =
+        getPrivateProperty("kalmanProcessor")
+
+    private fun LocalPoseEstimator.rotationVectorZuptProcessor():
+            ZuptProcessor<AttitudeAccelerometerAndGyroscopeSyncedSensorMeasurement>? =
+        getPrivateProperty("rotationVectorZuptProcessor")
+
+    private fun LocalPoseEstimator.fusedZuptProcessor():
+            ZuptProcessor<AccelerometerGyroscopeAndMagnetometerSyncedSensorMeasurement>? =
+        getPrivateProperty("fusedZuptProcessor")
+
+    private fun LocalPoseEstimator.rotationVectorCollector():
+            AttitudeAccelerometerAndGyroscopeSyncedSensorCollector? =
+        getPrivateProperty("rotationVectorCollector")
+
+    private fun LocalPoseEstimator.fusedCollector():
+            AccelerometerGyroscopeAndMagnetometerSyncedSensorCollector? =
+        getPrivateProperty("fusedCollector")
+
+    private fun LocalPoseEstimator.notifyAccuracy(type: SensorType, accuracy: SensorAccuracy) {
+        val rotationVector = rotationVectorCollector()
+        if (rotationVector != null) {
+            requireNotNull(rotationVector.accuracyChangedListener)
+                .onAccuracyChanged(rotationVector, type, accuracy)
+        } else {
+            val fused = requireNotNull(fusedCollector())
+            requireNotNull(fused.accuracyChangedListener).onAccuracyChanged(fused, type, accuracy)
+        }
+    }
+
+    /**
+     * Replaces the collector of the estimator by a spy that does not touch the sensors and whose
+     * start returns [startResult]. The listeners of the collector are kept.
+     */
+    private fun spyCollector(
+        estimator: LocalPoseEstimator,
+        startResult: Boolean
+    ): com.irurueta.android.navigation.inertial.collectors.SyncedSensorCollector<*, *> {
+        val rotationVector = estimator.rotationVectorCollector()
+        return if (rotationVector != null) {
+            val spy = spyk(rotationVector)
+            every { spy.start(any()) }.returns(startResult)
+            every { spy.stop() }.returns(Unit)
+            estimator.setPrivateProperty("rotationVectorCollector", spy)
+            spy
+        } else {
+            val spy = spyk(requireNotNull(estimator.fusedCollector()))
+            every { spy.start(any()) }.returns(startResult)
+            every { spy.stop() }.returns(Unit)
+            estimator.setPrivateProperty("fusedCollector", spy)
+            spy
+        }
+    }
+
+    /**
+     * Feeds [SAMPLES] samples of a flat device accelerating along its x axis through the
+     * collector of the estimator, whatever its attitude source (see [fusedMeasurements] for the
+     * fused sources).
+     */
+    private fun feed(
+        estimator: LocalPoseEstimator,
+        acceleration: Double,
+        startTimestamp: Long = START_TIMESTAMP
+    ) {
+        if (estimator.attitudeSource == AttitudeSource.ROTATION_VECTOR) {
+            feedRotationVector(
+                estimator,
+                (0 until SAMPLES).map {
+                    rotationVectorMeasurement(
+                        timestamp(it, startTimestamp),
+                        FLAT_ATTITUDE,
+                        flatForce(acceleration)
+                    )
+                }
+            )
+        } else {
+            feedFused(estimator, fusedMeasurements(acceleration, startTimestamp))
+        }
+    }
+
+    private fun feedRotationVector(
+        estimator: LocalPoseEstimator,
+        measurements: List<AttitudeAccelerometerAndGyroscopeSyncedSensorMeasurement>
+    ) {
+        val collector = requireNotNull(estimator.rotationVectorCollector())
+        val listener = requireNotNull(collector.measurementListener)
+        for (measurement in measurements) {
+            listener.onMeasurement(collector, measurement)
+        }
+    }
+
+    private fun feedFused(
+        estimator: LocalPoseEstimator,
+        measurements: List<AccelerometerGyroscopeAndMagnetometerSyncedSensorMeasurement>
+    ) {
+        val collector = requireNotNull(estimator.fusedCollector())
+        val listener = requireNotNull(collector.measurementListener)
+        for (measurement in measurements) {
+            listener.onMeasurement(collector, measurement)
+        }
+    }
+
+    /**
+     * Builds [SAMPLES] samples of a flat device for the fused sources. The device stays at rest
+     * during the first [STATIC_SAMPLES] samples, so that the attitude filter initialises with the
+     * true tilt, and then accelerates along its x axis.
+     */
+    private fun fusedMeasurements(
+        acceleration: Double,
+        startTimestamp: Long = START_TIMESTAMP
+    ) = (0 until SAMPLES).map {
+        SensorFrame(
+            timestamp(it, startTimestamp),
+            flatForce(if (it < STATIC_SAMPLES) 0.0 else acceleration),
+            doubleArrayOf(0.0, 0.0, 0.0),
+            doubleArrayOf(0.0, 25.0, -40.0)
+        ).toAccelerometerGyroscopeMagnetometer()
+    }
+
+    private fun rotationVectorMeasurement(
+        timestamp: Long,
+        enuAttitude: Quaternion,
+        force: DoubleArray
+    ) = AttitudeAccelerometerAndGyroscopeSyncedSensorMeasurement(
+        AttitudeSensorMeasurement(
+            Quaternion(enuAttitude.a, enuAttitude.b, enuAttitude.c, enuAttitude.d),
+            null,
+            timestamp,
             SensorAccuracy.HIGH
-        )
+        ),
+        AccelerometerSensorMeasurement(
+            force[0].toFloat(), force[1].toFloat(), force[2].toFloat(),
+            null, null, null,
+            timestamp, SensorAccuracy.HIGH, AccelerometerSensorType.ACCELEROMETER
+        ),
+        GyroscopeSensorMeasurement(
+            0.0f, 0.0f, 0.0f,
+            null, null, null,
+            timestamp, SensorAccuracy.HIGH, GyroscopeSensorType.GYROSCOPE
+        ),
+        timestamp
+    )
+
+    /**
+     * Specific force of a flat device (screen up) accelerating along its x axis, in the Android
+     * device frame.
+     */
+    private fun flatForce(acceleration: Double) = doubleArrayOf(acceleration, 0.0, G)
+
+    /**
+     * Specific force of a device rolled [TILT] radians about its x axis and accelerating along
+     * that axis, in the Android device frame: `Rᵀ [0, 0, g]` plus the acceleration.
+     */
+    private fun tiltedForce(acceleration: Double) =
+        doubleArrayOf(acceleration, G * sin(TILT), G * cos(TILT))
+
+    private fun timestamp(index: Int, startTimestamp: Long = START_TIMESTAMP) =
+        startTimestamp + index * INTERVAL_NANOS
+
+    private fun createLocation() = Location("test").apply {
+        latitude = LATITUDE_DEGREES
+        longitude = LONGITUDE_DEGREES
+        altitude = HEIGHT
     }
 
-    @Test
-    fun accelerometerFusedCollector_whenAccuracyChangedAndListener_notifies() {
-        val initialLocation = getLocation()
-        val estimator = LocalPoseEstimator(
-            context,
-            initialLocation,
-            accuracyChangedListener = accuracyChangedListener
-        )
+    private fun assertLocation(location: Location) {
+        assertEquals(LATITUDE_DEGREES, location.latitude, 0.0)
+        assertEquals(LONGITUDE_DEGREES, location.longitude, 0.0)
+        assertEquals(HEIGHT, location.altitude, 0.0)
+    }
 
-        val accelerometerFusedCollector: AccelerometerGyroscopeAndMagnetometerSyncedSensorCollector? =
-            estimator.getPrivateProperty("accelerometerFusedCollector")
-        requireNotNull(accelerometerFusedCollector)
-        val listener = accelerometerFusedCollector.accuracyChangedListener
-        requireNotNull(listener)
-
-        // notify
-        listener.onAccuracyChanged(
-            accelerometerFusedCollector,
-            SensorType.ABSOLUTE_ATTITUDE,
-            SensorAccuracy.HIGH
-        )
-
-        // check
-        verify(exactly = 1) {
-            accuracyChangedListener.onAccuracyChanged(
-                estimator,
-                SensorType.ABSOLUTE_ATTITUDE,
-                SensorAccuracy.HIGH
-            )
+    private fun assertPosesEqual(expected: List<Pose>, actual: List<Pose>) {
+        assertEquals(expected.size, actual.size)
+        for (i in expected.indices) {
+            assertEquals(expected[i].timestamp, actual[i].timestamp)
+            assertArrayEquals(expected[i].rotation, actual[i].rotation, ABSOLUTE_ERROR)
+            assertArrayEquals(expected[i].translation, actual[i].translation, ABSOLUTE_ERROR)
         }
     }
 
-    @Test
-    fun accelerometerFusedCollector_whenSyncedMeasurementAndNotProcessed_makesNoAction() {
-        val initialLocation = getLocation()
-        val estimator = LocalPoseEstimator(
-            context,
-            initialLocation,
-            poseAvailableListener = poseAvailableListener
-        )
+    private fun norm(values: DoubleArray) =
+        sqrt(values[0] * values[0] + values[1] * values[1] + values[2] * values[2])
 
-        val accelerometerFusedCollector: AccelerometerGyroscopeAndMagnetometerSyncedSensorCollector? =
-            estimator.getPrivateProperty("accelerometerFusedCollector")
-        requireNotNull(accelerometerFusedCollector)
-        val listener = accelerometerFusedCollector.measurementListener
-        requireNotNull(listener)
-
-        val fusedProcessor: FusedLocalPoseProcessor? =
-            estimator.getPrivateProperty("fusedProcessor")
-        requireNotNull(fusedProcessor)
-        val fusedProcessorSpy = spyk(fusedProcessor)
-        every { fusedProcessorSpy.process(any<AccelerometerGyroscopeAndMagnetometerSyncedSensorMeasurement>()) }.returns(false)
-        estimator.setPrivateProperty(
-            "fusedProcessor",
-            fusedProcessorSpy
-        )
-
-        // notify measurement
-        val measurement = AccelerometerGyroscopeAndMagnetometerSyncedSensorMeasurement()
-        listener.onMeasurement(accelerometerFusedCollector, measurement)
-
-        // check
-        verify(exactly = 1) { fusedProcessorSpy.process(measurement) }
-        verify { poseAvailableListener wasNot Called }
-    }
-
-    @Test
-    fun accelerometerFusedCollector_whenSyncedMeasurementProcessedNotEstimatePoseTransformationAndNoListener_makesExpectedCalls() {
-        val initialLocation = getLocation()
-        val estimator = LocalPoseEstimator(
-            context,
-            initialLocation,
-            estimatePoseTransformation = false
-        )
-
-        val accelerometerFusedCollector: AccelerometerGyroscopeAndMagnetometerSyncedSensorCollector? =
-            estimator.getPrivateProperty("accelerometerFusedCollector")
-        requireNotNull(accelerometerFusedCollector)
-        val listener = accelerometerFusedCollector.measurementListener
-        requireNotNull(listener)
-
-        val fusedProcessor: FusedLocalPoseProcessor? =
-            estimator.getPrivateProperty("fusedProcessor")
-        requireNotNull(fusedProcessor)
-        val fusedProcessorSpy = spyk(fusedProcessor)
-        every { fusedProcessorSpy.process(any<AccelerometerGyroscopeAndMagnetometerSyncedSensorMeasurement>()) }.returns(true)
-        estimator.setPrivateProperty(
-            "fusedProcessor",
-            fusedProcessorSpy
-        )
-
-        // notify measurement
-        val measurement = AccelerometerGyroscopeAndMagnetometerSyncedSensorMeasurement()
-        listener.onMeasurement(accelerometerFusedCollector, measurement)
-
-        // check
-        verify(exactly = 1) { fusedProcessorSpy.process(measurement) }
-        verify(inverse = true) { fusedProcessorSpy.poseTransformation }
-        verify(exactly = 1) { fusedProcessorSpy.currentEcefFrame }
-        verify(exactly = 1) { fusedProcessorSpy.previousEcefFrame }
-        verify(exactly = 1) { fusedProcessorSpy.initialEcefFrame }
-    }
-
-    @Test
-    fun accelerometerFusedCollector_whenSyncedMeasurementProcessedEstimatePoseTransformationAndNoListener_makesExpectedCalls() {
-        val initialLocation = getLocation()
-        val estimator = LocalPoseEstimator(
-            context,
-            initialLocation,
-            estimatePoseTransformation = true
-        )
-
-        val accelerometerFusedCollector: AccelerometerGyroscopeAndMagnetometerSyncedSensorCollector? =
-            estimator.getPrivateProperty("accelerometerFusedCollector")
-        requireNotNull(accelerometerFusedCollector)
-        val listener = accelerometerFusedCollector.measurementListener
-        requireNotNull(listener)
-
-        val fusedProcessor: FusedLocalPoseProcessor? =
-            estimator.getPrivateProperty("fusedProcessor")
-        requireNotNull(fusedProcessor)
-        val fusedProcessorSpy = spyk(fusedProcessor)
-        every { fusedProcessorSpy.process(any<AccelerometerGyroscopeAndMagnetometerSyncedSensorMeasurement>()) }.returns(true)
-        estimator.setPrivateProperty("fusedProcessor", fusedProcessorSpy)
-
-        // notify measurement
-        val measurement = AccelerometerGyroscopeAndMagnetometerSyncedSensorMeasurement()
-        listener.onMeasurement(accelerometerFusedCollector, measurement)
-
-        // check
-        verify(exactly = 1) { fusedProcessorSpy.process(measurement) }
-        verify(exactly = 1) { fusedProcessorSpy.poseTransformation }
-        verify(exactly = 1) { fusedProcessorSpy.currentEcefFrame }
-        verify(exactly = 1) { fusedProcessorSpy.previousEcefFrame }
-        verify(exactly = 1) { fusedProcessorSpy.initialEcefFrame }
-    }
-
-    @Test
-    fun accelerometerFusedCollector_whenSyncedMeasurementProcessedNotEstimatePoseTransformationAndListener_makesExpectedCalls() {
-        val initialLocation = getLocation()
-        val estimator = LocalPoseEstimator(
-            context,
-            initialLocation,
-            estimatePoseTransformation = false,
-            poseAvailableListener = poseAvailableListener
-        )
-
-        val accelerometerFusedCollector: AccelerometerGyroscopeAndMagnetometerSyncedSensorCollector? =
-            estimator.getPrivateProperty("accelerometerFusedCollector")
-        requireNotNull(accelerometerFusedCollector)
-        val listener = accelerometerFusedCollector.measurementListener
-        requireNotNull(listener)
-
-        val fusedProcessor: FusedLocalPoseProcessor? =
-            estimator.getPrivateProperty("fusedProcessor")
-        requireNotNull(fusedProcessor)
-        val fusedProcessorSpy = spyk(fusedProcessor)
-        every { fusedProcessorSpy.process(any<AccelerometerGyroscopeAndMagnetometerSyncedSensorMeasurement>()) }.returns(true)
-        val currentEcefFrame = ECEFFrame()
-        every { fusedProcessorSpy.currentEcefFrame }.returns(currentEcefFrame)
-        val previousEcefFrame = ECEFFrame()
-        every { fusedProcessorSpy.previousEcefFrame }.returns(previousEcefFrame)
-        val initialEcefFrame = ECEFFrame()
-        every { fusedProcessorSpy.initialEcefFrame }.returns(initialEcefFrame)
-        estimator.setPrivateProperty("fusedProcessor", fusedProcessorSpy)
-
-        // notify measurement
-        val timestamp = System.nanoTime()
-        val measurement =
-            AccelerometerGyroscopeAndMagnetometerSyncedSensorMeasurement(timestamp = timestamp)
-        listener.onMeasurement(accelerometerFusedCollector, measurement)
-
-        // check
-        verify(exactly = 1) { fusedProcessorSpy.process(measurement) }
-        verify(inverse = true) { fusedProcessorSpy.poseTransformation }
-        verify(exactly = 1) { fusedProcessorSpy.currentEcefFrame }
-        verify(exactly = 1) { fusedProcessorSpy.previousEcefFrame }
-        verify(exactly = 1) { fusedProcessorSpy.initialEcefFrame }
-        verify(exactly = 1) {
-            poseAvailableListener.onPoseAvailable(
-                estimator,
-                currentEcefFrame,
-                previousEcefFrame,
-                initialEcefFrame,
-                timestamp,
-                null
-            )
+    /**
+     * Copy of a notified pose, taken because the estimator reuses the notified instance.
+     */
+    private inner class Pose(val timestamp: Long, transformation: EuclideanTransformation3D) {
+        val rotation: DoubleArray = (transformation.rotation as Quaternion).let {
+            doubleArrayOf(it.a, it.b, it.c, it.d)
         }
-    }
 
-    @Test
-    fun accelerometerFusedCollector_whenSyncedMeasurementProcessedEstimatePoseTransformationAndListener_makesExpectedCalls() {
-        val initialLocation = getLocation()
-        val estimator = LocalPoseEstimator(
-            context,
-            initialLocation,
-            estimatePoseTransformation = true,
-            poseAvailableListener = poseAvailableListener
+        val translation: DoubleArray = doubleArrayOf(
+            transformation.translationX,
+            transformation.translationY,
+            transformation.translationZ
         )
 
-        val accelerometerFusedCollector: AccelerometerGyroscopeAndMagnetometerSyncedSensorCollector? =
-            estimator.getPrivateProperty("accelerometerFusedCollector")
-        requireNotNull(accelerometerFusedCollector)
-        val listener = accelerometerFusedCollector.measurementListener
-        requireNotNull(listener)
-
-        val fusedProcessor: FusedLocalPoseProcessor? =
-            estimator.getPrivateProperty("fusedProcessor")
-        requireNotNull(fusedProcessor)
-        val fusedProcessorSpy = spyk(fusedProcessor)
-        every { fusedProcessorSpy.process(any<AccelerometerGyroscopeAndMagnetometerSyncedSensorMeasurement>()) }.returns(true)
-        val poseTransformation = EuclideanTransformation3D()
-        every { fusedProcessorSpy.poseTransformation }.returns(poseTransformation)
-        val currentEcefFrame = ECEFFrame()
-        every { fusedProcessorSpy.currentEcefFrame }.returns(currentEcefFrame)
-        val previousEcefFrame = ECEFFrame()
-        every { fusedProcessorSpy.previousEcefFrame }.returns(previousEcefFrame)
-        val initialEcefFrame = ECEFFrame()
-        every { fusedProcessorSpy.initialEcefFrame }.returns(initialEcefFrame)
-        estimator.setPrivateProperty("fusedProcessor", fusedProcessorSpy)
-
-        // notify measurement
-        val timestamp = System.nanoTime()
-        val measurement =
-            AccelerometerGyroscopeAndMagnetometerSyncedSensorMeasurement(timestamp = timestamp)
-        listener.onMeasurement(accelerometerFusedCollector, measurement)
-
-        // check
-        verify(exactly = 1) { fusedProcessorSpy.process(measurement) }
-        verify(exactly = 1) { fusedProcessorSpy.poseTransformation }
-        verify(exactly = 1) { fusedProcessorSpy.currentEcefFrame }
-        verify(exactly = 1) { fusedProcessorSpy.previousEcefFrame }
-        verify(exactly = 1) { fusedProcessorSpy.initialEcefFrame }
-        verify(exactly = 1) {
-            poseAvailableListener.onPoseAvailable(
-                estimator,
-                currentEcefFrame,
-                previousEcefFrame,
-                initialEcefFrame,
-                timestamp,
-                poseTransformation
-            )
-        }
-    }
-
-    @Test
-    fun attitudeCollector_whenAccuracyChangedAndNoListener_makesNoAction() {
-        val initialLocation = getLocation()
-        val estimator = LocalPoseEstimator(context, initialLocation)
-
-        val attitudeCollector: AttitudeAccelerometerAndGyroscopeSyncedSensorCollector? =
-            estimator.getPrivateProperty("attitudeCollector")
-        requireNotNull(attitudeCollector)
-        val listener = attitudeCollector.accuracyChangedListener
-        requireNotNull(listener)
-
-        // notify
-        listener.onAccuracyChanged(
-            attitudeCollector,
-            SensorType.ABSOLUTE_ATTITUDE,
-            SensorAccuracy.HIGH
-        )
-    }
-
-    @Test
-    fun attitudeCollector_whenAccuracyChangedAndListener_notifies() {
-        val initialLocation = getLocation()
-        val estimator = LocalPoseEstimator(
-            context,
-            initialLocation,
-            accuracyChangedListener = accuracyChangedListener
-        )
-
-        val attitudeCollector: AttitudeAccelerometerAndGyroscopeSyncedSensorCollector? =
-            estimator.getPrivateProperty("attitudeCollector")
-        requireNotNull(attitudeCollector)
-        val listener = attitudeCollector.accuracyChangedListener
-        requireNotNull(listener)
-
-        // notify
-        listener.onAccuracyChanged(
-            attitudeCollector,
-            SensorType.ABSOLUTE_ATTITUDE,
-            SensorAccuracy.HIGH
-        )
-
-        // check
-        verify(exactly = 1) {
-            accuracyChangedListener.onAccuracyChanged(
-                estimator,
-                SensorType.ABSOLUTE_ATTITUDE,
-                SensorAccuracy.HIGH
-            )
-        }
-    }
-
-    @Test
-    fun attitudeCollector_whenSyncedMeasurementAndNotProcessed_makesNoAction() {
-        val initialLocation = getLocation()
-        val estimator = LocalPoseEstimator(
-            context,
-            initialLocation,
-            poseAvailableListener = poseAvailableListener
-        )
-
-        val attitudeCollector: AttitudeAccelerometerAndGyroscopeSyncedSensorCollector? =
-            estimator.getPrivateProperty("attitudeCollector")
-        requireNotNull(attitudeCollector)
-        val listener = attitudeCollector.measurementListener
-        requireNotNull(listener)
-
-        val attitudeProcessor: AttitudeLocalPoseProcessor? =
-            estimator.getPrivateProperty("attitudeProcessor")
-        requireNotNull(attitudeProcessor)
-        val attitudeProcessorSpy = spyk(attitudeProcessor)
-        every { attitudeProcessorSpy.process(any()) }.returns(false)
-        estimator.setPrivateProperty("attitudeProcessor", attitudeProcessorSpy)
-
-        // notify measurement
-        val measurement = AttitudeAccelerometerAndGyroscopeSyncedSensorMeasurement()
-        listener.onMeasurement(attitudeCollector, measurement)
-
-        // check
-        verify(exactly = 1) { attitudeProcessorSpy.process(measurement) }
-        verify { poseAvailableListener wasNot Called }
-    }
-
-    @Test
-    fun attitudeCollector_whenSyncedMeasurementProcessedNotEstimatePoseTransformationAndNoListener_makesExpectedCalls() {
-        val initialLocation = getLocation()
-        val estimator = LocalPoseEstimator(
-            context,
-            initialLocation,
-            estimatePoseTransformation = false
-        )
-
-        val attitudeCollector: AttitudeAccelerometerAndGyroscopeSyncedSensorCollector? =
-            estimator.getPrivateProperty("attitudeCollector")
-        requireNotNull(attitudeCollector)
-        val listener = attitudeCollector.measurementListener
-        requireNotNull(listener)
-
-        val attitudeProcessor: AttitudeLocalPoseProcessor? =
-            estimator.getPrivateProperty("attitudeProcessor")
-        requireNotNull(attitudeProcessor)
-        val attitudeProcessorSpy = spyk(attitudeProcessor)
-        every { attitudeProcessorSpy.process(any()) }.returns(true)
-        estimator.setPrivateProperty("attitudeProcessor", attitudeProcessorSpy)
-
-        // notify measurement
-        val measurement = AttitudeAccelerometerAndGyroscopeSyncedSensorMeasurement()
-        listener.onMeasurement(attitudeCollector, measurement)
-
-        // check
-        verify(exactly = 1) { attitudeProcessorSpy.process(measurement) }
-        verify(inverse = true) { attitudeProcessorSpy.poseTransformation }
-        verify(exactly = 1) { attitudeProcessorSpy.currentEcefFrame }
-        verify(exactly = 1) { attitudeProcessorSpy.previousEcefFrame }
-        verify(exactly = 1) { attitudeProcessorSpy.initialEcefFrame }
-    }
-
-    @Test
-    fun attitudeCollector_whenSyncedMeasurementAttitudeProcessedEstimatePoseTransformationAndNoListener_makesExpectedCalls() {
-        val initialLocation = getLocation()
-        val estimator = LocalPoseEstimator(
-            context,
-            initialLocation,
-            estimatePoseTransformation = true
-        )
-
-        val attitudeCollector: AttitudeAccelerometerAndGyroscopeSyncedSensorCollector? =
-            estimator.getPrivateProperty("attitudeCollector")
-        requireNotNull(attitudeCollector)
-        val listener = attitudeCollector.measurementListener
-        requireNotNull(listener)
-
-        val attitudeProcessor: AttitudeLocalPoseProcessor? =
-            estimator.getPrivateProperty("attitudeProcessor")
-        requireNotNull(attitudeProcessor)
-        val attitudeProcessorSpy = spyk(attitudeProcessor)
-        every { attitudeProcessorSpy.process(any()) }.returns(true)
-        estimator.setPrivateProperty("attitudeProcessor", attitudeProcessorSpy)
-
-        // notify measurement
-        val measurement = AttitudeAccelerometerAndGyroscopeSyncedSensorMeasurement()
-        listener.onMeasurement(attitudeCollector, measurement)
-
-        // check
-        verify(exactly = 1) { attitudeProcessorSpy.process(measurement) }
-        verify(exactly = 1) { attitudeProcessorSpy.poseTransformation }
-        verify(exactly = 1) { attitudeProcessorSpy.currentEcefFrame }
-        verify(exactly = 1) { attitudeProcessorSpy.previousEcefFrame }
-        verify(exactly = 1) { attitudeProcessorSpy.initialEcefFrame }
-    }
-
-    @Test
-    fun attitudeCollector_whenSyncedMeasurementAttitudeProcessedNotEstimatePoseTransformationAndListener_makesExpectedCalls() {
-        val initialLocation = getLocation()
-        val estimator = LocalPoseEstimator(
-            context,
-            initialLocation,
-            estimatePoseTransformation = false,
-            poseAvailableListener = poseAvailableListener
-        )
-
-        val attitudeCollector: AttitudeAccelerometerAndGyroscopeSyncedSensorCollector? =
-            estimator.getPrivateProperty("attitudeCollector")
-        requireNotNull(attitudeCollector)
-        val listener = attitudeCollector.measurementListener
-        requireNotNull(listener)
-
-        val attitudeProcessor: AttitudeLocalPoseProcessor? =
-            estimator.getPrivateProperty("attitudeProcessor")
-        requireNotNull(attitudeProcessor)
-        val attitudeProcessorSpy = spyk(attitudeProcessor)
-        every { attitudeProcessorSpy.process(any()) }.returns(true)
-        val currentEcefFrame = ECEFFrame()
-        every { attitudeProcessorSpy.currentEcefFrame }.returns(currentEcefFrame)
-        val previousEcefFrame = ECEFFrame()
-        every { attitudeProcessorSpy.previousEcefFrame }.returns(previousEcefFrame)
-        val initialEcefFrame = ECEFFrame()
-        every { attitudeProcessorSpy.initialEcefFrame }.returns(initialEcefFrame)
-        estimator.setPrivateProperty("attitudeProcessor", attitudeProcessorSpy)
-
-        // notify measurement
-        val timestamp = System.nanoTime()
-        val measurement =
-            AttitudeAccelerometerAndGyroscopeSyncedSensorMeasurement(timestamp = timestamp)
-        listener.onMeasurement(attitudeCollector, measurement)
-
-        // check
-        verify(exactly = 1) { attitudeProcessorSpy.process(measurement) }
-        verify(inverse = true) { attitudeProcessorSpy.poseTransformation }
-        verify(exactly = 1) { attitudeProcessorSpy.currentEcefFrame }
-        verify(exactly = 1) { attitudeProcessorSpy.previousEcefFrame }
-        verify(exactly = 1) { attitudeProcessorSpy.initialEcefFrame }
-        verify(exactly = 1) {
-            poseAvailableListener.onPoseAvailable(
-                estimator,
-                currentEcefFrame,
-                previousEcefFrame,
-                initialEcefFrame,
-                timestamp,
-                null
-            )
-        }
-    }
-
-    @Test
-    fun attitudeCollector_whenSyncedMeasurementProcessedEstimatePoseTransformationAndListener_makesExpectedCalls() {
-        val initialLocation = getLocation()
-        val estimator = LocalPoseEstimator(
-            context,
-            initialLocation,
-            estimatePoseTransformation = true,
-            poseAvailableListener = poseAvailableListener
-        )
-
-        val attitudeCollector: AttitudeAccelerometerAndGyroscopeSyncedSensorCollector? =
-            estimator.getPrivateProperty("attitudeCollector")
-        requireNotNull(attitudeCollector)
-        val listener = attitudeCollector.measurementListener
-        requireNotNull(listener)
-
-        val attitudeProcessor: AttitudeLocalPoseProcessor? =
-            estimator.getPrivateProperty("attitudeProcessor")
-        requireNotNull(attitudeProcessor)
-        val attitudeProcessorSpy = spyk(attitudeProcessor)
-        every { attitudeProcessorSpy.process(any()) }.returns(true)
-        val poseTransformation = EuclideanTransformation3D()
-        every { attitudeProcessorSpy.poseTransformation }.returns(poseTransformation)
-        val currentEcefFrame = ECEFFrame()
-        every { attitudeProcessorSpy.currentEcefFrame }.returns(currentEcefFrame)
-        val previousEcefFrame = ECEFFrame()
-        every { attitudeProcessorSpy.previousEcefFrame }.returns(previousEcefFrame)
-        val initialEcefFrame = ECEFFrame()
-        every { attitudeProcessorSpy.initialEcefFrame }.returns(initialEcefFrame)
-        estimator.setPrivateProperty("attitudeProcessor", attitudeProcessorSpy)
-
-        // notify measurement
-        val timestamp = System.nanoTime()
-        val measurement =
-            AttitudeAccelerometerAndGyroscopeSyncedSensorMeasurement(timestamp = timestamp)
-        listener.onMeasurement(attitudeCollector, measurement)
-
-        // check
-        verify(exactly = 1) { attitudeProcessorSpy.process(measurement) }
-        verify(exactly = 1) { attitudeProcessorSpy.poseTransformation }
-        verify(exactly = 1) { attitudeProcessorSpy.currentEcefFrame }
-        verify(exactly = 1) { attitudeProcessorSpy.previousEcefFrame }
-        verify(exactly = 1) { attitudeProcessorSpy.initialEcefFrame }
-        verify(exactly = 1) {
-            poseAvailableListener.onPoseAvailable(
-                estimator,
-                currentEcefFrame,
-                previousEcefFrame,
-                initialEcefFrame,
-                timestamp,
-                poseTransformation
-            )
-        }
-    }
-
-    private fun getLocation(): Location {
-        val randomizer = UniformRandomizer()
-        val latitudeDegrees = randomizer.nextDouble(
-            MIN_LATITUDE_DEGREES,
-            MAX_LATITUDE_DEGREES
-        )
-        val longitudeDegrees = randomizer.nextDouble(
-            MIN_LONGITUDE_DEGREES,
-            MAX_LONGITUDE_DEGREES
-        )
-        val height = randomizer.nextDouble(
-            MIN_HEIGHT,
-            MAX_HEIGHT
-        )
-
-        every { location.latitude }.returns(latitudeDegrees)
-        every { location.longitude }.returns(longitudeDegrees)
-        every { location.altitude }.returns(height)
-
-        return location
+        fun translationNorm() = norm(translation)
     }
 
     private companion object {
-        const val MIN_LATITUDE_DEGREES = -90.0
-        const val MAX_LATITUDE_DEGREES = 90.0
+        const val G = 9.80665
 
-        const val MIN_LONGITUDE_DEGREES = -180.0
-        const val MAX_LONGITUDE_DEGREES = 180.0
+        const val LATITUDE_DEGREES = 40.4
 
-        const val MIN_HEIGHT = -100.0
-        const val MAX_HEIGHT = 4000.0
+        const val LONGITUDE_DEGREES = -3.7
 
-        const val TIME_INTERVAL = 0.02
+        const val HEIGHT = 650.0
+
+        const val START_TIMESTAMP = 1_000_000_000L
+
+        const val RESTART_TIMESTAMP = 60_000_000_000L
+
+        const val INTERVAL_NANOS = 20_000_000L
+
+        const val INTERVAL_SECONDS = 0.02
+
+        const val SAMPLES = 100
+
+        const val STATIC_SAMPLES = 25
+
+        const val ACCELERATION = 1.0
+
+        const val TILT = Math.PI / 6.0
+
+        const val ABSOLUTE_ERROR = 1e-12
+
+        const val ANGLE_ERROR = 1e-11
+
+        const val HEIGHT_ERROR = 1e-5
+
+        /** Minimum displacement (m) or speed (m/s) expected after accelerating for two seconds. */
+        const val MIN_DRIFT = 0.1
+
+        /** Date at which the World Magnetic Model is evaluated: 1 July 2026 UTC. */
+        const val WMM_TIME_MILLIS = 1_782_864_000_000L
+
+        /** Minimum change of latitude or longitude (rad) expected after drifting. */
+        const val MIN_ANGLE_DRIFT = 1e-9
+
+        /** Largest translation (m) accepted for the first pose after a restart. */
+        const val MAX_RESTART_TRANSLATION = 1e-3
+
+        /** Attitude of a flat device (screen up, top to the north) in ENU. */
+        val FLAT_ATTITUDE = Quaternion(1.0, 0.0, 0.0, 0.0)
+
+        /** Attitude of a device rolled [TILT] radians about its x axis, in ENU. */
+        val TILTED_ATTITUDE = Quaternion(cos(TILT / 2.0), sin(TILT / 2.0), 0.0, 0.0)
     }
 }

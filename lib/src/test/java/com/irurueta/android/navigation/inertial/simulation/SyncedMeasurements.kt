@@ -17,8 +17,6 @@ package com.irurueta.android.navigation.inertial.simulation
 
 import com.irurueta.android.navigation.inertial.collectors.measurements.SensorAccuracy
 import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerAndGyroscopeSyncedSensorMeasurement
-import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerGravityAndGyroscopeSyncedSensorMeasurement
-import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerGravityGyroscopeAndMagnetometerSyncedSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerGyroscopeAndMagnetometerSyncedSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorType
@@ -112,17 +110,6 @@ class SensorFrame(
     )
 
     /**
-     * Builds an accelerometer + gravity + gyroscope synced measurement.
-     *
-     * @return synced measurement.
-     * @throws IllegalStateException if the frame has no gravity reading.
-     */
-    fun toAccelerometerGravityGyroscope() =
-        AccelerometerGravityAndGyroscopeSyncedSensorMeasurement(
-            accelerometerMeasurement(), gravityMeasurement(), gyroscopeMeasurement(), timestampNs
-        )
-
-    /**
      * Builds a gravity + magnetometer synced measurement.
      *
      * @return synced measurement.
@@ -153,18 +140,6 @@ class SensorFrame(
         GravityGyroscopeAndMagnetometerSyncedSensorMeasurement(
             gravityMeasurement(), gyroscopeMeasurement(), magnetometerMeasurement(), timestampNs
         )
-
-    /**
-     * Builds an accelerometer + gravity + gyroscope + magnetometer synced measurement.
-     *
-     * @return synced measurement.
-     * @throws IllegalStateException if the frame has no gravity reading.
-     */
-    fun toAccelerometerGravityGyroscopeMagnetometer() =
-        AccelerometerGravityGyroscopeAndMagnetometerSyncedSensorMeasurement(
-            accelerometerMeasurement(), gravityMeasurement(), gyroscopeMeasurement(),
-            magnetometerMeasurement(), timestampNs
-        )
 }
 
 /**
@@ -192,14 +167,6 @@ fun SimulatedSample.toSyncedAccelerometerGyroscope() = toFrame().toAccelerometer
 fun SimulatedSample.toSyncedGravityGyroscope() = toFrame().toGravityGyroscope()
 
 /**
- * Builds an accelerometer + gravity + gyroscope synced measurement for this sample.
- *
- * @return synced measurement.
- */
-fun SimulatedSample.toSyncedAccelerometerGravityGyroscope() =
-    toFrame().toAccelerometerGravityGyroscope()
-
-/**
  * Builds an accelerometer + gyroscope + magnetometer synced measurement for this sample.
  *
  * @return synced measurement.
@@ -214,14 +181,6 @@ fun SimulatedSample.toSyncedAccelerometerGyroscopeMagnetometer() =
  */
 fun SimulatedSample.toSyncedGravityGyroscopeMagnetometer() =
     toFrame().toGravityGyroscopeMagnetometer()
-
-/**
- * Builds an accelerometer + gravity + gyroscope + magnetometer synced measurement for this sample.
- *
- * @return synced measurement.
- */
-fun SimulatedSample.toSyncedAccelerometerGravityGyroscopeMagnetometer() =
-    toFrame().toAccelerometerGravityGyroscopeMagnetometer()
 
 /**
  * Builds a gravity + magnetometer synced measurement for this sample.

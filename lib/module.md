@@ -74,17 +74,18 @@ inconsistent with the expected field. These components are experimental.
 
 # Package com.irurueta.android.navigation.inertial.processors.pose
 
-Pose processors that estimate position and orientation (6DoF) from synced IMU measurements. Each
-processor first estimates attitude and then uses the accelerometer, gyroscope and, when available,
-ZUPT (Zero Velocity Update) scores to update velocity and position. `BaseLocalPoseProcessor`,
-`BaseECEFAbsolutePoseProcessor` and `BaseRelativePoseProcessor` hold the navigation equations for
-local plane (NED), ECEF absolute and relative navigation. The `BaseFused*PoseProcessor` classes
-obtain attitude from a `ComplementaryAttitudeProcessor` that fuses gravity or accelerometer with
-gyroscope (and magnetometer for absolute poses). Concrete processors (`FusedLocalPoseProcessor`,
-`FusedECEFAbsolutePoseProcessor` and `FusedRelativePoseProcessor`) accept either gravity or
-accelerometer based synced measurements. Position
-drifts within seconds without external references, so these processors are intended for short-term
-estimation.
+One pose processor that estimates position and orientation (6DoF) from IMU measurements, plus the
+`zupt` sub-package with the ZUPT (Zero Velocity Update) processors that score how likely the device
+is to be at rest.
+
+`LocalPoseProcessor` is a pure strapdown mechanisation that does not estimate attitude itself: the
+caller injects the body-to-navigation attitude of every sample (for example from an attitude
+processor or the Android rotation vector) and the processor only integrates the accelerometer
+into velocity and position in a local NED frame fixed at the first sample, exposing the pose in an
+ENU start frame with its heading removed. An optional ZUPT score scales the velocity. When an
+initial location is configured, the absolute NED and ECEF frames are derived from the local state.
+It has no sensor access, so it can be tested with synthetic trajectories. Position drifts within
+seconds without external references, so the processor is intended for short-term estimation.
 
 # Package com.irurueta.android.navigation.inertial.estimators.attitude
 
@@ -101,10 +102,8 @@ with the magnetometer (heading), using time constants configured in seconds.
 
 # Package com.irurueta.android.navigation.inertial.estimators.pose
 
-Pose estimators that connect sensor collectors to the pose processors and expose listeners
-notified with each new pose. `LocalPoseEstimator` estimates 6DoF pose in local plane (NED)
-coordinates, `EcefAbsolutePoseEstimator` estimates absolute pose in ECEF coordinates and
-`RelativePoseEstimator` estimates pose relative to the start, from an unknown location. Each
-estimator can use the Android system attitude sensor or fuse accelerometer, gravity, gyroscope
-and magnetometer sensors. `LocalPoseEstimator` and `EcefAbsolutePoseEstimator` compute the
-pose transformation only when requested.
+One pose estimator that connects sensor collectors to the pose processor and exposes listeners
+notified with each new pose. `LocalPoseEstimator` estimates the 6DoF pose relative to the start in
+a gravity-aligned local frame, feeding `LocalPoseProcessor`. It selects its attitude source
+(`AttitudeSource`: Android rotation vector, complementary or Kalman filter) and produces a new pose
+for every sample that has an attitude.

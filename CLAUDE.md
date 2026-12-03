@@ -45,7 +45,7 @@ When an upstream default or API changes, tests here that assert default values b
 ./gradlew :lib:lintDebug
 ```
 
-The unit suite has about 16,000 tests; run a selector while iterating.
+The unit suite has about 7,700 tests; run a selector while iterating.
 
 Gradle must run on JDK 21 (the pure-Java irurueta dependencies are Java 21 class files); the
 library still targets JVM 17.
@@ -99,12 +99,22 @@ that follows the class under test, then the private helper methods, then the com
 Do not reorder a file only to apply this in an unrelated change; apply it to files the change
 creates or already edits.
 
-## Known state (November 2026)
+## Known state (December 2026)
 
-The library is experimental and partly broken: attitude fusion is noisy or laggy for some
-sensor combinations and 6DoF does not work. The audit findings and the fix plan are tracked in
-the GitHub milestone "Fix and simplify inertial navigation". Read the relevant issue before
-changing an area.
+The library is experimental and only partly fixed. The audit findings and the fix plan are
+tracked in the GitHub milestone "Fix and simplify inertial navigation". Read the relevant issue
+before changing an area.
+
+- **3DoF.** Attitude fusion was fixed and reduced to one complementary and one error-state
+  Kalman estimator (#14, #15). The Kalman filter has not yet been checked against Suh's paper
+  (#32).
+- **6DoF.** One local pipeline remains: `LocalPoseProcessor` and `LocalPoseEstimator` (#16).
+  Given the true attitude it integrates a simulated trajectory to under 1 mm after 10 s. With
+  the library's own attitude sources a moving phone drifts 1 to 4 m in 10 s, because the
+  attitude filters read linear acceleration as tilt. Bounding that drift, and fixing the
+  zero-velocity updates that are wired but unchanged, is #17.
+- **Calibration.** Calibrators are still broken and their benefit is unmeasured (#18, #19).
+- **Device.** None of the above has been validated on a device; the evidence is simulation only.
 
 Unit tests currently verify getters, defaults and wiring, and in places assert the buggy
 behaviour. A passing test is not evidence that an algorithm is right; prefer tests that
@@ -112,8 +122,8 @@ simulate a known trajectory and compare against ground truth.
 
 **Testing.** A ground-truth fixture lives in `lib/src/test/.../simulation`: analytic trajectories,
 `SensorStreamSimulator` + `ImuErrorModel`, recording replay, `AttitudeRunner` and `Metrics`, with
-scenarios at 50/200/500 Hz under `simulation/scenarios` (known bugs are `@Ignore`d tests that
-assert the correct behaviour). Use it for new algorithm tests; see
+scenarios at 50/200/500 Hz under `simulation/scenarios` (record a known bug as an `@Ignore`d
+test that asserts the correct behaviour). Use it for new algorithm tests; see
 `docs/modules/ROOT/pages/simulation-tests.adoc`.
 
 ## Documentation
