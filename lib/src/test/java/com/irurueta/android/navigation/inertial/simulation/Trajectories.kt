@@ -297,6 +297,88 @@ object Trajectories {
         }
     }
 
+    /**
+     * Rest, one smooth straight move of [distanceMeters] and rest again until the end: the
+     * "move 0.5 m and stop" motion of a phone that is picked up, displaced and held still.
+     *
+     * With `t0 = restSeconds`, `T = moveSeconds`, `D = distanceMeters`, `u` the unit vector of
+     * [directionEnu] and `s = clamp((t - t0) / T, 0, 1)`, the position along `u` is
+     *
+     * `p(t) = D (s - sin(2π s) / (2π))`
+     *
+     * so the velocity is `v(t) = D / T (1 - cos(2π s))` and the acceleration
+     * `a(t) = 2π D / T² sin(2π s)`. Position, velocity and acceleration are continuous: the device
+     * starts and stops with zero velocity and zero acceleration, the peak speed is `2 D / T` at
+     * the middle of the move and the peak acceleration is `2π D / T²`. Before `t0` the device is
+     * at the origin and after `t0 + T` it stays at `D u`, both at rest.
+     *
+     * The motion is defined in ENU. Attitude and angular rate are taken from [orientation] at the
+     * same instant, so the move can be combined with a constant attitude ([staticAt], the
+     * default is flat) or with a wobble ([handHeldTremor]) for a hand-held device. Only the
+     * attitude and the angular rate of [orientation] are used: its own position, velocity and
+     * acceleration are ignored, so it should be a trajectory without translation.
+     *
+     * @param distanceMeters length of the move, in meters (negative moves against
+     * [directionEnu]).
+     * @param moveSeconds time the move takes, in seconds (positive).
+     * @param restSeconds time at rest before the move starts, in seconds (not negative).
+     * @param duration total duration, in seconds; at least [restSeconds] plus [moveSeconds].
+     * @param directionEnu direction of the move `[east, north, up]`; it is normalized (must not
+     * be zero). East by default.
+     * @param orientation trajectory that provides the attitude (device-to-ENU) and the
+     * device-frame angular rate at every instant. Flat and static by default.
+     * @return trajectory.
+     * @throws IllegalArgumentException if [moveSeconds] is not positive, [restSeconds] is
+     * negative, [duration] is shorter than [restSeconds] plus [moveSeconds], or [directionEnu]
+     * is not a 3-element non-zero vector.
+     */
+    fun moveAndStop(
+        distanceMeters: Double,
+        moveSeconds: Double,
+        restSeconds: Double = 0.0,
+        duration: Double = DEFAULT_DURATION_SECONDS,
+        directionEnu: DoubleArray = doubleArrayOf(1.0, 0.0, 0.0),
+        orientation: Trajectory = staticFlat(duration)
+    ): Trajectory {
+        require(moveSeconds > 0.0) { "moveSeconds must be positive" }
+        require(restSeconds >= 0.0) { "restSeconds must not be negative" }
+        require(duration >= restSeconds + moveSeconds) {
+            "duration must be at least restSeconds + moveSeconds"
+        }
+        require(directionEnu.size == 3) { "directionEnu must have 3 elements" }
+        val norm = sqrt(
+            directionEnu[0] * directionEnu[0] + directionEnu[1] * directionEnu[1] +
+                    directionEnu[2] * directionEnu[2]
+        )
+        require(norm > 0.0) { "directionEnu must not be zero" }
+        val u = DoubleArray(3) { directionEnu[it] / norm }
+
+        fun phase(t: Double) = ((t - restSeconds) / moveSeconds).coerceIn(0.0, 1.0)
+
+        return object : Trajectory {
+            override val durationSeconds = duration
+
+            override fun truthAt(t: Double): TruthState {
+                val s = phase(t)
+                val position = distanceMeters * (s - sin(2.0 * PI * s) / (2.0 * PI))
+                val speed = distanceMeters / moveSeconds * (1.0 - cos(2.0 * PI * s))
+                return TruthState(
+                    orientation.truthAt(t).attitude,
+                    DoubleArray(3) { u[it] * position },
+                    DoubleArray(3) { u[it] * speed }
+                )
+            }
+
+            override fun angularRateDevice(t: Double) = orientation.angularRateDevice(t)
+
+            override fun accelerationEnu(t: Double): DoubleArray {
+                val acceleration = 2.0 * PI * distanceMeters / (moveSeconds * moveSeconds) *
+                        sin(2.0 * PI * phase(t))
+                return DoubleArray(3) { u[it] * acceleration }
+            }
+        }
+    }
+
     // Quaternion helpers using plain arrays [w, x, y, z] (irurueta Quaternion: a=w, b=x, c=y, d=z)
 
     private fun toArray(q: Quaternion) = doubleArrayOf(q.a, q.b, q.c, q.d)

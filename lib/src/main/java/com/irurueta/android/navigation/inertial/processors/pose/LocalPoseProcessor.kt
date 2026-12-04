@@ -19,6 +19,9 @@ package com.irurueta.android.navigation.inertial.processors.pose
 import android.location.Location
 import com.irurueta.android.navigation.inertial.ENUtoNEDConverter
 import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorMeasurement
+import com.irurueta.android.navigation.inertial.collectors.measurements.GyroscopeSensorMeasurement
+import com.irurueta.android.navigation.inertial.processors.pose.zupt.StationarityDetector
+import com.irurueta.android.navigation.inertial.processors.pose.zupt.StationarityDetectorSettings
 import com.irurueta.android.navigation.inertial.toNEDPosition
 import com.irurueta.geometry.EuclideanTransformation3D
 import com.irurueta.geometry.Quaternion
@@ -32,16 +35,28 @@ import com.irurueta.navigation.frames.converters.ECEFtoNEDFrameConverter
 import com.irurueta.navigation.frames.converters.NEDtoECEFPositionVelocityConverter
 import com.irurueta.navigation.inertial.calibration.AccelerationTriad
 import com.irurueta.navigation.inertial.estimators.NEDGravityEstimator
+import kotlin.math.ceil
 import kotlin.math.sqrt
 
 /**
  * Estimates the 6DoF pose (attitude and position) of the device relative to where it started,
- * by integrating accelerometer measurements with an attitude supplied by the caller.
+ * by integrating accelerometer measurements with an attitude supplied by the caller and,
+ * optionally, bounding the drift of that integration with an error-state Kalman filter and
+ * zero-velocity updates.
  *
- * This is a pure strapdown mechanisation: it contains no attitude filter and no sensor access.
- * The attitude of every sample is injected (for example from an attitude processor of this
- * library or from the Android rotation vector), which keeps the processor testable with a known
- * attitude.
+ * The processor contains no attitude filter and no sensor access. The attitude of every sample is
+ * injected (for example from an attitude processor of this library or from the Android rotation
+ * vector), which keeps the processor testable with a known attitude.
+ *
+ * It works in one of two modes, chosen at construction:
+ *
+ * - **Pure mechanisation** ([filterSettings] is `null`, the default): the strapdown integration
+ *   described under *Equations*, with no covariance, no bias estimate and no correction. Any
+ *   attitude or accelerometer error grows without bound.
+ * - **Filtered** ([filterSettings] is given): the same mechanisation is the *nominal state* of a
+ *   closed-loop error-state Kalman filter ([PoseErrorStateKalmanFilter]). A
+ *   [StationarityDetector] decides when the device is at rest and, while it is, zero updates
+ *   correct the velocity, the position, the attitude and the sensor biases. See *Drift bounding*.
  *
  * ## Frames
  *
@@ -57,11 +72,12 @@ import kotlin.math.sqrt
  * ## Equations
  *
  * With `q` the body-to-navigation attitude (Hamilton quaternion, `C_b^n` as a matrix), `f_b` the
- * specific force measured by the accelerometer and `g` the gravity norm, the acceleration in the
- * navigation frame is (Groves eq. 5.46 without the Earth-rotation and transport-rate terms)
+ * specific force measured by the accelerometer, `b_a` the estimated accelerometer bias (zero in
+ * the pure mechanisation) and `g` the gravity norm, the acceleration in the navigation frame is
+ * (Groves eq. 5.46 without the Earth-rotation and transport-rate terms)
  *
  * ```
- * a_n = C_b^n f_b + [0, 0, g]
+ * a_n = C_b^n (f_b − b_a) + [0, 0, g]
  * ```
  *
  * The accelerometer measures specific force, so at rest `C_b^n f_b = [0, 0, -g]` and `a_n` is
@@ -70,37 +86,84 @@ import kotlin.math.sqrt
  *
  * ```
  * v_k = v_{k-1} + 0.5 (a_{k-1} + a_k) dt
- * v_k = (1 - zuptScore) v_k
  * d_k = d_{k-1} + 0.5 (v_{k-1} + v_k) dt
  * ```
+ *
+ * The velocity is never scaled or clamped: the only thing that changes it besides the
+ * integration is the feedback of a Kalman update.
  *
  * The first sample only initialises the state (there is no `dt` yet): the velocity is set to
  * [initialVelocity], the displacement to zero and the initial heading is extracted.
  *
- * ## Start frame and heading removal
+ * ## Drift bounding
  *
- * The initial heading is the twist about the down axis of the first attitude `q_0 = (a, b, c, d)`
- * (swing-twist decomposition):
+ * Everything in this section only happens in the filtered mode.
+ *
+ * **Data flow of one sample**, after the first one:
+ *
+ * 1. The injected attitude `q_inj` is corrected: `q = q_c ⊗ q_inj` (see *Attitude correction*).
+ * 2. The estimated accelerometer bias is subtracted and the mechanisation above advances `v` and
+ *    `d`.
+ * 3. The filter covariance is propagated over `dt` with `C_b^n` and `f_b − b_a`
+ *    ([PoseErrorStateKalmanFilter.predict], Groves eq. 14.72, 14.82 and 3.46). The model is
+ *    valid for `dt ≤ 0.2 s`, so a longer gap is propagated in equal steps no longer than that.
+ * 4. The accelerometer and gyroscope measurements (compensated only by the bias Android reports,
+ *    not by the estimated one, so that a bias correction is not mistaken for motion) go to the
+ *    stationarity detector.
+ * 5. While the detector reports the device as stationary ([isStationary]), on **every** sample
+ *    (Groves §15.3.1: repeated updates keep the calibration current and average out the residual
+ *    motion):
+ *    - a zero-velocity update (Groves eq. 15.31, 15.33) with innovation `δz = −v` and noise
+ *      `σ_zv(c)` taken from the detector confidence `c`
+ *      ([PoseFilterSettings.zeroVelocityNoiseStandardDeviation], §15.3.2);
+ *    - if [PoseFilterSettings.zeroPositionDisplacementUpdateEnabled], a zero
+ *      position-displacement update (eq. 15.26, 15.30) with innovation `δz = d_held − d`, where
+ *      `d_held` is the displacement at the first sample of the current rest.
+ * 6. Each update returns the estimated errors `[δψ, δv, δp, δb_a, δb_g]` (error = estimate −
+ *    truth), which are fed back at once, so that the error state of the filter is zero again:
  *
  * ```
- * q_h = (a, 0, 0, d) / sqrt(a² + d²)
+ * q_c ← q(−δψ) ⊗ q_c        equivalent to C_b^n ← (I − [δψ∧]) C_b^n
+ * v   ← v − δv
+ * d   ← d − δp
+ * b_a ← b_a + δb_a
+ * b_g ← b_g + δb_g
  * ```
  *
- * The published pose is then
+ * A zero-velocity update also corrects position, attitude and biases, through the correlations
+ * that the propagation builds between them and the velocity error (Groves §15.3.2): this is what
+ * removes most of the position drift accumulated since the previous update.
+ *
+ * ### Attitude correction
+ *
+ * The attitude is not a state of this processor: a new one is injected with every sample, so a
+ * correction applied to one sample would be lost with the next. The processor therefore keeps
+ * the **accumulated attitude correction** `q_c`, a rotation of the navigation frame that starts
+ * as the identity and is applied on the left of every injected attitude:
  *
  * ```
- * rotation    = q_h⁻¹ ⊗ q
- * translation = R(q_h)ᵀ d
+ * q = q_c ⊗ q_inj            C_b^n = C_c C_inj
  * ```
  *
- * both converted from NED-style to ENU-style axes with [ENUtoNEDConverter]. At the first sample
- * the rotation contains only the tilt of the device (no rotation about the vertical) and the
- * translation is zero.
+ * `δψ` is a small rotation vector resolved in the navigation frame, so each feedback multiplies
+ * `q_c` on the left by `q(−δψ) = normalise([1, −δψ/2])`. This is the quaternion form of
+ * `(I − [δψ∧])`, and normalising the quaternion is the re-orthonormalisation.
  *
- * **Heading singularity.** The twist is undefined when `a² + d²` is zero, which only happens when
- * the device is exactly face down (a rotation of 180 degrees about a horizontal axis). In that
- * case (`a² + d² < 1e-12`) the heading falls back to zero, so the start frame is aligned with
- * North. Unlike Euler angles, the decomposition is well-defined with the device upright.
+ * The filter also models an attitude error that keeps growing, `δψ' = C_b^n b_g` (Groves
+ * eq. 14.73). The processor does not integrate the gyroscope, so it cannot subtract `b_g` from
+ * it. Instead it removes the same drift from the correction, on every sample:
+ *
+ * ```
+ * q_c ← q(−C_b^n b_g dt) ⊗ q_c
+ * ```
+ *
+ * This closes the loop on `b_g` exactly as subtracting it from the gyroscope would: the attitude
+ * error left grows with the *residual* bias only, which is what the filter assumes after a
+ * feedback. It also defines what [getGyroscopeBias] means here: **the drift rate of the injected
+ * attitude**, resolved in the body frame. It equals the gyroscope bias when the injected attitude
+ * is the plain integration of that gyroscope. For a fused attitude (complementary or Kalman
+ * filter, Android rotation vector) the tilt does not drift, and the estimate stays near zero on
+ * the observable axes.
  *
  * ## Assumptions and limits
  *
@@ -111,21 +174,50 @@ import kotlin.math.sqrt
  *   location when one is given, otherwise the standard gravity 9.80665 m/s². It always points
  *   along the down axis of the navigation frame.
  * - **Drift.** Position comes from a double integration, so any attitude or accelerometer error
- *   grows quadratically with time: 0.1 degrees of tilt error is about 0.85 m after 10 s. The
- *   result is only useful for a few seconds unless it is corrected externally.
+ *   grows quadratically with time: 0.1 degrees of tilt error is about 0.85 m after 10 s. In the
+ *   pure mechanisation the result is only useful for a few seconds. The filter bounds the drift
+ *   only while the device is detected at rest; between rests the error grows as before and
+ *   [positionStandardDeviation] says by how much.
+ * - **Constant velocity looks like rest.** An IMU cannot tell uniform motion from rest, and a
+ *   slow, smooth movement can be detected as stationary (see [StationarityDetector]); a
+ *   zero-velocity update applied then is wrong. Conversely, a device held in a hand that
+ *   wobbles more than the detector tolerates (about 0.2° at 5 Hz with the default settings) is
+ *   never detected as stationary, and its position then drifts as in the pure mechanisation.
+ * - **Observability.** Heading error and the gyroscope bias about the vertical are not
+ *   observable from zero-velocity updates at rest (Groves §15.3.2). The filter therefore never
+ *   corrects the heading and the processor does not remove the estimated drift about the down
+ *   axis: the heading of the pose is the heading of the injected attitude, a heading drift of
+ *   the attitude source is not corrected and the component of [getGyroscopeBias] about the
+ *   vertical is not meaningful.
+ *   With a constant attitude a horizontal accelerometer bias cannot be told apart from a tilt
+ *   error: the filter corrects their sum, which is what drives the position, and splits it
+ *   between both according to their variances.
+ * - **No zero-angular-rate update.** It would observe the bias of the gyroscope given to
+ *   [process], while `b_g` is the drift rate of the injected attitude (see *Attitude
+ *   correction*). The gyroscope is only used by the stationarity detector.
+ * - **Small errors.** The filter is linear: the attitude error must stay within a few degrees.
+ * - **Attitude source.** The zero updates cannot recover position lost while the device moves.
+ *   An injected attitude that takes linear acceleration for tilt (the complementary filter does)
+ *   leaves an error of 0.27 to 0.30 m after a simulated 0.5 m move, whatever the filter does
+ *   afterwards.
+ * - **Not validated on a device.** Every figure comes from simulated sensor streams, and the
+ *   default settings are orders of magnitude, not values tuned on a phone. The filter is local
+ *   to this library and is meant to be replaced by the one of `irurueta-navigation-inertial`
+ *   (issue #35).
  * - **Threading.** Instances are not thread-safe; call every method from the same thread.
  *   No memory is allocated per processed sample.
  *
  * ## Units
  *
- * Timestamps are nanoseconds, accelerations m/s², velocities m/s, distances meters. Latitude and
- * longitude of the derived NED frame are radians.
+ * Timestamps are nanoseconds, accelerations m/s², angular rates rad/s, velocities m/s, distances
+ * meters. Latitude and longitude of the derived NED frame are radians.
  *
  * ## References
  *
  * P. D. Groves, *Principles of GNSS, Inertial, and Multisensor Integrated Navigation Systems*,
  * 2nd ed.: section 2.2 (frame transformations, eq. 2.150 for `C_n^e`), sections 5.3 and 5.4
- * (navigation equations in the Earth and local navigation frames).
+ * (navigation equations in the Earth and local navigation frames), section 14.2 (error-state
+ * system model, eq. 14.63 to 14.84) and section 15.3 (zero updates, eq. 15.26 to 15.33).
  *
  * @param initialLocation location of the device at the first sample, or `null` when unknown. It
  * is only used to evaluate gravity and to derive absolute frames. The instance is copied: it is
@@ -133,12 +225,21 @@ import kotlin.math.sqrt
  * @param initialVelocity velocity of the device at the first sample, in the local navigation
  * frame (NED) and m/s. Defaults to zero (device at rest). The instance is copied, like the
  * location: later changes made to it by the caller have no effect on this processor.
+ * @param stationarityDetectorSettings settings of the stationarity detector that triggers the
+ * zero updates. Only used in the filtered mode. When they carry neither a gravity norm nor a
+ * location, [gravityNorm] is used, so the detector and the mechanisation agree on gravity; see
+ * the property of the same name.
  * @property processorListener listener notified every time a new pose is available, or `null`.
+ * @property filterSettings tuning of the error-state Kalman filter and of its zero updates, or
+ * `null` (the default) to run the pure mechanisation with no filter, no stationarity detection
+ * and no corrections.
  */
 class LocalPoseProcessor(
     initialLocation: Location? = null,
     initialVelocity: NEDVelocity = NEDVelocity(),
-    var processorListener: OnProcessedListener? = null
+    var processorListener: OnProcessedListener? = null,
+    val filterSettings: PoseFilterSettings? = null,
+    stationarityDetectorSettings: StationarityDetectorSettings = StationarityDetectorSettings()
 ) {
     /**
      * Copy of the location given at construction, or `null` when none was given.
@@ -165,6 +266,21 @@ class LocalPoseProcessor(
     } ?: STANDARD_GRAVITY
 
     /**
+     * Settings the stationarity detector runs with in the filtered mode. They are the ones given
+     * at construction, except that when those carry neither a gravity norm nor a location their
+     * gravity norm is set to [gravityNorm], so that the detector tests the specific force against
+     * the same gravity the mechanisation removes. Not used in the pure mechanisation.
+     */
+    val stationarityDetectorSettings: StationarityDetectorSettings =
+        if (stationarityDetectorSettings.gravityNorm == null &&
+            stationarityDetectorSettings.location == null
+        ) {
+            stationarityDetectorSettings.copy(gravityNorm = gravityNorm)
+        } else {
+            stationarityDetectorSettings
+        }
+
+    /**
      * Pose of the device relative to the start, expressed in the start frame with ENU-style
      * axes: the rotation converts device (body) coordinates into start-frame coordinates and the
      * translation is the displacement from the start position in meters.
@@ -178,6 +294,59 @@ class LocalPoseProcessor(
      */
     var timeIntervalSeconds = 0.0
         private set
+
+    /**
+     * Whether the device was detected as stationary at the last processed sample, which is when
+     * zero updates are applied. Always `false` in the pure mechanisation, before the detector
+     * window (0.5 s by default) is filled, and for samples processed without a gyroscope
+     * measurement.
+     */
+    var isStationary = false
+        private set
+
+    /**
+     * Confidence between 0 and 1 of the stationarity detector at the last processed sample
+     * ([StationarityDetector.confidence]). It is 0 whenever [isStationary] is `false`. The
+     * closer to 1, the smaller the noise assumed by the zero-velocity update.
+     */
+    var stationarityConfidence = 0.0
+        private set
+
+    /**
+     * Number of times, since the last [reset], a zero update failed because the covariance of
+     * the filter was no longer positive definite. Each time the covariance is restored to its
+     * initial value, the update is skipped and the pose is kept. It stays 0 in normal operation;
+     * a growing value means the filter settings are not usable (for example a measurement noise
+     * so small that its square underflows).
+     */
+    var filterFaultCount = 0
+        private set
+
+    /**
+     * Whether this processor runs the error-state Kalman filter (`true` when [filterSettings]
+     * was given) or the pure mechanisation.
+     */
+    val isFilterEnabled: Boolean
+        get() = driftFilter != null
+
+    /**
+     * Standard deviation of the position error estimated by the filter, in meters: the root sum
+     * square of the three axes, `sqrt(P_nn + P_ee + P_dd)` of the position block of the error
+     * covariance, which does not depend on the frame. It starts at
+     * `sqrt(3)` times [PoseFilterSettings.initialPositionStandardDeviation], grows while the
+     * device moves and shrinks with the zero updates. It is the filter's own estimate of the
+     * drift, as good as its tuning. `NaN` in the pure mechanisation.
+     */
+    val positionStandardDeviation: Double
+        get() = blockStandardDeviation(PoseErrorStateKalmanFilter.POSITION_INDEX)
+
+    /**
+     * Standard deviation of the velocity error estimated by the filter, in m/s: the root sum
+     * square of the three axes of the velocity block of the error covariance. `NaN` in the pure
+     * mechanisation.
+     */
+    val velocityStandardDeviation: Double
+        get() = blockStandardDeviation(PoseErrorStateKalmanFilter.VELOCITY_INDEX)
 
     /**
      * Rotation instance held by [poseTransformation].
@@ -213,6 +382,79 @@ class LocalPoseProcessor(
      * Scratch array used for point conversions between NED and ENU.
      */
     private val point = DoubleArray(COMPONENTS)
+
+    /**
+     * Normalised attitude injected with the sample being processed, before the accumulated
+     * correction.
+     */
+    private val injectedAttitude = Quaternion()
+
+    /**
+     * Accumulated attitude correction `q_c`: a rotation of the navigation frame applied on the
+     * left of every injected attitude. Identity in the pure mechanisation.
+     */
+    private val attitudeCorrection = Quaternion()
+
+    /**
+     * `C_b^n` of the corrected attitude of the last processed sample, in row-major order.
+     */
+    private val bodyToNav = DoubleArray(COMPONENTS * COMPONENTS)
+
+    /**
+     * Specific force of the last processed sample in the body frame after subtracting
+     * [accelerometerBias], in m/s².
+     */
+    private val compensatedForce = DoubleArray(COMPONENTS)
+
+    /**
+     * Specific force of the last processed sample in the body frame as measured (only the bias
+     * reported by the measurement is subtracted), in m/s².
+     */
+    private val measuredForce = DoubleArray(COMPONENTS)
+
+    /**
+     * Estimated accelerometer bias `b_a` in the body frame, in m/s². Zero in the pure
+     * mechanisation.
+     */
+    private val accelerometerBias = DoubleArray(COMPONENTS)
+
+    /**
+     * Estimated drift rate of the injected attitude `b_g` in the body frame, in rad/s. Zero in
+     * the pure mechanisation.
+     */
+    private val gyroscopeBias = DoubleArray(COMPONENTS)
+
+    /**
+     * Scratch vector handed to the filter updates (velocity, displacement or angular rate).
+     */
+    private val measurementVector = DoubleArray(COMPONENTS)
+
+    /**
+     * Displacement held at the first sample of the current rest, for the zero
+     * position-displacement update, in meters. Only meaningful while [positionHeld] is true.
+     */
+    private val heldDisplacement = DoubleArray(COMPONENTS)
+
+    /**
+     * Filter, detector and their settings, or `null` in the pure mechanisation.
+     */
+    private val driftFilter: DriftFilter? = filterSettings?.let {
+        DriftFilter(
+            it,
+            PoseErrorStateKalmanFilter(
+                it.gyroscopeNoisePsd,
+                it.accelerometerNoisePsd,
+                it.accelerometerBiasPsd,
+                it.gyroscopeBiasPsd,
+                it.initialAttitudeStandardDeviation,
+                it.initialVelocityStandardDeviation,
+                it.initialPositionStandardDeviation,
+                it.initialAccelerometerBiasStandardDeviation,
+                it.initialGyroscopeBiasStandardDeviation
+            ),
+            StationarityDetector(this.stationarityDetectorSettings)
+        )
+    }
 
     /**
      * ECEF position of [initialLocation]. Only meaningful when there is an initial location.
@@ -259,6 +501,21 @@ class LocalPoseProcessor(
      * Timestamp of the last processed sample, in nanoseconds.
      */
     private var previousTimestamp = 0L
+
+    /**
+     * Whether [heldDisplacement] holds the displacement of the current rest.
+     */
+    private var positionHeld = false
+
+    /**
+     * Whether the stationarity detector has received a sample since it was last restarted.
+     */
+    private var hasDetectorSample = false
+
+    /**
+     * Timestamp of the last sample the stationarity detector received, in nanoseconds.
+     */
+    private var lastDetectorTimestamp = 0L
 
     /**
      * Cosine of the initial heading.
@@ -374,6 +631,71 @@ class LocalPoseProcessor(
     }
 
     /**
+     * Gets the standard deviation of the position error estimated by the filter on each axis of
+     * the local navigation frame, in meters: the square roots of the diagonal of the position
+     * block of the error covariance.
+     *
+     * @param result array of length 3 where the north, east and down standard deviations will be
+     * stored. It is left untouched when this method returns `false`.
+     * @return `true` if the values were stored, `false` in the pure mechanisation (no filter).
+     * @throws IllegalArgumentException if the provided array does not have length 3.
+     */
+    @Throws(IllegalArgumentException::class)
+    fun getPositionStandardDeviations(result: DoubleArray): Boolean =
+        getBlockStandardDeviations(PoseErrorStateKalmanFilter.POSITION_INDEX, result)
+
+    /**
+     * Gets the standard deviation of the velocity error estimated by the filter on each axis of
+     * the local navigation frame, in m/s: the square roots of the diagonal of the velocity block
+     * of the error covariance.
+     *
+     * @param result array of length 3 where the north, east and down standard deviations will be
+     * stored. It is left untouched when this method returns `false`.
+     * @return `true` if the values were stored, `false` in the pure mechanisation (no filter).
+     * @throws IllegalArgumentException if the provided array does not have length 3.
+     */
+    @Throws(IllegalArgumentException::class)
+    fun getVelocityStandardDeviations(result: DoubleArray): Boolean =
+        getBlockStandardDeviations(PoseErrorStateKalmanFilter.VELOCITY_INDEX, result)
+
+    /**
+     * Gets the accelerometer bias `b_a` estimated by the filter, in m/s². It is the bias left in
+     * the measurements after the one they report themselves has been subtracted, and it is what
+     * the mechanisation subtracts from the specific force before integrating.
+     *
+     * The bias is resolved in the body frame with NED-style axes; in Android device axes it is
+     * `(y, x, −z)` of the stored values. It is zero in the pure mechanisation and after [reset].
+     *
+     * @param result array of length 3 where the x, y and z components will be stored.
+     * @throws IllegalArgumentException if the provided array does not have length 3.
+     */
+    @Throws(IllegalArgumentException::class)
+    fun getAccelerometerBias(result: DoubleArray) {
+        require(result.size == COMPONENTS) { "result must have length 3" }
+
+        accelerometerBias.copyInto(result)
+    }
+
+    /**
+     * Gets the gyroscope bias `b_g` estimated by the filter, in rad/s. For this processor it is
+     * the drift rate of the injected attitude (see the class documentation): the gyroscope bias
+     * when that attitude is the plain integration of the gyroscope, about zero on the observable
+     * axes for a fused attitude. The component about the vertical is weakly observable.
+     *
+     * The bias is resolved in the body frame with NED-style axes; in Android device axes it is
+     * `(y, x, −z)` of the stored values. It is zero in the pure mechanisation and after [reset].
+     *
+     * @param result array of length 3 where the x, y and z components will be stored.
+     * @throws IllegalArgumentException if the provided array does not have length 3.
+     */
+    @Throws(IllegalArgumentException::class)
+    fun getGyroscopeBias(result: DoubleArray) {
+        require(result.size == COMPONENTS) { "result must have length 3" }
+
+        gyroscopeBias.copyInto(result)
+    }
+
+    /**
      * Gets the absolute position (latitude, longitude, height), velocity and attitude of the
      * device as a geodetic NED frame. It is obtained by converting the frame of [getEcefFrame],
      * so its axes are the North, East and Down directions at the current position.
@@ -437,8 +759,14 @@ class LocalPoseProcessor(
     }
 
     /**
-     * Processes one sample: integrates the accelerometer measurement using the provided attitude
-     * and updates [poseTransformation], the velocity and the displacement.
+     * Processes one sample that has no gyroscope measurement: integrates the accelerometer
+     * measurement using the provided attitude and updates [poseTransformation], the velocity and
+     * the displacement.
+     *
+     * This is all the pure mechanisation needs. In the filtered mode the covariance is still
+     * propagated, but the stationarity detector cannot run without a gyroscope, so the sample is
+     * taken as not stationary and no zero update is applied; use the overload with a gyroscope
+     * measurement instead.
      *
      * The first sample after construction or [reset] only initialises the state (start position,
      * initial heading, [initialVelocity]) and returns `false`. A sample whose timestamp is not
@@ -452,64 +780,60 @@ class LocalPoseProcessor(
      * (as delivered by Android) or NED coordinates. Its bias, when present, is subtracted. It is
      * not modified.
      * @param timestamp time of the sample in nanoseconds, from a monotonic clock.
-     * @param zuptScore likelihood between 0.0 and 1.0 that the device is at rest. The integrated
-     * velocity is multiplied by `1 - zuptScore`, so 0.0 has no effect and 1.0 zeroes the
-     * velocity. Values outside that range are clamped to it and NaN is taken as 0.0.
      * @return `true` if a new pose was computed (and the listener notified), `false` for the
      * first sample, when the timestamp did not advance or when the sample is not valid.
      */
     fun process(
         attitude: Quaternion,
         accelerometerMeasurement: AccelerometerSensorMeasurement,
-        timestamp: Long,
-        zuptScore: Double = 0.0
-    ): Boolean {
-        if (!initialized) {
-            initialize(attitude, accelerometerMeasurement, timestamp)
-            return false
-        }
+        timestamp: Long
+    ): Boolean = processSample(attitude, accelerometerMeasurement, null, timestamp)
 
-        val dt = (timestamp - previousTimestamp) * NANOS_TO_SECONDS
-        if (dt <= 0.0) {
-            return false
-        }
-
-        if (!computeAcceleration(attitude, accelerometerMeasurement)) {
-            return false
-        }
-
-        val previousVn = vn
-        val previousVe = ve
-        val previousVd = vd
-
-        // trapezoidal integration of acceleration, then zero-velocity scaling
-        val halfDt = 0.5 * dt
-        val keep = 1.0 - if (zuptScore.isNaN()) 0.0 else zuptScore.coerceIn(0.0, 1.0)
-        vn = (previousVn + halfDt * (previousAn + an)) * keep
-        ve = (previousVe + halfDt * (previousAe + ae)) * keep
-        vd = (previousVd + halfDt * (previousAd + ad)) * keep
-
-        // trapezoidal integration of velocity
-        dn += halfDt * (previousVn + vn)
-        de += halfDt * (previousVe + ve)
-        dd += halfDt * (previousVd + vd)
-
-        previousAn = an
-        previousAe = ae
-        previousAd = ad
-        previousTimestamp = timestamp
-        timeIntervalSeconds = dt
-
-        updatePose()
-
-        processorListener?.onProcessed(this, timestamp, poseTransformation)
-        return true
-    }
+    /**
+     * Processes one sample: integrates the accelerometer measurement using the provided attitude
+     * and updates [poseTransformation], the velocity and the displacement. In the filtered mode
+     * it also propagates the filter, runs the stationarity detector with both measurements and,
+     * while the device is stationary, applies the zero updates and feeds their corrections back
+     * (see the class documentation). In the pure mechanisation the gyroscope measurement is not
+     * used.
+     *
+     * The first sample after construction or [reset] only initialises the state (start position,
+     * initial heading, [initialVelocity]) and returns `false`. A sample whose timestamp is not
+     * greater than the previous one, whose attitude is not finite or has zero norm, or whose
+     * specific force is not finite, is ignored and leaves the state unchanged. A gyroscope
+     * measurement that is not finite does not invalidate the sample: it is integrated, but it
+     * restarts the stationarity detector, so no zero update is applied until its window is
+     * filled again.
+     *
+     * @param attitude attitude of the device for this sample, as a body-to-navigation (NED)
+     * quaternion, which is what the attitude processors of this library output. It does not need
+     * to be normalised and it is not modified.
+     * @param accelerometerMeasurement accelerometer measurement for this sample, in either ENU
+     * (as delivered by Android) or NED coordinates. Its bias, when present, is subtracted. It is
+     * not modified.
+     * @param gyroscopeMeasurement gyroscope measurement for this sample, in either ENU (as
+     * delivered by Android) or NED coordinates. Its bias, when present, is subtracted. It is not
+     * modified.
+     * @param timestamp time of the sample in nanoseconds, from a monotonic clock.
+     * @return `true` if a new pose was computed (and the listener notified), `false` for the
+     * first sample, when the timestamp did not advance or when the sample is not valid.
+     */
+    fun process(
+        attitude: Quaternion,
+        accelerometerMeasurement: AccelerometerSensorMeasurement,
+        gyroscopeMeasurement: GyroscopeSensorMeasurement,
+        timestamp: Long
+    ): Boolean =
+        processSample(attitude, accelerometerMeasurement, gyroscopeMeasurement, timestamp)
 
     /**
      * Discards the estimated state (timestamp, attitude, initial heading, velocity and
      * displacement) so that the next processed sample starts again at the configured initial
      * location with [initialVelocity]. The pose becomes the identity.
+     *
+     * In the filtered mode it also restores the initial covariance of the filter, empties the
+     * window of the stationarity detector and discards the bias estimates and the accumulated
+     * attitude correction.
      */
     fun reset() {
         initialized = false
@@ -517,7 +841,24 @@ class LocalPoseProcessor(
         timeIntervalSeconds = 0.0
 
         setIdentity(nedAttitude)
+        setIdentity(injectedAttitude)
+        setIdentity(attitudeCorrection)
         setIdentity(inverseHeading)
+        setIdentityMatrix(bodyToNav)
+        accelerometerBias.fill(0.0)
+        gyroscopeBias.fill(0.0)
+        measuredForce.fill(0.0)
+        compensatedForce.fill(0.0)
+        isStationary = false
+        stationarityConfidence = 0.0
+        filterFaultCount = 0
+        positionHeld = false
+        hasDetectorSample = false
+        lastDetectorTimestamp = 0L
+        driftFilter?.let {
+            it.filter.reset()
+            it.detector.reset()
+        }
         cosHeading = 1.0
         sinHeading = 0.0
 
@@ -537,22 +878,97 @@ class LocalPoseProcessor(
     }
 
     /**
-     * Initialises the state with the first sample: start time, initial heading, acceleration
-     * and initial velocity, with zero displacement.
+     * Implementation of both [process] overloads.
      *
      * @param attitude body-to-navigation attitude of the sample.
      * @param accelerometerMeasurement accelerometer measurement of the sample.
+     * @param gyroscopeMeasurement gyroscope measurement of the sample, or `null` when there is
+     * none.
+     * @param timestamp time of the sample in nanoseconds.
+     * @return `true` if a new pose was computed, `false` for the first sample, when the timestamp
+     * did not advance or when the sample is not valid.
+     */
+    private fun processSample(
+        attitude: Quaternion,
+        accelerometerMeasurement: AccelerometerSensorMeasurement,
+        gyroscopeMeasurement: GyroscopeSensorMeasurement?,
+        timestamp: Long
+    ): Boolean {
+        if (!initialized) {
+            initialize(attitude, accelerometerMeasurement, gyroscopeMeasurement, timestamp)
+            return false
+        }
+
+        val dt = (timestamp - previousTimestamp) * NANOS_TO_SECONDS
+        if (dt <= 0.0) {
+            return false
+        }
+
+        if (!readSample(attitude, accelerometerMeasurement)) {
+            return false
+        }
+
+        val drift = driftFilter
+        if (drift != null) {
+            // the injected attitude drifts at C b_g: remove it from the correction
+            removeAttitudeDrift(dt)
+        }
+        computeAcceleration()
+
+        val previousVn = vn
+        val previousVe = ve
+        val previousVd = vd
+
+        // trapezoidal integration of acceleration
+        val halfDt = 0.5 * dt
+        vn = previousVn + halfDt * (previousAn + an)
+        ve = previousVe + halfDt * (previousAe + ae)
+        vd = previousVd + halfDt * (previousAd + ad)
+
+        // trapezoidal integration of velocity
+        dn += halfDt * (previousVn + vn)
+        de += halfDt * (previousVe + ve)
+        dd += halfDt * (previousVd + vd)
+
+        if (drift != null) {
+            propagateCovariance(drift.filter, dt)
+            applyZeroUpdates(drift, accelerometerMeasurement, gyroscopeMeasurement, timestamp, dt)
+        }
+
+        previousAn = an
+        previousAe = ae
+        previousAd = ad
+        previousTimestamp = timestamp
+        timeIntervalSeconds = dt
+
+        updatePose()
+
+        processorListener?.onProcessed(this, timestamp, poseTransformation)
+        return true
+    }
+
+    /**
+     * Initialises the state with the first sample: start time, initial heading, acceleration
+     * and initial velocity, with zero displacement. In the filtered mode the sample also starts
+     * filling the window of the stationarity detector.
+     *
+     * @param attitude body-to-navigation attitude of the sample.
+     * @param accelerometerMeasurement accelerometer measurement of the sample.
+     * @param gyroscopeMeasurement gyroscope measurement of the sample, or `null` when there is
+     * none.
      * @param timestamp time of the sample in nanoseconds.
      */
     private fun initialize(
         attitude: Quaternion,
         accelerometerMeasurement: AccelerometerSensorMeasurement,
+        gyroscopeMeasurement: GyroscopeSensorMeasurement?,
         timestamp: Long
     ) {
-        if (!computeAcceleration(attitude, accelerometerMeasurement)) {
+        if (!readSample(attitude, accelerometerMeasurement)) {
             // not a valid sample: wait for the next one to start
             return
         }
+        computeAcceleration()
 
         // initial heading: twist of the attitude about the down axis
         val a = nedAttitude.a
@@ -591,22 +1007,31 @@ class LocalPoseProcessor(
         timeIntervalSeconds = 0.0
         initialized = true
 
+        driftFilter?.let {
+            detectStationarity(
+                it.detector,
+                accelerometerMeasurement,
+                gyroscopeMeasurement,
+                timestamp
+            )
+        }
+
         updatePose()
     }
 
     /**
-     * Stores the normalised attitude and computes the acceleration of the device in the local
-     * navigation frame, `a_n = C_b^n f_b + [0, 0, g]`, into [an], [ae] and [ad].
+     * Validates a sample and stores its normalised attitude into [injectedAttitude] and its
+     * specific force into [measuredForce].
      *
      * Nothing is stored when the sample is not valid, so one bad sample cannot make the state
      * NaN for the rest of the run.
      *
      * @param attitude body-to-navigation attitude of the sample.
      * @param accelerometerMeasurement accelerometer measurement of the sample.
-     * @return `true` if the attitude and the acceleration were stored, `false` when the attitude
-     * is not finite or has zero norm, or the specific force is not finite.
+     * @return `true` if the attitude and the specific force were stored, `false` when the
+     * attitude is not finite or has zero norm, or the specific force is not finite.
      */
-    private fun computeAcceleration(
+    private fun readSample(
         attitude: Quaternion,
         accelerometerMeasurement: AccelerometerSensorMeasurement
     ): Boolean {
@@ -617,7 +1042,7 @@ class LocalPoseProcessor(
         }
         val norm = sqrt(squaredNorm)
 
-        // specific force in the body frame (NED-style axes), bias compensated
+        // specific force in the body frame (NED-style axes), bias of the measurement compensated
         accelerometerMeasurement.toNed(nedMeasurement)
         nedMeasurement.toTriad(specificForce)
         val fx = specificForce.valueX
@@ -627,15 +1052,50 @@ class LocalPoseProcessor(
             return false
         }
 
-        // rotate by C_b^n
-        val a = attitude.a / norm
-        val b = attitude.b / norm
-        val c = attitude.c / norm
-        val d = attitude.d / norm
-        nedAttitude.a = a
-        nedAttitude.b = b
-        nedAttitude.c = c
-        nedAttitude.d = d
+        measuredForce[0] = fx
+        measuredForce[1] = fy
+        measuredForce[2] = fz
+
+        injectedAttitude.a = attitude.a / norm
+        injectedAttitude.b = attitude.b / norm
+        injectedAttitude.c = attitude.c / norm
+        injectedAttitude.d = attitude.d / norm
+        return true
+    }
+
+    /**
+     * Computes, from the sample stored by [readSample] and the current corrections, the corrected
+     * attitude `q = q_c ⊗ q_inj` into [nedAttitude] and [bodyToNav], the bias-compensated
+     * specific force `f_b − b_a` into [compensatedForce] and the acceleration of the device in
+     * the local navigation frame, `a_n = C_b^n (f_b − b_a) + [0, 0, g]`, into [an], [ae] and
+     * [ad].
+     *
+     * In the pure mechanisation the correction is the identity and the bias is zero, so the
+     * injected attitude and the measured specific force are used as they are.
+     */
+    private fun computeAcceleration() {
+        if (driftFilter != null) {
+            Quaternion.product(attitudeCorrection, injectedAttitude, nedAttitude)
+            nedAttitude.normalize()
+        } else {
+            nedAttitude.a = injectedAttitude.a
+            nedAttitude.b = injectedAttitude.b
+            nedAttitude.c = injectedAttitude.c
+            nedAttitude.d = injectedAttitude.d
+        }
+
+        val fx = measuredForce[0] - accelerometerBias[0]
+        val fy = measuredForce[1] - accelerometerBias[1]
+        val fz = measuredForce[2] - accelerometerBias[2]
+        compensatedForce[0] = fx
+        compensatedForce[1] = fy
+        compensatedForce[2] = fz
+
+        // C_b^n from the quaternion
+        val a = nedAttitude.a
+        val b = nedAttitude.b
+        val c = nedAttitude.c
+        val d = nedAttitude.d
 
         val qaa = a * a
         val qbb = b * b
@@ -648,10 +1108,279 @@ class LocalPoseProcessor(
         val qbd = b * d
         val qcd = c * d
 
-        an = (qaa + qbb - qcc - qdd) * fx + 2.0 * (qbc - qad) * fy + 2.0 * (qbd + qac) * fz
-        ae = 2.0 * (qbc + qad) * fx + (qaa - qbb + qcc - qdd) * fy + 2.0 * (qcd - qab) * fz
-        ad = 2.0 * (qbd - qac) * fx + 2.0 * (qcd + qab) * fy + (qaa - qbb - qcc + qdd) * fz +
-                gravityNorm
+        val m = bodyToNav
+        m[0] = qaa + qbb - qcc - qdd
+        m[1] = 2.0 * (qbc - qad)
+        m[2] = 2.0 * (qbd + qac)
+        m[3] = 2.0 * (qbc + qad)
+        m[4] = qaa - qbb + qcc - qdd
+        m[5] = 2.0 * (qcd - qab)
+        m[6] = 2.0 * (qbd - qac)
+        m[7] = 2.0 * (qcd + qab)
+        m[8] = qaa - qbb - qcc + qdd
+
+        an = m[0] * fx + m[1] * fy + m[2] * fz
+        ae = m[3] * fx + m[4] * fy + m[5] * fz
+        ad = m[6] * fx + m[7] * fy + m[8] * fz + gravityNorm
+    }
+
+    /**
+     * Removes from the accumulated attitude correction the drift of the injected attitude over
+     * one interval, `q_c ← q(−C_b^n b_g dt) ⊗ q_c`, using `C_b^n` of the previous sample.
+     *
+     * @param dt time elapsed since the previous sample, in seconds.
+     */
+    private fun removeAttitudeDrift(dt: Double) {
+        val bx = gyroscopeBias[0]
+        val by = gyroscopeBias[1]
+        val bz = gyroscopeBias[2]
+        if (bx == 0.0 && by == 0.0 && bz == 0.0) {
+            return
+        }
+
+        val m = bodyToNav
+        rotateAttitudeCorrection(
+            -(m[0] * bx + m[1] * by + m[2] * bz) * dt,
+            -(m[3] * bx + m[4] * by + m[5] * bz) * dt,
+            // heading is never corrected: the drift about the down axis is left in
+            0.0
+        )
+    }
+
+    /**
+     * Applies a small rotation of the navigation frame to the accumulated attitude correction:
+     * `q_c ← normalise([1, θ/2] ⊗ q_c)`, which to first order is `C_c ← (I + [θ∧]) C_c`.
+     *
+     * @param thetaN north component of the rotation vector `θ`, in radians.
+     * @param thetaE east component of the rotation vector `θ`, in radians.
+     * @param thetaD down component of the rotation vector `θ`, in radians.
+     */
+    private fun rotateAttitudeCorrection(thetaN: Double, thetaE: Double, thetaD: Double) {
+        val sb = 0.5 * thetaN
+        val sc = 0.5 * thetaE
+        val sd = 0.5 * thetaD
+
+        val ca = attitudeCorrection.a
+        val cb = attitudeCorrection.b
+        val cc = attitudeCorrection.c
+        val cd = attitudeCorrection.d
+
+        // Hamilton product [1, sb, sc, sd] ⊗ [ca, cb, cc, cd]
+        val a = ca - sb * cb - sc * cc - sd * cd
+        val b = cb + sb * ca + sc * cd - sd * cc
+        val c = cc - sb * cd + sc * ca + sd * cb
+        val d = cd + sb * cc - sc * cb + sd * ca
+
+        val norm = sqrt(a * a + b * b + c * c + d * d)
+        attitudeCorrection.a = a / norm
+        attitudeCorrection.b = b / norm
+        attitudeCorrection.c = c / norm
+        attitudeCorrection.d = d / norm
+    }
+
+    /**
+     * Propagates the covariance of the filter over the interval between two samples, with the
+     * attitude and the bias-compensated specific force the mechanisation has just used. An
+     * interval longer than [PoseErrorStateKalmanFilter.MAX_PROPAGATION_INTERVAL_SECONDS] is
+     * propagated in equal steps no longer than that, up to [MAX_PROPAGATION_STEPS] steps; beyond
+     * that (a gap of more than 20 s) the steps become longer, which is of no consequence
+     * because by then the pose is meaningless.
+     *
+     * @param filter filter to propagate.
+     * @param dt time elapsed since the previous sample, in seconds.
+     */
+    private fun propagateCovariance(filter: PoseErrorStateKalmanFilter, dt: Double) {
+        val steps = ceil(dt / PoseErrorStateKalmanFilter.MAX_PROPAGATION_INTERVAL_SECONDS)
+            .coerceIn(1.0, MAX_PROPAGATION_STEPS.toDouble()).toInt()
+        val step = dt / steps
+        repeat(steps) {
+            filter.predict(step, bodyToNav, compensatedForce)
+        }
+    }
+
+    /**
+     * Runs the stationarity detector and, while the device is stationary, applies the
+     * zero-velocity update and the optional zero position-displacement update, feeding the
+     * corrections of each one back before the next. The acceleration is recomputed at the end
+     * so that the next integration step starts from the corrected attitude and biases.
+     *
+     * @param drift filter, detector and settings.
+     * @param accelerometerMeasurement accelerometer measurement of the sample.
+     * @param gyroscopeMeasurement gyroscope measurement of the sample, or `null` when there is
+     * none.
+     * @param timestamp time of the sample in nanoseconds.
+     * @param dt interval since the previous sample in seconds. The noise of the updates is
+     * scaled with it ([PoseFilterSettings.zeroUpdateNoiseScale]).
+     */
+    private fun applyZeroUpdates(
+        drift: DriftFilter,
+        accelerometerMeasurement: AccelerometerSensorMeasurement,
+        gyroscopeMeasurement: GyroscopeSensorMeasurement?,
+        timestamp: Long,
+        dt: Double
+    ) {
+        detectStationarity(
+            drift.detector,
+            accelerometerMeasurement,
+            gyroscopeMeasurement,
+            timestamp
+        )
+        if (!isStationary) {
+            positionHeld = false
+            return
+        }
+
+        val settings = drift.settings
+        val filter = drift.filter
+        val noiseScale = settings.zeroUpdateNoiseScale(dt)
+
+        try {
+            // zero-velocity update: δz = −v
+            measurementVector[0] = vn
+            measurementVector[1] = ve
+            measurementVector[2] = vd
+            feedBack(
+                filter.updateZeroVelocity(
+                    measurementVector,
+                    settings.zeroVelocityNoiseStandardDeviation(stationarityConfidence) * noiseScale
+                )
+            )
+
+            if (settings.zeroPositionDisplacementUpdateEnabled) {
+                if (positionHeld) {
+                    // zero position-displacement update: δz = d_held − d
+                    measurementVector[0] = dn
+                    measurementVector[1] = de
+                    measurementVector[2] = dd
+                    feedBack(
+                        filter.updateZeroPositionDisplacement(
+                            measurementVector,
+                            heldDisplacement,
+                            settings.zeroPositionDisplacementNoiseStandardDeviation * noiseScale
+                        )
+                    )
+                } else {
+                    // first sample of the rest: this is the position to hold
+                    heldDisplacement[0] = dn
+                    heldDisplacement[1] = de
+                    heldDisplacement[2] = dd
+                    positionHeld = true
+                }
+            }
+        } catch (_: IllegalStateException) {
+            // the covariance is no longer positive definite and the update was not applied:
+            // start the covariance again and keep the nominal state, so that a filter fault
+            // never reaches the thread that delivers the sensor samples
+            filter.reset()
+            filterFaultCount++
+        }
+
+        computeAcceleration()
+    }
+
+    /**
+     * Feeds one sample to the stationarity detector and stores its verdict into [isStationary]
+     * and [stationarityConfidence]. The measurements are given as they are (the detector
+     * subtracts the bias they report): the estimated biases are not removed, so that a bias
+     * correction does not look like motion inside the detector window.
+     *
+     * A sample without a gyroscope measurement is not fed to the detector. The previous verdict
+     * is kept for it, so that one sample the collector delivers without gyroscope does not cost
+     * the window and the dwell of a rest already detected, but only while the last sample the
+     * detector saw is not older than its window: after that the detector is restarted and the
+     * sample is not stationary.
+     *
+     * @param detector stationarity detector.
+     * @param accelerometerMeasurement accelerometer measurement of the sample.
+     * @param gyroscopeMeasurement gyroscope measurement of the sample, or `null` when there is
+     * none.
+     * @param timestamp time of the sample in nanoseconds.
+     */
+    private fun detectStationarity(
+        detector: StationarityDetector,
+        accelerometerMeasurement: AccelerometerSensorMeasurement,
+        gyroscopeMeasurement: GyroscopeSensorMeasurement?,
+        timestamp: Long
+    ) {
+        if (gyroscopeMeasurement == null) {
+            val recent = hasDetectorSample &&
+                    timestamp - lastDetectorTimestamp <= detector.settings.windowNanoseconds
+            if (!recent) {
+                detector.reset()
+                hasDetectorSample = false
+                isStationary = false
+                stationarityConfidence = 0.0
+            }
+            return
+        }
+        hasDetectorSample = true
+        lastDetectorTimestamp = timestamp
+
+        stationarityConfidence =
+            detector.process(accelerometerMeasurement, gyroscopeMeasurement, timestamp)
+        isStationary = detector.isStationary
+    }
+
+    /**
+     * Feeds the estimated errors of a filter update back into the nominal state (closed loop):
+     * `q_c ← q(−δψ) ⊗ q_c`, `v ← v − δv`, `d ← d − δp`, `b_a ← b_a + δb_a`, `b_g ← b_g + δb_g`
+     * (error = estimate − truth, Groves' convention).
+     *
+     * @param errors the 15 estimated errors `[δψ, δv, δp, δb_a, δb_g]` returned by the filter.
+     */
+    private fun feedBack(errors: DoubleArray) {
+        val attitude = PoseErrorStateKalmanFilter.ATTITUDE_INDEX
+        rotateAttitudeCorrection(-errors[attitude], -errors[attitude + 1], -errors[attitude + 2])
+
+        val velocity = PoseErrorStateKalmanFilter.VELOCITY_INDEX
+        vn -= errors[velocity]
+        ve -= errors[velocity + 1]
+        vd -= errors[velocity + 2]
+
+        val position = PoseErrorStateKalmanFilter.POSITION_INDEX
+        dn -= errors[position]
+        de -= errors[position + 1]
+        dd -= errors[position + 2]
+
+        val accelerometer = PoseErrorStateKalmanFilter.ACCELEROMETER_BIAS_INDEX
+        val gyroscope = PoseErrorStateKalmanFilter.GYROSCOPE_BIAS_INDEX
+        for (i in 0 until COMPONENTS) {
+            accelerometerBias[i] += errors[accelerometer + i]
+            gyroscopeBias[i] += errors[gyroscope + i]
+        }
+    }
+
+    /**
+     * Root sum square of the standard deviations of a 3-element block of the error state.
+     *
+     * @param offset index of the first state of the block.
+     * @return `sqrt(P[o,o] + P[o+1,o+1] + P[o+2,o+2])`, or `NaN` when there is no filter.
+     */
+    private fun blockStandardDeviation(offset: Int): Double {
+        val filter = driftFilter?.filter ?: return Double.NaN
+        var sum = 0.0
+        for (i in offset until offset + COMPONENTS) {
+            sum += filter.getCovarianceAt(i, i).coerceAtLeast(0.0)
+        }
+        return sqrt(sum)
+    }
+
+    /**
+     * Stores the standard deviations of a 3-element block of the error state.
+     *
+     * @param offset index of the first state of the block.
+     * @param result array of length 3 where the standard deviations will be stored.
+     * @return `true` if the values were stored, `false` when there is no filter.
+     * @throws IllegalArgumentException if the provided array does not have length 3.
+     */
+    private fun getBlockStandardDeviations(offset: Int, result: DoubleArray): Boolean {
+        require(result.size == COMPONENTS) { "result must have length 3" }
+
+        val filter = driftFilter?.filter ?: return false
+        for (i in 0 until COMPONENTS) {
+            // rounding can leave a tiny negative variance on a state that is known exactly
+            result[i] = sqrt(filter.getCovarianceAt(offset + i, offset + i).coerceAtLeast(0.0))
+        }
         return true
     }
 
@@ -685,6 +1414,38 @@ class LocalPoseProcessor(
         quaternion.d = 0.0
     }
 
+    /**
+     * Sets the provided 3×3 row-major matrix to the identity.
+     *
+     * @param matrix matrix to be modified.
+     */
+    private fun setIdentityMatrix(matrix: DoubleArray) {
+        matrix.fill(0.0)
+        for (i in 0 until COMPONENTS) {
+            matrix[i * COMPONENTS + i] = 1.0
+        }
+    }
+
+    /**
+     * What the filtered mode adds to the mechanisation, kept together so that it is either all
+     * present or all absent.
+     *
+     * @property settings tuning of the filter and of its zero updates.
+     * @property filter error-state Kalman filter that tracks the covariance of the nominal state.
+     * @property detector stationarity detector that triggers the zero updates.
+     */
+    private class DriftFilter(
+        val settings: PoseFilterSettings,
+        val filter: PoseErrorStateKalmanFilter,
+        val detector: StationarityDetector
+    )
+
+    /**
+     * Constants of the processor: the standard gravity used without an initial location, the
+     * sizes and unit conversions of the mechanisation, the thresholds that reject degenerate
+     * attitudes and headings, and the largest number of steps a covariance propagation is split
+     * into.
+     */
     companion object {
         /**
          * Standard gravity in m/s², used when no initial location is available.
@@ -711,6 +1472,11 @@ class LocalPoseProcessor(
          * considered undefined (device face down).
          */
         private const val HEADING_SINGULARITY_THRESHOLD = 1e-12
+
+        /**
+         * Largest number of steps in which the covariance propagation of one interval is split.
+         */
+        private const val MAX_PROPAGATION_STEPS = 100
     }
 
     /**

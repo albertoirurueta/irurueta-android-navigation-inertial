@@ -20,7 +20,10 @@ import android.location.Location
 import com.irurueta.android.navigation.inertial.ENUtoNEDConverter
 import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorType
+import com.irurueta.android.navigation.inertial.collectors.measurements.GyroscopeSensorMeasurement
+import com.irurueta.android.navigation.inertial.collectors.measurements.GyroscopeSensorType
 import com.irurueta.android.navigation.inertial.collectors.measurements.SensorCoordinateSystem
+import com.irurueta.android.navigation.inertial.processors.pose.zupt.StationarityDetectorSettings
 import com.irurueta.geometry.EuclideanTransformation3D
 import com.irurueta.geometry.Quaternion
 import com.irurueta.navigation.frames.ECEFFrame
@@ -40,8 +43,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import java.util.Random
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.max
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -61,6 +67,24 @@ class LocalPoseProcessorTest {
         assertPose(processor.poseTransformation, Quaternion(), 0.0, 0.0, 0.0, 0.0)
         assertArrayEquals(doubleArrayOf(0.0, 0.0, 0.0), velocity(processor), 0.0)
         assertArrayEquals(doubleArrayOf(0.0, 0.0, 0.0), displacement(processor), 0.0)
+
+        // no filter by default: pure mechanisation
+        assertNull(processor.filterSettings)
+        assertFalse(processor.isFilterEnabled)
+        assertFalse(processor.isStationary)
+        assertEquals(0.0, processor.stationarityConfidence, 0.0)
+        assertTrue(processor.positionStandardDeviation.isNaN())
+        assertTrue(processor.velocityStandardDeviation.isNaN())
+        val untouched = doubleArrayOf(1.0, 2.0, 3.0)
+        assertFalse(processor.getPositionStandardDeviations(untouched))
+        assertFalse(processor.getVelocityStandardDeviations(untouched))
+        assertArrayEquals(doubleArrayOf(1.0, 2.0, 3.0), untouched, 0.0)
+        assertArrayEquals(ZERO, accelerometerBias(processor), 0.0)
+        assertArrayEquals(ZERO, gyroscopeBias(processor), 0.0)
+        assertEquals(
+            StationarityDetectorSettings(gravityNorm = STANDARD_GRAVITY),
+            processor.stationarityDetectorSettings
+        )
     }
 
     @Test
@@ -68,7 +92,31 @@ class LocalPoseProcessorTest {
         val location = createLocation()
         val initialVelocity = NEDVelocity(1.0, 2.0, 3.0)
         val listener = LocalPoseProcessor.OnProcessedListener { _, _, _ -> }
-        val processor = LocalPoseProcessor(location, initialVelocity, listener)
+        val filterSettings = PoseFilterSettings(
+            initialVelocityStandardDeviation = 0.2,
+            initialPositionStandardDeviation = 0.03
+        )
+        val detectorSettings = StationarityDetectorSettings(gravityNorm = 9.8)
+        val processor = LocalPoseProcessor(
+            location, initialVelocity, listener, filterSettings, detectorSettings
+        )
+
+        assertSame(filterSettings, processor.filterSettings)
+        assertTrue(processor.isFilterEnabled)
+        assertSame(detectorSettings, processor.stationarityDetectorSettings)
+        assertFalse(processor.isStationary)
+        assertEquals(0.0, processor.stationarityConfidence, 0.0)
+
+        // initial covariance of the filter: the standard deviations of the settings
+        assertEquals(sqrt(3.0) * 0.03, processor.positionStandardDeviation, ABSOLUTE_ERROR)
+        assertEquals(sqrt(3.0) * 0.2, processor.velocityStandardDeviation, ABSOLUTE_ERROR)
+        val deviations = DoubleArray(3)
+        assertTrue(processor.getPositionStandardDeviations(deviations))
+        assertArrayEquals(doubleArrayOf(0.03, 0.03, 0.03), deviations, ABSOLUTE_ERROR)
+        assertTrue(processor.getVelocityStandardDeviations(deviations))
+        assertArrayEquals(doubleArrayOf(0.2, 0.2, 0.2), deviations, ABSOLUTE_ERROR)
+        assertArrayEquals(ZERO, accelerometerBias(processor), 0.0)
+        assertArrayEquals(ZERO, gyroscopeBias(processor), 0.0)
 
         val copy = processor.initialLocation
         assertNotNull(copy)
@@ -84,6 +132,33 @@ class LocalPoseProcessorTest {
         // velocity in the start frame (ENU-style axes, heading zero): east, north, up
         assertArrayEquals(doubleArrayOf(2.0, 1.0, -3.0), velocity(processor), 0.0)
         assertArrayEquals(doubleArrayOf(0.0, 0.0, 0.0), displacement(processor), 0.0)
+    }
+
+    @Test
+    fun stationarityDetectorSettings_whenNoGravityNorLocation_usesGravityOfProcessor() {
+        val processor = LocalPoseProcessor(createLocation(), filterSettings = PoseFilterSettings())
+
+        // WGS84 gravity at the initial location, not the standard gravity of the detector
+        assertTrue(abs(processor.gravityNorm - STANDARD_GRAVITY) > 1e-3)
+        assertEquals(
+            StationarityDetectorSettings(gravityNorm = processor.gravityNorm),
+            processor.stationarityDetectorSettings
+        )
+    }
+
+    @Test
+    fun stationarityDetectorSettings_whenGravityOrLocationGiven_areKept() {
+        val withGravity = StationarityDetectorSettings(gravityNorm = 9.79)
+        val withLocation = StationarityDetectorSettings(location = createLocation())
+
+        for (settings in listOf(withGravity, withLocation)) {
+            val processor = LocalPoseProcessor(
+                createLocation(),
+                filterSettings = PoseFilterSettings(),
+                stationarityDetectorSettings = settings
+            )
+            assertSame(settings, processor.stationarityDetectorSettings)
+        }
     }
 
     @Test
@@ -130,6 +205,18 @@ class LocalPoseProcessorTest {
 
         assertThrowsIllegalArgument { processor.getNedDisplacement(DoubleArray(2)) }
         assertThrowsIllegalArgument { processor.getNedDisplacement(DoubleArray(4)) }
+    }
+
+    @Test
+    fun getStandardDeviationsAndBiases_whenWrongLength_throwIllegalArgumentException() {
+        for (settings in listOf(null, PoseFilterSettings())) {
+            val processor = LocalPoseProcessor(filterSettings = settings)
+
+            assertThrowsIllegalArgument { processor.getPositionStandardDeviations(DoubleArray(2)) }
+            assertThrowsIllegalArgument { processor.getVelocityStandardDeviations(DoubleArray(4)) }
+            assertThrowsIllegalArgument { processor.getAccelerometerBias(DoubleArray(2)) }
+            assertThrowsIllegalArgument { processor.getGyroscopeBias(DoubleArray(4)) }
+        }
     }
 
     @Test
@@ -490,36 +577,413 @@ class LocalPoseProcessorTest {
     }
 
     @Test
-    fun process_whenZuptScoreIsOne_zeroesVelocity() {
+    fun process_whenFilterDisabled_matchesReferenceMechanisation() {
+        // the pure mechanisation of #16, written independently: nothing else may touch the state
         val processor = LocalPoseProcessor()
-        val acceleration = doubleArrayOf(ACCELERATION, 0.0, 0.0)
-        val last = run(processor, Quaternion(), acceleration, STEPS)
-        val before = displacement(processor)
-        val velocityBefore = ACCELERATION * DURATION
+        val v = DoubleArray(3)
+        val d = DoubleArray(3)
+        var previous = DoubleArray(3)
+        for (k in 0..4 * STEPS) {
+            val t = k * INTERVAL_SECONDS
+            val attitude = movingAttitude(t)
+            val measurement = measurement(attitude, movingAcceleration(t))
+            processor.process(attitude, measurement, START_TIMESTAMP + k * INTERVAL_NANOS)
 
-        assertTrue(
-            processor.process(
-                Quaternion(),
-                measurement(Quaternion(), acceleration),
-                last + INTERVAL_NANOS,
-                1.0
-            )
-        )
+            val a = navigationAcceleration(attitude, measurement)
+            if (k > 0) {
+                for (i in 0 until 3) {
+                    val vNew = v[i] + 0.5 * INTERVAL_SECONDS * (previous[i] + a[i])
+                    d[i] += 0.5 * INTERVAL_SECONDS * (v[i] + vNew)
+                    v[i] = vNew
+                }
+            }
+            previous = a
 
-        assertArrayEquals(doubleArrayOf(0.0, 0.0, 0.0), velocity(processor), 0.0)
+            assertArrayEquals(d, displacement(processor), REFERENCE_ERROR)
+            // start frame with ENU-style axes and zero initial heading: east, north, up
+            val expectedVelocity = doubleArrayOf(v[1], v[0], -v[2])
+            assertArrayEquals(expectedVelocity, velocity(processor), REFERENCE_ERROR)
+        }
 
-        // displacement integrates the average of the previous velocity and zero
-        val after = displacement(processor)
-        assertEquals(before[0] + 0.5 * velocityBefore * INTERVAL_SECONDS, after[0], ABSOLUTE_ERROR)
+        // the motion was not negligible: the comparison is not vacuous
+        assertTrue(sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) > 0.1)
     }
 
     @Test
-    fun process_whenZuptScoreIsZero_keepsVelocity() {
-        val processor = LocalPoseProcessor()
+    fun process_whenFilterDisabledAndGyroscope_isIdenticalAndNeverStationary() {
+        val withoutGyroscope = LocalPoseProcessor()
+        val withGyroscope = LocalPoseProcessor()
+        for (k in 0..4 * STEPS) {
+            val t = k * INTERVAL_SECONDS
+            val attitude = movingAttitude(t)
+            val measurement = measurement(attitude, movingAcceleration(t))
+            val timestamp = START_TIMESTAMP + k * INTERVAL_NANOS
+            val expected = withoutGyroscope.process(attitude, measurement, timestamp)
+            assertEquals(
+                expected,
+                withGyroscope.process(attitude, measurement, gyroscope(), timestamp)
+            )
+        }
 
-        run(processor, Quaternion(), doubleArrayOf(ACCELERATION, 0.0, 0.0), STEPS, 0.0)
+        assertArrayEquals(displacement(withoutGyroscope), displacement(withGyroscope), 0.0)
+        assertArrayEquals(velocity(withoutGyroscope), velocity(withGyroscope), 0.0)
 
-        assertEquals(ACCELERATION * DURATION, velocity(processor)[1], ABSOLUTE_ERROR)
+        // a perfect rest is not detected either: there is no detector without the filter
+        val atRest = LocalPoseProcessor()
+        rest(atRest, seconds = 2.0, rate = 100)
+        assertFalse(atRest.isStationary)
+        assertEquals(0.0, atRest.stationarityConfidence, 0.0)
+    }
+
+    @Test
+    fun process_whenFilterDisabledAndLooksStationary_doesNotScaleVelocity() {
+        // constant velocity with rest-like measurements: the old ZUPT multiplied the velocity
+        // by (1 - score) on every sample; nothing scales it any more
+        val processor = LocalPoseProcessor(initialVelocity = NEDVelocity(1.0, -2.0, 0.5))
+        val measurement = measurement(Quaternion(), ZERO)
+        for (k in 0..10 * STEPS) {
+            processor.process(
+                Quaternion(), measurement, gyroscope(), START_TIMESTAMP + k * INTERVAL_NANOS
+            )
+            assertArrayEquals(doubleArrayOf(-2.0, 1.0, -0.5), velocity(processor), FLOAT_ERROR)
+        }
+        assertEquals(10.0 * DURATION, displacement(processor)[0], 10.0 * FLOAT_ERROR)
+    }
+
+    @Test
+    fun process_whenFilterEnabledAndMoving_integratesAsPureMechanisation() {
+        val pure = LocalPoseProcessor()
+        val filtered = LocalPoseProcessor(filterSettings = PoseFilterSettings())
+        val initialPositionDeviation = filtered.positionStandardDeviation
+        val initialVelocityDeviation = filtered.velocityStandardDeviation
+        // the device turns at 0.3 rad/s: far above the gyroscope threshold of the detector
+        val rate = doubleArrayOf(0.3 * AXIS[0], 0.3 * AXIS[1], 0.3 * AXIS[2])
+        for (k in 0..4 * STEPS) {
+            val t = k * INTERVAL_SECONDS
+            val attitude = movingAttitude(t)
+            val measurement = measurement(attitude, movingAcceleration(t))
+            val timestamp = START_TIMESTAMP + k * INTERVAL_NANOS
+            pure.process(attitude, measurement, timestamp)
+            filtered.process(attitude, measurement, gyroscope(rate), timestamp)
+
+            assertFalse(filtered.isStationary)
+            assertEquals(0.0, filtered.stationarityConfidence, 0.0)
+        }
+
+        // no update, so no correction: same trajectory, zero biases, growing uncertainty
+        assertArrayEquals(displacement(pure), displacement(filtered), REFERENCE_ERROR)
+        assertArrayEquals(velocity(pure), velocity(filtered), REFERENCE_ERROR)
+        assertArrayEquals(ZERO, accelerometerBias(filtered), 0.0)
+        assertArrayEquals(ZERO, gyroscopeBias(filtered), 0.0)
+        assertTrue(filtered.positionStandardDeviation > 10.0 * initialPositionDeviation)
+        assertTrue(filtered.velocityStandardDeviation > initialVelocityDeviation)
+    }
+
+    @Test
+    fun process_whenFilterEnabledWithoutGyroscope_isNeverStationary() {
+        val pure = LocalPoseProcessor()
+        val filtered = LocalPoseProcessor(filterSettings = PoseFilterSettings())
+        val measurement = measurement(Quaternion(), ZERO, biasBody = doubleArrayOf(0.05, 0.0, 0.0))
+        for (k in 0..5 * STEPS) {
+            val timestamp = START_TIMESTAMP + k * INTERVAL_NANOS
+            pure.process(Quaternion(), measurement, timestamp)
+            filtered.process(Quaternion(), measurement, timestamp)
+            assertFalse(filtered.isStationary)
+        }
+
+        // a perfect rest, but the detector cannot run: the bias is integrated uncorrected
+        assertArrayEquals(displacement(pure), displacement(filtered), REFERENCE_ERROR)
+        assertTrue(displacement(filtered)[0] > 0.5)
+        assertArrayEquals(ZERO, accelerometerBias(filtered), 0.0)
+
+    }
+
+    @Test
+    fun process_whenSampleWithoutGyroscopeDuringRest_keepsVerdictWhileDetectorIsRecent() {
+        val resting = LocalPoseProcessor(filterSettings = PoseFilterSettings())
+        val last = rest(resting, seconds = 2.0, rate = 100)
+        assertTrue(resting.isStationary)
+        val confidence = resting.stationarityConfidence
+        val still = measurement(Quaternion(), ZERO)
+
+        // one sample the collector delivers without gyroscope does not cost the rest
+        assertTrue(resting.process(Quaternion(), still, last + INTERVAL_NANOS))
+        assertTrue(resting.isStationary)
+        assertEquals(confidence, resting.stationarityConfidence, 0.0)
+
+        // nor do the following ones, while the detector saw a sample within its 0.5 s window
+        assertTrue(resting.process(Quaternion(), still, last + 500_000_000L))
+        assertTrue(resting.isStationary)
+
+        // after that nothing supports the verdict: the detector is restarted
+        assertTrue(resting.process(Quaternion(), still, last + 500_000_001L))
+        assertFalse(resting.isStationary)
+        assertEquals(0.0, resting.stationarityConfidence, 0.0)
+
+        // and it needs its window and dwell again
+        rest(resting, seconds = 0.2, rate = 100, startTimestamp = last + 510_000_000L)
+        assertFalse(resting.isStationary)
+    }
+
+    @Test
+    fun process_whenAtRest_becomesStationaryAfterWindowAndDwell() {
+        val processor = LocalPoseProcessor(filterSettings = PoseFilterSettings())
+
+        // the detector needs 80 % of its 0.5 s window and then a dwell of 0.25 s
+        rest(processor, seconds = 0.5, rate = 100)
+        assertFalse(processor.isStationary)
+        assertEquals(0.0, processor.stationarityConfidence, 0.0)
+
+        rest(processor, seconds = 0.5, rate = 100, startTimestamp = START_TIMESTAMP + 510_000_000L)
+        assertTrue(processor.isStationary)
+        assertEquals(1.0, processor.stationarityConfidence, 1e-3)
+    }
+
+    @Test
+    fun process_whenAtRestWithAccelerometerBias_boundsDriftAndEstimatesVerticalBias() {
+        for (rate in RATES) {
+            // without the filter the bias is integrated twice: 0.5 b t²
+            val pure = LocalPoseProcessor()
+            rest(pure, REST_SECONDS, rate, accelerometerBias = ACCELEROMETER_BIAS)
+            assertTrue(norm(displacement(pure)) > 100.0)
+
+            val filtered = LocalPoseProcessor(filterSettings = PoseFilterSettings())
+            var maxDrift = 0.0
+            rest(filtered, REST_SECONDS, rate, accelerometerBias = ACCELEROMETER_BIAS) {
+                maxDrift = max(maxDrift, norm(displacement(filtered)))
+            }
+
+            assertTrue(filtered.isStationary)
+            // the largest drift happens before the first update, about 0.7 s after the start
+            assertTrue("max drift $maxDrift at $rate Hz", maxDrift < 0.02)
+            assertTrue(norm(displacement(filtered)) < 1e-3)
+            assertTrue(norm(velocity(filtered)) < 1e-3)
+            assertTrue(filtered.positionStandardDeviation < 0.05)
+
+            // the vertical bias is observable with a level device; the horizontal one is not
+            // separable from a tilt error of the injected attitude and is not asserted
+            assertEquals(ACCELEROMETER_BIAS[2], accelerometerBias(filtered)[2], 5e-4)
+        }
+    }
+
+    @Test
+    fun process_whenAtRestAndAttitudeIsKnown_accelerometerBiasConvergesOnEveryAxis() {
+        // with no attitude uncertainty the horizontal specific force error can only be bias
+        val settings = PoseFilterSettings(
+            gyroscopeNoisePsd = 0.0,
+            gyroscopeBiasPsd = 0.0,
+            initialAttitudeStandardDeviation = 0.0,
+            initialGyroscopeBiasStandardDeviation = 0.0
+        )
+        for (rate in RATES) {
+            val processor = LocalPoseProcessor(filterSettings = settings)
+
+            rest(processor, 10.0, rate, accelerometerBias = ACCELEROMETER_BIAS)
+
+            assertArrayEquals(ACCELEROMETER_BIAS, accelerometerBias(processor), 1e-4)
+            assertArrayEquals(ZERO, gyroscopeBias(processor), 0.0)
+            assertTrue(norm(displacement(processor)) < 1e-3)
+        }
+    }
+
+    @Test
+    fun process_whenAtRestWithBiasAndNoise_driftsLessThanFiveCentimetres() {
+        for (rate in RATES) {
+            val processor = LocalPoseProcessor(filterSettings = PoseFilterSettings())
+            var maxDrift = 0.0
+            rest(
+                processor,
+                REST_SECONDS,
+                rate,
+                accelerometerBias = ACCELEROMETER_BIAS,
+                noise = Random(rate.toLong())
+            ) {
+                maxDrift = max(maxDrift, norm(displacement(processor)))
+            }
+
+            assertTrue(processor.isStationary)
+            assertTrue("max drift $maxDrift at $rate Hz", maxDrift < 0.05)
+            assertTrue(norm(displacement(processor)) < 0.01)
+            assertEquals(ACCELEROMETER_BIAS[2], accelerometerBias(processor)[2], 5e-3)
+        }
+    }
+
+    @Test
+    fun process_whenInjectedAttitudeDrifts_estimatesGyroscopeBiasAndKeepsTilt() {
+        for (rate in RATES) {
+            // an attitude integrated from a biased gyroscope tilts by 30° in 60 s
+            val pure = LocalPoseProcessor()
+            rest(pure, REST_SECONDS, rate, gyroscopeBias = GYROSCOPE_BIAS)
+            assertTrue(norm(displacement(pure)) > 1000.0)
+
+            val filtered = LocalPoseProcessor(filterSettings = PoseFilterSettings())
+            var maxDrift = 0.0
+            rest(filtered, REST_SECONDS, rate, gyroscopeBias = GYROSCOPE_BIAS) {
+                maxDrift = max(maxDrift, norm(displacement(filtered)))
+            }
+
+            assertTrue(filtered.isStationary)
+            assertTrue("max drift $maxDrift at $rate Hz", maxDrift < 0.02)
+            assertTrue(norm(displacement(filtered)) < 1e-3)
+
+            // tilt drift is observable: both horizontal components converge, with their sign.
+            // The bias about the vertical is not observable from zero-velocity updates
+            // (Groves §15.3.2) and is not asserted
+            val bias = gyroscopeBias(filtered)
+            assertEquals(GYROSCOPE_BIAS[0], bias[0], 2e-5)
+            assertEquals(GYROSCOPE_BIAS[1], bias[1], 2e-5)
+
+            // the accumulated correction keeps the published attitude level
+            val rotation = filtered.poseTransformation.rotation as Quaternion
+            assertEquals(0.0, rotation.b, 1e-3)
+            assertEquals(0.0, rotation.c, 1e-3)
+        }
+    }
+
+    @Test
+    fun process_whenMovedAndStopped_keepsDisplacementAndSettles() {
+        for (holdPosition in booleanArrayOf(false, true)) {
+            val settings =
+                PoseFilterSettings(zeroPositionDisplacementUpdateEnabled = holdPosition)
+            val processor = LocalPoseProcessor(filterSettings = settings)
+
+            // rest, 1 m to the north in 1 s, rest again
+            var last = rest(processor, 3.0, 100)
+            assertTrue(processor.isStationary)
+            for (k in 1..100) {
+                val t = k * 0.01
+                last += INTERVAL_NANOS
+                val acceleration = doubleArrayOf(2.0 * PI * sin(2.0 * PI * t), 0.0, 0.0)
+                processor.process(
+                    Quaternion(), measurement(Quaternion(), acceleration), gyroscope(), last
+                )
+            }
+            assertFalse(processor.isStationary)
+            assertEquals(1.0, displacement(processor)[0], 0.01)
+
+            rest(processor, 1.0, 100, startTimestamp = last, firstSample = 1)
+            val settled = displacement(processor)
+            rest(processor, 9.0, 100, startTimestamp = last + 1_000_000_000L, firstSample = 1)
+
+            // the position held during the first rest was released: the device stays where it
+            // stopped instead of being pulled back to the start
+            assertTrue(processor.isStationary)
+            val final = displacement(processor)
+            assertEquals(1.0, final[0], 0.02)
+            assertEquals(0.0, final[1], 0.02)
+            assertEquals(0.0, final[2], 0.02)
+            assertTrue(norm(velocity(processor)) < 1e-3)
+            // and it does not move during the second rest
+            assertArrayEquals(settled, final, 2e-3)
+        }
+    }
+
+    @Test
+    fun process_whenZeroPositionDisplacementUpdateEnabled_holdsPositionOfTheRest() {
+        val without = LocalPoseProcessor(filterSettings = PoseFilterSettings())
+        val with = LocalPoseProcessor(
+            filterSettings = PoseFilterSettings(zeroPositionDisplacementUpdateEnabled = true)
+        )
+        for (processor in listOf(without, with)) {
+            rest(
+                processor, REST_SECONDS, 200, accelerometerBias = ACCELEROMETER_BIAS,
+                noise = Random(7L)
+            )
+        }
+
+        // the position measurement bounds the position uncertainty, which zero-velocity
+        // updates alone leave growing slowly
+        assertTrue(with.positionStandardDeviation < 0.5 * without.positionStandardDeviation)
+        assertTrue(with.positionStandardDeviation < 0.01)
+        assertTrue(norm(displacement(with)) < 0.02)
+    }
+
+    @Test
+    fun process_whenGyroscopeIsNotFinite_integratesAndRestartsDetector() {
+        val processor = LocalPoseProcessor(filterSettings = PoseFilterSettings())
+        val last = rest(processor, 2.0, 100)
+        assertTrue(processor.isStationary)
+
+        val notFinite = gyroscope().apply { wx = Float.NaN }
+        assertTrue(
+            processor.process(
+                Quaternion(), measurement(Quaternion(), ZERO), notFinite, last + INTERVAL_NANOS
+            )
+        )
+
+        assertFalse(processor.isStationary)
+        assertEquals(0.0, processor.stationarityConfidence, 0.0)
+        assertEquals(INTERVAL_SECONDS, processor.timeIntervalSeconds, ABSOLUTE_ERROR)
+        assertTrue(displacement(processor).all { it.isFinite() })
+        assertTrue(processor.positionStandardDeviation.isFinite())
+    }
+
+    @Test
+    fun process_whenLongGap_propagatesCovarianceInSteps() {
+        val measurement = measurement(Quaternion(), ZERO)
+
+        // one second in samples of 10 ms, without gyroscope so that nothing is updated
+        val fine = LocalPoseProcessor(filterSettings = PoseFilterSettings())
+        feed(fine, Quaternion(), measurement, STEPS)
+
+        // the same second in a single gap, five times the limit of the linear model
+        val coarse = LocalPoseProcessor(filterSettings = PoseFilterSettings())
+        coarse.process(Quaternion(), measurement, START_TIMESTAMP)
+        assertTrue(coarse.process(Quaternion(), measurement, START_TIMESTAMP + 1_000_000_000L))
+
+        // the gap is propagated in 5 steps of 0.2 s. With Φ = I + F τ a tilt error reaches the
+        // position as g δψ τ² n (n − 1) / 2 after n steps instead of g δψ t² / 2, that is 20 %
+        // less for n = 5: the two results agree within that, and a single step would not
+        assertEquals(
+            fine.positionStandardDeviation,
+            coarse.positionStandardDeviation,
+            0.2 * fine.positionStandardDeviation
+        )
+        assertEquals(
+            fine.velocityStandardDeviation,
+            coarse.velocityStandardDeviation,
+            0.05 * fine.velocityStandardDeviation
+        )
+
+        // a gap beyond the largest number of steps still leaves a finite covariance
+        assertTrue(coarse.process(Quaternion(), measurement, START_TIMESTAMP + 101_000_000_000L))
+        assertTrue(coarse.positionStandardDeviation.isFinite())
+        assertTrue(coarse.positionStandardDeviation > fine.positionStandardDeviation)
+    }
+
+    @Test
+    fun reset_whenFilterEnabled_discardsBiasesCovarianceAndStationarity() {
+        val settings = PoseFilterSettings(zeroPositionDisplacementUpdateEnabled = true)
+        val processor = LocalPoseProcessor(filterSettings = settings)
+        val initialPositionDeviation = processor.positionStandardDeviation
+        val initialVelocityDeviation = processor.velocityStandardDeviation
+        rest(
+            processor, 10.0, 100, accelerometerBias = ACCELEROMETER_BIAS,
+            gyroscopeBias = GYROSCOPE_BIAS
+        )
+        assertTrue(processor.isStationary)
+        assertTrue(norm(accelerometerBias(processor)) > 0.01)
+        assertTrue(norm(gyroscopeBias(processor)) > 0.005)
+
+        processor.reset()
+
+        assertFalse(processor.isStationary)
+        assertEquals(0.0, processor.stationarityConfidence, 0.0)
+        assertArrayEquals(ZERO, accelerometerBias(processor), 0.0)
+        assertArrayEquals(ZERO, gyroscopeBias(processor), 0.0)
+        assertEquals(initialPositionDeviation, processor.positionStandardDeviation, 0.0)
+        assertEquals(initialVelocityDeviation, processor.velocityStandardDeviation, 0.0)
+        assertArrayEquals(ZERO, displacement(processor), 0.0)
+        assertPose(processor.poseTransformation, Quaternion(), 0.0, 0.0, 0.0, 0.0)
+
+        // and it behaves as a new processor: same result as one that never ran
+        val fresh = LocalPoseProcessor(filterSettings = settings)
+        for (current in listOf(processor, fresh)) {
+            rest(current, 5.0, 100, accelerometerBias = ACCELEROMETER_BIAS)
+        }
+        assertArrayEquals(displacement(fresh), displacement(processor), 0.0)
+        assertArrayEquals(accelerometerBias(fresh), accelerometerBias(processor), 0.0)
+        assertEquals(fresh.positionStandardDeviation, processor.positionStandardDeviation, 0.0)
     }
 
     @Test
@@ -651,29 +1115,6 @@ class LocalPoseProcessorTest {
     }
 
     @Test
-    fun process_whenZuptScoreIsOutOfRange_clampsIt() {
-        val acceleration = doubleArrayOf(ACCELERATION, 0.0, 0.0)
-
-        // above one behaves as one: velocity is zeroed, not reversed
-        val above = LocalPoseProcessor()
-        val last = run(above, Quaternion(), acceleration, STEPS)
-        above.process(
-            Quaternion(), measurement(Quaternion(), acceleration), last + INTERVAL_NANOS, 1.5
-        )
-        assertArrayEquals(doubleArrayOf(0.0, 0.0, 0.0), velocity(above), 0.0)
-
-        // negative and NaN behave as zero
-        val reference = LocalPoseProcessor()
-        run(reference, Quaternion(), acceleration, STEPS)
-        for (score in doubleArrayOf(-0.5, Double.NaN)) {
-            val processor = LocalPoseProcessor()
-            run(processor, Quaternion(), acceleration, STEPS, score)
-            assertArrayEquals(velocity(reference), velocity(processor), 0.0)
-            assertArrayEquals(displacement(reference), displacement(processor), 0.0)
-        }
-    }
-
-    @Test
     fun process_whenAttitudeIsNotValid_ignoresSampleAndKeepsState() {
         val acceleration = doubleArrayOf(ACCELERATION, 0.0, 0.0)
         val measurement = measurement(Quaternion(), acceleration)
@@ -732,6 +1173,38 @@ class LocalPoseProcessorTest {
         assertArrayEquals(doubleArrayOf(0.0, 0.0, 0.0), displacement(processor), FLOAT_ERROR)
     }
 
+    @Test
+    fun process_whenZeroUpdateFails_restartsCovarianceAndDoesNotThrow() {
+        // a covariance of exactly zero and a measurement noise whose square underflows to zero:
+        // the innovation covariance is singular and the filter refuses the update
+        val settings = PoseFilterSettings(
+            gyroscopeNoisePsd = 0.0,
+            accelerometerNoisePsd = 0.0,
+            accelerometerBiasPsd = 0.0,
+            gyroscopeBiasPsd = 0.0,
+            initialAttitudeStandardDeviation = 0.0,
+            initialVelocityStandardDeviation = 0.0,
+            initialPositionStandardDeviation = 0.0,
+            initialAccelerometerBiasStandardDeviation = 0.0,
+            initialGyroscopeBiasStandardDeviation = 0.0,
+            minZeroVelocityNoiseStandardDeviation = 1e-170,
+            maxZeroVelocityNoiseStandardDeviation = 1e-170
+        )
+        val processor = LocalPoseProcessor(filterSettings = settings)
+        assertEquals(0, processor.filterFaultCount)
+
+        // must not throw: this runs on the thread that delivers the sensor samples
+        rest(processor, 3.0, 200)
+
+        assertTrue(processor.isStationary)
+        assertTrue(processor.filterFaultCount > 0)
+        // the nominal state was kept
+        assertArrayEquals(doubleArrayOf(0.0, 0.0, 0.0), displacement(processor), FLOAT_ERROR)
+
+        processor.reset()
+        assertEquals(0, processor.filterFaultCount)
+    }
+
     /**
      * Feeds a first sample followed by [steps] samples of a constant true acceleration and
      * attitude.
@@ -743,12 +1216,11 @@ class LocalPoseProcessorTest {
         attitude: Quaternion,
         accelerationNed: DoubleArray,
         steps: Int,
-        zuptScore: Double = 0.0,
         startTimestamp: Long = START_TIMESTAMP,
         gravity: Double = STANDARD_GRAVITY
     ): Long {
         val measurement = measurement(attitude, accelerationNed, gravity)
-        return feed(processor, attitude, measurement, steps, zuptScore, startTimestamp)
+        return feed(processor, attitude, measurement, steps, startTimestamp)
     }
 
     /**
@@ -761,25 +1233,135 @@ class LocalPoseProcessorTest {
         attitude: Quaternion,
         measurement: AccelerometerSensorMeasurement,
         steps: Int,
-        zuptScore: Double = 0.0,
         startTimestamp: Long = START_TIMESTAMP
     ): Long {
         var timestamp = startTimestamp
         for (i in 0..steps) {
             timestamp = startTimestamp + i * INTERVAL_NANOS
-            processor.process(attitude, measurement, timestamp, zuptScore)
+            processor.process(attitude, measurement, timestamp)
         }
         return timestamp
     }
 
     /**
-     * Builds the ideal accelerometer measurement (device frame, ENU, as Android reports it) of a
-     * device with the provided body-to-NED attitude and true acceleration in NED.
+     * Feeds samples of a device lying level and at rest, with constant sensor biases and
+     * optional white noise, to a processor that is given the gyroscope.
+     *
+     * When [gyroscopeBias] is not zero the injected attitude is the one a plain integration of
+     * that biased gyroscope produces, `q = exp(b_g t)`, with `t` counted from [startTimestamp];
+     * the true attitude stays the identity.
+     *
+     * @param accelerometerBias accelerometer bias in the body frame (NED-style axes), m/s².
+     * @param gyroscopeBias gyroscope bias in the body frame (NED-style axes), rad/s.
+     * @param noise source of white noise of 0.015 m/s² and 0.001 rad/s per axis, or null.
+     * @param firstSample 0 to feed a sample at [startTimestamp], 1 to start one interval later.
+     * @param onSample called after every processed sample.
+     * @return timestamp of the last processed sample.
+     */
+    private fun rest(
+        processor: LocalPoseProcessor,
+        seconds: Double,
+        rate: Int,
+        accelerometerBias: DoubleArray = ZERO,
+        gyroscopeBias: DoubleArray = ZERO,
+        noise: Random? = null,
+        startTimestamp: Long = START_TIMESTAMP,
+        firstSample: Int = 0,
+        onSample: () -> Unit = {}
+    ): Long {
+        val interval = 1_000_000_000L / rate
+        val biasNorm = norm(gyroscopeBias)
+        val force = DoubleArray(3)
+        val angularRate = DoubleArray(3)
+        var timestamp = startTimestamp
+        for (k in firstSample..(seconds * rate).toInt()) {
+            timestamp = startTimestamp + k * interval
+            val attitude = if (biasNorm > 0.0) {
+                val half = 0.5 * biasNorm * (timestamp - startTimestamp) * 1e-9
+                Quaternion(
+                    cos(half),
+                    sin(half) * gyroscopeBias[0] / biasNorm,
+                    sin(half) * gyroscopeBias[1] / biasNorm,
+                    sin(half) * gyroscopeBias[2] / biasNorm
+                )
+            } else {
+                Quaternion()
+            }
+            for (i in 0 until 3) {
+                force[i] = accelerometerBias[i] +
+                        (noise?.let { ACCELEROMETER_NOISE * it.nextGaussian() } ?: 0.0)
+                angularRate[i] = gyroscopeBias[i] +
+                        (noise?.let { GYROSCOPE_NOISE * it.nextGaussian() } ?: 0.0)
+            }
+            processor.process(
+                attitude,
+                measurement(Quaternion(), ZERO, biasBody = force),
+                gyroscope(angularRate),
+                timestamp
+            )
+            onSample()
+        }
+        return timestamp
+    }
+
+    /**
+     * Attitude of the moving test trajectory: a rotation of 0.3 rad/s about [AXIS].
+     */
+    private fun movingAttitude(t: Double): Quaternion {
+        val half = 0.5 * 0.3 * t
+        return Quaternion(cos(half), sin(half) * AXIS[0], sin(half) * AXIS[1], sin(half) * AXIS[2])
+    }
+
+    /**
+     * True acceleration in NED of the moving test trajectory, m/s².
+     */
+    private fun movingAcceleration(t: Double) =
+        doubleArrayOf(sin(2.0 * t), 0.5 * cos(3.0 * t), 0.2 * sin(t))
+
+    /**
+     * Reference `a_n = C_b^n f_b + [0, 0, g]` computed from the measurement as the processor
+     * receives it (single precision, device axes), with the rotation matrix of the library.
+     */
+    private fun navigationAcceleration(
+        attitude: Quaternion,
+        measurement: AccelerometerSensorMeasurement
+    ): DoubleArray {
+        // Android device frame to NED-style body axes: swap x and y, negate z
+        val fb = doubleArrayOf(
+            measurement.ay.toDouble(), measurement.ax.toDouble(), -measurement.az.toDouble()
+        )
+        val rotation = attitude.asInhomogeneousMatrix()
+        val result = doubleArrayOf(0.0, 0.0, STANDARD_GRAVITY)
+        for (i in 0 until 3) {
+            for (j in 0 until 3) {
+                result[i] += rotation.getElementAt(i, j) * fb[j]
+            }
+        }
+        return result
+    }
+
+    /**
+     * Builds a gyroscope measurement (device frame, ENU, as Android reports it) from an angular
+     * rate in the body frame with NED-style axes.
+     */
+    private fun gyroscope(rateBody: DoubleArray = ZERO) = GyroscopeSensorMeasurement(
+        wx = rateBody[1].toFloat(),
+        wy = rateBody[0].toFloat(),
+        wz = (-rateBody[2]).toFloat(),
+        sensorType = GyroscopeSensorType.GYROSCOPE,
+        sensorCoordinateSystem = SensorCoordinateSystem.ENU
+    )
+
+    /**
+     * Builds the accelerometer measurement (device frame, ENU, as Android reports it) of a
+     * device with the provided body-to-NED attitude and true acceleration in NED, plus an
+     * optional error [biasBody] added to the specific force in the body frame (NED-style axes).
      */
     private fun measurement(
         attitude: Quaternion,
         accelerationNed: DoubleArray,
-        gravity: Double = STANDARD_GRAVITY
+        gravity: Double = STANDARD_GRAVITY,
+        biasBody: DoubleArray = ZERO
     ): AccelerometerSensorMeasurement {
         // specific force in NED: f_n = a_n - [0, 0, g]
         val fn = doubleArrayOf(accelerationNed[0], accelerationNed[1], accelerationNed[2] - gravity)
@@ -791,6 +1373,7 @@ class LocalPoseProcessorTest {
             for (j in 0 until 3) {
                 fb[i] += rotation.getElementAt(j, i) * fn[j]
             }
+            fb[i] += biasBody[i]
         }
 
         // NED-style body axes to the Android device frame: swap x and y, negate z
@@ -814,6 +1397,21 @@ class LocalPoseProcessorTest {
         processor.getNedDisplacement(result)
         return result
     }
+
+    private fun accelerometerBias(processor: LocalPoseProcessor): DoubleArray {
+        val result = DoubleArray(3)
+        processor.getAccelerometerBias(result)
+        return result
+    }
+
+    private fun gyroscopeBias(processor: LocalPoseProcessor): DoubleArray {
+        val result = DoubleArray(3)
+        processor.getGyroscopeBias(result)
+        return result
+    }
+
+    private fun norm(vector: DoubleArray) =
+        sqrt(vector[0] * vector[0] + vector[1] * vector[1] + vector[2] * vector[2])
 
     private fun createLocation(): Location {
         return Location("test").apply {
@@ -938,6 +1536,29 @@ class LocalPoseProcessorTest {
         const val ECEF_ERROR = 1e-8
 
         const val ANGLE_ERROR = 1e-11
+
+        // two implementations of the same double precision arithmetic
+        const val REFERENCE_ERROR = 1e-10
+
+        const val REST_SECONDS = 60.0
+
+        // per axis and per sample, the defaults assumed by the stationarity detector
+        const val ACCELEROMETER_NOISE = 0.015
+
+        const val GYROSCOPE_NOISE = 0.001
+
+        val RATES = intArrayOf(50, 200, 500)
+
+        // body frame, NED-style axes: 0.05 m/s² is the consumer-grade figure of the issue
+        val ACCELEROMETER_BIAS = doubleArrayOf(0.05, -0.03, 0.04)
+
+        // body frame, NED-style axes: 0.5 °/s is the consumer-grade figure of the issue
+        val GYROSCOPE_BIAS = doubleArrayOf(
+            Math.toRadians(0.5), Math.toRadians(-0.3), Math.toRadians(0.4)
+        )
+
+        // unit rotation axis of the moving test trajectory
+        val AXIS = doubleArrayOf(2.0 / 3.0, -1.0 / 3.0, 2.0 / 3.0)
 
         val COS_45 = cos(Math.PI / 4.0)
 

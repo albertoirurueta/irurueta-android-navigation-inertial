@@ -109,10 +109,31 @@ before changing an area.
   Kalman estimator (#14, #15). The Kalman filter has not yet been checked against Suh's paper
   (#32).
 - **6DoF.** One local pipeline remains: `LocalPoseProcessor` and `LocalPoseEstimator` (#16).
-  Given the true attitude it integrates a simulated trajectory to under 1 mm after 10 s. With
-  the library's own attitude sources a moving phone drifts 1 to 4 m in 10 s, because the
-  attitude filters read linear acceleration as tilt. Bounding that drift, and fixing the
-  zero-velocity updates that are wired but unchanged, is #17.
+  Given the true attitude it integrates a simulated trajectory to under 1 mm after 10 s. Since
+  #17 it is the nominal state of a local 15-state error-state Kalman filter
+  (`PoseErrorStateKalmanFilter`, `PoseFilterSettings`), corrected with zero-velocity updates
+  while one `StationarityDetector` reports rest; the estimator enables it by default and the old
+  `Zupt*` family is gone. In simulation with consumer-grade errors and default settings, rest for
+  60 s drifts at most 1.1 cm (51 to 2499 m unfiltered) and a 0.5 m move and stop settles within
+  3 mm with an error of 0.3 to 3.3 cm at 30 s. Known limits, recorded as `@Ignore`d tests or in the
+  docs:
+  - with the complementary attitude source the error after the move is 0.27 to 0.30 m, because
+    the attitude filter reads linear acceleration as tilt, and zero updates cannot recover it;
+  - the drift is only corrected at rest; constant velocity is undetectable with an IMU, a slow
+    3 to 4 s move is reported stationary mid-motion and a noise-free constant acceleration at a
+    fixed attitude is detected as rest;
+  - hand tremor is accepted only up to about 0.2° at 5 Hz, with thin margins, and the simulated
+    tremor does not translate as a real hand does;
+  - heading is not observable from zero-velocity updates, so it is a consider state the filter
+    never corrects (a free gain made the published heading drift up to 28° per minute at rest);
+    the yaw gyroscope bias estimate is meaningless and a heading drift of the attitude source
+    stays; a horizontal accelerometer bias is not separable from tilt at constant attitude;
+  - with fused attitude sources the gyroscope-bias state is the drift of the injected attitude,
+    not the gyroscope bias, so there is no zero-angular-rate update (evaluated and removed);
+  - every default is an unvalidated order of magnitude.
+
+  The filter is to be replaced by the upstream one (#35). The device figures of #17 are still
+  to be measured (slot in `docs/modules/ROOT/pages/stationarity-zero-updates.adoc`).
 - **Calibration.** Calibrators are still broken and their benefit is unmeasured (#18, #19).
 - **Device.** None of the above has been validated on a device; the evidence is simulation only.
 

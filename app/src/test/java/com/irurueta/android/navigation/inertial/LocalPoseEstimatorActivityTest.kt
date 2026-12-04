@@ -46,9 +46,9 @@ import org.robolectric.annotation.GraphicsMode
 /**
  * Behaviour, screenshot and accessibility tests of [LocalPoseEstimatorActivity].
  *
- * Visual states: `relative` (no location: attitude and relative position only) and `absolute`
- * (a location is available: latitude, longitude and height are also shown). Each state is
- * captured in LTR/RTL and light/dark as
+ * Visual states: `relative` (no location: attitude and relative position only), `absolute`
+ * (a location is available: latitude, longitude and height are also shown) and `stationary`
+ * (the device is detected at rest; in the other two it is not). Each state is captured in LTR/RTL and light/dark as
  * `.ui-screenshots/screen/LocalPoseEstimatorActivity/<state>--<direction>--<theme>.png`.
  *
  * Accessibility level is `report` (see `.ui-quality.yml`): findings are printed as `A11Y|...`
@@ -71,6 +71,14 @@ class LocalPoseEstimatorActivityTest {
         assertEquals(View.GONE, activity.findViewById<View>(R.id.latitude).visibility)
         assertEquals(View.GONE, activity.findViewById<View>(R.id.longitude).visibility)
         assertEquals(View.GONE, activity.findViewById<View>(R.id.height).visibility)
+        // no pose yet: not stationary and no position standard deviation
+        assertTrue(estimator.isFilterEnabled)
+        assertEquals("Stationary: no", text(activity, R.id.stationary))
+        assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.stationary).visibility)
+        assertEquals(
+            View.GONE,
+            activity.findViewById<View>(R.id.position_standard_deviation).visibility
+        )
     }
 
     @Test
@@ -125,6 +133,67 @@ class LocalPoseEstimatorActivityTest {
         assertTrue(text(activity, R.id.pitch).startsWith("Pitch: "))
         assertTrue(text(activity, R.id.yaw).startsWith("Yaw: "))
         assertEquals(View.GONE, activity.findViewById<View>(R.id.latitude).visibility)
+    }
+
+    @Test
+    fun onPoseAvailable_showsStationaryFlagAndPositionStandardDeviationOfEstimator() {
+        val activity = launch().get()
+        val estimator = checkNotNull(activity.poseEstimator)
+        val pose = EuclideanTransformation3D(Quaternion(), doubleArrayOf(1.0, 2.0, 3.0))
+
+        activity.onPoseAvailable(estimator, pose)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        // no sample has been processed: the detector window is empty and the filter still has
+        // its initial covariance
+        assertFalse(estimator.isStationary)
+        val standardDeviation = estimator.positionStandardDeviation
+        assertFalse(standardDeviation.isNaN())
+        assertEquals("Stationary: no", text(activity, R.id.stationary))
+        assertEquals(
+            activity.getString(R.string.position_standard_deviation_meters, standardDeviation),
+            text(activity, R.id.position_standard_deviation)
+        )
+        assertEquals(
+            View.VISIBLE,
+            activity.findViewById<View>(R.id.position_standard_deviation).visibility
+        )
+    }
+
+    @Test
+    fun render_whenStationary_showsStationaryAndPositionStandardDeviation() {
+        val activity = launch().get()
+
+        activity.render(
+            LocalPoseEstimatorActivity.PoseUiState(
+                stationary = true,
+                positionStandardDeviation = 0.0125
+            )
+        )
+
+        assertEquals("Stationary: yes", text(activity, R.id.stationary))
+        assertEquals(
+            "Position standard deviation: 0.013 m",
+            text(activity, R.id.position_standard_deviation)
+        )
+        assertEquals(
+            View.VISIBLE,
+            activity.findViewById<View>(R.id.position_standard_deviation).visibility
+        )
+    }
+
+    @Test
+    fun render_withoutPositionStandardDeviation_hidesItsField() {
+        val activity = launch().get()
+        activity.render(LocalPoseEstimatorActivity.PoseUiState(positionStandardDeviation = 1.5))
+
+        activity.render(LocalPoseEstimatorActivity.PoseUiState(positionStandardDeviation = null))
+
+        assertEquals("Stationary: no", text(activity, R.id.stationary))
+        assertEquals(
+            View.GONE,
+            activity.findViewById<View>(R.id.position_standard_deviation).visibility
+        )
     }
 
     @Test
@@ -276,7 +345,7 @@ class LocalPoseEstimatorActivityTest {
     /**
      * Launches the screen in one of its visual states, showing a typical pose.
      *
-     * @param state visual state: [RELATIVE] or [ABSOLUTE].
+     * @param state visual state: [RELATIVE], [ABSOLUTE] or [STATIONARY].
      * @param rtl `true` for a right-to-left layout.
      * @param dark `true` for the dark theme.
      * @return launched activity.
@@ -293,6 +362,20 @@ class LocalPoseEstimatorActivityTest {
         val pose = EuclideanTransformation3D(Quaternion(), doubleArrayOf(0.12, -0.34, 0.05))
         activity.onPoseAvailable(checkNotNull(activity.poseEstimator), pose)
         shadowOf(Looper.getMainLooper()).idle()
+        if (state == STATIONARY) {
+            // the estimator has processed no sample, so the state at rest is rendered directly
+            activity.render(
+                LocalPoseEstimatorActivity.PoseUiState(
+                    x = 0.12,
+                    y = -0.34,
+                    z = 0.05,
+                    stationary = true,
+                    positionStandardDeviation = 0.012
+                )
+            )
+            // lay the new texts out before the capture
+            shadowOf(Looper.getMainLooper()).idle()
+        }
         return activity
     }
 
@@ -308,7 +391,8 @@ class LocalPoseEstimatorActivityTest {
     private companion object {
         const val RELATIVE = "relative"
         const val ABSOLUTE = "absolute"
-        val STATES = listOf(RELATIVE, ABSOLUTE)
+        const val STATIONARY = "stationary"
+        val STATES = listOf(RELATIVE, ABSOLUTE, STATIONARY)
         const val MIN_TOUCH_TARGET_DP = 48
     }
 }

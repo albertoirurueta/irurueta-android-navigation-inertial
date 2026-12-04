@@ -29,8 +29,10 @@ attitude and pose estimators on them in real time.
   xref:kalman-attitude.adoc[Kalman attitude filter].
 * *Pose estimator* -- 6DOF (attitude + position) estimation relative to the start in a local tangent plane, with
   absolute NED/ECEF frames derived when an initial location is given. See xref:pose-estimators.adoc[Pose estimators].
-* *ZUPT (Zero Velocity Update)* -- detection of stationary periods to limit velocity drift in pose estimation. See
-  xref:zupt.adoc[ZUPT].
+* *Drift bounding* -- a 15-state error-state Kalman filter around the pose integration, corrected with zero-velocity
+  updates while a stationarity detector reports the device at rest. Evidence is simulation only. See
+  xref:pose-error-state-filter.adoc[Pose error-state Kalman filter] and
+  xref:stationarity-zero-updates.adoc[Stationarity detection and zero updates].
 * *Helpers and services* -- location, location permissions, sensor availability, gravity at a
   location, ENU/NED conversion and quaternion helpers. See xref:architecture.adoc[Architecture].
 
@@ -44,7 +46,7 @@ algorithm, and notifies the result to a listener supplied by the application.
 ....
 flowchart LR
     S["Android sensors\n(SensorManager)"] --> C["Collectors\nsingle or synced"]
-    C --> P["Processors\nattitude, pose, ZUPT"]
+    C --> P["Processors\nattitude, pose, stationarity"]
     P --> E["Estimators\nstart / stop"]
     E --> L["Application listener\nattitude or pose"]
     LOC["Location (optional)"] -.-> P

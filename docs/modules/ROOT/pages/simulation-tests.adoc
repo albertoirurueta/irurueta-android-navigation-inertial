@@ -131,8 +131,12 @@ cosine profile along east that ends at the origin with zero velocity, held at a 
 default), `translationWithRotation(amplitudes, periods, axis, rate, start, duration)` (the same cosine profile on each of
 the east, north and up axes, with its own amplitude and period and zero initial velocity, while the device rotates at a
 constant body rate, stem:[q = q_0 \otimes \exp(\omega t)]; translation and rotation are independent, so the specific
-force seen by the device mixes both) and `handHeldTremor(seed, amplitude, frequency)` (small attitude wobble, no
-net translation). `TrajectoriesTest` checks that finite differences of attitude and position match the analytic rates and
+force seen by the device mixes both), `handHeldTremor(seed, amplitude, frequency)` (small attitude wobble, no
+net translation) and `moveAndStop(distanceMeters, moveSeconds, restSeconds, duration, directionEnu, orientation)` (rest,
+one smooth straight move and rest again: with stem:[s] the fraction of the move elapsed, the position along the
+direction is stem:[D\,(s - \sin(2\pi s)/2\pi)], so the device starts and stops with zero velocity and zero
+acceleration; attitude and angular rate are taken from the `orientation` trajectory, a constant attitude or a hand
+tremor). `TrajectoriesTest` checks that finite differences of attitude and position match the analytic rates and
 that the start attitude is honoured.
 
 == Metrics
@@ -214,8 +218,22 @@ case keeps 1 cm and the translation and return asserts 1.45 m and 0.72 m/s): 2.2
 with rotation). A flat start at yaw 0°, 90° and 200° checks that the start frame is the initial device frame. After an
 injected accelerometer bias has drifted the position by more than 1 m, `reset()` returns the displacement to exactly
 zero and `getNedFrame` to the configured location. See <<Position>> and
-xref:pose-estimators.adoc#accuracy[Pose estimators]. A TODO marker references #17 (drift bounds with zero-velocity
-updates).
+xref:pose-estimators.adoc#accuracy[Pose estimators]. These runs use ideal sensors and the pure mechanisation; the drift
+with sensor errors is asserted by `PoseDriftScenariosTest`.
+
+|`PoseDriftScenariosTest`
+|With consumer-grade errors (accelerometer bias 0.05 m/s^2^, gyroscope bias 0.5 °/s, white noise; seed 17): rest for
+60 s; move 0.5 m in 1.5 s after 2 s at rest and stay until 30 s, from a tilted attitude; the same move with a hand
+tremor of 0.2° at 5 Hz. Each with the true attitude and with five attitude sources (relative gyroscope,
+complementary, Kalman with and without magnetometer, geomagnetic).
+|`LocalPoseProcessor` with the default `PoseFilterSettings` and `StationarityDetectorSettings`. The bounds are the
+acceptance criteria of issue #17, fixed before measuring: at rest, final and maximum drift under 5 cm, while the same
+stream without the filter drifts more than 1 m (so the bound is not met trivially); after the move, a position change
+under 5 mm over the last 10 s and an error at 30 s under 10 cm. One assertion is `@Ignore`d as a known limit: the
+error at 30 s with the complementary source (0.27 to 0.30 m; a second, active test asserts that it is above 10 cm and
+does not run away, so it fails when the limit is fixed). Two labelled non-default variants: the detector without
+tremor tolerance (never stationary, drifts as without the filter) and the zero position-displacement update. See
+xref:stationarity-zero-updates.adoc#drift[Measured drift (simulation)].
 
 |`KalmanScenariosTest`
 |Acceptance scenarios of the Kalman filter at 50, 200 and 500 Hz with the same tuning: static face-up converges to identity, tilted static to the true roll and pitch, estimated gyroscope bias converges to the injected one (with and without magnetometer, with and without noise), heading converges from a 90° start with the magnetometer, and 10 minute runs at 50 and 500 Hz, with and without magnetometer, keep the covariance symmetric and positive semi-definite.
@@ -228,15 +246,25 @@ hand-held tremor at 500 Hz.
 error within 1.2 times that of the reference integrator.
 
 |`DeviceRecordingReplayTest`
-|A device recording with a rotation vector stream, replayed through `ComplementaryAttitudeProcessor`.
-|Skipped when no recording file is present. See
-xref:complementary-attitude.adoc#device-validation[Device validation procedure].
+|Recordings made on a device with the Sensor Recorder: an attitude recording with a rotation vector stream
+(`recordings/device_attitude.csv` or `ATTITUDE_RECORDING`), a pose recording at rest for about 60 s
+(`recordings/device_pose_rest.csv` or `POSE_REST_RECORDING`) and a pose recording of a 0.5 m move followed by a stop,
+about 30 s (`recordings/device_pose_move_and_stop.csv` or `POSE_MOVE_AND_STOP_RECORDING`). The same replays also run
+over simulated recordings written and parsed through the recording format.
+|The attitude replay validates `ComplementaryAttitudeProcessor` against the rotation vector; see
+xref:complementary-attitude.adoc#device-validation[Device validation procedure]. The pose replays run
+`LocalPoseProcessor` with the rotation vector, the complementary and the Kalman attitude, with the filter on and off,
+and print the drift figures; they assert only sanity (finite positions, time advances), because no device figure has
+been measured yet. Every device test is skipped when its recording is not present, which is the case today. See
+<<Recordings>> and xref:stationarity-zero-updates.adoc#device[Device figures].
 |===
 
 Each run prints a `SCENARIO` line (RMSE, maximum, noise at rest and convergence time: the first time the error stays below
 1° for one second) and each pose run a `POSE` line (scenario, start attitude, rate, attitude source, maximum and final
 position error in local NED and in the start frame, maximum velocity error and final speed). <<Benchmark results>> is drawn
-from those lines.
+from those lines. `PoseDriftScenariosTest.driftTable_printsEveryCombination` prints one `DRIFT` line per scenario, rate,
+attitude source and filter mode (the tables of xref:stationarity-zero-updates.adoc#drift[Measured drift]), and the pose
+replays of `DeviceRecordingReplayTest` one `DEVICE_POSE` line per recording, attitude source and filter mode.
 
 Cases that are known to be wrong are documented in the test KDoc and not asserted as correct, or listed as an
 `@Ignore("fails until #N")` test asserting the correct behaviour.
@@ -380,8 +408,9 @@ image::simulation/pose-position.svg[Bar chart of the maximum position error of t
 |500 Hz |0 |0 |1.99 |0.457 |3.68 |0.629
 |===
 
-The static columns are 0.008 mm and 0.002 mm/s. Zero-velocity updates are not applied in these runs (`zuptScore` is 0);
-drift bounds with them belong to #17.
+The static columns are 0.008 mm and 0.002 mm/s. These runs use the pure mechanisation on ideal sensors: no filter and
+no zero-velocity update. The drift with sensor errors, with and without the filter, is in
+xref:stationarity-zero-updates.adoc#drift[Measured drift (simulation)].
 
 == Recordings
 
@@ -408,9 +437,43 @@ magnetometer and (if recorded) gravity and rotation vector events seen so far, w
 magnetometer event exist. The same `toSynced*` helpers then build the measurements, so a recording and a simulated stream
 are consumed by identical test code. `src/test/resources/recordings/static_flat_sample.csv` is a few seconds of
 simulator output used by the replay test. A real recording has no ground truth, so it can validate noise, stability and
-consistency (for example attitude noise at rest) but not absolute error unless the pose of the device is known. The
-recorded rotation vector is the reference of `DeviceRecordingReplayTest`, which replays a device recording through
-`ComplementaryAttitudeProcessor` (see xref:complementary-attitude.adoc#device-validation[Device validation procedure]).
+consistency (for example attitude noise at rest) but not absolute error unless the pose of the device is known.
+
+`DeviceRecordingReplayTest` uses device recordings in two ways. The recorded rotation vector is the reference of its
+attitude replay through `ComplementaryAttitudeProcessor` (see
+xref:complementary-attitude.adoc#device-validation[Device validation procedure]). Its pose replays give the drift of
+the 6DoF pose on a device, where the motion is known by construction: a phone that lies on a table has not moved, so
+its distance from the start is drift, and after a move and stop any later change of position is drift.
+
+[cols="2,2,2",options="header"]
+|===
+|Replay
+|System property or environment variable
+|Classpath resource
+
+|Attitude against the rotation vector
+|`ATTITUDE_RECORDING`
+|`recordings/device_attitude.csv`
+
+|6DoF pose at rest
+|`POSE_REST_RECORDING`
+|`recordings/device_pose_rest.csv`
+
+|6DoF pose, move and stop
+|`POSE_MOVE_AND_STOP_RECORDING`
+|`recordings/device_pose_move_and_stop.csv`
+|===
+
+The property or variable is looked up first, then the resource. A test whose recording is missing is skipped with a
+JUnit assumption; when the property or variable is set but names no file, the test is skipped too. The repository holds
+no device recording today. Each pose replay prints lines of the form
+
+----
+DEVICE_POSE|<scenario>|<device model>|<rate> Hz|<attitude source>|filter=on|n=<samples>|duration=<seconds> s|...|stationary=<share> %|position std=<meters> m
+----
+
+with the drift figures in the middle. They are the figures to copy into
+xref:stationarity-zero-updates.adoc#device[Device figures].
 
 == How to add a scenario
 
@@ -435,5 +498,5 @@ recorded rotation vector is the reference of `DeviceRecordingReplayTest`, which 
 Later issues (#17 onwards) should state acceptance criteria in terms of the fixture: name the scenario and rate (for example
 "`AttitudeScenariosTest` rotation about body y at 50, 200 and 500 Hz"), the metric (`attitudeErrorRad` maximum or RMSE,
 convergence time, position error) and the threshold, and require the `@Ignore` of the related known-bug scenario to be
-removed and passing. #16 added position and velocity thresholds to `PoseScenariosTest`; #17 adds drift bounds with
-zero-velocity updates.
+removed and passing. #16 added position and velocity thresholds to `PoseScenariosTest`; #17 added drift bounds with
+zero-velocity updates in `PoseDriftScenariosTest`.

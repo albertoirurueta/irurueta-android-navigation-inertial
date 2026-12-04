@@ -67,7 +67,9 @@ import org.robolectric.RobolectricTestRunner
  *
  * Every run prints one `POSE|...` table line.
  *
- * TODO(#17): assert drift bounds and zero-velocity noise at rest once zero-velocity updates are fixed.
+ * These scenarios use ideal sensors and the pure mechanisation (no filter). The drift with
+ * consumer-grade sensor errors, with and without the error-state filter and its zero-velocity
+ * updates (#17), is covered by [PoseDriftScenariosTest].
  */
 @RunWith(RobolectricTestRunner::class)
 class PoseScenariosTest {
