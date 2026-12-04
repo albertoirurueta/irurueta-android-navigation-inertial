@@ -1,0 +1,126 @@
+= Calibration experiment screen
+
+NOTE: This documentation was generated with the assistance of AI. Please report any inaccuracies.
+
+`CalibrationExperimentScreen` (hosted by `CalibrationExperimentActivity`, state kept by `CalibrationExperimentViewModel`)
+runs one static interval calibrator, saves and restores its `CalibrationResult`, and compares on the same motion the
+three sensor configurations that decide whether calibration helps: Android calibrated sensor types, uncalibrated types
+with the Android bias, and the library calibration. It exports the metrics so they can be pasted into
+xref:calibration-experiment.adoc[Calibration experiment]. Device figures are produced here; none has been measured yet.
+
+== Where it is used
+
+Reached from the *Calibration Experiment* button of `MainActivity` (see xref:ui/navigation.adoc[Navigation flows]). It
+takes no `Intent` extras.
+
+== Regions
+
+[cols="2,5",options="header"]
+|===
+|Region
+|Content
+
+|Calibrate
+|Start or stop the calibrator, a status text (a polite live region), *Save result* and *Restore result*. The result is
+stored in the private storage of the app by `CalibrationResultStore`; a storage failure is shown in the error colour.
+
+|Experiment
+|Protocol selector (*At rest, attitude (300 s)*, *At rest, 6DoF (60 s)*, *Move 0.5 m and stop (15 s)*), start or stop,
+elapsed seconds, the *Share as text* and *Share as JSON* buttons (enabled when a variant has metrics) and one
+xref:ui/components/VariantMetricsRow.adoc[Variant metrics row] per variant, in a lazy list keyed by variant id.
+|===
+
+== Inputs
+
+[cols="2,2,4",options="header"]
+|===
+|Name
+|Type
+|Meaning
+
+|`state`
+|`CalibrationExperimentUiState`
+|Calibrator phase (`IDLE`, `RUNNING`, `DONE`, `ERROR`) and error, whether a result is in memory or stored, storage error,
+selected `ExperimentProtocol`, running flag, elapsed seconds and the `VariantMetricsState` of each variant.
+|===
+
+== Events
+
+[cols="2,2,4",options="header"]
+|===
+|Name
+|Payload
+|When it fires
+
+|`onStartCalibration`, `onStopCalibration`
+|none
+|The user starts or stops the calibrator (the start button becomes stop while it runs).
+
+|`onSaveResult`, `onRestoreResult`
+|none
+|The user saves the result in memory or restores the stored one.
+
+|`onProtocolSelected`
+|`ExperimentProtocol`
+|The user picks a protocol.
+
+|`onStartExperiment`, `onStopExperiment`
+|none
+|The user starts or stops a run.
+
+|`onExportText`, `onExportJson`
+|none
+|The user shares the report (device model, Android version, timestamp, battery temperature and metrics per variant).
+|===
+
+== Composed of
+
+* xref:ui/components/VariantMetricsRow.adoc[Variant metrics row] (one per variant).
+
+== States
+
+=== Default
+
+Metrics available for the variants (three variants, typical size).
+
+[cols="1h,2a,2a",options="header",frame=none,grid=none]
+|===
+| | Light | Dark
+| Left-to-right
+| image::ui/screen/CalibrationExperimentScreen/default--ltr--light--typical.png[Calibration experiment screen, default state, left-to-right, light theme]
+| image::ui/screen/CalibrationExperimentScreen/default--ltr--dark--typical.png[Calibration experiment screen, default state, left-to-right, dark theme]
+| Right-to-left
+| image::ui/screen/CalibrationExperimentScreen/default--rtl--light--typical.png[Calibration experiment screen, default state, right-to-left, light theme]
+| image::ui/screen/CalibrationExperimentScreen/default--rtl--dark--typical.png[Calibration experiment screen, default state, right-to-left, dark theme]
+|===
+
+With many variants in the list (left-to-right, light):
+
+image::ui/screen/CalibrationExperimentScreen/default--ltr--light--many.png[Calibration experiment screen, default state, left-to-right, light theme]
+
+=== Running
+
+An experiment or the calibrator is running and partial metrics are shown.
+
+image::ui/screen/CalibrationExperimentScreen/running--ltr--light--typical.png[Calibration experiment screen, running state, left-to-right, light theme]
+
+=== Empty
+
+No run has produced metrics yet.
+
+image::ui/screen/CalibrationExperimentScreen/empty--ltr--light--typical.png[Calibration experiment screen, empty state, left-to-right, light theme]
+
+=== Error
+
+A variant or the calibrator failed. The colour carries the state, so the dark theme is shown too.
+
+image::ui/screen/CalibrationExperimentScreen/error--ltr--light--typical.png[Calibration experiment screen, error state, left-to-right, light theme]
+
+image::ui/screen/CalibrationExperimentScreen/error--ltr--dark--typical.png[Calibration experiment screen, error state, left-to-right, dark theme]
+
+== Accessibility
+
+The project's `.ui-quality.yml` sets `accessibility: report`. The headings are marked as headings, the calibration
+status is a polite live region, the region titles carry descriptions and every row is one accessibility node whose
+description reads the variant name followed by its content. The report level of the UI test run listed no violations on
+the new screen and component.

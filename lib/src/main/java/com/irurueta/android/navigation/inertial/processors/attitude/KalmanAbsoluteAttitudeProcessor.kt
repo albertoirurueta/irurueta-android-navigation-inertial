@@ -27,6 +27,7 @@ import com.irurueta.android.navigation.inertial.collectors.measurements.Magnetom
 import com.irurueta.android.navigation.inertial.processors.attitude.kalman.KalmanAccelerometerCorrector
 import com.irurueta.android.navigation.inertial.processors.attitude.kalman.KalmanGyroscopePredictor
 import com.irurueta.android.navigation.inertial.processors.attitude.kalman.KalmanMagnetometerCorrector
+import com.irurueta.android.navigation.inertial.processors.correction.MeasurementCorrector
 import com.irurueta.android.navigation.inertial.toNEDPosition
 import com.irurueta.geometry.Quaternion
 import com.irurueta.geometry.Rotation3D
@@ -194,6 +195,17 @@ class KalmanAbsoluteAttitudeProcessor(
     val processorListener: OnProcessedListener? = null,
 ) {
     /**
+     * Optional corrector removing systematic accelerometer, gyroscope and magnetometer errors (see
+     * [MeasurementCorrector]) from each sample.
+     * When set, raw samples (without the Android-reported bias compensation) are corrected with
+     * the corrector parameters (the gyroscope with the corrected accelerometer sample of the same
+     * measurement); when null (default) samples are compensated with the Android-reported bias
+     * only.
+     */
+    @Volatile
+    var measurementCorrector: MeasurementCorrector? = null
+
+    /**
      * Current date. This is used to estimate magnetic field dip and declination angles at the
      * provided location. If null, current date is assumed and the magnetic reference is refreshed
      * once a day.
@@ -218,6 +230,8 @@ class KalmanAbsoluteAttitudeProcessor(
      * Maximum allowed difference between the norm of the measured specific force and the expected
      * gravity norm, expressed in m/s^2. When exceeded (free fall, large dynamic acceleration) the
      * accelerometer update is skipped and the external acceleration estimate is frozen.
+     *
+     * @throws IllegalArgumentException if provided value is not positive and finite.
      */
     var accelerationGate: Double = DEFAULT_ACCELERATION_GATE
         @Throws(IllegalArgumentException::class)
@@ -271,6 +285,15 @@ class KalmanAbsoluteAttitudeProcessor(
             field = value
         }
 
+    /**
+     * Maximum relative deviation allowed between the norm of the measured magnetic flux density and
+     * the norm of the expected magnetic field, that is `| |y_m| - |m_n| | / |m_n|`. Magnetometer
+     * measurements exceeding it (magnetic disturbances or a wrong unit) are rejected and only the
+     * accelerometer correction is applied. It is forwarded to [KalmanMagnetometerCorrector] and
+     * defaults to 50%.
+     *
+     * @throws IllegalArgumentException if provided value is negative or not finite.
+     */
     var magnetometerNormTolerance: Double = KalmanMagnetometerCorrector.DEFAULT_MAX_RELATIVE_NORM_DEVIATION
         @Throws(IllegalArgumentException::class)
         set(value) {
@@ -283,6 +306,8 @@ class KalmanAbsoluteAttitudeProcessor(
      * Maximum allowed difference, expressed in radians, between the magnetic dip angle of the
      * measured field (using the current attitude estimate) and the reference dip angle.
      * Measurements beyond it are not used.
+     *
+     * @throws IllegalArgumentException if provided value is not positive and finite.
      */
     var magneticDipTolerance: Double = DEFAULT_MAGNETIC_DIP_TOLERANCE
         @Throws(IllegalArgumentException::class)
@@ -1018,22 +1043,27 @@ class KalmanAbsoluteAttitudeProcessor(
         magnetometerMeasurement: MagnetometerSensorMeasurement?,
         timestamp: Long = gyroscopeMeasurement.timestamp
     ): Boolean {
-        processMeasurement(
-            gyroscopeMeasurement,
-            nedGyroscopeMeasurement,
-            nedBodyAngularSpeedTriad
-        )
+        val corrector = measurementCorrector
         processMeasurement(
             accelerometerMeasurement,
             nedAccelerometerMeasurement,
-            nedBodyAccelerationTriad
+            nedBodyAccelerationTriad,
+            corrector
+        )
+        processMeasurement(
+            gyroscopeMeasurement,
+            nedGyroscopeMeasurement,
+            nedBodyAngularSpeedTriad,
+            nedBodyAccelerationTriad,
+            corrector
         )
         val hasMagnetometer = useMagnetometer && magnetometerMeasurement != null
         if (hasMagnetometer && magnetometerMeasurement != null) {
             processMeasurement(
                 magnetometerMeasurement,
                 nedMagnetometerMeasurement,
-                rawNedBodyMagneticFluxDensityTriad
+                rawNedBodyMagneticFluxDensityTriad,
+                corrector
             )
             convertToTeslas(rawNedBodyMagneticFluxDensityTriad, nedBodyMagneticFluxDensityTriad)
         }
@@ -1749,14 +1779,22 @@ class KalmanAbsoluteAttitudeProcessor(
          * @param measurement measurement to be processed.
          * @param nedMeasurement measurement data will be stored in NED coordinates.
          * @param result triad where measurement data will be stored in NED coordinates.
+         * @param corrector optional corrector. When not null the raw measurement is corrected
+         * instead of only compensating the Android-reported bias.
          */
         private fun processMeasurement(
             measurement: AccelerometerSensorMeasurement,
             nedMeasurement: AccelerometerSensorMeasurement,
-            result: AccelerationTriad
+            result: AccelerationTriad,
+            corrector: MeasurementCorrector?
         ) {
             measurement.toNed(nedMeasurement)
-            nedMeasurement.toTriad(result)
+            if (corrector != null) {
+                nedMeasurement.toRawTriad(result)
+                corrector.correctAcceleration(result, result)
+            } else {
+                nedMeasurement.toTriad(result)
+            }
         }
 
         /**
@@ -1766,14 +1804,24 @@ class KalmanAbsoluteAttitudeProcessor(
          * @param measurement measurement to be processed.
          * @param nedMeasurement measurement data will be stored in NED coordinates.
          * @param result triad where measurement data will be stored in NED coordinates.
+         * @param specificForce corrected specific force of the same sample, used by the corrector.
+         * @param corrector optional corrector. When not null the raw measurement is corrected
+         * instead of only compensating the Android-reported bias.
          */
         private fun processMeasurement(
             measurement: GyroscopeSensorMeasurement,
             nedMeasurement: GyroscopeSensorMeasurement,
-            result: AngularSpeedTriad
+            result: AngularSpeedTriad,
+            specificForce: AccelerationTriad,
+            corrector: MeasurementCorrector?
         ) {
             measurement.toNed(nedMeasurement)
-            nedMeasurement.toTriad(result)
+            if (corrector != null) {
+                nedMeasurement.toRawTriad(result)
+                corrector.correctAngularSpeed(result, specificForce, result)
+            } else {
+                nedMeasurement.toTriad(result)
+            }
         }
 
         /**
@@ -1783,14 +1831,22 @@ class KalmanAbsoluteAttitudeProcessor(
          * @param measurement measurement to be processed.
          * @param nedMeasurement measurement data will be stored in NED coordinates.
          * @param result triad where measurement data will be stored in NED coordinates.
+         * @param corrector optional corrector. When not null the raw measurement is corrected
+         * instead of only compensating the Android-reported hard iron.
          */
         private fun processMeasurement(
             measurement: MagnetometerSensorMeasurement,
             nedMeasurement: MagnetometerSensorMeasurement,
-            result: MagneticFluxDensityTriad
+            result: MagneticFluxDensityTriad,
+            corrector: MeasurementCorrector?
         ) {
             measurement.toNed(nedMeasurement)
-            nedMeasurement.toTriad(result)
+            if (corrector != null) {
+                nedMeasurement.toRawTriad(result)
+                corrector.correctMagneticFlux(result, result)
+            } else {
+                nedMeasurement.toTriad(result)
+            }
         }
 
         /**

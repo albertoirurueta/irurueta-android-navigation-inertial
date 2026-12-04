@@ -20,6 +20,8 @@ import android.content.Context
 import android.location.Location
 import android.os.SystemClock
 import com.irurueta.algebra.Matrix
+import com.irurueta.android.navigation.inertial.calibration.CalibrationResult
+import com.irurueta.android.navigation.inertial.calibration.noise.SensorNoiseProfile
 import com.irurueta.android.navigation.inertial.collectors.AccelerometerAndGyroscopeSyncedSensorCollector
 import com.irurueta.android.navigation.inertial.collectors.AccelerometerGyroscopeAndMagnetometerSyncedSensorCollector
 import com.irurueta.android.navigation.inertial.collectors.SensorDelay
@@ -232,6 +234,23 @@ class KalmanAbsoluteAttitudeEstimator(
         }
 
     /**
+     * Gets or sets the calibration result used to correct raw sensor samples (bias, scale
+     * factors and cross-couplings, see [CalibrationResult.toMeasurementCorrector]) before they
+     * reach the internal processor. Null (default) restores the behaviour without any
+     * calibration. Noise values are not changed by this property (they are constructor values);
+     * use [fromCalibration] to also derive them from [CalibrationResult.noise].
+     *
+     * The corrector is published to the processor through a volatile property, so the value can
+     * be changed at any time, including while running, and takes effect on the next sample.
+     */
+    var calibration: CalibrationResult? = null
+        set(value) {
+            field = value
+            val corrector = value?.toMeasurementCorrector()
+            processor.measurementCorrector = corrector
+        }
+
+    /**
      * Starts this estimator.
      *
      * @param startTimestamp monotonically increasing timestamp when collector starts. If not
@@ -342,6 +361,87 @@ class KalmanAbsoluteAttitudeEstimator(
             processor.bg,
             processor.ba
         )
+    }
+
+    companion object {
+        /**
+         * Creates an estimator using a calibration result.
+         *
+         * The result is set as [calibration] (so raw samples are corrected) and, when it carries a
+         * [CalibrationResult.noise] profile, the noise values of the filter are derived from it
+         * ([com.irurueta.android.navigation.inertial.calibration.noise.SensorNoiseProfile.toKalmanNoiseParameters]).
+         * A noise value that is given explicitly always wins over the one of the profile. When the
+         * result has no noise profile, or a value of it is missing, the processor defaults are used.
+         *
+         * @param context Android context.
+         * @param calibration calibration result to apply.
+         * @param location Current device location.
+         * @param sensorDelay Delay of sensors between samples.
+         * @param useMagnetometer true to use the magnetometer (absolute attitude).
+         * @param accelerometerSensorType accelerometer sensor type.
+         * @param gyroscopeSensorType gyroscope sensor type.
+         * @param magnetometerSensorType magnetometer sensor type.
+         * @param estimateCoordinateTransformation true to estimate coordinate transformation.
+         * @param estimateEulerAngles true to estimate euler angles.
+         * @param estimateCovariances true to estimate covariances.
+         * @param gyroscopeNoisePsd explicit gyroscope noise PSD, or null to take it from the profile.
+         * @param accelerometerNoiseStandardDeviation explicit accelerometer standard deviation in
+         * m/s^2, or null to take it from the profile.
+         * @param magnetometerNoiseStandardDeviation explicit magnetometer standard deviation in
+         * Teslas, or null to take it from the profile.
+         * @param gyroscopeBiasNoisePsd PSD of the gyroscope bias random walk.
+         * @param accelerometerBiasNoisePsd PSD of the accelerometer bias random walk.
+         * @param attitudeAvailableListener listener to notify new attitudes.
+         * @param accuracyChangedListener listener to notify accuracy changes.
+         * @return a new estimator with the calibration applied.
+         */
+        fun fromCalibration(
+            context: Context,
+            calibration: CalibrationResult,
+            location: Location? = null,
+            sensorDelay: SensorDelay = SensorDelay.GAME,
+            useMagnetometer: Boolean = true,
+            accelerometerSensorType: AccelerometerSensorType =
+                AccelerometerSensorType.ACCELEROMETER_UNCALIBRATED,
+            gyroscopeSensorType: GyroscopeSensorType = GyroscopeSensorType.GYROSCOPE_UNCALIBRATED,
+            magnetometerSensorType: MagnetometerSensorType =
+                MagnetometerSensorType.MAGNETOMETER_UNCALIBRATED,
+            estimateCoordinateTransformation: Boolean = false,
+            estimateEulerAngles: Boolean = true,
+            estimateCovariances: Boolean = true,
+            gyroscopeNoisePsd: Double? = null,
+            accelerometerNoiseStandardDeviation: Double? = null,
+            magnetometerNoiseStandardDeviation: Double? = null,
+            gyroscopeBiasNoisePsd: Double =
+                KalmanAbsoluteAttitudeProcessor.DEFAULT_GYROSCOPE_BIAS_NOISE_PSD,
+            accelerometerBiasNoisePsd: Double =
+                KalmanAbsoluteAttitudeProcessor.DEFAULT_ACCELEROMETER_BIAS_NOISE_PSD,
+            attitudeAvailableListener: OnAttitudeAvailableListener? = null,
+            accuracyChangedListener: OnAccuracyChangedListener? = null
+        ): KalmanAbsoluteAttitudeEstimator {
+            val noise = (calibration.noise ?: SensorNoiseProfile()).toKalmanNoiseParameters()
+            val estimator = KalmanAbsoluteAttitudeEstimator(
+                context,
+                location,
+                sensorDelay,
+                useMagnetometer,
+                accelerometerSensorType,
+                gyroscopeSensorType,
+                magnetometerSensorType,
+                estimateCoordinateTransformation,
+                estimateEulerAngles,
+                estimateCovariances,
+                gyroscopeNoisePsd ?: noise.gyroscopeNoisePsd,
+                accelerometerNoiseStandardDeviation ?: noise.accelerometerNoiseStandardDeviation,
+                magnetometerNoiseStandardDeviation ?: noise.magnetometerNoiseStandardDeviation,
+                gyroscopeBiasNoisePsd,
+                accelerometerBiasNoisePsd,
+                attitudeAvailableListener,
+                accuracyChangedListener
+            )
+            estimator.calibration = calibration
+            return estimator
+        }
     }
 
     /**

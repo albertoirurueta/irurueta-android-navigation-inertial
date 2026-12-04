@@ -27,8 +27,8 @@ import com.irurueta.android.navigation.inertial.collectors.measurements.Magnetom
 
 /**
  * Launcher screen of the sample app. It shows one button per demo screen (leveling, relative and
- * geomagnetic attitude, Android and Kalman attitude, complementary attitude, local pose and sensor
- * recorder) and starts the screen of the pressed button with the sensor types and modes that
+ * geomagnetic attitude, Android and Kalman attitude, complementary attitude, local pose, sensor
+ * recorder and calibration experiment) and starts the screen of the pressed button with the sensor types and modes that
  * screen is configured with. The screen itself estimates nothing.
  */
 class MainActivity : AppCompatActivity() {
@@ -444,6 +444,11 @@ class MainActivity : AppCompatActivity() {
         findViewById<AppCompatButton>(com.irurueta.android.navigation.inertial.app.R.id.sensor_recorder_button)
             ?.setOnClickListener {
                 startActivity(Intent(this@MainActivity, SensorRecorderActivity::class.java))
+            }
+
+        findViewById<AppCompatButton>(com.irurueta.android.navigation.inertial.app.R.id.calibration_experiment_button)
+            ?.setOnClickListener {
+                startActivity(Intent(this@MainActivity, CalibrationExperimentActivity::class.java))
             }
 
         complementaryGravityTiltAndHeadingButton =

@@ -25,6 +25,7 @@
         <activity android:name="com.irurueta.android.navigation.inertial.AttitudeEstimatorActivity"/>
         <activity android:name="com.irurueta.android.navigation.inertial.KalmanAbsoluteAttitudeActivity"/>
         <activity android:name="com.irurueta.android.navigation.inertial.SensorRecorderActivity"/>
+        <activity android:name="com.irurueta.android.navigation.inertial.CalibrationExperimentActivity"/>
     </application>
 
 </manifest>

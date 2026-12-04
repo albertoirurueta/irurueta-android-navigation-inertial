@@ -130,3 +130,37 @@ a gravity-aligned local frame, feeding `LocalPoseProcessor`. It selects its atti
 (`AttitudeSource`: Android rotation vector, complementary or Kalman filter) and produces a new pose
 for every sample that has an attitude. Its `poseFilterSettings` parameter enables the error-state
 filter and the zero-velocity updates by default; `null` runs the plain mechanisation.
+
+# Package com.irurueta.android.navigation.inertial.calibration
+
+Result types of the sensor calibration. `CalibrationResult` is an immutable value that holds the
+optional accelerometer, gyroscope and magnetometer calibrations, the time and temperature at which
+they were computed and the measured sensor noise profile, all in the body frame and SI units. The
+accelerometer, gyroscope and magnetometer calibrations are plain value classes with their bias
+vectors (accelerometer and gyroscope) or hard iron vector (magnetometer) and scale and cross-coupling
+matrices, each stored as 9 row-major values. A result can be saved to and restored from a flat
+`Properties` text format with a version key, which round trips every double exactly. Blocks that
+were not calibrated are `null`.
+
+# Package com.irurueta.android.navigation.inertial.calibration.noise
+
+Noise measurement of the sensors with the device at rest. `SensorNoiseProfile` holds, for the
+accelerometer, gyroscope and magnetometer, the standard deviation of one sample and the white-noise
+power spectral density (`S = σ² τ_i`), each optional. It converts that noise into the settings of
+the pose filter (`PoseFilterSettings`), the stationarity detector (`StationarityDetectorSettings`)
+and the Kalman attitude processor (`KalmanNoiseParameters`), keeping the default of the target when
+a value is missing or invalid. `fromEstimators` builds a profile from the finished accumulated
+noise estimators of each sensor, ignoring those without a reliable result. The estimators and
+processors of this package accumulate the samples taken at rest and compute these statistics.
+Noise measured at rest excludes vibration and hand tremor, so the converted settings may need to be
+enlarged when the filters are overconfident.
+
+# Package com.irurueta.android.navigation.inertial.processors.correction
+
+Systematic error correction of raw sensor samples. `MeasurementCorrector` removes the bias, scale
+factor and cross-coupling of the accelerometer, the bias and g-dependent bias of the gyroscope, and
+the hard iron and soft iron of the magnetometer, following the error models of Groves sections 4.4.1
+to 4.4.3. Its parameters are set with setters from any source, such as a calibration result, and
+each correction converts the sample to SI units, applies the inverse of the stored matrices in
+closed form and writes the result in the unit of the output triad, without allocating. It is
+independent of how the parameters were obtained and is not thread safe.

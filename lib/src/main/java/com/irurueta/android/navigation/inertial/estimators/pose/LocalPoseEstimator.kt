@@ -19,6 +19,8 @@ package com.irurueta.android.navigation.inertial.estimators.pose
 import android.content.Context
 import android.location.Location
 import android.os.SystemClock
+import com.irurueta.android.navigation.inertial.calibration.CalibrationResult
+import com.irurueta.android.navigation.inertial.calibration.noise.SensorNoiseProfile
 import com.irurueta.android.navigation.inertial.collectors.AccelerometerGyroscopeAndMagnetometerSyncedSensorCollector
 import com.irurueta.android.navigation.inertial.collectors.AttitudeAccelerometerAndGyroscopeSyncedSensorCollector
 import com.irurueta.android.navigation.inertial.collectors.SensorDelay
@@ -167,6 +169,18 @@ import kotlin.math.sin
  * position is never written back into any of them. Every [start] therefore begins again at the
  * configured initial location.
  *
+ * ## Calibration
+ *
+ * [calibration] applies a [CalibrationResult] (see [CalibrationResult.toMeasurementCorrector]):
+ * the measurements given to [LocalPoseProcessor] and to the attitude processors of this
+ * estimator are corrected with its bias and misalignment, scale and cross-coupling matrices
+ * instead of only subtracting the bias reported by Android. When the result carries a
+ * [SensorNoiseProfile] and the settings were left at their defaults, the noise of the drift
+ * filter and of the stationarity detector is taken from it
+ * ([SensorNoiseProfile.toPoseFilterSettings], [SensorNoiseProfile.toStationarityDetectorSettings]);
+ * settings given explicitly at construction are never replaced. It can only be changed while the
+ * estimator is not running.
+ *
  * ## Threading
  *
  * The estimator is driven by a sensor collector, which delivers events on its own background
@@ -220,7 +234,7 @@ import kotlin.math.sin
  * used when [useWorldMagneticModel] is `true`.
  * @property timestamp date at which the World Magnetic Model is evaluated, or `null` to use the
  * current date. Only used when [useWorldMagneticModel] is `true`.
- * @property poseFilterSettings tuning of the error-state Kalman filter and of its zero-velocity
+ * @param poseFilterSettings tuning of the error-state Kalman filter and of its zero-velocity
  * updates (noise densities in SI units, initial uncertainties, measurement noise), or `null` to
  * run the plain mechanisation with no filter and no stationarity detection. Enabled with
  * consumer-grade defaults when omitted.
@@ -255,7 +269,7 @@ class LocalPoseEstimator(
     val useWorldMagneticModel: Boolean = true,
     val worldMagneticModel: WorldMagneticModel? = null,
     val timestamp: Date? = null,
-    val poseFilterSettings: PoseFilterSettings? = PoseFilterSettings(),
+    poseFilterSettings: PoseFilterSettings? = PoseFilterSettings(),
     stationarityDetectorSettings: StationarityDetectorSettings = StationarityDetectorSettings(),
     @Volatile var poseAvailableListener: OnPoseAvailableListener? = null,
     @Volatile var accuracyChangedListener: OnAccuracyChangedListener? = null
@@ -273,6 +287,15 @@ class LocalPoseEstimator(
      */
     val initialLocation: Location?
         get() = poseProcessor.initialLocation?.let { Location(it) }
+
+    /**
+     * Settings of the drift filter the pose processor runs with, or `null` when
+     * [isFilterEnabled] is `false`. They are the ones given at construction, unless they were left
+     * at their defaults and [calibration] carries a noise profile, in which case they are derived
+     * from it.
+     */
+    val poseFilterSettings: PoseFilterSettings?
+        get() = poseProcessor.filterSettings
 
     /**
      * Time elapsed between the last two processed samples, in seconds. It is zero until two
@@ -352,29 +375,48 @@ class LocalPoseEstimator(
         private set
 
     /**
+     * Calibration applied to the measurements, or `null` (default) to use them as reported by
+     * Android. Setting it corrects the accelerometer of the pose processor and of the attitude
+     * processors with [CalibrationResult.toMeasurementCorrector] and, when the result carries a
+     * noise profile, derives the drift filter and stationarity detector settings from it unless
+     * they were given explicitly at construction (settings equal to the defaults are considered
+     * not given). Setting `null` restores the settings given at construction.
+     *
+     * The pose processor is rebuilt, so the pose estimated so far is discarded; it is reset by
+     * [start] anyway.
+     *
+     * @throws IllegalStateException if set while the estimator is [running].
+     */
+    var calibration: CalibrationResult? = null
+        @Throws(IllegalStateException::class)
+        set(value) {
+            check(!running) { "calibration cannot be changed while the estimator is running" }
+            synchronized(lock) {
+                field = value
+                applyCalibration(value)
+            }
+        }
+
+    /** Drift filter settings given at construction. */
+    private val configuredFilterSettings: PoseFilterSettings? = poseFilterSettings
+
+    /** Stationarity detector settings given at construction. */
+    private val configuredDetectorSettings: StationarityDetectorSettings =
+        stationarityDetectorSettings
+
+    /**
      * Processor integrating the accelerometer with the attitude of the selected source and, when
      * [poseFilterSettings] is given, bounding the drift with its error-state Kalman filter and
      * stationarity detector. It holds its own copy of the initial location, and the detector
      * settings carry another one when they bring no gravity of their own.
      */
-    private val poseProcessor: LocalPoseProcessor
-
-    init {
-        val detectorSettings =
-            if (initialLocation != null && stationarityDetectorSettings.gravityNorm == null &&
-                stationarityDetectorSettings.location == null
-            ) {
-                stationarityDetectorSettings.copy(location = Location(initialLocation))
-            } else {
-                stationarityDetectorSettings
-            }
-        poseProcessor = LocalPoseProcessor(
-            initialLocation,
-            initialVelocity,
-            filterSettings = poseFilterSettings,
-            stationarityDetectorSettings = detectorSettings
-        )
-    }
+    @Volatile
+    private var poseProcessor: LocalPoseProcessor = createPoseProcessor(
+        initialLocation,
+        initialVelocity,
+        poseFilterSettings,
+        stationarityDetectorSettings
+    )
 
     /**
      * Guards the state of the processors, which is written on the collector thread by every
@@ -656,6 +698,81 @@ class LocalPoseEstimator(
     @Throws(IllegalArgumentException::class)
     fun getGyroscopeBias(result: DoubleArray) {
         synchronized(lock) { poseProcessor.getGyroscopeBias(result) }
+    }
+
+    /**
+     * Creates a pose processor for the given initial state and settings. The stationarity
+     * detector receives a copy of the initial location when its settings carry neither a gravity
+     * norm nor a location, so that it evaluates gravity with the same model as the mechanisation.
+     *
+     * @param location location of the device when the estimator starts, or `null` when unknown.
+     * @param velocity velocity of the device when the estimator starts, in NED and m/s.
+     * @param filterSettings settings of the drift filter, or `null` to disable it.
+     * @param detectorSettings settings of the stationarity detector.
+     * @return a new pose processor.
+     */
+    private fun createPoseProcessor(
+        location: Location?,
+        velocity: NEDVelocity,
+        filterSettings: PoseFilterSettings?,
+        detectorSettings: StationarityDetectorSettings
+    ): LocalPoseProcessor {
+        val settings =
+            if (location != null && detectorSettings.gravityNorm == null &&
+                detectorSettings.location == null
+            ) {
+                detectorSettings.copy(location = Location(location))
+            } else {
+                detectorSettings
+            }
+        return LocalPoseProcessor(
+            location,
+            velocity,
+            filterSettings = filterSettings,
+            stationarityDetectorSettings = settings
+        )
+    }
+
+    /**
+     * Applies a calibration to the pose processor and to the attitude processors. The pose
+     * processor is rebuilt with the filter and detector settings derived from the calibration
+     * noise profile when those settings were left at their defaults, and the measurement
+     * corrector of every processor is set.
+     *
+     * Must be called while holding [lock].
+     *
+     * @param calibration calibration to apply, or `null` to restore the settings given at
+     * construction without any correction.
+     */
+    private fun applyCalibration(calibration: CalibrationResult?) {
+        val noise = calibration?.noise
+        val configuredFilter = configuredFilterSettings
+        val filterSettings =
+            if (noise != null && configuredFilter != null &&
+                configuredFilter == PoseFilterSettings()
+            ) {
+                noise.toPoseFilterSettings(configuredFilter)
+            } else {
+                configuredFilter
+            }
+        val detectorSettings =
+            if (noise != null && configuredDetectorSettings == StationarityDetectorSettings()) {
+                noise.toStationarityDetectorSettings(configuredDetectorSettings)
+            } else {
+                configuredDetectorSettings
+            }
+        val corrector = calibration?.toMeasurementCorrector()
+        val current = poseProcessor
+        val processor = createPoseProcessor(
+            current.initialLocation,
+            current.initialVelocity,
+            filterSettings,
+            detectorSettings
+        )
+        processor.measurementCorrector = corrector
+        poseProcessor = processor
+        complementaryProcessor?.measurementCorrector = corrector
+        kalmanProcessor?.measurementCorrector = corrector
     }
 
     /**

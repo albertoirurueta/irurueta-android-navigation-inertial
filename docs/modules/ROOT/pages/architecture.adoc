@@ -17,6 +17,8 @@ flowchart TB
     PROC --> MEAS
     PROC --> NAV["irurueta-navigation\nirurueta-navigation-inertial(-extra)"]
     CAL --> NAV
+    CAL -->|"CalibrationResult"| COR["processors.correction\nMeasurementCorrector"]
+    COR --> PROC
 ....
 
 * *Estimators* are the high-level, Android-aware entry points: they own collectors, wire them to processors and
@@ -64,7 +66,8 @@ sensor type enums (`SensorType`, `AccelerometerSensorType`, `GyroscopeSensorType
 |Interpolators used by synced collectors to align measurements of different sensors in time.
 
 |`calibration`
-|Static-interval calibrators for accelerometer, gyroscope and magnetometer (see xref:calibration.adoc[Calibration]).
+|Static-interval calibrators for accelerometer, gyroscope and magnetometer (see xref:calibration.adoc[Calibration]) and
+`CalibrationResult`, the saveable result that estimators apply.
 
 |`calibration.intervals`
 |Interval detectors (`AccelerometerIntervalDetector`, `GyroscopeIntervalDetector`, `MagnetometerIntervalDetector`)
@@ -75,10 +78,14 @@ and their `Status`.
 
 |`calibration.noise`
 |Noise and norm estimators and processors (`AccelerometerNoiseEstimator`, `GyroscopeNoiseEstimator`,
-`MagnetometerNoiseEstimator`, `GravityNormEstimator`, ...) and `StopMode`.
+`MagnetometerNoiseEstimator`, `GravityNormEstimator`, ...), `StopMode` and `SensorNoiseProfile`.
 
 |`calibration.builder`
 |Internal builders of accelerometer, gyroscope and magnetometer calibrators.
+
+|`processors.correction`
+|`MeasurementCorrector`, which applies the bias, scale, cross-coupling, g-dependent and hard-iron parameters of a
+`CalibrationResult` to raw NED triads without allocation (see xref:calibration-application.adoc[Applying a calibration]).
 
 |`processors.filters`
 |Averaging filters used to estimate gravity from accelerometer samples: `LowPassAveragingFilter`,

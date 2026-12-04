@@ -19,6 +19,7 @@ package com.irurueta.android.navigation.inertial.estimators.attitude
 import android.content.Context
 import android.location.Location
 import android.os.SystemClock
+import com.irurueta.android.navigation.inertial.calibration.CalibrationResult
 import com.irurueta.android.navigation.inertial.collectors.AccelerometerAndGyroscopeSyncedSensorCollector
 import com.irurueta.android.navigation.inertial.collectors.AccelerometerGyroscopeAndMagnetometerSyncedSensorCollector
 import com.irurueta.android.navigation.inertial.collectors.GravityAndGyroscopeSyncedSensorCollector
@@ -235,6 +236,22 @@ class ComplementaryAttitudeEstimator(
         set(value) {
             processor.location = value
             field = value
+        }
+
+    /**
+     * Gets or sets the calibration result used to correct raw sensor samples (bias, scale
+     * factors and cross-couplings, see [CalibrationResult.toMeasurementCorrector]) before they
+     * reach the internal processor. Null (default) restores the behaviour without any
+     * calibration.
+     *
+     * The corrector is published to the processor through a volatile property, so the value can
+     * be changed at any time, including while running, and takes effect on the next sample.
+     */
+    var calibration: CalibrationResult? = null
+        set(value) {
+            field = value
+            val corrector = value?.toMeasurementCorrector()
+            processor.measurementCorrector = corrector
         }
 
     /**

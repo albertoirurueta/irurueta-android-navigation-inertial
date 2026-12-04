@@ -158,8 +158,16 @@ before changing an area.
   500 Hz, but the single-sensor accelerometer covariance is not consistent with its real error (`@Ignore`d test),
   magnetometer soft iron is recovered only up to a global scale (true / reference field norm) with an oversized
   reported covariance, the gyroscope-only calibrator needs the accelerometer bias and Ma, and the antisymmetric
-  cross-coupling is unobservable. Their benefit for 3DoF and 6DoF is unmeasured (#19).
-- **Device.** None of the above has been validated on a device; the evidence is simulation only.
+  cross-coupling is unobservable. Since #19 a `CalibrationResult` (saveable, optional noise profile) is applied through
+  `calibration` on the attitude estimators and `LocalPoseEstimator` (`MeasurementCorrector` replaces the Android bias;
+  `SensorNoiseProfile` derives filter settings that were left at their defaults). In simulation (`TYPICAL_PHONE`, 50 to
+  500 Hz) it cuts the attitude error from about 5.9 to 0.7 degrees and the 6DoF rest drift to about a third; it does not
+  reach the oracle (0.7 to 0.8 degrees remain, an `@Ignore`d test). The benefit on a device is not measured, so the
+  removal of calibrators that do not help is deferred to a follow-up issue (rule in
+  `docs/modules/ROOT/pages/calibration-experiment.adoc`).
+- **Device.** None of the above has been validated on a device; the evidence is simulation only. The sample app has a
+  calibration experiment screen (`CalibrationExperimentScreen`) to measure the variants on a phone; its device columns in
+  the docs are still "not measured".
 
 Unit tests currently verify getters, defaults and wiring, and in places assert the buggy
 behaviour. A passing test is not evidence that an algorithm is right; prefer tests that

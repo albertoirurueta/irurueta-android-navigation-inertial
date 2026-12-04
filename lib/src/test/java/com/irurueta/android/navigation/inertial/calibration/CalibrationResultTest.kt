@@ -1,0 +1,170 @@
+/*
+ * Copyright (C) 2025 Alberto Irurueta Carro (alberto@irurueta.com)
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *         http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.irurueta.android.navigation.inertial.calibration
+
+import com.irurueta.android.navigation.inertial.calibration.noise.SensorNoiseProfile
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.util.Properties
+
+class CalibrationResultTest {
+
+    @Test
+    fun defaults_haveNoBlocks() {
+        val result = CalibrationResult()
+
+        assertNull(result.accelerometer)
+        assertNull(result.gyroscope)
+        assertNull(result.magnetometer)
+        assertNull(result.temperatureCelsius)
+        assertNull(result.noise)
+        assertEquals(0L, result.timestampMillis)
+    }
+
+    @Test
+    fun blockDefaults_areIdentityAndZero() {
+        assertEquals(listOf(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0), AccelerometerCalibration().ma)
+        assertEquals(List(9) { 0.0 }, GyroscopeCalibration().gg)
+        assertEquals(1.0, MagnetometerCalibration().mm[8], 0.0)
+    }
+
+    @Test
+    fun roundTrip_whenFull_isLossless() {
+        val result = full()
+
+        assertEquals(result, CalibrationResult.fromProperties(result.toProperties()))
+    }
+
+    @Test
+    fun saveLoad_whenFull_isLossless() {
+        val result = full()
+        val out = ByteArrayOutputStream()
+
+        result.save(out)
+        val restored = CalibrationResult.load(ByteArrayInputStream(out.toByteArray()))
+
+        assertEquals(result, restored)
+    }
+
+    @Test
+    fun roundTrip_whenPartial_restoresMissingBlocksAsNull() {
+        val result = CalibrationResult(
+            gyroscope = GyroscopeCalibration(biasX = 1e-3),
+            timestampMillis = 5L
+        )
+
+        val restored = CalibrationResult.fromProperties(result.toProperties())
+
+        assertEquals(result, restored)
+        assertNull(restored.accelerometer)
+        assertNull(restored.magnetometer)
+        assertNull(restored.noise)
+        assertNull(restored.temperatureCelsius)
+    }
+
+    @Test
+    fun roundTrip_whenPartialNoise_keepsNullFields() {
+        val result = CalibrationResult(noise = SensorNoiseProfile(gyroscopePsd = 3e-9))
+
+        assertEquals(result, CalibrationResult.fromProperties(result.toProperties()))
+    }
+
+    @Test
+    fun fromProperties_whenUnknownKeys_ignoresThem() {
+        val p = CalibrationResult(timestampMillis = 1L).toProperties()
+        p.setProperty("future.block", "x")
+
+        assertEquals(CalibrationResult(timestampMillis = 1L), CalibrationResult.fromProperties(p))
+    }
+
+    @Test
+    fun constructors_whenInvalid_throw() {
+        assertThrows { AccelerometerCalibration(biasX = Double.NaN) }
+        assertThrows { AccelerometerCalibration(ma = listOf(1.0)) }
+        assertThrows { GyroscopeCalibration(biasY = Double.POSITIVE_INFINITY) }
+        assertThrows { GyroscopeCalibration(gg = List(10) { 0.0 }) }
+        assertThrows { MagnetometerCalibration(hardIronZ = Double.NEGATIVE_INFINITY) }
+        assertThrows { MagnetometerCalibration(mm = List(9) { Double.NaN }) }
+        assertThrows { CalibrationResult(temperatureCelsius = Double.NaN) }
+    }
+
+    @Test
+    fun fromProperties_whenVersionMismatchOrMissing_throws() {
+        val p = full().toProperties()
+        p.setProperty("version", "999")
+        assertThrows { CalibrationResult.fromProperties(p) }
+
+        p.remove("version")
+        assertThrows { CalibrationResult.fromProperties(p) }
+    }
+
+    @Test
+    fun fromProperties_whenCorruptOrIncomplete_throws() {
+        val bad = full().toProperties()
+        bad.setProperty("accelerometer.biasX", "abc")
+        assertThrows { CalibrationResult.fromProperties(bad) }
+
+        val incomplete = full().toProperties()
+        incomplete.remove("gyroscope.gg.4")
+        assertThrows { CalibrationResult.fromProperties(incomplete) }
+
+        val noTimestamp = Properties()
+        noTimestamp.setProperty("version", "1")
+        assertThrows { CalibrationResult.fromProperties(noTimestamp) }
+
+        val nan = full().toProperties()
+        nan.setProperty("magnetometer.hardIronX", "NaN")
+        assertThrows { CalibrationResult.fromProperties(nan) }
+    }
+
+    @Test
+    fun toProperties_containsVersion() {
+        assertEquals("1", CalibrationResult().toProperties().getProperty("version"))
+        assertTrue(CalibrationResult.VERSION == 1)
+    }
+
+    private fun full() = CalibrationResult(
+        accelerometer = AccelerometerCalibration(
+            0.1, -0.2, 0.30000000000000004,
+            listOf(1.001, 0.002, -0.003, 0.0, 0.999, 1e-4, 0.0, 0.0, 1.0 / 3.0)
+        ),
+        gyroscope = GyroscopeCalibration(
+            1e-3, -2e-3, 3e-3,
+            listOf(1.0, 1e-3, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0),
+            List(9) { it * 1e-5 }
+        ),
+        magnetometer = MagnetometerCalibration(
+            1.5e-5, -2.5e-5, 3.5e-5,
+            listOf(1.1, 0.0, 0.0, 0.0, 0.9, 0.0, 0.0, 0.0, 1.0)
+        ),
+        timestampMillis = 1_700_000_000_123L,
+        temperatureCelsius = 23.456789,
+        noise = SensorNoiseProfile(0.01, 0.002, 1e-7, 1e-4, 1e-6, 1e-9)
+    )
+
+    private fun assertThrows(block: () -> Unit) {
+        try {
+            block()
+            fail("Expected IllegalArgumentException")
+        } catch (ignore: IllegalArgumentException) {
+        }
+    }
+}

@@ -18,7 +18,9 @@ package com.irurueta.android.navigation.inertial.processors.attitude
 
 import com.irurueta.android.navigation.inertial.collectors.measurements.GyroscopeSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.SensorAccuracy
+import com.irurueta.android.navigation.inertial.processors.correction.MeasurementCorrector
 import com.irurueta.geometry.Quaternion
+import com.irurueta.navigation.inertial.calibration.AccelerationTriad
 import com.irurueta.navigation.inertial.calibration.AngularSpeedTriad
 import com.irurueta.units.TimeConverter
 
@@ -51,10 +53,27 @@ abstract class BaseRelativeGyroscopeAttitudeProcessor(var processorListener: OnP
     protected val triad = AngularSpeedTriad()
 
     /**
+     * Zero specific force to be reused, since this processor only receives gyroscope samples.
+     */
+    private val zeroSpecificForce = AccelerationTriad()
+
+    /**
      * Time interval expressed in seconds between consecutive gyroscope measurements
      */
     var timeIntervalSeconds = 0.0
         private set
+
+    /**
+     * Optional corrector removing systematic gyroscope errors (bias, scale factor/cross-coupling,
+     * see [MeasurementCorrector]) from each sample before integrating it.
+     * When set, the raw sample (without the Android-reported bias compensation) is corrected with
+     * the corrector parameters; when null (default) the sample is compensated with the
+     * Android-reported bias only.
+     * This processor does not receive accelerometer samples, so the g-dependent bias term of the
+     * corrector is evaluated with a zero specific force (i.e. it is ignored).
+     */
+    @Volatile
+    var measurementCorrector: MeasurementCorrector? = null
 
     /**
      * Instance to be reused which contains integrated attitude of all gyroscope samples using NED
@@ -97,7 +116,13 @@ abstract class BaseRelativeGyroscopeAttitudeProcessor(var processorListener: OnP
      */
     protected fun updateTriad(measurement: GyroscopeSensorMeasurement) {
         measurement.toNed(nedMeasurement)
-        nedMeasurement.toTriad(triad)
+        val corrector = measurementCorrector
+        if (corrector != null) {
+            nedMeasurement.toRawTriad(triad)
+            corrector.correctAngularSpeed(triad, zeroSpecificForce, triad)
+        } else {
+            nedMeasurement.toTriad(triad)
+        }
     }
 
     /**
