@@ -124,6 +124,7 @@ phase that measures sensor noise while static, they use accumulated averages dur
 averages during dynamic intervals. Their `Status` goes through `IDLE`, `INITIALIZING`, `INITIALIZATION_COMPLETED`,
 `STATIC_INTERVAL`, `DYNAMIC_INTERVAL` and `FAILED`.
 
+[#noise-estimators]
 == Noise estimators
 
 The `calibration.noise` package estimates sensor noise and measurement norms while the device remains static:
@@ -137,4 +138,23 @@ They stop according to `StopMode`: `MAX_SAMPLES_ONLY`, `MAX_DURATION_ONLY` or `M
 using `maxSamples` and `maxDurationMillis`. Results are notified through `OnEstimationCompletedListener`. The
 estimated noise values can be passed to the Kalman attitude estimator (`gyroscopeNoisePsd` in (rad/s)²/Hz,
 `accelerometerNoiseStandardDeviation` in m/s², `magnetometerNoiseStandardDeviation` in tesla; see
-xref:kalman-attitude.adoc[Kalman attitude filter]) and to the adaptive ZUPT settings.
+xref:kalman-attitude.adoc[Kalman attitude filter]).
+
+The accelerometer and gyroscope estimators also feed the 6DoF drift bounding, through two factories:
+
+* `PoseFilterSettings.fromNoiseEstimators(accelerometerNoiseEstimator, gyroscopeNoiseEstimator)` computes the
+  white-noise power spectral densities of the pose filter as `S = σ² τ` (Groves eq. 14.83), with `σ²` the mean of
+  `varianceX`, `varianceY` and `varianceZ` and `τ` the `averageTimeInterval` of each estimator. It throws
+  `IllegalStateException` when an estimator has no result or its result is unreliable. See
+  xref:pose-error-state-filter.adoc[Pose error-state Kalman filter].
+* `StationarityDetectorSettings.fromEstimators(accelerometerNoiseEstimator, gyroscopeNoiseEstimator,
+  gravityNormEstimator)` sets the per-sample noise of the stationarity thresholds from `averageStandardDeviation` and
+  the expected gravity from the `averageNorm` of `GravityNormEstimator`. An estimator that is null or has no result
+  keeps the default. See xref:stationarity-zero-updates.adoc[Stationarity detection and zero updates].
+
+Run the estimation with the device at rest and at the sensor delay later used for the pose, because the noise per
+sample depends on the rate. Both settings have consumer-grade defaults, and whether measured noise improves the pose
+on a device has not been measured: the drift figures in the documentation use the defaults, in simulation.
+
+The static interval calibrators above are not used by the pose pipeline, which subtracts only the bias Android reports
+for uncalibrated sensors and the residual bias its own filter estimates.

@@ -74,18 +74,40 @@ inconsistent with the expected field. These components are experimental.
 
 # Package com.irurueta.android.navigation.inertial.processors.pose
 
-One pose processor that estimates position and orientation (6DoF) from IMU measurements, plus the
-`zupt` sub-package with the ZUPT (Zero Velocity Update) processors that score how likely the device
+Pose processors that estimate position and orientation (6DoF) from IMU measurements, plus the
+`zupt` sub-package with the ZUPT (Zero Velocity Update) detector that scores how likely the device
 is to be at rest.
 
 `LocalPoseProcessor` is a pure strapdown mechanisation that does not estimate attitude itself: the
 caller injects the body-to-navigation attitude of every sample (for example from an attitude
 processor or the Android rotation vector) and the processor only integrates the accelerometer
 into velocity and position in a local NED frame fixed at the first sample, exposing the pose in an
-ENU start frame with its heading removed. An optional ZUPT score scales the velocity. When an
-initial location is configured, the absolute NED and ECEF frames are derived from the local state.
-It has no sensor access, so it can be tested with synthetic trajectories. Position drifts within
-seconds without external references, so the processor is intended for short-term estimation.
+ENU start frame with its heading removed. When an initial location is configured, the absolute NED
+and ECEF frames are derived from the local state. It has no sensor access, so it can be tested with
+synthetic trajectories. Without a filter, position drifts within seconds; with `PoseFilterSettings`
+it runs the error-state filter below and applies zero-velocity updates while the stationarity
+detector reports the device at rest, which bounds the drift only during those rests.
+
+`PoseErrorStateKalmanFilter` is the covariance part of a 15-state error-state (indirect) Kalman
+filter that tracks how uncertain the strapdown solution is: attitude, velocity, position and the
+accelerometer and gyroscope biases. It propagates the error covariance over every IMU interval
+with the system noise of Groves eq. 14.82 and applies zero-velocity and zero position-displacement
+updates, returning the estimated errors for the caller to feed back into the
+nominal state. Its noise and initial uncertainty values are held by `PoseFilterSettings`, a plain
+data holder with defaults for a consumer-grade phone IMU. The filter is experimental and has not
+been validated on a device.
+
+# Package com.irurueta.android.navigation.inertial.processors.pose.zupt
+
+Zero velocity update (ZUPT) detection. `StationarityDetector` decides, from a moving time window of
+accelerometer and gyroscope samples, whether the device is at rest. It computes four statistics
+(the specific force magnitude error, the accelerometer variance, the gyroscope mean and the
+gyroscope variance), divides each by its threshold derived from the sensor noise, and applies a
+hysteresis and a minimum dwell time. It returns a confidence in `[0, 1]` that the pose processors
+use to scale the zero-velocity measurement noise. `StationarityDetectorSettings` holds the window,
+the thresholds and the noise values, with defaults for a consumer-grade phone IMU or values built
+from noise estimations made at rest. Its gyroscope-variance threshold includes a tremor tolerance
+(`gyroscopeTremorTolerance`), so that a device held still in a hand is still detected at rest.
 
 # Package com.irurueta.android.navigation.inertial.estimators.attitude
 
@@ -106,4 +128,5 @@ One pose estimator that connects sensor collectors to the pose processor and exp
 notified with each new pose. `LocalPoseEstimator` estimates the 6DoF pose relative to the start in
 a gravity-aligned local frame, feeding `LocalPoseProcessor`. It selects its attitude source
 (`AttitudeSource`: Android rotation vector, complementary or Kalman filter) and produces a new pose
-for every sample that has an attitude.
+for every sample that has an attitude. Its `poseFilterSettings` parameter enables the error-state
+filter and the zero-velocity updates by default; `null` runs the plain mechanisation.

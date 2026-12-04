@@ -28,7 +28,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   stalled-sensor notifications are posted to the same handler.
 - `numberOfDiscardedMeasurements` counter on synced sensor collectors.
 - `sampleAgeNanoseconds` is negative when the only sample available is later than the measurement timestamp.
-- Zero-velocity update (ZUPT) support in the pose estimators and processors, backed by new per-sensor measurement
+- Zero-velocity update support in the pose estimator and processor (see the issue #17 entries below for its current
+  form), backed by new per-sensor measurement
   interfaces (`WithAccelerometerSensorMeasurement`, `WithAttitudeSensorMeasurement`, `WithGravitySensorMeasurement`,
   `WithGyroscopeSensorMeasurement`, `WithMagnetometerSensorMeasurement`) implemented by the synced sensor measurements.
 - Pose estimators `EcefAbsolutePoseEstimator`, `LocalPoseEstimator` and `RelativePoseEstimator`, with their family of
@@ -59,7 +60,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   Dependabot configuration.
 - `LocalPoseProcessor` (issue #16): the single 6DoF pose processor. It is a pure strapdown mechanisation in a local
   tangent plane (`a_n = C_b^n f_b + [0, 0, g]`, trapezoidal integration of acceleration and velocity) with the attitude
-  injected per sample: `process(attitude, accelerometerMeasurement, timestamp, zuptScore)`. It publishes the pose relative
+  injected per sample: `process(attitude, accelerometerMeasurement, timestamp)`. It publishes the pose relative
   to the start in a gravity-aligned start frame (`poseTransformation`, ENU-style axes), the velocity (`getVelocity`), the
   displacement in local NED (`getNedDisplacement`) and, when an initial location is given, the absolute `getNedFrame` and
   `getEcefFrame` (`false` otherwise), meant for fusion with external position sources. Gravity is the WGS84 value at the
@@ -77,9 +78,43 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   location the absolute NED and ECEF frames refer to true north: the rotation vector attitude is rotated by the magnetic
   declination of the World Magnetic Model at the initial location.
 - `LocalPoseProcessor` ignores a sample whose attitude or specific force is not finite (or whose attitude has zero norm)
-  instead of turning its state into NaN, clamps `zuptScore` to [0, 1] and copies `initialVelocity` at construction.
+  instead of turning its state into NaN and copies `initialVelocity` at construction.
 - Sample app: the pose screen (`LocalPoseEstimatorActivity`) has an attitude-source selector, shows latitude, longitude
   and height when a location is available and works without the location permission.
+
+- 6DoF drift bounding (issue #17): `PoseErrorStateKalmanFilter`, a 15-state closed-loop error-state Kalman filter
+  (attitude, velocity and position errors, accelerometer and gyroscope biases; Groves eq. 14.72, 14.73 and 14.82) with
+  zero-velocity (eq. 15.31, 15.33) and zero position-displacement (eq. 15.26, 15.30) updates in Joseph form, and
+  `PoseFilterSettings`, its tuning (noise power spectral densities, initial standard deviations, zero-update noise),
+  with factories from the noise estimators (`fromNoiseEstimators`, `fromAccelerometerNoiseEstimator`,
+  `fromGyroscopeNoiseEstimator`, `fromNoiseStandardDeviations`, `noisePsd`). The zero position-displacement update is
+  off by default (`zeroPositionDisplacementUpdateEnabled`). The filter is local to this library and is to be replaced
+  by the one of `irurueta-navigation-inertial` (issue #35). See the "Pose error-state Kalman filter" documentation page.
+- `StationarityDetector` and `StationarityDetectorSettings` (issue #17): one detector of rest over a moving time window
+  (0.5 s) with four tests (specific force magnitude, accelerometer variance, gyroscope mean and gyroscope variance),
+  thresholds derived from the sensor noise, hysteresis, a dwell time and a confidence between 0 and 1. The gyroscope
+  mean test rejects a steady rotation, `gyroscopeBiasTolerance` (0.02 rad/s) allows for an uncompensated gyroscope bias
+  and `gyroscopeTremorTolerance` (0.1 rad/s) for the tremor of a hand. Factories `fromEstimators` and `fromNoise` take
+  measured noise. See the "Stationarity detection and zero updates" documentation page.
+- `LocalPoseProcessor` (issue #17): optional `filterSettings` and `stationarityDetectorSettings` constructor parameters,
+  a `process(attitude, accelerometerMeasurement, gyroscopeMeasurement, timestamp)` overload, and `isFilterEnabled`,
+  `isStationary`, `stationarityConfidence`, `positionStandardDeviation`, `velocityStandardDeviation`,
+  `getPositionStandardDeviations`, `getVelocityStandardDeviations`, `getAccelerometerBias` and `getGyroscopeBias`.
+  With filter settings it subtracts the estimated accelerometer bias, propagates the filter on every sample and, while
+  the device is detected at rest, applies zero-velocity updates and feeds the corrections back into velocity,
+  position, attitude and biases. Without them (the default) it is the pure mechanisation of issue #16.
+- `LocalPoseEstimator` (issue #17): `poseFilterSettings` and `stationarityDetectorSettings` constructor parameters and
+  the same read-only outputs as the processor, guarded by the estimator lock.
+- 6DoF drift in simulation with consumer-grade sensor errors and default settings (issue #17; no device figure exists
+  yet): a phone at rest for 60 s drifts at most 1.3 cm with every attitude source at 50, 200 and 500 Hz (51 to 2499 m
+  without the filter); after a 0.5 m move and stop the position settles within 2.6 mm and the error at 30 s is 0.3 to
+  4 cm, except with the complementary attitude source (0.27 to 0.30 m, recorded as an `@Ignore`d test).
+- Simulation fixture (issue #17): `Trajectories.moveAndStop`, `PoseDriftScenariosTest` (drift with and without the
+  filter, per rate and attitude source) and pose replays in `DeviceRecordingReplayTest` for the device recordings
+  `recordings/device_pose_rest.csv` and `recordings/device_pose_move_and_stop.csv` (or `POSE_REST_RECORDING` and
+  `POSE_MOVE_AND_STOP_RECORDING`), skipped while no recording exists.
+- Sample app: the pose screen shows whether the device is detected at rest and the position standard deviation
+  estimated by the filter.
 
 ### Changed
 
@@ -127,11 +162,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   `attitudeSource` instead of `useAttitudeSensor`; the fused sources always use the accelerometer, gyroscope and
   magnetometer collector; `OnPoseAvailableListener.onPoseAvailable` is now `(estimator, timestamp, poseTransformation)`,
   without the current, previous and initial `ECEFFrame` arguments (use `getEcefFrame` or `getNedFrame`), and the pose is
-  always computed; `start()` resets the pose, the attitude filter and the ZUPT statistics, so a restart begins again
+  always computed; `start()` resets the pose, the attitude filter and the rest detection, so a restart begins again
   from the configured initial location. The published pose is relative to the start in a gravity-aligned frame whose
   heading is the initial heading of the device.
 - `docs/scripts/simulation-benchmark/make-charts.mjs` reads the new `POSE` lines of `PoseScenariosTest` and draws the
   position chart from the worst start attitude per scenario.
+- **Breaking** (issue #17): `LocalPoseEstimator` runs the error-state Kalman filter with zero-velocity updates by
+  default (`poseFilterSettings = PoseFilterSettings()`), so its pose and velocity change while the device is detected
+  at rest. Pass `poseFilterSettings = null` for the former behaviour. Its `zuptSettings` parameter is replaced by
+  `poseFilterSettings` and `stationarityDetectorSettings`.
+- **Breaking** (issue #17): the `zuptScore` argument of `LocalPoseProcessor.process` is removed, and the velocity is no
+  longer multiplied by `1 - zuptScore` on every sample. Rest is detected inside the processor: pass the gyroscope
+  measurement to the new four-argument `process` and construct the processor with `filterSettings`.
 
 ### Fixed
 
@@ -188,6 +230,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   of on a frame that was at latitude 0 for the first sample.
 - 6DoF pose (issue #16): acceleration and velocity are integrated with the trapezoidal rule instead of the rectangular
   one.
+- 6DoF pose (issue #17): rest detection no longer takes a steady rotation for rest (the gyroscope test used only the
+  variance, which a constant rate does not have), and a change of the window length applies to both sensors instead
+  of only to the accelerometer.
+- 6DoF pose (issue #17): a detected rest is applied as a Kalman measurement that also corrects position, tilt and
+  biases, instead of scaling the velocity by a per-sample factor that ignored the sampling interval and left the
+  position where the drift had taken it.
 
 ### Removed
 
@@ -253,3 +301,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   `AccelerometerGravityGyroscopeAndMagnetometerSyncedSensorMeasurement`.
 - Removed sample activities `PoseEstimatorActivity` (ECEF) and `RelativePoseEstimatorActivity`;
   `LocalPoseEstimatorActivity` is the only pose screen.
+- **Breaking** (issue #17): removed the zero-velocity processors of `processors.pose.zupt`: `ZuptProcessor`,
+  `NoneZuptProcessor`, `ThresholdZuptProcessor`, `NonAdaptiveZuptProcessor`, `AdaptiveZuptProcessor`,
+  `SoftZuptProcessor`, `ZuptProcessorBuilder`, `ZuptProcessorType`, `ZuptSettings` and
+  `AverageAndVarianceSensorMeasurementProcessor`. Replacements: `StationarityDetector` with
+  `StationarityDetectorSettings` for the detection (window, noise based thresholds; there are no processor types any
+  more), and `PoseFilterSettings` for what a detected rest does. The `ZuptSettings` values map as follows:
+  `windowNanoseconds` and `location` exist under the same names in `StationarityDetectorSettings`; `gravityThreshold`
+  is `gravityTolerance`; `accelerometerNoiseVariance` and `gyroscopeNoiseVariance` are the standard deviations
+  `accelerometerNoiseStandardDeviation` and `gyroscopeNoiseStandardDeviation`; `accelerometerFactor` and
+  `gyroscopeFactor` are `accelerometerVarianceFactor` and `gyroscopeVarianceFactor`; the fixed variance thresholds, the
+  weights and normalization factors of the soft score and `processorType` have no replacement.
+- **Breaking** (issue #17): removed `LocalPoseEstimator.zuptSettings` (use `poseFilterSettings` and
+  `stationarityDetectorSettings`) and the `zuptScore` parameter of `LocalPoseProcessor.process`.

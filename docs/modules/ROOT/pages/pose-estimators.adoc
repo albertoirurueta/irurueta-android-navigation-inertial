@@ -4,16 +4,18 @@
 NOTE: This documentation was generated with the assistance of AI. Please report any inaccuracies.
 
 WARNING: Position obtained from a phone IMU alone drifts within seconds, because it comes from integrating the
-accelerometer twice. The pipeline described here is exact for ideal data (see <<accuracy>>), but with real sensors it
-is only useful for a few seconds unless it is corrected by something else (a xref:zupt.adoc[ZUPT], or an external
-position, see <<fusion>>).
+accelerometer twice. The integration described here is exact for ideal data (see <<accuracy>>). With real sensor
+errors it is only useful for a few seconds unless something corrects it: the zero-velocity updates applied while the
+device is at rest (see <<drift-bounding>>), or an external position (see <<fusion>>). All the evidence is simulation;
+nothing has been validated on a device.
 
 The library has one 6DoF pipeline:
 
 * `LocalPoseProcessor` (package `processors.pose`) is the algorithm: a strapdown mechanisation in a local tangent
-  plane. It has no sensor access and no attitude filter; the attitude of every sample is given to it.
+  plane and, when it is given a `PoseFilterSettings`, an error-state Kalman filter and a stationarity detector around
+  it. It has no sensor access and no attitude filter; the attitude of every sample is given to it.
 * `LocalPoseEstimator` (package `estimators.pose`) collects the sensors, obtains the attitude from the source chosen
-  with `AttitudeSource`, computes the ZUPT score and feeds the processor.
+  with `AttitudeSource` and feeds the processor. It enables the filter by default.
 
 They replace the former ECEF-absolute, local and relative pose estimators and their twelve processors, which mixed
 frames and did not work (issue #16; see the changelog).
@@ -25,10 +27,10 @@ frames and did not work (issue #16; see the changelog).
 flowchart LR
     C["Synced sensor collector"] --> A["Attitude source\nROTATION_VECTOR / COMPLEMENTARY / KALMAN"]
     C --> F["Accelerometer measurement\n(specific force, bias compensated)"]
-    C --> Z["ZUPT processor"]
-    A -- "q (body to NED)" --> P["LocalPoseProcessor"]
+    C --> W["Gyroscope measurement"]
+    A -- "q (body to NED)" --> P["LocalPoseProcessor\nmechanisation, error-state filter,\nstationarity detector, zero updates"]
     F --> P
-    Z -- "zuptScore" --> P
+    W --> P
     P --> O["Pose in the start frame\n+ velocity"]
     P -. "needs an initial location" .-> G["NED / ECEF frame"]
 ....
@@ -36,9 +38,11 @@ flowchart LR
 For every synchronised sample:
 
 . the attitude source produces the body-to-navigation (NED) quaternion stem:[q] of the sample,
-. the ZUPT processor produces a score between 0 and 1,
-. `LocalPoseProcessor.process(attitude, accelerometerMeasurement, timestamp, zuptScore)` integrates the accelerometer
-  with that attitude and score, and
+. `LocalPoseProcessor.process(attitude, accelerometerMeasurement, gyroscopeMeasurement, timestamp)` integrates the
+  accelerometer with that attitude,
+. when the filter is enabled, the same call propagates the filter, gives both measurements to the stationarity
+  detector and, while the device is detected at rest, applies zero-velocity updates and feeds their corrections back
+  (see <<drift-bounding>>), and
 . the pose is notified to the listener.
 
 The first sample only initialises the state (start position, initial heading, initial velocity) and is not notified.
@@ -88,25 +92,26 @@ the device in the navigation frame is (Groves eq. 5.46 without the Earth-rotatio
 
 [stem]
 ++++
-a_n = C_b^n f_b + \begin{bmatrix} 0 \\ 0 \\ g \end{bmatrix}
+a_n = C_b^n (f_b - b_a) + \begin{bmatrix} 0 \\ 0 \\ g \end{bmatrix}
 ++++
 
-which is zero at rest. The bias of an uncalibrated accelerometer measurement, when present, is subtracted first
-(Android defines `uncalibrated = calibrated + bias`).
+which is zero at rest. stem:[b_a] is the accelerometer bias estimated by the filter (zero without it). The bias of an
+uncalibrated accelerometer measurement, when present, is subtracted first (Android defines
+`uncalibrated = calibrated + bias`).
 
 === Trapezoidal integration
 
 With stem:[\Delta t] the time between two consecutive samples (derived from the timestamps, never a constant),
-stem:[s] the ZUPT score, stem:[v] the velocity and stem:[d] the displacement from the start:
+stem:[v] the velocity and stem:[d] the displacement from the start:
 
 [stem]
 ++++
-\hat v_k = v_{k-1} + \tfrac{1}{2}\,(a_{k-1} + a_k)\,\Delta t, \qquad
-v_k = (1 - s)\,\hat v_k, \qquad
+v_k = v_{k-1} + \tfrac{1}{2}\,(a_{k-1} + a_k)\,\Delta t, \qquad
 d_k = d_{k-1} + \tfrac{1}{2}\,(v_{k-1} + v_k)\,\Delta t
 ++++
 
-The trapezoidal rule uses the acceleration at both ends of the interval, so its error is second order in
+The velocity is never scaled or clamped: besides the integration, only the feedback of a Kalman update changes it. The
+trapezoidal rule uses the acceleration at both ends of the interval, so its error is second order in
 stem:[\Delta t]. The former processors used the rectangular rule, which lags by half a sample. A sample whose timestamp
 is not greater than the previous one is ignored and leaves the state unchanged.
 
@@ -201,14 +206,63 @@ The pose can only be as good as the attitude: a tilt error stem:[\delta\theta] l
 into the horizontal acceleration, which is then integrated twice (see <<limits>>). `LocalPoseProcessor` can also be used
 directly with any other attitude, as the tests do with the true one.
 
-== ZUPT hook
+[#drift-bounding]
+== Drift bounding
 
-`zuptScore` is the likelihood, between 0 and 1, that the device is at rest. The integrated velocity is multiplied by
-stem:[1 - s]: 0 has no effect and 1 zeroes the velocity. A value outside that range is clamped to it and NaN counts as
-0. `LocalPoseEstimator` computes it for every sample with the
-processor that `ZuptProcessorBuilder` builds from `zuptSettings` (`ZuptProcessorType.NONE` by default, which always
-gives 0); see xref:zupt.adoc[ZUPT]. Only the velocity is scaled: the position already integrated is kept. The detection
-itself is unchanged by this pipeline and its known problems are tracked in issue #17.
+`LocalPoseProcessor` works in one of two modes, chosen at construction:
+
+* *Pure mechanisation* (`filterSettings = null`, the default of the processor): the integration above and nothing
+  else. Any attitude or accelerometer error grows without bound.
+* *Filtered* (`filterSettings` given; the default of `LocalPoseEstimator`): the same integration is the nominal state
+  of a closed-loop, 15-state error-state Kalman filter.
+
+In the filtered mode one sample, after the first, goes through these steps:
+
+. The injected attitude is corrected with the accumulated attitude correction, stem:[q = q_c \otimes q_{inj}].
+. The estimated accelerometer bias is subtracted and the mechanisation advances stem:[v] and stem:[d].
+. The filter covariance is propagated over stem:[\Delta t] (in steps of at most 0.2 s).
+. The accelerometer and gyroscope measurements go to the stationarity detector.
+. While the detector reports the device at rest, a zero-velocity update is applied on every sample (and, if enabled,
+  a zero position-displacement update), and the estimated errors are fed back into velocity, displacement, attitude
+  correction and biases.
+
+The equations, the parameters and the limits of each part are on their own pages:
+xref:pose-error-state-filter.adoc[Pose error-state Kalman filter] (state, system model, propagation, updates,
+feedback, `PoseFilterSettings`) and xref:stationarity-zero-updates.adoc[Stationarity detection and zero updates]
+(detector statistics and thresholds, `StationarityDetectorSettings`, the two updates, the measured drift and what was
+evaluated and rejected).
+
+What it achieves, in simulation with consumer-grade sensor errors (accelerometer bias 0.05 m/s^2^, gyroscope bias
+0.5 °/s, noise) and default settings, at 50, 200 and 500 Hz:
+
+[cols="3,2,3",options="header"]
+|===
+|Scenario
+|Without the filter
+|With the filter
+
+|Rest for 60 s
+|51 to 2499 m
+|At most 1.3 cm at any time, with every attitude source.
+
+|Move 0.5 m and stop, 30 s (steady or with a hand tremor of 0.2° at 5 Hz)
+|5 to 373 m
+|The position settles (it changes at most 2.6 mm over the last 10 s). Error at 30 s: 0.3 to 4 cm, except with the
+complementary attitude source, 0.27 to 0.30 m.
+|===
+
+What it does not do:
+
+* It corrects only while the device is detected at rest. Between rests the error grows as in the pure mechanisation;
+  `positionStandardDeviation` is the filter's own estimate of how much.
+* It cannot recover position lost during a move because the attitude was wrong, which is the 0.27 to 0.30 m of the
+  complementary source (see <<accuracy>>).
+* Uniform motion and slow, smooth movements look like rest to an IMU, and a zero-velocity update applied then is
+  wrong. A hand that wobbles more than about 0.2° at 5 Hz is never detected at rest.
+* Heading and the gyroscope bias about the vertical are weakly observable from zero-velocity updates (Groves §15.3.2).
+* None of it has been measured on a device; the slot for those figures is in
+  xref:stationarity-zero-updates.adoc#device[Device figures]. The filter is local to this library and is to be replaced
+  by the one of `irurueta-navigation-inertial` (issue #35).
 
 == Parameters and their effect
 
@@ -230,16 +284,34 @@ error here grows linearly into the position.
 |`processorListener`
 |Notified by `process` every time it returns `true`.
 
-|`zuptScore` (argument of `process`, default 0)
-|See <<ZUPT hook>>.
+|`filterSettings` (default `null`)
+|`PoseFilterSettings` to run the error-state filter and the zero updates, `null` for the pure mechanisation. See
+<<drift-bounding>>.
+
+|`stationarityDetectorSettings` (default settings)
+|Settings of the detector, only used with the filter. When they carry neither a gravity norm nor a location, their
+gravity norm is set to `gravityNorm`, so that the detector and the mechanisation agree on gravity.
+
+|`gyroscopeMeasurement` (argument of the four-argument `process`)
+|Only used by the stationarity detector. The three-argument overload has none: with the filter the covariance is still
+propagated, but the sample counts as not stationary and no zero update is applied.
 |===
+
+Read-only outputs of the filtered mode: `isFilterEnabled`, `isStationary`, `stationarityConfidence`,
+`positionStandardDeviation` and `velocityStandardDeviation` (NaN without the filter),
+`getPositionStandardDeviations` and `getVelocityStandardDeviations` (per NED axis; they return `false` without the
+filter), `getAccelerometerBias` and `getGyroscopeBias` (zero without the filter).
 
 A sample whose attitude is not finite or has zero norm, or whose specific force is not finite, is ignored: `process`
 returns `false` and the state is left unchanged, so one bad sample cannot turn the pose into NaN. The next valid sample
 is integrated over the whole gap.
 
+A gyroscope measurement that is not finite does not invalidate the sample: it is integrated, but it restarts the
+stationarity detector.
+
 `reset()` discards the timestamp, the attitude, the initial heading, the velocity and the displacement, so the next
-sample starts again at the configured initial location with `initialVelocity`. `timeIntervalSeconds` is the time between
+sample starts again at the configured initial location with `initialVelocity`. With the filter it also restores the
+initial covariance, empties the detector window and discards the bias estimates and the attitude correction. `timeIntervalSeconds` is the time between
 the last two processed samples.
 
 === `LocalPoseEstimator`
@@ -276,14 +348,24 @@ stem:[D] of the World Magnetic Model, evaluated once at `initialLocation` and `t
 stem:[q_{true} = R_{down}(D) \otimes q_{magnetic}]. All three are ignored without an initial location. The pose relative
 to the start does not change with the declination.
 
-|`zuptSettings` (default: no ZUPT)
-|See <<ZUPT hook>>.
+|`poseFilterSettings` (default `PoseFilterSettings()`: filter on)
+|Tuning of the error-state filter and its zero updates; `null` runs the pure mechanisation. See <<drift-bounding>>.
+
+|`stationarityDetectorSettings` (default settings)
+|Settings of the stationarity detector, only used with the filter. When they carry neither a gravity norm nor a
+location, a copy of `initialLocation` is set as their location (WGS84 gravity), or the standard gravity without one.
 
 |`poseAvailableListener`, `accuracyChangedListener`
 |Notified on the collector thread.
 |===
 
-`start()` resets the pose processor, the attitude filter and the ZUPT statistics before starting the sensors, so a
+The estimator exposes the outputs of the filter under the same names as the processor (`isFilterEnabled`,
+`isStationary`, `stationarityConfidence`, `positionStandardDeviation`, `velocityStandardDeviation`,
+`getPositionStandardDeviations`, `getVelocityStandardDeviations`, `getAccelerometerBias`, `getGyroscopeBias`). Every
+attitude source of the estimator is fused, so `getGyroscopeBias` is the drift rate of that attitude, not the bias of
+the gyroscope (see xref:pose-error-state-filter.adoc#gyro-bias[What the gyroscope-bias state means]).
+
+`start()` resets the pose processor (with its filter and stationarity detector) and the attitude filter before starting the sensors, so a
 restart begins again at the configured initial location and velocity whatever a previous run estimated. It returns
 `false` when a required sensor is not available and throws `IllegalStateException` when already running. `stop()` keeps
 the last estimated pose available until the next `start()`.
@@ -293,8 +375,8 @@ No location is needed for the relative pose. With one, gravity is evaluated at t
 
 *Threading.* Listeners are invoked on the collector background thread with reused instances: copy the
 `EuclideanTransformation3D` if it must outlive the call and marshal to the UI thread before updating views (see
-xref:sensor-collectors.adoc#threading[Threading]). `getVelocity`, `getNedFrame`, `getEcefFrame` and
-`timeIntervalSeconds` share one lock with the processing of a sample and with the reset done by `start()`, so they can be
+xref:sensor-collectors.adoc#threading[Threading]). `getVelocity`, `getNedFrame`, `getEcefFrame`,
+`timeIntervalSeconds`, the stationary flag, the standard deviations and the biases share one lock with the processing of a sample and with the reset done by `start()`, so they can be
 called from any thread and always return the state of a complete sample; call them from within `onPoseAvailable` to get
 the values of the notified pose. The listener runs while that lock is held, so it must return quickly and must not wait
 for another thread that calls the estimator. `LocalPoseProcessor` itself is not thread-safe and allocates nothing per
@@ -308,10 +390,12 @@ val estimator = LocalPoseEstimator(
     context,
     initialLocation = location, // optional: null gives the relative pose only
     attitudeSource = LocalPoseEstimator.AttitudeSource.ROTATION_VECTOR,
-    zuptSettings = ZuptSettings(processorType = ZuptProcessorType.SOFT),
+    // poseFilterSettings and stationarityDetectorSettings default to the drift filter with zero-velocity updates
     poseAvailableListener = { estimator, timestamp, poseTransformation ->
         // collector thread. poseTransformation: start frame, ENU-style axes, meters.
         // The instance is reused: copy its rotation and translation if they must outlive the call.
+        val atRest = estimator.isStationary
+        val positionSigma = estimator.positionStandardDeviation // meters, estimated by the filter
         val nedFrame = NEDFrame()
         if (estimator.getNedFrame(nedFrame)) {
             // nedFrame.latitude and nedFrame.longitude (radians), nedFrame.height (meters)
@@ -327,15 +411,24 @@ The processor alone, with an attitude from any source:
 
 [source,kotlin]
 ----
+// pure mechanisation
 val processor = LocalPoseProcessor(initialLocation = location)
 // for every sample; returns false for the first one and when the timestamp did not advance
 if (processor.process(nedAttitude, accelerometerMeasurement, timestampNanoseconds)) {
     val pose = processor.poseTransformation
 }
+
+// with the drift filter: give the gyroscope measurement too, the stationarity detector needs it
+val filtered = LocalPoseProcessor(initialLocation = location, filterSettings = PoseFilterSettings())
+filtered.process(nedAttitude, accelerometerMeasurement, gyroscopeMeasurement, timestampNanoseconds)
 ----
 
 [#accuracy]
 == Measured accuracy
+
+This section is the accuracy of the integration alone, on *ideal* simulated data and without the filter. The drift
+with sensor errors, with and without the filter, is in
+xref:stationarity-zero-updates.adoc#drift[Measured drift (simulation)].
 
 `PoseScenariosTest` (see xref:simulation-tests.adoc[Simulation tests]) runs the processor for 10 s at 50, 200 and 500 Hz
 on ideal simulated data from five start attitudes (flat, upright portrait, yaw 90°, upright and yaw 90°, and one with
@@ -389,15 +482,18 @@ the start frame.
 |1 m for 0.1 m/s
 |===
 +
-The pipeline has no way to observe these errors by itself. No calibration is applied beyond the bias Android reports
-for the uncalibrated sensor types.
+The pure mechanisation has no way to observe these errors. The filter observes them only while the device is at rest
+(see <<drift-bounding>>). No calibration is applied beyond the bias Android reports for the uncalibrated sensor types
+and the residual bias the filter estimates.
 * *Heading.* The start frame depends on the heading of the first sample only; a later heading error of the attitude
   source rotates the measured acceleration and therefore the trajectory. When `useWorldMagneticModel` is `false`, or
   there is no initial location, the north of the attitude is magnetic north; the declination is evaluated once, so it is
   not updated if the device travels far or the estimator runs for years.
 * *Face down start.* The initial heading falls back to zero (see <<Start frame: quaternion heading removal>>).
-* *Not validated on a device.* The numbers above come from simulation. 6DoF with real phone sensors is expected to
-  drift by meters within seconds.
+* *Rest detection.* Constant velocity and slow, smooth motion are taken as rest, and a hand that wobbles more than about
+  0.2° at 5 Hz never is; see xref:stationarity-zero-updates.adoc#limits[the limits of the detector].
+* *Not validated on a device.* Every number in this documentation comes from simulation. 6DoF with real phone sensors
+  is expected to drift by meters within seconds whenever the device is not detected at rest.
 
 [#fusion]
 == Fusing the output with external positions
@@ -427,8 +523,10 @@ frame when latitude, longitude and height are needed.
 * P. D. Groves, _Principles of GNSS, Inertial, and Multisensor Integrated Navigation Systems_, 2nd ed.: section 2.1.3
   (local navigation frame), section 2.2 (frame transformations, eq. 2.150 for stem:[C_n^e]), eq. 2.134 to 2.139 (gravity
   model), sections 5.3 and 5.4 (navigation equations, eq. 5.46 and 5.100), chapter 14 (INS/GNSS integration) and
-  section 15.3 (zero-velocity updates).
+  section 15.3 (zero updates).
 * The swing-twist decomposition of a quaternion: P. Dobrowolski, "Swing-twist decomposition in Clifford algebra", 2015,
   https://arxiv.org/abs/1506.05481.
 * xref:complementary-attitude.adoc[Complementary attitude filter], xref:kalman-attitude.adoc[Kalman attitude filter],
-  xref:zupt.adoc[ZUPT] and xref:simulation-tests.adoc[Simulation tests].
+  xref:pose-error-state-filter.adoc[Pose error-state Kalman filter],
+  xref:stationarity-zero-updates.adoc[Stationarity detection and zero updates] and
+  xref:simulation-tests.adoc[Simulation tests].

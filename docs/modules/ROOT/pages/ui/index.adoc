@@ -35,8 +35,9 @@ shows the gyroscope and accelerometer biases and the attitude covariance trace.
 |`MainActivity` buttons
 
 |`LocalPoseEstimatorActivity`
-|Pose (6DoF) demo with an attitude-source selector; shows the relative position and, with a location, latitude,
-longitude and height. See xref:ui/screens/LocalPoseEstimatorActivity.adoc[Pose estimator screen].
+|Pose (6DoF) demo with an attitude-source selector; shows the relative position, whether the device is detected at
+rest, the position standard deviation estimated by the drift filter and, with a location, latitude, longitude and
+height. See xref:ui/screens/LocalPoseEstimatorActivity.adoc[Pose estimator screen].
 |`MainActivity` "Local Pose Estimator" button
 
 |`SensorRecorderActivity` (`SensorRecorderScreen`, Compose)

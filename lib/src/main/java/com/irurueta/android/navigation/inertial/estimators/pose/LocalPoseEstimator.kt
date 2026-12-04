@@ -27,6 +27,7 @@ import com.irurueta.android.navigation.inertial.collectors.measurements.Accelero
 import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorType
 import com.irurueta.android.navigation.inertial.collectors.measurements.AttitudeAccelerometerAndGyroscopeSyncedSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.AttitudeSensorType
+import com.irurueta.android.navigation.inertial.collectors.measurements.GyroscopeSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.GyroscopeSensorType
 import com.irurueta.android.navigation.inertial.collectors.measurements.MagnetometerSensorType
 import com.irurueta.android.navigation.inertial.collectors.measurements.SensorAccuracy
@@ -35,9 +36,9 @@ import com.irurueta.android.navigation.inertial.processors.attitude.AttitudeProc
 import com.irurueta.android.navigation.inertial.processors.attitude.ComplementaryAttitudeProcessor
 import com.irurueta.android.navigation.inertial.processors.attitude.KalmanAbsoluteAttitudeProcessor
 import com.irurueta.android.navigation.inertial.processors.pose.LocalPoseProcessor
-import com.irurueta.android.navigation.inertial.processors.pose.zupt.ZuptProcessor
-import com.irurueta.android.navigation.inertial.processors.pose.zupt.ZuptProcessorBuilder
-import com.irurueta.android.navigation.inertial.processors.pose.zupt.ZuptSettings
+import com.irurueta.android.navigation.inertial.processors.pose.PoseFilterSettings
+import com.irurueta.android.navigation.inertial.processors.pose.zupt.StationarityDetector
+import com.irurueta.android.navigation.inertial.processors.pose.zupt.StationarityDetectorSettings
 import com.irurueta.android.navigation.inertial.toNEDPosition
 import com.irurueta.geometry.EuclideanTransformation3D
 import com.irurueta.geometry.Quaternion
@@ -57,25 +58,75 @@ import kotlin.math.sin
  * ## Data flow
  *
  * ```
- * synced sensor collector ──> attitude source ──> q (body to NED) ─┐
- *            │                                                     ├─> LocalPoseProcessor ──> listener
- *            ├──────────────> accelerometer measurement ───────────┤
- *            └──────────────> ZUPT processor ──> zuptScore ────────┘
+ * synced sensor collector ──> attitude source ──> q (body to NED) ──┐
+ *            │                                                      │
+ *            ├──────────────> accelerometer measurement ────────────┤
+ *            │                                                      v
+ *            └──────────────> gyroscope measurement ──────> LocalPoseProcessor ──> listener
+ *                                                            │ strapdown mechanisation
+ *                                                            │ error-state Kalman filter
+ *                                                            │ stationarity detector
+ *                                                            └ zero-velocity updates
  * ```
  *
  * For every synchronised sample delivered by the collector:
  *
  * 1. the attitude source selected with [attitudeSource] produces the body-to-navigation (NED)
  *    attitude of the sample,
- * 2. the ZUPT processor built from [zuptSettings] produces a score between 0 and 1 that says how
- *    likely it is that the device is at rest,
- * 3. [LocalPoseProcessor] integrates the accelerometer measurement with that attitude and score
+ * 2. [LocalPoseProcessor] integrates the accelerometer measurement with that attitude
  *    (strapdown mechanisation in a local tangent plane, see its documentation for the equations,
- *    the frames and the limits), and
+ *    the frames and the limits),
+ * 3. when the drift filter is enabled (see *Drift bounding*), the same processor propagates its
+ *    error-state Kalman filter, gives the accelerometer and gyroscope measurements of the sample
+ *    to its stationarity detector and, while the device is detected at rest, applies
+ *    zero-velocity updates and feeds their corrections back into the pose, and
  * 4. the resulting pose is notified to [poseAvailableListener].
  *
  * The first sample after [start] only initialises the pose (start position and initial heading)
  * and is not notified. Samples for which the attitude source has no attitude yet are skipped.
+ *
+ * ## Drift bounding
+ *
+ * Position comes from a double integration of the accelerometer, so it drifts by metres within
+ * seconds. With [poseFilterSettings] (given by default) the pose processor runs a 15-state
+ * closed-loop error-state Kalman filter (attitude, velocity and position errors, accelerometer
+ * and gyroscope biases; Groves section 14.2) around the mechanisation, and a
+ * [StationarityDetector] configured with [stationarityDetectorSettings] that decides, from the
+ * accelerometer and gyroscope statistics over a moving window, when the device is at rest. While
+ * it is, a zero-velocity update (Groves section 15.3) is applied on every sample: it pulls the
+ * velocity to zero and, through the correlations the filter has built, also corrects position,
+ * tilt and accelerometer bias. See [LocalPoseProcessor] for the equations.
+ *
+ * - **What it bounds.** The drift is only corrected while the device is detected at rest.
+ *   Between rests it grows as in the plain integration, and [positionStandardDeviation] is the
+ *   filter's own estimate of how much.
+ * - **Outputs.** [isStationary] and [stationarityConfidence] report the detector,
+ *   [positionStandardDeviation], [velocityStandardDeviation], [getPositionStandardDeviations] and
+ *   [getVelocityStandardDeviations] the uncertainty estimated by the filter, and
+ *   [getAccelerometerBias] and [getGyroscopeBias] the estimated biases. Like [getVelocity], read
+ *   them from within [OnPoseAvailableListener.onPoseAvailable] to obtain the values of the
+ *   notified pose.
+ * - **Detector gravity.** The detector compares the measured specific force with the expected
+ *   gravity. When [stationarityDetectorSettings] carries neither a gravity norm nor a location,
+ *   it receives a copy of [initialLocation] (WGS84 gravity model), or the standard gravity when
+ *   there is no initial location: the same gravity the mechanisation removes.
+ * - **Noise.** Both settings have consumer-grade defaults. Build them from a noise measurement
+ *   made with the device at rest ([PoseFilterSettings.fromNoiseEstimators],
+ *   [StationarityDetectorSettings.fromEstimators]) for thresholds matched to the device.
+ * - **Gyroscope bias.** The gyroscope-bias state of the filter models the drift rate of the
+ *   attitude injected into [LocalPoseProcessor]. Every attitude source of this estimator is fused
+ *   (Android rotation vector, complementary filter, Kalman filter): its tilt is already corrected
+ *   with gravity and does not drift at the gyroscope bias rate, so [getGyroscopeBias] is not the
+ *   bias of the gyroscope here.
+ * - **Limits.** Uniform motion and slow, smooth movements cannot be told apart from rest with an
+ *   IMU, and a zero-velocity update applied then is wrong. Heading is not corrected by
+ *   zero-velocity updates (Groves section 15.3.2).
+ * - **Evidence.** The drift bounds were measured on simulated sensor streams only (rest for
+ *   60 s under 5 cm; a 0.5 m move and stop settling within millimetres, with an error of
+ *   0.27 to 0.30 m for [AttitudeSource.COMPLEMENTARY]). Nothing has been validated on a device
+ *   and the default settings are orders of magnitude, not tuned values.
+ * - **Disabling.** Pass `poseFilterSettings = null` to run the plain mechanisation: no filter,
+ *   no stationarity detection, no corrections.
  *
  * ## Attitude sources
  *
@@ -97,7 +148,8 @@ import kotlin.math.sin
  * The pose is relative to the start: origin at the position of the first sample, z axis up, and
  * heading equal to the heading of the device at the first sample (ENU-style axes, which is what a
  * renderer expects). The velocity ([getVelocity]) is expressed in the same frame. The position
- * comes from a double integration, so it drifts within seconds; see [LocalPoseProcessor].
+ * comes from a double integration, so it drifts within seconds between rests; see *Drift
+ * bounding* and [LocalPoseProcessor].
  *
  * ## What needs a location
  *
@@ -121,10 +173,12 @@ import kotlin.math.sin
  * thread, so listeners are notified on that thread and not on the main thread. Marshal to the UI
  * thread when updating views. The notified [EuclideanTransformation3D] is reused between
  * notifications: copy it if it must outlive the call. Sample processing, the reset done by
- * [start], [getVelocity], [getNedFrame], [getEcefFrame] and [timeIntervalSeconds] are guarded
- * by one lock, so the getters can be called from any thread and always see the state of a
- * complete sample. Call them from within [OnPoseAvailableListener.onPoseAvailable] to obtain
- * values that belong to the notified pose. The listener is invoked while that lock is held:
+ * [start] and every getter of the estimated state ([getVelocity], [getNedFrame], [getEcefFrame],
+ * [timeIntervalSeconds], [isStationary], [stationarityConfidence], the standard deviations and
+ * the biases) are guarded by one lock, so the getters can be called from any thread and always
+ * see the state of a complete sample. Call them from within
+ * [OnPoseAvailableListener.onPoseAvailable] to obtain values that belong to the notified pose.
+ * The listener is invoked while that lock is held:
  * it must return quickly and must not wait for another thread that calls this estimator.
  * A measurement that was already being delivered when [stop] was called may still be processed
  * and notified; after a later [start] such a late sample can only become the first sample of
@@ -166,8 +220,14 @@ import kotlin.math.sin
  * used when [useWorldMagneticModel] is `true`.
  * @property timestamp date at which the World Magnetic Model is evaluated, or `null` to use the
  * current date. Only used when [useWorldMagneticModel] is `true`.
- * @property zuptSettings settings of the ZUPT (zero velocity update) evaluation. By default no
- * zero velocity update is made.
+ * @property poseFilterSettings tuning of the error-state Kalman filter and of its zero-velocity
+ * updates (noise densities in SI units, initial uncertainties, measurement noise), or `null` to
+ * run the plain mechanisation with no filter and no stationarity detection. Enabled with
+ * consumer-grade defaults when omitted.
+ * @param stationarityDetectorSettings settings of the detector that decides when the device is
+ * at rest (window length, thresholds as multiples of the sensor noise, hysteresis). Only used
+ * when [poseFilterSettings] is not `null`. When they carry neither a gravity norm nor a location
+ * and [initialLocation] is given, a copy of that location is added to them.
  * @property poseAvailableListener listener notified when a new pose is available.
  * @property accuracyChangedListener listener notified when the accuracy of a sensor changes.
  * @throws IllegalArgumentException if [attitudeSource] is [AttitudeSource.COMPLEMENTARY] and
@@ -195,7 +255,8 @@ class LocalPoseEstimator(
     val useWorldMagneticModel: Boolean = true,
     val worldMagneticModel: WorldMagneticModel? = null,
     val timestamp: Date? = null,
-    val zuptSettings: ZuptSettings = ZuptSettings(),
+    val poseFilterSettings: PoseFilterSettings? = PoseFilterSettings(),
+    stationarityDetectorSettings: StationarityDetectorSettings = StationarityDetectorSettings(),
     @Volatile var poseAvailableListener: OnPoseAvailableListener? = null,
     @Volatile var accuracyChangedListener: OnAccuracyChangedListener? = null
 ) {
@@ -221,6 +282,61 @@ class LocalPoseEstimator(
         get() = synchronized(lock) { poseProcessor.timeIntervalSeconds }
 
     /**
+     * Settings the stationarity detector runs with. They are the ones given at construction,
+     * except for the gravity the detector expects when they carry neither a gravity norm nor a
+     * location: a copy of [initialLocation] is then set as their location (WGS84 gravity model)
+     * or, without an initial location, the standard gravity (9.80665 m/s²) as their gravity
+     * norm. Not used when [isFilterEnabled] is `false`.
+     */
+    val stationarityDetectorSettings: StationarityDetectorSettings
+        get() = poseProcessor.stationarityDetectorSettings
+
+    /**
+     * Whether the pose processor runs the error-state Kalman filter with zero-velocity updates
+     * (`true` when [poseFilterSettings] is not `null`) or the plain mechanisation.
+     */
+    val isFilterEnabled: Boolean
+        get() = poseProcessor.isFilterEnabled
+
+    /**
+     * Whether the device was detected at rest at the last processed sample, which is when
+     * zero-velocity updates are applied. It is `false` when [isFilterEnabled] is `false`, after
+     * [start] until the detector window (0.5 s by default) is filled, and for samples delivered
+     * without a gyroscope measurement.
+     */
+    val isStationary: Boolean
+        get() = synchronized(lock) { poseProcessor.isStationary }
+
+    /**
+     * Confidence of the stationarity detector at the last processed sample, between 0 (not
+     * stationary, or barely within the thresholds) and 1 (every statistic far below its
+     * threshold). It is 0 whenever [isStationary] is `false`. The closer to 1, the smaller the
+     * measurement noise assumed by the zero-velocity update, so the harder the velocity is
+     * pulled to zero.
+     */
+    val stationarityConfidence: Double
+        get() = synchronized(lock) { poseProcessor.stationarityConfidence }
+
+    /**
+     * Standard deviation of the position error estimated by the filter at the last processed
+     * sample, in meters: the root sum square of the three axes, `sqrt(P_nn + P_ee + P_dd)` of the
+     * position block of the error covariance, which does not depend on the frame. It grows while
+     * the device moves and shrinks with every zero-velocity update. It is the filter's own
+     * estimate of the drift, as good as its tuning, not a measured error. `NaN` when
+     * [isFilterEnabled] is `false`.
+     */
+    val positionStandardDeviation: Double
+        get() = synchronized(lock) { poseProcessor.positionStandardDeviation }
+
+    /**
+     * Standard deviation of the velocity error estimated by the filter at the last processed
+     * sample, in m/s: the root sum square of the three axes of the velocity block of the error
+     * covariance, which does not depend on the frame. `NaN` when [isFilterEnabled] is `false`.
+     */
+    val velocityStandardDeviation: Double
+        get() = synchronized(lock) { poseProcessor.velocityStandardDeviation }
+
+    /**
      * Indicates whether this estimator is running or not.
      */
     @Volatile
@@ -228,10 +344,29 @@ class LocalPoseEstimator(
         private set
 
     /**
-     * Processor integrating the accelerometer with the attitude of the selected source. It holds
-     * its own copy of the initial location.
+     * Processor integrating the accelerometer with the attitude of the selected source and, when
+     * [poseFilterSettings] is given, bounding the drift with its error-state Kalman filter and
+     * stationarity detector. It holds its own copy of the initial location, and the detector
+     * settings carry another one when they bring no gravity of their own.
      */
-    private val poseProcessor = LocalPoseProcessor(initialLocation, initialVelocity)
+    private val poseProcessor: LocalPoseProcessor
+
+    init {
+        val detectorSettings =
+            if (initialLocation != null && stationarityDetectorSettings.gravityNorm == null &&
+                stationarityDetectorSettings.location == null
+            ) {
+                stationarityDetectorSettings.copy(location = Location(initialLocation))
+            } else {
+                stationarityDetectorSettings
+            }
+        poseProcessor = LocalPoseProcessor(
+            initialLocation,
+            initialVelocity,
+            filterSettings = poseFilterSettings,
+            stationarityDetectorSettings = detectorSettings
+        )
+    }
 
     /**
      * Guards the state of the processors, which is written on the collector thread by every
@@ -332,34 +467,6 @@ class LocalPoseEstimator(
         }
 
     /**
-     * ZUPT processor for the measurements of [rotationVectorCollector]. It is rebuilt by every
-     * [start] so that no statistics of a previous run remain. Only created for
-     * [AttitudeSource.ROTATION_VECTOR].
-     */
-    @Volatile
-    private var rotationVectorZuptProcessor:
-            ZuptProcessor<AttitudeAccelerometerAndGyroscopeSyncedSensorMeasurement>? =
-        if (attitudeSource == AttitudeSource.ROTATION_VECTOR) {
-            buildRotationVectorZuptProcessor()
-        } else {
-            null
-        }
-
-    /**
-     * ZUPT processor for the measurements of [fusedCollector]. It is rebuilt by every [start] so
-     * that no statistics of a previous run remain. Only created for the fused sources
-     * ([AttitudeSource.COMPLEMENTARY] and [AttitudeSource.KALMAN]).
-     */
-    @Volatile
-    private var fusedZuptProcessor:
-            ZuptProcessor<AccelerometerGyroscopeAndMagnetometerSyncedSensorMeasurement>? =
-        if (attitudeSource != AttitudeSource.ROTATION_VECTOR) {
-            buildFusedZuptProcessor()
-        } else {
-            null
-        }
-
-    /**
      * Collector of the Android rotation vector, the accelerometer and the gyroscope. Only created
      * for [AttitudeSource.ROTATION_VECTOR].
      */
@@ -404,7 +511,8 @@ class LocalPoseEstimator(
     /**
      * Starts this estimator.
      *
-     * The pose, the attitude filter and the ZUPT statistics are reset before the sensors are
+     * The pose, the attitude filter, the drift filter (covariance, bias estimates and attitude
+     * correction) and the window of the stationarity detector are reset before the sensors are
      * started, so the estimation begins again at the configured initial location and velocity,
      * whatever a previous run estimated.
      *
@@ -471,45 +579,94 @@ class LocalPoseEstimator(
     }
 
     /**
-     * Resets the pose processor, the attitude filter of the selected source and the ZUPT
-     * processor. The rotation vector source keeps no state, so it needs no reset.
+     * Gets the standard deviation of the position error estimated by the filter on each axis of
+     * the local navigation frame (north, east, down), in meters: the square roots of the
+     * diagonal of the position block of the error covariance. They are **not** expressed in the
+     * start frame of the notified pose; use [positionStandardDeviation] for a value that does
+     * not depend on the frame.
+     *
+     * @param result array of length 3 where the north, east and down standard deviations will be
+     * stored. It is left untouched when this method returns `false`.
+     * @return `true` if the values were stored, `false` when [isFilterEnabled] is `false`.
+     * @throws IllegalArgumentException if the provided array does not have length 3.
+     */
+    @Throws(IllegalArgumentException::class)
+    fun getPositionStandardDeviations(result: DoubleArray): Boolean {
+        return synchronized(lock) { poseProcessor.getPositionStandardDeviations(result) }
+    }
+
+    /**
+     * Gets the standard deviation of the velocity error estimated by the filter on each axis of
+     * the local navigation frame (north, east, down), in m/s: the square roots of the diagonal
+     * of the velocity block of the error covariance. They are **not** expressed in the start
+     * frame of [getVelocity]; use [velocityStandardDeviation] for a value that does not depend
+     * on the frame.
+     *
+     * @param result array of length 3 where the north, east and down standard deviations will be
+     * stored. It is left untouched when this method returns `false`.
+     * @return `true` if the values were stored, `false` when [isFilterEnabled] is `false`.
+     * @throws IllegalArgumentException if the provided array does not have length 3.
+     */
+    @Throws(IllegalArgumentException::class)
+    fun getVelocityStandardDeviations(result: DoubleArray): Boolean {
+        return synchronized(lock) { poseProcessor.getVelocityStandardDeviations(result) }
+    }
+
+    /**
+     * Gets the accelerometer bias estimated by the filter, in m/s². It is the bias left in the
+     * measurements after the one an uncalibrated sensor reports itself has been subtracted, and
+     * it is what the pose processor subtracts from the specific force before integrating. It is
+     * estimated from the zero-velocity updates, so it only changes while the device is at rest;
+     * with a constant attitude its horizontal components cannot be told apart from a tilt error.
+     *
+     * The bias is resolved in the body frame with NED-style axes; in Android device axes it is
+     * `(y, x, −z)` of the stored values. It is zero when [isFilterEnabled] is `false` and after
+     * [start].
+     *
+     * @param result array of length 3 where the x, y and z components will be stored.
+     * @throws IllegalArgumentException if the provided array does not have length 3.
+     */
+    @Throws(IllegalArgumentException::class)
+    fun getAccelerometerBias(result: DoubleArray) {
+        synchronized(lock) { poseProcessor.getAccelerometerBias(result) }
+    }
+
+    /**
+     * Gets the gyroscope-bias state of the filter, in rad/s. In this estimator it is **not** the
+     * bias of the gyroscope: it is the drift rate of the attitude delivered by the selected
+     * attitude source, which is fused and whose tilt does not drift, so the value stays near
+     * zero on the horizontal axes. The component about the vertical is weakly observable from
+     * zero-velocity updates and is not expected to converge. It is exposed for diagnosis.
+     *
+     * The value is resolved in the body frame with NED-style axes; in Android device axes it is
+     * `(y, x, −z)` of the stored values. It is zero when [isFilterEnabled] is `false` and after
+     * [start].
+     *
+     * @param result array of length 3 where the x, y and z components will be stored.
+     * @throws IllegalArgumentException if the provided array does not have length 3.
+     */
+    @Throws(IllegalArgumentException::class)
+    fun getGyroscopeBias(result: DoubleArray) {
+        synchronized(lock) { poseProcessor.getGyroscopeBias(result) }
+    }
+
+    /**
+     * Resets the pose processor (pose, drift filter and stationarity detector) and the attitude
+     * filter of the selected source. The rotation vector source keeps no state, so it needs no
+     * reset.
      */
     private fun reset() {
         synchronized(lock) {
             poseProcessor.reset()
             complementaryProcessor?.reset()
             kalmanProcessor?.reset()
-
-            if (attitudeSource == AttitudeSource.ROTATION_VECTOR) {
-                rotationVectorZuptProcessor = buildRotationVectorZuptProcessor()
-            } else {
-                fusedZuptProcessor = buildFusedZuptProcessor()
-            }
         }
     }
 
     /**
-     * Builds a ZUPT processor for the measurements of the rotation vector collector.
-     *
-     * @return a new processor configured with [zuptSettings].
-     */
-    private fun buildRotationVectorZuptProcessor() =
-        ZuptProcessorBuilder<AttitudeAccelerometerAndGyroscopeSyncedSensorMeasurement>(zuptSettings)
-            .build()
-
-    /**
-     * Builds a ZUPT processor for the measurements of the fused collector.
-     *
-     * @return a new processor configured with [zuptSettings].
-     */
-    private fun buildFusedZuptProcessor() =
-        ZuptProcessorBuilder<AccelerometerGyroscopeAndMagnetometerSyncedSensorMeasurement>(
-            zuptSettings
-        ).build()
-
-    /**
      * Processes a measurement of the rotation vector collector: converts the Android attitude to
-     * NED and integrates the accelerometer with it.
+     * NED and integrates the accelerometer with it. The gyroscope of the measurement goes to the
+     * stationarity detector of the pose processor.
      *
      * @param measurement synchronised measurement delivered by the collector.
      */
@@ -521,7 +678,6 @@ class LocalPoseEstimator(
         val processor = rotationVectorProcessor ?: return
 
         synchronized(lock) {
-            val zuptScore = rotationVectorZuptProcessor?.process(measurement) ?: 0.0
             val magneticAttitude = processor.process(attitudeMeasurement)
             val declination = declinationRotation
             val attitude = if (declination != null) {
@@ -531,13 +687,21 @@ class LocalPoseEstimator(
             } else {
                 magneticAttitude
             }
-            processPose(attitude, accelerometerMeasurement, measurement.timestamp, zuptScore)
+            processPose(
+                attitude,
+                accelerometerMeasurement,
+                measurement.gyroscopeMeasurement,
+                measurement.timestamp
+            )
         }
     }
 
     /**
      * Processes a measurement of the fused collector: updates the complementary or Kalman
-     * attitude filter and, when it has an attitude, integrates the accelerometer with it.
+     * attitude filter and, when it has an attitude, integrates the accelerometer with it. The
+     * gyroscope of the measurement goes to the stationarity detector of the pose processor.
+     * Samples skipped while the attitude filter converges do not reach the pose processor, so
+     * the detector window starts with the first sample that has an attitude.
      *
      * @param measurement synchronised measurement delivered by the collector.
      */
@@ -547,9 +711,6 @@ class LocalPoseEstimator(
         val accelerometerMeasurement = measurement.accelerometerMeasurement ?: return
 
         synchronized(lock) {
-            // the ZUPT statistics are updated for every sample, also while the attitude converges
-            val zuptScore = fusedZuptProcessor?.process(measurement) ?: 0.0
-
             val complementary = complementaryProcessor
             val kalman = kalmanProcessor
             val attitude = when {
@@ -560,7 +721,12 @@ class LocalPoseEstimator(
                 kalman != null && kalman.process(measurement) -> kalman.bodyAttitude
                 else -> return@synchronized
             }
-            processPose(attitude, accelerometerMeasurement, measurement.timestamp, zuptScore)
+            processPose(
+                attitude,
+                accelerometerMeasurement,
+                measurement.gyroscopeMeasurement,
+                measurement.timestamp
+            )
         }
     }
 
@@ -569,16 +735,28 @@ class LocalPoseEstimator(
      *
      * @param attitude body-to-navigation (NED) attitude of the sample.
      * @param accelerometerMeasurement accelerometer measurement of the sample.
+     * @param gyroscopeMeasurement gyroscope measurement of the sample, used by the stationarity
+     * detector, or `null` when the sample has none: it is then integrated and the filter
+     * propagated, but it is taken as not stationary and no zero-velocity update is applied.
      * @param timestamp time of the sample in nanoseconds.
-     * @param zuptScore likelihood between 0.0 and 1.0 that the device is at rest.
      */
     private fun processPose(
         attitude: Quaternion,
         accelerometerMeasurement: AccelerometerSensorMeasurement,
-        timestamp: Long,
-        zuptScore: Double
+        gyroscopeMeasurement: GyroscopeSensorMeasurement?,
+        timestamp: Long
     ) {
-        if (poseProcessor.process(attitude, accelerometerMeasurement, timestamp, zuptScore)) {
+        val processed = if (gyroscopeMeasurement != null) {
+            poseProcessor.process(
+                attitude,
+                accelerometerMeasurement,
+                gyroscopeMeasurement,
+                timestamp
+            )
+        } else {
+            poseProcessor.process(attitude, accelerometerMeasurement, timestamp)
+        }
+        if (processed) {
             poseAvailableListener?.onPoseAvailable(
                 this,
                 timestamp,

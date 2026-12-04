@@ -20,6 +20,9 @@
     <string name="latitude_degrees">Latitude: %1$.6f º</string>
     <string name="longitude_degrees">Longitude: %1$.6f º</string>
     <string name="height_meters">Height: %1$.2f m</string>
+    <string name="stationary_yes">Stationary: yes</string>
+    <string name="stationary_no">Stationary: no</string>
+    <string name="position_standard_deviation_meters">Position standard deviation: %1$.3f m</string>
     <string name="pose_cube_description">Cube fixed in the virtual scene, seen from the estimated pose</string>
     <string name="attitude_source_label">Attitude source</string>
     <string name="attitude_source_rotation_vector">Rotation vector</string>

@@ -1,0 +1,555 @@
+= Stationarity detection and zero updates
+:stem: latexmath
+
+NOTE: This documentation was generated with the assistance of AI. Please report any inaccuracies.
+
+WARNING: All the evidence on this page is simulation. No figure has been measured on a device yet; the table reserved
+for them in <<device>> is empty. The thresholds and defaults are orders of magnitude, not values tuned on a phone.
+
+Position integrated from a phone IMU drifts by metres within seconds. The one thing an IMU can know about its own
+velocity is when it is zero: while the device is at rest. `StationarityDetector` (package `processors.pose.zupt`)
+decides when that is, and `LocalPoseProcessor` then feeds _zero updates_ to its
+xref:pose-error-state-filter.adoc[error-state Kalman filter], which correct velocity, position, tilt and biases. This
+bounds the drift only while the device is detected at rest; between rests it grows as before.
+
+This page replaces the former ZUPT page. The five `ZuptProcessor` variants, `ZuptSettings`, `ZuptProcessorType`,
+`ZuptProcessorBuilder` and `AverageAndVarianceSensorMeasurementProcessor` were removed (issue #17; see the
+changelog): they produced a score that multiplied the velocity by stem:[1 - s] on every sample, with no covariance, no
+dependence on the sampling interval and a gyroscope test that a steady rotation passed.
+
+== Data flow
+
+[mermaid]
+....
+flowchart LR
+    A["Accelerometer and gyroscope\n(bias reported by Android subtracted)"] --> W["Moving window\n0.5 s"]
+    W --> S["Four statistics\ndivided by their thresholds"]
+    S --> H["Hysteresis and dwell time"]
+    H -- "stationary, confidence c" --> Z["Zero-velocity update\nnoise from c"]
+    H -. "optional" .-> P["Zero position-displacement update"]
+    Z --> F["Feedback into the pose"]
+    P --> F
+....
+
+`LocalPoseProcessor` runs the detector on every sample that carries a gyroscope measurement, after integrating it and
+propagating the filter. The detector receives the measurements compensated only by the bias Android reports, not by
+the bias the filter estimates, so that a bias correction is not mistaken for motion inside the window.
+
+== Stationarity detector
+
+=== Statistics
+
+Every sample is stored in a moving window that holds the last `windowNanoseconds` of data. The window is a time
+(0.5 s by default, the value Groves §15.3.1 gives for body-mounted sensors), so the number of samples follows the
+sensor rate. With stem:[N] samples of specific force stem:[f_i] and angular rate stem:[\omega_i] in the window, and
+stem:[\bar f], stem:[\bar\omega] their mean vectors:
+
+[stem]
+++++
+\begin{aligned}
+e_f &= \left|\; \frac{1}{N}\sum_i \lVert f_i \rVert - g \;\right| & &\text{specific force magnitude} \\
+s_f^2 &= \frac{1}{3N}\sum_i \lVert f_i - \bar f \rVert^2 & &\text{accelerometer variance} \\
+m_\omega &= \left\lVert \frac{1}{N}\sum_i \omega_i \right\rVert & &\text{gyroscope mean} \\
+s_\omega^2 &= \frac{1}{3N}\sum_i \lVert \omega_i - \bar\omega \rVert^2 & &\text{gyroscope variance}
+\end{aligned}
+++++
+
+[cols="2,5",options="header"]
+|===
+|Statistic
+|What it detects
+
+|stem:[e_f]
+|At rest the accelerometer measures only the reaction to gravity, so the mean magnitude equals stem:[g]. This is the
+test quantity of Groves §15.3.1. A horizontal acceleration stem:[a] changes it only by about stem:[a^2 / 2g].
+
+|stem:[s_f^2]
+|At rest it equals the sensor noise variance. Vibration and accelerations that change within the window raise it.
+
+|stem:[m_\omega]
+|A steady rotation, which has no variance and does not change the specific force magnitude when the device turns
+about a fixed point. The vector is averaged before taking its magnitude, so its noise shrinks with stem:[\sqrt{N}] and
+the statistic does not depend on the sensor rate.
+
+|stem:[s_\omega^2]
+|Oscillating rotations, whose mean is zero.
+|===
+
+All four are norms or traces: they do not depend on the frame the measurements are expressed in (device ENU or NED)
+nor on the attitude of the device. The sums are recomputed on every sample, so no rounding error accumulates.
+
+The expected gravity stem:[g] is the measured norm of the settings (`gravityNorm`) if given, else the WGS84 gravity
+model at `location` if given, else the standard gravity 9.80665 m/s^2^. `LocalPoseProcessor` and `LocalPoseEstimator`
+fill it in so that the detector and the mechanisation use the same gravity.
+
+=== Decision
+
+Each statistic is divided by its _enter threshold_, and the largest ratio is the worst margin stem:[r] (`worstRatio`):
+
+[stem]
+++++
+r = \max\left( \frac{e_f}{tol_g},\;\; \frac{s_f^2}{k_A\,\sigma_a^2},\;\; \frac{m_\omega}{k_M\,\sigma_g + b_{tol}},\;\;
+\frac{s_\omega^2}{k_G\,\sigma_g^2 + t^2} \right)
+++++
+
+Below 1 every test passes. The state follows a hysteresis with a dwell time, so a statistic that hovers around its
+threshold does not make the state chatter:
+
+* not stationary → stationary when stem:[r < 1] has held without interruption for `minimumDwellNanoseconds`;
+* stationary → not stationary as soon as stem:[r \ge h], with stem:[h] the `hysteresisRatio`.
+
+Two thresholds have a term that is not sensor noise, because what it covers does not come from the sensor:
+
+* stem:[b_{tol}] (`gyroscopeBiasTolerance`): a gyroscope bias that was not compensated looks like a slow steady
+  rotation.
+* stem:[t] (`gyroscopeTremorTolerance`): a device held still in a hand keeps wobbling. Groves §15.3.3 notes that the
+  residual rotation of a person at rest can be much larger than the gyroscope errors; a threshold made only of sensor
+  noise never reports a hand-held device as stationary (see <<evaluation>>). A wobble about a fixed point has no
+  velocity, so a zero-velocity update remains right. Motion of the device as a whole is left to the two accelerometer
+  tests, and a steady rotation to the gyroscope mean test, which this term does not change.
+
+=== Confidence
+
+The confidence is 0 while not stationary. While stationary it is a smooth function of the worst margin:
+
+[stem]
+++++
+c = 1 - S\!\left(\frac{r}{h}\right), \qquad S(x) = 3x^2 - 2x^3 \;\; \text{for } 0 \le x \le 1
+++++
+
+It is 1 for a perfect rest, 0.5 at stem:[r = h/2] and reaches 0 with zero slope at the exit threshold, so leaving the
+stationary state is continuous. The zero-velocity update uses it to set its measurement noise.
+
+=== Validity
+
+Nothing is detected (confidence 0, not stationary) until the window holds at least two samples spanning 80 % of its
+length, so the start, `reset()`, a gap in the data or a longer window need that time. The sensor rate must therefore be
+above stem:[10 / \text{window}] (20 Hz for the default). A sample with a NaN or infinite value resets the detector. A
+sample whose timestamp equals the previous one is ignored, and a timestamp that goes back restarts the detector.
+
+=== Settings and their effect
+
+`StationarityDetectorSettings` is a data class; invalid values throw `IllegalArgumentException`.
+
+[cols="3,2,5",options="header"]
+|===
+|Setting
+|Default
+|Effect
+
+|`location`, `gravityNorm`
+|`null`, `null`
+|Source of the expected gravity (see above). `gravityNorm` wins over `location`.
+
+|`windowNanoseconds`
+|0.5 s
+|Length of the moving window. Longer: steadier statistics, slower to notice that a motion started or ended.
+
+|`gravityTolerance` stem:[tol_g]
+|0.2 m/s^2^
+|Enter threshold of stem:[e_f]. It has to absorb the accelerometer bias and scale-factor error and the error of
+stem:[g], which do not average out, so it is not a multiple of the noise.
+
+|`accelerometerNoiseStandardDeviation` stem:[\sigma_a]
+|0.015 m/s^2^
+|Accelerometer noise per axis and per sample, at the rate the sensor is sampled.
+
+|`gyroscopeNoiseStandardDeviation` stem:[\sigma_g]
+|0.001 rad/s
+|Gyroscope noise per axis and per sample.
+
+|`accelerometerVarianceFactor` stem:[k_A]
+|4
+|Threshold of stem:[s_f^2] is stem:[k_A \sigma_a^2] (9e-4 (m/s^2^)^2^ by default: a standard deviation of twice the
+noise). Must be above 1.
+
+|`gyroscopeMeanFactor` stem:[k_M]
+|3
+|Threshold of stem:[m_\omega] is stem:[k_M \sigma_g + b_{tol}] (0.023 rad/s by default).
+
+|`gyroscopeVarianceFactor` stem:[k_G]
+|4
+|Threshold of stem:[s_\omega^2] is stem:[k_G \sigma_g^2 + t^2] (0.010 (rad/s)^2^ by default). Must be above 1.
+
+|`gyroscopeBiasTolerance` stem:[b_{tol}]
+|0.02 rad/s (1.1 °/s)
+|Largest norm of the gyroscope bias left in the measurements. Rotations slower than the resulting mean threshold are
+not detected; use a smaller value when the bias is compensated.
+
+|`gyroscopeTremorTolerance` stem:[t]
+|0.1 rad/s (5.7 °/s)
+|Largest standard deviation per axis of an oscillating angular rate that still counts as rest. 0 accepts only a
+device that lies still. The default comes from the simulated hand-held scenario (0.2° at 5 Hz is 0.08 rad/s).
+
+|`hysteresisRatio` stem:[h]
+|2
+|Ratio between exit and enter thresholds; 1 disables the hysteresis.
+
+|`minimumDwellNanoseconds`
+|0.25 s
+|Time every test must pass without interruption before the stationary state is entered.
+|===
+
+With noise values that are too large slow motion is taken as rest; with values that are too small rest is never
+detected. They can be measured with the device at rest, at the sensor delay later used (the noise per sample depends
+on the rate); see xref:calibration.adoc#noise-estimators[Noise estimators]:
+
+[source,kotlin]
+----
+val detectorSettings = StationarityDetectorSettings.fromEstimators(
+    accelerometerNoiseEstimator, // averageStandardDeviation
+    gyroscopeNoiseEstimator,     // averageStandardDeviation
+    gravityNormEstimator         // averageNorm, optional
+)
+----
+
+`fromNoise(accelerometerNoiseStandardDeviation, gyroscopeNoiseStandardDeviation, gravityNorm, location, base)` takes
+plain values. A value that is null, not finite or not positive keeps the one of `base`, so a threshold never collapses
+to zero. The two tolerances are kept when the noise is measured.
+
+=== Outputs
+
+`process(accelerometer, gyroscope, timestamp)` returns the confidence (an overload takes six plain values for callers
+that compensate the biases themselves). `isStationary`, `confidence`, `stationarySinceNanos`, `worstRatio` and the four
+statistics (`specificForceMagnitudeError`, `accelerometerVariance`, `gyroscopeMean`, `gyroscopeVariance`) are readable
+after each sample, which is how a threshold can be tuned on recorded data. The class is not thread-safe and allocates
+nothing per sample once the window is filled.
+
+== Zero updates
+
+[#zvu]
+=== Zero-velocity update
+
+While the detector reports the device as stationary, `LocalPoseProcessor` applies a zero-velocity update on *every*
+sample (Groves §15.3.1: repeated updates keep the calibration current and average out the residual motion). The device
+is at rest, so the whole velocity of the nominal state is error (Groves eq. 15.31, 15.33):
+
+[stem]
+++++
+\delta z = -\hat v, \qquad H = (0 \;\; {-I} \;\; 0 \;\; 0 \;\; 0), \qquad R = \sigma_{zv}(c)^2\, I_3
+++++
+
+Groves §15.3.2 requires the measurement noise to reflect the residual motion the detector lets through, so it follows
+the confidence, between the two bounds of `PoseFilterSettings`:
+
+[stem]
+++++
+\sigma_{zv}(c) = \sigma_{max} - (\sigma_{max} - \sigma_{min})\, c
+++++
+
+with stem:[\sigma_{min}] = `minZeroVelocityNoiseStandardDeviation` (0.01 m/s, a device lying on a table) and
+stem:[\sigma_{max}] = `maxZeroVelocityNoiseStandardDeviation` (0.1 m/s, a hand that is nearly still). The estimated
+errors are fed back at once (see xref:pose-error-state-filter.adoc#feedback[Feedback into the nominal state]). Because
+the filter has built correlations between velocity and position errors, the update also removes most of the position
+drift accumulated since the previous one.
+
+[#zpd]
+=== Zero position-displacement update
+
+Optional, off by default (`PoseFilterSettings.zeroPositionDisplacementUpdateEnabled`). The first stationary sample of a
+rest stores the displacement stem:[d_{held}]; every later stationary sample of the same rest applies (Groves
+eq. 15.26, 15.30):
+
+[stem]
+++++
+\delta z = d_{held} - \hat d, \qquad H = (0 \;\; 0 \;\; {-I} \;\; 0 \;\; 0), \qquad R = \sigma_{zp}^2\, I_3
+++++
+
+with stem:[\sigma_{zp}] = `zeroPositionDisplacementNoiseStandardDeviation` (0.01 m). Groves §15.3.2 suggests it for
+extended stationary periods. A rest that is detected by mistake while the device moves slowly pulls the position back
+to where that rest began. Why it is not the default is in <<evaluation>>.
+
+== Usage
+
+`LocalPoseEstimator` enables everything by default; pass settings to change them, or `poseFilterSettings = null` to
+run the plain integration:
+
+[source,kotlin]
+----
+val estimator = LocalPoseEstimator(
+    context,
+    poseFilterSettings = PoseFilterSettings(zeroPositionDisplacementUpdateEnabled = true),
+    stationarityDetectorSettings = StationarityDetectorSettings(gyroscopeTremorTolerance = 0.05),
+    poseAvailableListener = { estimator, _, _ ->
+        val atRest = estimator.isStationary
+        val driftEstimate = estimator.positionStandardDeviation // meters, the filter's own estimate
+    }
+)
+----
+
+The detector alone:
+
+[source,kotlin]
+----
+val detector = StationarityDetector()
+val confidence = detector.process(accelerometerMeasurement, gyroscopeMeasurement, timestampNanoseconds)
+if (detector.isStationary) { /* at rest since detector.stationarySinceNanos */ }
+----
+
+[#drift]
+== Measured drift (simulation)
+
+`PoseDriftScenariosTest` runs `LocalPoseProcessor` on simulated streams with consumer-grade errors (see
+xref:simulation-tests.adoc[Simulation tests]): accelerometer bias 0.05 m/s^2^ and gyroscope bias 0.5 °/s (norm, spread
+evenly over the three axes), white noise per sample of 0.015 m/s^2^, 0.001 rad/s and 0.15 µT, fixed seed. Default
+`PoseFilterSettings` and default `StationarityDetectorSettings`. "Off" is the plain mechanisation and "on" the filter
+with zero-velocity updates. The drift is the distance between the estimated and the true displacement; without the
+filter the final drift is also the maximum.
+
+Attitude is injected, so each scenario runs with the truth and with every attitude source of the library, all fed
+with the same corrupted sensors: `trueAttitude` (isolates the filter), `relativeGyroscope` (plain integration of the
+biased gyroscope), `complementary` and `kalmanAbsolute` (as `LocalPoseEstimator` configures them), `kalmanRelative`
+(the Kalman filter without magnetometer) and `geomagnetic` (gravity sensor and magnetometer; the simulated gravity
+sensor is free of linear acceleration, which flatters this source). The Android rotation vector cannot be simulated.
+
+=== Rest for 60 s
+
+The phone lies flat. Acceptance criterion of issue #17: under 5 cm. Met with every source and rate; the largest
+maximum is 1.3 cm. The same streams drift 51 to 2499 m without the filter.
+
+.Rest for 60 s: drift with and without the filter
+[cols="1,2,2,2,2",options="header"]
+|===
+|Rate |Attitude source |Filter off: final = maximum (m) |Filter on: final (m) |Filter on: maximum (m)
+
+|50 Hz |`trueAttitude` |89.9 |0.0014 |0.0100
+|50 Hz |`relativeGyroscope` |2494.2 |0.0016 |0.0103
+|50 Hz |`complementary` |129.8 |0.0130 |0.0131
+|50 Hz |`kalmanAbsolute` |66.6 |0.0065 |0.0069
+|50 Hz |`kalmanRelative` |67.5 |0.0062 |0.0111
+|50 Hz |`geomagnetic` |51.5 |0.0027 |0.0055
+|200 Hz |`trueAttitude` |90.0 |0.0008 |0.0102
+|200 Hz |`relativeGyroscope` |2499.0 |0.0007 |0.0106
+|200 Hz |`complementary` |130.7 |0.0095 |0.0095
+|200 Hz |`kalmanAbsolute` |67.7 |0.0041 |0.0057
+|200 Hz |`kalmanRelative` |67.4 |0.0040 |0.0109
+|200 Hz |`geomagnetic` |51.9 |0.0013 |0.0056
+|500 Hz |`trueAttitude` |90.1 |0.0006 |0.0104
+|500 Hz |`relativeGyroscope` |2499.2 |0.0005 |0.0108
+|500 Hz |`complementary` |130.9 |0.0078 |0.0078
+|500 Hz |`kalmanAbsolute` |67.8 |0.0040 |0.0060
+|500 Hz |`kalmanRelative` |67.0 |0.0040 |0.0110
+|500 Hz |`geomagnetic` |52.0 |0.0009 |0.0058
+|===
+
+=== Move 0.5 m and stop
+
+The phone is held still for 2 s in a tilted attitude, moves 0.5 m east in 1.5 s and is held still until 30 s
+(`Trajectories.moveAndStop`). "Change in last 10 s" is the largest distance between the estimated position and the
+estimated position 10 s before the end: it says whether the position has settled, whatever its error. "Stationary" is
+the share of samples detected at rest.
+
+The position settles with every source (largest change 2.6 mm, bound 5 mm). The error at 30 s is under 4 cm with every
+source except `complementary`, which ends 0.27 to 0.30 m away: that filter takes the linear acceleration of the move
+for tilt, and the zero-velocity updates after the stop cannot recover position lost during the move. The assertion of
+10 cm for that source is kept as an `@Ignore`d test.
+
+.Move 0.5 m and stop, 30 s, steady attitude
+[cols="1,2,2,2,2,2,2,2",options="header"]
+|===
+|Rate |Attitude source |Off: error at 30 s = maximum (m) |Off: change in last 10 s (m) |On: error at 30 s (m) |On: maximum (m) |On: change in last 10 s (m) |On: stationary
+
+|50 Hz |`trueAttitude` |22.6 |12.6 |0.0051 |0.0191 |0.0012 |90.5 %
+|50 Hz |`relativeGyroscope` |371.8 |261.6 |0.0058 |0.0564 |0.0009 |90.5 %
+|50 Hz |`complementary` |34.7 |19.8 |0.2992 |0.3579 |0.0002 |90.5 %
+|50 Hz |`kalmanAbsolute` |9.2 |4.6 |0.0257 |0.0645 |0.0007 |90.5 %
+|50 Hz |`kalmanRelative` |21.4 |11.9 |0.0211 |0.0683 |0.0007 |90.5 %
+|50 Hz |`geomagnetic` |5.3 |3.0 |0.0062 |0.0207 |0.0026 |90.5 %
+|200 Hz |`trueAttitude` |22.4 |12.5 |0.0043 |0.0190 |0.0001 |90.7 %
+|200 Hz |`relativeGyroscope` |373.0 |262.3 |0.0032 |0.0190 |0.0001 |90.7 %
+|200 Hz |`complementary` |35.0 |19.9 |0.2852 |0.3787 |0.0000 |90.7 %
+|200 Hz |`kalmanAbsolute` |9.4 |4.7 |0.0273 |0.0572 |0.0001 |90.7 %
+|200 Hz |`kalmanRelative` |21.3 |11.8 |0.0237 |0.0604 |0.0001 |90.7 %
+|200 Hz |`geomagnetic` |5.4 |3.0 |0.0046 |0.0340 |0.0004 |90.7 %
+|500 Hz |`trueAttitude` |22.5 |12.5 |0.0028 |0.0183 |0.0002 |90.7 %
+|500 Hz |`relativeGyroscope` |373.1 |262.3 |0.0038 |0.0220 |0.0002 |90.7 %
+|500 Hz |`complementary` |35.0 |20.0 |0.2728 |0.3707 |0.0000 |90.7 %
+|500 Hz |`kalmanAbsolute` |9.2 |4.5 |0.0390 |0.0711 |0.0001 |90.7 %
+|500 Hz |`kalmanRelative` |21.5 |11.9 |0.0321 |0.0742 |0.0001 |90.7 %
+|500 Hz |`geomagnetic` |5.5 |3.0 |0.0064 |0.0292 |0.0002 |90.7 %
+|===
+
+=== Hand-held move and stop
+
+The same move with the tremor of a hand (0.2° at 5 Hz) during the whole run. With the default settings it behaves as
+the steady case.
+
+.Move 0.5 m and stop, 30 s, hand-held (tremor of 0.2° at 5 Hz)
+[cols="1,2,2,2,2,2,2,2",options="header"]
+|===
+|Rate |Attitude source |Off: error at 30 s = maximum (m) |Off: change in last 10 s (m) |On: error at 30 s (m) |On: maximum (m) |On: change in last 10 s (m) |On: stationary
+
+|50 Hz |`trueAttitude` |22.6 |12.6 |0.0050 |0.0132 |0.0008 |90.5 %
+|50 Hz |`relativeGyroscope` |371.4 |261.4 |0.0056 |0.1025 |0.0011 |90.5 %
+|50 Hz |`complementary` |34.7 |19.8 |0.2925 |0.3653 |0.0006 |90.5 %
+|50 Hz |`kalmanAbsolute` |8.3 |3.9 |0.0196 |0.0503 |0.0018 |90.5 %
+|50 Hz |`kalmanRelative` |22.9 |13.1 |0.0162 |0.0541 |0.0018 |90.5 %
+|50 Hz |`geomagnetic` |5.3 |3.0 |0.0067 |0.0162 |0.0020 |90.5 %
+|200 Hz |`trueAttitude` |22.4 |12.5 |0.0045 |0.0180 |0.0002 |90.6 %
+|200 Hz |`relativeGyroscope` |373.0 |262.3 |0.0032 |0.0310 |0.0001 |90.6 %
+|200 Hz |`complementary` |35.0 |19.9 |0.2932 |0.3790 |0.0001 |90.6 %
+|200 Hz |`kalmanAbsolute` |8.8 |4.3 |0.0259 |0.0537 |0.0002 |90.6 %
+|200 Hz |`kalmanRelative` |22.2 |12.3 |0.0213 |0.0571 |0.0003 |90.6 %
+|200 Hz |`geomagnetic` |5.4 |3.0 |0.0046 |0.0319 |0.0005 |90.6 %
+|500 Hz |`trueAttitude` |22.5 |12.5 |0.0028 |0.0176 |0.0001 |90.7 %
+|500 Hz |`relativeGyroscope` |373.1 |262.3 |0.0040 |0.0300 |0.0002 |90.7 %
+|500 Hz |`complementary` |35.0 |20.0 |0.2860 |0.3716 |0.0001 |90.7 %
+|500 Hz |`kalmanAbsolute` |8.4 |4.0 |0.0388 |0.0678 |0.0001 |90.7 %
+|500 Hz |`kalmanRelative` |22.7 |12.7 |0.0309 |0.0710 |0.0001 |90.7 %
+|500 Hz |`geomagnetic` |5.5 |3.0 |0.0070 |0.0283 |0.0002 |90.7 %
+|===
+
+With the tremor tolerance set to zero (*not* the default: `StationarityDetectorSettings(gyroscopeTremorTolerance =
+0.0)`) the detector never reports rest in this scenario (0.0 % stationary at every rate and source), no update is
+applied and every figure equals the "off" columns above: 5.3 to 373 m at 30 s.
+
+[#evaluation]
+== What was evaluated and why it is or is not in the library
+
+Before fixing the defaults, several updates and constraints were compared on the same streams. Every cell is the worst
+of the three rates. "Final" is the error at the end of the run, as the range over the six attitude sources; "max" and
+"settle" (the change over the last 10 s) are the largest over the sources. In the two move columns the ranges leave out
+`complementary`, whose final error is 0.27 to 0.30 m with every variant. Millimetres.
+
+.Variants compared: final / max / settle, in millimetres
+[cols="3,2,2,2",options="header"]
+|===
+|Variant |Rest 60 s |Move and stop |Hand-held move and stop
+
+|Zero-velocity update only (the default) |1.4–13.0 / 13.1 / 0.1 |5.1–39.0 / 74 / 2.6 |5.0–38.8 / 103 / 2.0
+|+ zero position displacement |4.0–4.6 / 11.1 / 1.0 |3.9–11.8 / 66 / 0.9 |4.9–13.4 / 57 / 1.9
+|+ zero angular rate |1.5–18.2 / 18.2 / 1.7 |5.4–45.7 / 74 / 13.1 |same as the default (never applied)
+|Velocity decay, τ = 2 s |2.7–13.4 / 13.6 / 0.1 |135–176 / 277 / 1.8 |133–167 / 285 / 1.3
+|Velocity decay, τ = 5 s |1.8–13.2 / 13.3 / 0.1 |52–105 / 156 / 2.1 |51–93 / 172 / 1.5
+|Velocity decay, τ = 20 s |1.5–13.0 / 13.2 / 0.1 |14–60 / 87 / 2.5 |13–56 / 113 / 1.8
+|Weak always-on zero-velocity update, 0.25 m^2^/s |1.4–13.0 / 13.1 / 0.1 |5.1–38.3 / 74 / 2.6 |5.1–37.4 / 99 / 1.9
+|Weak always-on zero-velocity update, 4 m^2^/s |1.4–13.0 / 13.1 / 0.1 |5.1–38.9 / 74 / 2.6 |5.0–38.7 / 102 / 2.0
+|Bounded volume, radius 1 m |same as the default |same as the default |same as the default
+|Height fix, σ = 0.2 m at 10 Hz |4.1–13.5 / 23.2 / 20.3 |4.2–36.1 / 75 / 12.7 |4.1–37.1 / 107 / 23.9
+|Height fix, σ = 0.05 m at 10 Hz |4.3–13.6 / 21.8 / 15.7 |4.4–36.1 / 76 / 12.0 |6.2–39.2 / 106 / 17.6
+|===
+
+_Velocity decay_ multiplies the velocity by stem:[e^{-\Delta t/\tau}] on every sample that is not stationary. The _weak
+always-on update_ is a zero-velocity update on every non-stationary sample with stem:[R = q/\Delta t]. The _bounded
+volume_ is a position update towards a sphere around the start whenever the position leaves it. The _height fix_
+stands in for a barometer: a scalar update of the down position with the true height plus Gaussian noise.
+
+[cols="2,1,5",options="header"]
+|===
+|Variant
+|Outcome
+|Reason
+
+|Zero position-displacement update
+|Kept, off by default
+|It does not hurt rest (every source ends at 4.0 to 4.6 mm) and with the Kalman attitude sources it lowers the error
+after the move from 21–39 mm to 7–12 mm. It is not the default because the gain is millimetres, it changes no
+acceptance outcome (`complementary` stays at 0.28 m), three sources end 1 to 4 mm worse at rest and nothing is
+validated on a device. It is a candidate for the default once device figures exist.
+
+|Zero-angular-rate update
+|Removed
+|It observes the bias of the gyroscope, while the gyroscope-bias state is the drift rate of the injected attitude (see
+xref:pose-error-state-filter.adoc#gyro-bias[What the gyroscope-bias state means]). They are the same only for a plain
+gyroscope integration, where it changed nothing measurable (rest 1.6 → 1.5 mm, move 5.8 → 5.4 mm). With every other
+source it made the move worse (`trueAttitude` 5 → 44 mm) and rest worse for most. `LocalPoseEstimator` has only fused
+sources, so it could not use it.
+
+|Velocity decay
+|Rejected
+|It removes real velocity during the move: 5–39 mm becomes 14–176 mm.
+
+|Weak always-on zero-velocity update
+|Rejected
+|No effect when the detector works. It only bounds the drift when the detector fails (5–373 m down to 0.2–0.5 m,
+without settling), and it would pull the velocity of a sustained motion to zero, which no scenario here measures.
+Worth reconsidering only if device data shows the detector missing rests.
+
+|Bounded volume
+|Rejected
+|Never active at rest or after the move; when the detector fails it holds the error at the radius while the position
+keeps jumping.
+
+|Height fix (barometer)
+|Rejected
+|The zero-velocity updates leave a vertical error of 0.4 mm at rest and 3 to 20 mm after the move; a height with 5 to
+20 cm of noise cannot improve on that and adds 7 to 24 mm of jitter. A barometer could only matter in long phases
+without rest, which no scenario covers.
+
+|Tremor tolerance of the detector
+|Added, default 0.1 rad/s
+|Without it the hand-held scenario failed on one statistic only: a gyroscope variance of 0.0065 (rad/s)^2^ against a
+threshold of 4e-6. Raising `gyroscopeNoiseStandardDeviation` instead would also raise the gyroscope mean threshold and
+stop detecting steady rotations of 3 °/s.
+|===
+
+[#device]
+== Device figures
+
+IMPORTANT: *To be measured on a device (Task 12 of the plan of issue #17).* The table below is intentionally empty.
+Until it is filled, every figure on this page is simulation only.
+
+.Drift measured on a device: not measured yet
+[cols="2,2,2,1,2,2,2,2",options="header"]
+|===
+|Recording |Device and rate |Attitude source |Filter |Final distance from start (m) |Maximum (m) |Change in last 10 s (m) |Stationary
+
+|Rest, 60 s |_pending_ |_pending_ |_pending_ |_pending_ |_pending_ |_n/a_ |_pending_
+|Move 0.5 m and stop, 30 s |_pending_ |_pending_ |_pending_ |_pending_ |_pending_ |_pending_ |_pending_
+|===
+
+How to obtain them:
+
+. Record with the Sensor Recorder of the sample app (xref:ui/screens/SensorRecorderScreen.adoc[Sensor recorder
+  screen]), including the rotation vector. _Rest_: the phone lies on a table, untouched, for about 60 s; start
+  recording with the phone already on the table. _Move and stop_: about 30 s; hold the phone still for about 5 s, move
+  it about 0.5 m in a straight line, then keep it still until the end (at least the last 10 s).
+. Place the files at `lib/src/test/resources/recordings/device_pose_rest.csv` and
+  `device_pose_move_and_stop.csv`, or name them with the system properties or environment variables
+  `POSE_REST_RECORDING` and `POSE_MOVE_AND_STOP_RECORDING`.
+. Run `./gradlew :lib:testDebugUnitTest --tests '*.DeviceRecordingReplayTest'`. It replays each recording through
+  `LocalPoseProcessor` with the rotation vector, the complementary and the Kalman attitude, with the filter on and
+  off, and prints one `DEVICE_POSE|...` line per combination with the figures of the table. Without the files the
+  device tests are skipped.
+
+A recording has no ground truth: at rest the distance from the start is the drift, and after the move the change over
+the last 10 s is drift while the distance travelled can only be compared with the 0.5 m really moved. No threshold is
+asserted on a device recording, because none has been measured.
+
+[#limits]
+== Assumptions and limits
+
+* *Simulation only.* See the warning at the top. The simulated tremor is a pure rotation; a real hand also translates,
+  which raises the accelerometer variance. That threshold is the likely limit on a device.
+* *Constant velocity cannot be detected.* An IMU measures specific force and angular rate, which are identical at rest
+  and in uniform motion. A device moving smoothly at constant speed is reported as stationary and the zero-velocity
+  update applied then is wrong. Only an external velocity or position reference can tell both cases apart.
+* *Slow, smooth motion.* A 0.5 m move spread over 3 to 4 s (0.2 m/s^2^ at most) changes slowly with respect to the
+  window and is reported stationary in the middle of the motion. Recorded as the `@Ignore`d test
+  `StationarityDetectorTest.process_whenVerySlowMotionBetweenRests_isStationaryOnlyAtRest`.
+* *Constant acceleration at a fixed attitude.* A noise-free acceleration of 1 m/s^2^ changes the specific force
+  magnitude by 0.05 m/s^2^, under the tolerance of 0.2 m/s^2^, and has no variance: it is detected as rest. Recorded as
+  the `@Ignore`d test `LocalPoseEstimatorTest.measurement_whenConstantAcceleration_isNotStationary`.
+* *Hand tremor only up to about 0.2° at 5 Hz, with thin margins.* Over 6 seeds with the true attitude, a tremor of 0.1°
+  at 2, 5 and 10 Hz and of 0.2° at 2 and 5 Hz is detected; 0.2° at 10 Hz and 0.3° or more at any frequency never is,
+  and the position then drifts as without the filter. In the 0.2° at 5 Hz case the gyroscope mean and accelerometer
+  variance are at 0.8 to 1.03 of their thresholds, and only the hysteresis keeps the state. A larger tolerance does not
+  extend the range, because the other tests then limit it.
+* *Slow rotations* below the gyroscope mean threshold (0.023 rad/s, 1.3 °/s by default) are not detected. With the
+  tremor tolerance a rotation that starts is noticed through the mean test only: 0.1 rad/s ends the stationary state
+  after up to 0.23 s instead of one sample.
+* *Bias and gravity errors* add directly to stem:[e_f] and stem:[m_\omega]: they lower the confidence and, beyond the
+  tolerances, prevent detection.
+* *Attitude source.* With the complementary attitude source the error after a 0.5 m move is 0.27 to 0.30 m (`@Ignore`d
+  test `PoseDriftScenariosTest.moveAndStop_complementary_errorAtThirtySecondsStaysBelowTenCentimetres`).
+* *Heading* is not corrected by zero-velocity updates, and what the filter itself cannot observe is listed in
+  xref:pose-error-state-filter.adoc#limits[its limits].
+
+== References
+
+* P. D. Groves, _Principles of GNSS, Inertial, and Multisensor Integrated Navigation Systems_, 2nd ed.: section 15.2.2
+  (position-displacement measurement, eq. 15.26 to 15.30), section 15.3.1 (stationary-condition detection),
+  section 15.3.2 (zero velocity update, eq. 15.31 and 15.33) and section 15.3.3 (zero angular rate update, eq. 15.35
+  and 15.36).
+* xref:pose-error-state-filter.adoc[Pose error-state Kalman filter], xref:pose-estimators.adoc[Pose estimators] and
+  xref:simulation-tests.adoc[Simulation tests].

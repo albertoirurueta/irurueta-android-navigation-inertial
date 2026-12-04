@@ -10,7 +10,7 @@ The repository also contains a sample application in `app/` (see xref:sample-app
 [mermaid]
 ....
 flowchart TB
-    EST["estimators\nattitude, pose"] --> PROC["processors\nattitude, pose, zupt, filters"]
+    EST["estimators\nattitude, pose"] --> PROC["processors\nattitude, pose, stationarity, filters"]
     EST --> COL["collectors\nsingle and synced sensors"]
     CAL["calibration\nintervals, noise, builder"] --> COL
     COL --> MEAS["collectors.measurements\nconverters, interpolators"]
@@ -96,10 +96,13 @@ xref:kalman-attitude.adoc[Kalman attitude filter].
 
 |`processors.pose`
 |`LocalPoseProcessor`, the single 6DoF pose processor: a strapdown mechanisation in a local tangent plane with the
-attitude injected per sample (see xref:pose-estimators.adoc[Pose estimators]).
+attitude injected per sample (see xref:pose-estimators.adoc[Pose estimators]), and `PoseErrorStateKalmanFilter` with
+its `PoseFilterSettings`, the 15-state filter that bounds its drift (see
+xref:pose-error-state-filter.adoc[Pose error-state Kalman filter]).
 
 |`processors.pose.zupt`
-|ZUPT processors and settings (see xref:zupt.adoc[ZUPT]).
+|`StationarityDetector` and `StationarityDetectorSettings`, which decide when the device is at rest so that zero
+updates can be applied (see xref:stationarity-zero-updates.adoc[Stationarity detection and zero updates]).
 
 |`estimators.attitude`
 |Attitude estimators (see xref:attitude-estimators.adoc[Attitude estimators]).

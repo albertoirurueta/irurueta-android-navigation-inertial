@@ -60,8 +60,9 @@ xref:kalman-attitude.adoc[Kalman attitude filter]. It replaces the removed `Kalm
 pose, roll, pitch and yaw, the x, y and z displacement from the start in meters and, when a location is available,
 latitude, longitude and height from `getNedFrame`. A selector chooses the attitude source (rotation vector,
 complementary or Kalman); changing it restarts the estimator, which resets the pose to the start. It works without the
-location permission (relative pose only) and restarts with the location when one arrives. It uses the soft ZUPT
-processor. See xref:pose-estimators.adoc[Pose estimators] and
+location permission (relative pose only) and restarts with the location when one arrives. The estimator runs with
+its default drift filter, and the screen shows whether the device is detected at rest ("Stationary: yes/no") and the
+position standard deviation estimated by the filter. See xref:pose-estimators.adoc[Pose estimators] and
 xref:ui/screens/LocalPoseEstimatorActivity.adoc[Pose estimator screen]. It replaces the removed `PoseEstimatorActivity`
 (ECEF) and `RelativePoseEstimatorActivity`
 |===

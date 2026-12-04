@@ -314,6 +314,108 @@ class TrajectoriesTest {
         assert(a.truthAt(1.3).attitude.b != c.truthAt(1.3).attitude.b)
     }
 
+    @Test
+    fun moveAndStop_velocityAndAccelerationAreDerivatives() {
+        val traj = newMoveAndStop()
+        assertEquals(MOVE_DURATION, traj.durationSeconds, 0.0)
+        val h = 1e-5
+        var t = 0.1
+        while (t < MOVE_DURATION - 0.1) {
+            val p1 = traj.truthAt(t - h)
+            val p2 = traj.truthAt(t + h)
+            val v = traj.truthAt(t).velocityEnu
+            val a = traj.accelerationEnu(t)
+            for (i in 0..2) {
+                assertEquals(v[i], (p2.positionEnu[i] - p1.positionEnu[i]) / (2.0 * h), 1e-7)
+                assertEquals(a[i], (p2.velocityEnu[i] - p1.velocityEnu[i]) / (2.0 * h), 1e-6)
+            }
+            t += 0.0937
+        }
+    }
+
+    @Test
+    fun moveAndStop_restsMovesTheDistanceAndStops() {
+        val traj = newMoveAndStop()
+        val zero = doubleArrayOf(0.0, 0.0, 0.0)
+        // unit vector of MOVE_DIRECTION = [1, 2, -2] is [1, 2, -2] / 3
+        val third = MOVE_DISTANCE / 3.0
+        val end = doubleArrayOf(third, 2.0 * third, -2.0 * third)
+
+        for (t in listOf(0.0, 0.5, MOVE_REST)) {
+            assertArrayEquals(zero, traj.truthAt(t).positionEnu, 0.0)
+            assertArrayEquals(zero, traj.truthAt(t).velocityEnu, 0.0)
+            assertArrayEquals(zero, traj.accelerationEnu(t), 0.0)
+        }
+        for (t in listOf(MOVE_REST + MOVE_SECONDS, 4.0, MOVE_DURATION)) {
+            assertArrayEquals(end, traj.truthAt(t).positionEnu, 1e-12)
+            assertArrayEquals(zero, traj.truthAt(t).velocityEnu, 1e-12)
+            assertArrayEquals(zero, traj.accelerationEnu(t), 1e-12)
+        }
+
+        // half the distance at the middle of the move, at the peak speed 2 D / T
+        val middle = traj.truthAt(MOVE_REST + MOVE_SECONDS / 2.0)
+        assertEquals(MOVE_DISTANCE / 2.0, norm(middle.positionEnu), 1e-12)
+        assertEquals(2.0 * MOVE_DISTANCE / MOVE_SECONDS, norm(middle.velocityEnu), 1e-12)
+        // peak acceleration 2π D / T² a quarter of the way through
+        assertEquals(
+            2.0 * PI * MOVE_DISTANCE / (MOVE_SECONDS * MOVE_SECONDS),
+            norm(traj.accelerationEnu(MOVE_REST + MOVE_SECONDS / 4.0)),
+            1e-12
+        )
+    }
+
+    @Test
+    fun moveAndStop_defaults_moveEastFlatFromTheStart() {
+        val traj = Trajectories.moveAndStop(0.5, 2.0)
+        assertEquals(Trajectories.DEFAULT_DURATION_SECONDS, traj.durationSeconds, 0.0)
+        assertArrayEquals(doubleArrayOf(0.25, 0.0, 0.0), traj.truthAt(1.0).positionEnu, 1e-12)
+        assertArrayEquals(doubleArrayOf(0.5, 0.0, 0.0), traj.truthAt(10.0).positionEnu, 1e-12)
+        assertQuaternionEquals(Quaternion(1.0, 0.0, 0.0, 0.0), traj.truthAt(1.0).attitude, 0.0)
+        assertArrayEquals(doubleArrayOf(0.0, 0.0, 0.0), traj.angularRateDevice(1.0), 0.0)
+    }
+
+    @Test
+    fun moveAndStop_orientation_providesAttitudeAndRateOnly() {
+        val tremor = Trajectories.handHeldTremor(5L, 0.03, 6.0, newStartAttitude(), MOVE_DURATION)
+        val flat = newMoveAndStop()
+        val traj = Trajectories.moveAndStop(
+            MOVE_DISTANCE, MOVE_SECONDS, MOVE_REST, MOVE_DURATION, MOVE_DIRECTION, tremor
+        )
+        for (t in listOf(0.0, 0.8, 1.7, 3.3, MOVE_DURATION)) {
+            assertQuaternionEquals(tremor.truthAt(t).attitude, traj.truthAt(t).attitude, 0.0)
+            assertArrayEquals(tremor.angularRateDevice(t), traj.angularRateDevice(t), 0.0)
+            assertArrayEquals(flat.truthAt(t).positionEnu, traj.truthAt(t).positionEnu, 0.0)
+            assertArrayEquals(flat.truthAt(t).velocityEnu, traj.truthAt(t).velocityEnu, 0.0)
+            assertArrayEquals(flat.accelerationEnu(t), traj.accelerationEnu(t), 0.0)
+        }
+        assertRateMatches(traj, 1e-6)
+    }
+
+    @Test
+    fun moveAndStop_invalidArguments_throw() {
+        assertThrows(IllegalArgumentException::class.java) {
+            Trajectories.moveAndStop(0.5, 0.0)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            Trajectories.moveAndStop(0.5, 1.0, restSeconds = -0.1)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            Trajectories.moveAndStop(0.5, 1.0, restSeconds = 2.0, duration = 2.5)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            Trajectories.moveAndStop(0.5, 1.0, directionEnu = doubleArrayOf(1.0, 0.0))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            Trajectories.moveAndStop(0.5, 1.0, directionEnu = doubleArrayOf(0.0, 0.0, 0.0))
+        }
+    }
+
+    private fun newMoveAndStop() = Trajectories.moveAndStop(
+        MOVE_DISTANCE, MOVE_SECONDS, MOVE_REST, MOVE_DURATION, MOVE_DIRECTION
+    )
+
+    private fun norm(v: DoubleArray) = sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
+
     private fun newStartAttitude() = Quaternion(0.8, 0.3, -0.4, 0.2).also { it.normalize() }
 
     private fun newTranslationWithRotation() = Trajectories.translationWithRotation(
@@ -383,5 +485,20 @@ class TrajectoriesTest {
 
         /** Duration of the combined trajectory: a common multiple of [PERIODS], in seconds. */
         const val TRANSLATION_ROTATION_DURATION = 12.0
+
+        /** Length of the move-and-stop trajectory, in meters. */
+        const val MOVE_DISTANCE = 0.6
+
+        /** Time the move of the move-and-stop trajectory takes, in seconds. */
+        const val MOVE_SECONDS = 1.5
+
+        /** Rest before the move of the move-and-stop trajectory, in seconds. */
+        const val MOVE_REST = 1.0
+
+        /** Duration of the move-and-stop trajectory, in seconds. */
+        const val MOVE_DURATION = 5.0
+
+        /** Direction `[east, north, up]` (norm 3) of the move-and-stop trajectory. */
+        val MOVE_DIRECTION = doubleArrayOf(1.0, 2.0, -2.0)
     }
 }
