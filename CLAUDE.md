@@ -67,6 +67,24 @@ library still targets JVM 17.
 - **Rates.** Sensor rates vary by device and delay setting (50–500 Hz). Filter gains must be
   expressed as time constants and derived from `dt`, never as a fixed per-sample factor.
 
+## API design
+
+The irurueta libraries aim to let callers use them in the way they prefer (primitives, unit
+types, arrays or matrices; NED or ECEF; with or without a listener) and always with performance
+in mind: no allocation or copying on per-sample paths, and reusable instances and result objects.
+
+Offer that flexibility through **setters and builders, not constructor overloads**. Every
+optional parameter and representation added to the constructors multiplies their number
+(upstream calibrators reach 234 constructors each, and constructor tests are about 75% of that
+test suite). For a new or edited class:
+
+- keep a no-argument constructor and at most one constructor with the inputs the class cannot
+  work without, each optionally with the listener; in Kotlin prefer default arguments;
+- put everything else in setters, and add a builder when a class has more than a few optional
+  settings; the builder accepts the alternative representations;
+- builders are for configuration time only: never require one per sample, and do not add one to
+  small value classes created in sensor loops.
+
 ## Member ordering
 
 Order the members of a class, in main and test code, so that a reader meets the public surface
