@@ -106,8 +106,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `LocalPoseEstimator` (issue #17): `poseFilterSettings` and `stationarityDetectorSettings` constructor parameters and
   the same read-only outputs as the processor, guarded by the estimator lock.
 - 6DoF drift in simulation with consumer-grade sensor errors and default settings (issue #17; no device figure exists
-  yet): a phone at rest for 60 s drifts at most 1.3 cm with every attitude source at 50, 200 and 500 Hz (51 to 2499 m
-  without the filter); after a 0.5 m move and stop the position settles within 2.2 mm and the error at 30 s is 0.3 to
+  yet): a phone at rest for 60 s drifts at most 1.1 cm with every attitude source at 50, 200 and 500 Hz (51 to 2499 m
+  without the filter); after a 0.5 m move and stop the position settles within 1.9 mm and the error at 30 s is 0.3 to
   3.3 cm, except with the complementary attitude source (0.27 to 0.30 m, recorded as an `@Ignore`d test).
 - Pose filter (issue #17): the heading error is a consider state that the zero updates never correct, and the estimated
   attitude drift about the vertical is not removed, so the published heading is the one of the attitude source. With a
@@ -117,6 +117,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `LocalPoseProcessor.filterFaultCount` and `LocalPoseEstimator.filterFaultCount`: a zero update refused by the filter
   (covariance no longer positive definite) restarts the covariance and is counted, instead of throwing into the thread
   that delivers the sensor samples.
+- `PoseFilterSettings.zeroUpdateReferenceInterval` and `zeroUpdateNoiseScale` (issue #17): the noise of the zero
+  updates is scaled with the sample interval (`R = σ² τ_ref / τ`), so the correction per second does not depend on the
+  sensor rate.
+- `PoseErrorStateKalmanFilter.predict` rejects a quaternion with a zero or non-finite norm, and a sample without
+  gyroscope during a rest keeps the detected rest while the detector saw a sample within its window.
 - Simulation fixture (issue #17): `Trajectories.moveAndStop`, `PoseDriftScenariosTest` (drift with and without the
   filter, per rate and attitude source) and pose replays in `DeviceRecordingReplayTest` for the device recordings
   `recordings/device_pose_rest.csv` and `recordings/device_pose_move_and_stop.csv` (or `POSE_REST_RECORDING` and

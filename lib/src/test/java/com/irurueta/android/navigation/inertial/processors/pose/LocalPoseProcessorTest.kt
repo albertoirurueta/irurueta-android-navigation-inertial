@@ -696,13 +696,33 @@ class LocalPoseProcessorTest {
         assertTrue(displacement(filtered)[0] > 0.5)
         assertArrayEquals(ZERO, accelerometerBias(filtered), 0.0)
 
-        // a sample without gyroscope in the middle of a rest restarts the detector
+    }
+
+    @Test
+    fun process_whenSampleWithoutGyroscopeDuringRest_keepsVerdictWhileDetectorIsRecent() {
         val resting = LocalPoseProcessor(filterSettings = PoseFilterSettings())
         val last = rest(resting, seconds = 2.0, rate = 100)
         assertTrue(resting.isStationary)
-        assertTrue(resting.process(Quaternion(), measurement(Quaternion(), ZERO), last + 1))
+        val confidence = resting.stationarityConfidence
+        val still = measurement(Quaternion(), ZERO)
+
+        // one sample the collector delivers without gyroscope does not cost the rest
+        assertTrue(resting.process(Quaternion(), still, last + INTERVAL_NANOS))
+        assertTrue(resting.isStationary)
+        assertEquals(confidence, resting.stationarityConfidence, 0.0)
+
+        // nor do the following ones, while the detector saw a sample within its 0.5 s window
+        assertTrue(resting.process(Quaternion(), still, last + 500_000_000L))
+        assertTrue(resting.isStationary)
+
+        // after that nothing supports the verdict: the detector is restarted
+        assertTrue(resting.process(Quaternion(), still, last + 500_000_001L))
         assertFalse(resting.isStationary)
         assertEquals(0.0, resting.stationarityConfidence, 0.0)
+
+        // and it needs its window and dwell again
+        rest(resting, seconds = 0.2, rate = 100, startTimestamp = last + 510_000_000L)
+        assertFalse(resting.isStationary)
     }
 
     @Test

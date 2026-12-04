@@ -19,6 +19,7 @@ package com.irurueta.android.navigation.inertial.processors.pose
 import com.irurueta.android.navigation.inertial.calibration.noise.AccelerometerNoiseEstimator
 import com.irurueta.android.navigation.inertial.calibration.noise.AccumulatedTriadEstimator
 import com.irurueta.android.navigation.inertial.calibration.noise.GyroscopeNoiseEstimator
+import kotlin.math.sqrt
 
 /**
  * Tuning of the 15-state error-state Kalman filter that bounds the drift of the 6DoF pose.
@@ -131,6 +132,12 @@ import com.irurueta.android.navigation.inertial.calibration.noise.GyroscopeNoise
  * the position held at the start of a rest. Only used when
  * [zeroPositionDisplacementUpdateEnabled] is true. Default
  * [DEFAULT_ZERO_POSITION_DISPLACEMENT_NOISE_STANDARD_DEVIATION].
+ * @property zeroUpdateReferenceInterval sample interval `τ_ref` at which the three measurement
+ * noise standard deviations above apply, in seconds. Consecutive samples of a rest are not
+ * independent measurements, so the noise of each update is scaled with the sample interval `τ`
+ * as `R = σ² τ_ref / τ` ([zeroUpdateNoiseScale]): the information the updates add per second is
+ * then the same at any sensor rate. Must be positive. Default
+ * [DEFAULT_ZERO_UPDATE_REFERENCE_INTERVAL].
  * @property zeroPositionDisplacementUpdateEnabled true to apply zero position-displacement updates
  * while stationary, in addition to the zero-velocity updates. Groves §15.3.2 suggests it for
  * extended stationary periods. Off by default. In simulation (rest for 60 s and a 0.5 m move
@@ -162,7 +169,8 @@ data class PoseFilterSettings(
         DEFAULT_MAX_ZERO_VELOCITY_NOISE_STANDARD_DEVIATION,
     val zeroPositionDisplacementNoiseStandardDeviation: Double =
         DEFAULT_ZERO_POSITION_DISPLACEMENT_NOISE_STANDARD_DEVIATION,
-    val zeroPositionDisplacementUpdateEnabled: Boolean = false
+    val zeroPositionDisplacementUpdateEnabled: Boolean = false,
+    val zeroUpdateReferenceInterval: Double = DEFAULT_ZERO_UPDATE_REFERENCE_INTERVAL
 ) {
     init {
         requireNonNegative(gyroscopeNoisePsd, "gyroscopeNoisePsd")
@@ -192,6 +200,7 @@ data class PoseFilterSettings(
             zeroPositionDisplacementNoiseStandardDeviation,
             "zeroPositionDisplacementNoiseStandardDeviation"
         )
+        requirePositive(zeroUpdateReferenceInterval, "zeroUpdateReferenceInterval")
         require(minZeroVelocityNoiseStandardDeviation <= maxZeroVelocityNoiseStandardDeviation) {
             "minZeroVelocityNoiseStandardDeviation ($minZeroVelocityNoiseStandardDeviation) " +
                     "must not be greater than maxZeroVelocityNoiseStandardDeviation " +
@@ -212,7 +221,8 @@ data class PoseFilterSettings(
      *
      * so `σ_zv(1)` is [minZeroVelocityNoiseStandardDeviation] and `σ_zv(0)` is
      * [maxZeroVelocityNoiseStandardDeviation]. The measurement noise covariance of the update is
-     * `R = σ_zv² I3`. A confidence outside `[0, 1]` is clamped; a NaN confidence is treated as no
+     * `R = (σ_zv k)² I3`, with `k` the factor of [zeroUpdateNoiseScale] for the sample interval.
+     * A confidence outside `[0, 1]` is clamped; a NaN confidence is treated as no
      * confidence and gives the maximum.
      *
      * @param confidence confidence of the stationarity detector, unitless, nominally in `[0, 1]`.
@@ -227,6 +237,27 @@ data class PoseFilterSettings(
         return maxZeroVelocityNoiseStandardDeviation -
                 (maxZeroVelocityNoiseStandardDeviation - minZeroVelocityNoiseStandardDeviation) * c
     }
+
+    /**
+     * Factor that multiplies a zero-update noise standard deviation for a given sample interval:
+     * `k = sqrt(τ_ref / τ)`, so that `R = σ² τ_ref / τ`.
+     *
+     * A zero update is applied on every sample of a rest. With a fixed `R` a sensor at 500 Hz
+     * would weigh the same second of rest ten times more than one at 50 Hz, and the covariance
+     * would shrink as if those samples were independent. Scaling `R` with `1 / τ` treats the
+     * residual motion as a white noise of constant power spectral density `σ² τ_ref`, as the
+     * system noise is, so the correction per second does not depend on the rate. At the reference
+     * interval the factor is 1.
+     *
+     * @param timeInterval sample interval `τ` in seconds.
+     * @return the factor `k`, unitless; 1 when [timeInterval] is not finite and positive.
+     */
+    fun zeroUpdateNoiseScale(timeInterval: Double): Double =
+        if (timeInterval.isFinite() && timeInterval > 0.0) {
+            sqrt(zeroUpdateReferenceInterval / timeInterval)
+        } else {
+            1.0
+        }
 
     /**
      * Default values of every setting, used by the primary constructor when a value is not given,
@@ -316,6 +347,12 @@ data class PoseFilterSettings(
          * axis.
          */
         const val DEFAULT_ZERO_POSITION_DISPLACEMENT_NOISE_STANDARD_DEVIATION = 0.01
+
+        /**
+         * Default sample interval at which the zero-update noise standard deviations apply:
+         * 5 ms (200 Hz), the rate the other defaults were chosen at.
+         */
+        const val DEFAULT_ZERO_UPDATE_REFERENCE_INTERVAL = 0.005
 
         /**
          * Number of axes of a sensor triad.

@@ -508,6 +508,16 @@ class LocalPoseProcessor(
     private var positionHeld = false
 
     /**
+     * Whether the stationarity detector has received a sample since it was last restarted.
+     */
+    private var hasDetectorSample = false
+
+    /**
+     * Timestamp of the last sample the stationarity detector received, in nanoseconds.
+     */
+    private var lastDetectorTimestamp = 0L
+
+    /**
      * Cosine of the initial heading.
      */
     private var cosHeading = 1.0
@@ -843,6 +853,8 @@ class LocalPoseProcessor(
         stationarityConfidence = 0.0
         filterFaultCount = 0
         positionHeld = false
+        hasDetectorSample = false
+        lastDetectorTimestamp = 0L
         driftFilter?.let {
             it.filter.reset()
             it.detector.reset()
@@ -920,7 +932,7 @@ class LocalPoseProcessor(
 
         if (drift != null) {
             propagateCovariance(drift.filter, dt)
-            applyZeroUpdates(drift, accelerometerMeasurement, gyroscopeMeasurement, timestamp)
+            applyZeroUpdates(drift, accelerometerMeasurement, gyroscopeMeasurement, timestamp, dt)
         }
 
         previousAn = an
@@ -1197,12 +1209,15 @@ class LocalPoseProcessor(
      * @param gyroscopeMeasurement gyroscope measurement of the sample, or `null` when there is
      * none.
      * @param timestamp time of the sample in nanoseconds.
+     * @param dt interval since the previous sample in seconds. The noise of the updates is
+     * scaled with it ([PoseFilterSettings.zeroUpdateNoiseScale]).
      */
     private fun applyZeroUpdates(
         drift: DriftFilter,
         accelerometerMeasurement: AccelerometerSensorMeasurement,
         gyroscopeMeasurement: GyroscopeSensorMeasurement?,
-        timestamp: Long
+        timestamp: Long,
+        dt: Double
     ) {
         detectStationarity(
             drift.detector,
@@ -1217,6 +1232,7 @@ class LocalPoseProcessor(
 
         val settings = drift.settings
         val filter = drift.filter
+        val noiseScale = settings.zeroUpdateNoiseScale(dt)
 
         try {
             // zero-velocity update: δz = −v
@@ -1226,7 +1242,7 @@ class LocalPoseProcessor(
             feedBack(
                 filter.updateZeroVelocity(
                     measurementVector,
-                    settings.zeroVelocityNoiseStandardDeviation(stationarityConfidence)
+                    settings.zeroVelocityNoiseStandardDeviation(stationarityConfidence) * noiseScale
                 )
             )
 
@@ -1240,7 +1256,7 @@ class LocalPoseProcessor(
                         filter.updateZeroPositionDisplacement(
                             measurementVector,
                             heldDisplacement,
-                            settings.zeroPositionDisplacementNoiseStandardDeviation
+                            settings.zeroPositionDisplacementNoiseStandardDeviation * noiseScale
                         )
                     )
                 } else {
@@ -1266,8 +1282,13 @@ class LocalPoseProcessor(
      * Feeds one sample to the stationarity detector and stores its verdict into [isStationary]
      * and [stationarityConfidence]. The measurements are given as they are (the detector
      * subtracts the bias they report): the estimated biases are not removed, so that a bias
-     * correction does not look like motion inside the detector window. Without a gyroscope
-     * measurement the detector is restarted and the sample is not stationary.
+     * correction does not look like motion inside the detector window.
+     *
+     * A sample without a gyroscope measurement is not fed to the detector. The previous verdict
+     * is kept for it, so that one sample the collector delivers without gyroscope does not cost
+     * the window and the dwell of a rest already detected, but only while the last sample the
+     * detector saw is not older than its window: after that the detector is restarted and the
+     * sample is not stationary.
      *
      * @param detector stationarity detector.
      * @param accelerometerMeasurement accelerometer measurement of the sample.
@@ -1282,11 +1303,18 @@ class LocalPoseProcessor(
         timestamp: Long
     ) {
         if (gyroscopeMeasurement == null) {
-            detector.reset()
-            isStationary = false
-            stationarityConfidence = 0.0
+            val recent = hasDetectorSample &&
+                    timestamp - lastDetectorTimestamp <= detector.settings.windowNanoseconds
+            if (!recent) {
+                detector.reset()
+                hasDetectorSample = false
+                isStationary = false
+                stationarityConfidence = 0.0
+            }
             return
         }
+        hasDetectorSample = true
+        lastDetectorTimestamp = timestamp
 
         stationarityConfidence =
             detector.process(accelerometerMeasurement, gyroscopeMeasurement, timestamp)

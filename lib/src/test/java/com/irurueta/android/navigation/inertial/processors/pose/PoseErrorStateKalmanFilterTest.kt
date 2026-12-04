@@ -597,6 +597,23 @@ class PoseErrorStateKalmanFilterTest {
     }
 
     @Test
+    fun predict_whenQuaternionNormIsZeroOrNotFinite_throwsAndLeavesCovarianceUntouched() {
+        val filter = createFilter()
+        val before = covariance(filter)
+        val force = doubleArrayOf(0.0, 0.0, -9.8)
+        for (invalid in listOf(
+            Quaternion(0.0, 0.0, 0.0, 0.0),
+            Quaternion(Double.NaN, 0.0, 0.0, 0.0),
+            Quaternion(Double.POSITIVE_INFINITY, 0.0, 0.0, 0.0)
+        )) {
+            assertThrows(IllegalArgumentException::class.java) {
+                filter.predict(0.01, invalid, force)
+            }
+        }
+        assertArrayEquals(before, covariance(filter), 0.0)
+    }
+
+    @Test
     fun update_whenHeadingIsCoupledToVelocity_neverCorrectsHeading() {
         // a horizontal specific force couples the heading error to the velocity error, so an
         // unconstrained gain would correct the heading: it is a consider state and must not be

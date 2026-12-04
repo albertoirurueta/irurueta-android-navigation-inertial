@@ -319,6 +319,36 @@ class PoseFilterSettingsTest {
     }
 
     @Test
+    fun zeroUpdateNoiseScale_scalesNoiseVarianceWithInverseOfInterval() {
+        val settings = PoseFilterSettings()
+        assertEquals(0.005, settings.zeroUpdateReferenceInterval, 0.0)
+        assertEquals(
+            PoseFilterSettings.DEFAULT_ZERO_UPDATE_REFERENCE_INTERVAL,
+            settings.zeroUpdateReferenceInterval,
+            0.0
+        )
+
+        // 1 at the reference interval; R = σ² τ_ref / τ at any other
+        assertEquals(1.0, settings.zeroUpdateNoiseScale(0.005), 0.0)
+        assertEquals(0.5, settings.zeroUpdateNoiseScale(0.02), ABSOLUTE_ERROR)
+        assertEquals(sqrt(2.5), settings.zeroUpdateNoiseScale(0.002), ABSOLUTE_ERROR)
+        val other = PoseFilterSettings(zeroUpdateReferenceInterval = 0.02)
+        assertEquals(1.0, other.zeroUpdateNoiseScale(0.02), 0.0)
+        assertEquals(2.0, other.zeroUpdateNoiseScale(0.005), ABSOLUTE_ERROR)
+
+        // an interval that is not usable leaves the noise as it is
+        for (invalid in doubleArrayOf(0.0, -0.01, Double.NaN, Double.POSITIVE_INFINITY)) {
+            assertEquals(1.0, settings.zeroUpdateNoiseScale(invalid), 0.0)
+        }
+
+        for (invalid in doubleArrayOf(0.0, -1.0, Double.NaN, Double.POSITIVE_INFINITY)) {
+            assertThrows(IllegalArgumentException::class.java) {
+                PoseFilterSettings(zeroUpdateReferenceInterval = invalid)
+            }
+        }
+    }
+
+    @Test
     fun zeroVelocityNoiseStandardDeviation_whenConfidenceIsNaN_returnsMaximum() {
         val settings = PoseFilterSettings()
 

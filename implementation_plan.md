@@ -317,7 +317,8 @@ for example `Agent({description: "Run StationarityDetectorTest", subagent_type: 
     gravity tolerance of the detector went from 0.2 to 0.5 m/s² and a refused update restarts the covariance instead
     of throwing. The tables of this file were not regenerated; the current figures are in
     `docs/modules/ROOT/pages/stationarity-zero-updates.adoc` (rest unchanged, at most 1.3 cm; move and stop 0.3 to
-    3.3 cm at 30 s, `complementary` 0.27 to 0.30 m).
+    3.3 cm at 30 s, `complementary` 0.27 to 0.30 m). A second round made the zero-update noise scale with the sample interval,
+    checked the quaternion norm in `predict` and kept a detected rest across a sample without gyroscope.
 
     **Numbers for Task 11.** Same streams as the Task 8.3 table (seed 17, same sensor errors, 50/200/500 Hz, six
     attitude sources). Every cell is the worst of the three rates. "Final" is the error at the end of the run

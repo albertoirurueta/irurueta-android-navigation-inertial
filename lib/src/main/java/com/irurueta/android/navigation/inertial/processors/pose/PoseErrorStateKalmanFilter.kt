@@ -453,14 +453,16 @@ class PoseErrorStateKalmanFilter(
      * frames with NED-style axes. It does not need to be normalised and is not modified.
      * @param specificForceBody specific force `f_b` measured by the accelerometer in the body
      * frame (NED-style axes), bias compensated, in m/s². Not modified.
-     * @throws IllegalArgumentException if [dt] is negative or not finite, or [specificForceBody]
-     * does not have 3 elements.
+     * @throws IllegalArgumentException if [dt] is negative or not finite, [bodyToNav] has a zero
+     * or non-finite norm, or [specificForceBody] does not have 3 elements.
      */
     fun predict(dt: Double, bodyToNav: Quaternion, specificForceBody: DoubleArray) {
         val norm = sqrt(
             bodyToNav.a * bodyToNav.a + bodyToNav.b * bodyToNav.b +
                     bodyToNav.c * bodyToNav.c + bodyToNav.d * bodyToNav.d
         )
+        // a NaN here would end in the covariance and stay there
+        require(norm.isFinite() && norm > 0.0) { "bodyToNav must have a finite, non-zero norm" }
         val a = bodyToNav.a / norm
         val b = bodyToNav.b / norm
         val c = bodyToNav.c / norm

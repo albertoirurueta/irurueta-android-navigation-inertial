@@ -300,6 +300,11 @@ small one freezes it near zero.
 xref:stationarity-zero-updates.adoc#zvu[Zero-velocity update]. A smaller value pulls the velocity to zero harder and
 passes more of the correction on to position, attitude and biases.
 
+|`zeroUpdateReferenceInterval`
+|5 ms
+|Sample interval at which the noise values of the zero updates apply. At another interval stem:[\tau] the noise
+variance is multiplied by stem:[\tau_{ref}/\tau], so the correction per second does not depend on the sensor rate.
+
 |`zeroPositionDisplacementUpdateEnabled`, `zeroPositionDisplacementNoiseStandardDeviation`
 |`false`, 0.01 m
 |Optional update that holds the position of the start of each rest; see
