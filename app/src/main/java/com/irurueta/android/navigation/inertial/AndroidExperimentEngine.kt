@@ -40,6 +40,11 @@ import com.irurueta.geometry.Quaternion
  */
 class AndroidExperimentEngine(private val context: Context) : ExperimentEngine {
 
+    /**
+     * Estimators that started successfully in the current run, one per running variant. Empty
+     * when the engine is stopped. Not synchronized: [start] and [stop] must be called from the
+     * same thread.
+     */
     private val estimators = ArrayList<LocalPoseEstimator>()
 
     /**
@@ -114,7 +119,14 @@ class AndroidExperimentEngine(private val context: Context) : ExperimentEngine {
         estimators.clear()
     }
 
+    /**
+     * Constants of the engine.
+     */
     private companion object {
+        /**
+         * Reason reported for a variant whose estimator could not start because one of its
+         * sensors is not available on the device.
+         */
         const val SENSOR_UNAVAILABLE = "sensor unavailable"
     }
 }

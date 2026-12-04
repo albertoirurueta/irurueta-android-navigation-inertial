@@ -80,10 +80,11 @@ class CalibrationResultCalibratorsTest {
 
         val gyroscope = requireNotNull(result.gyroscope)
         assertNull(result.accelerometer)
-        assertEquals(1.0 + calibrator.estimatedGyroscopeSx!!, gyroscope.mg[0], 1e-12)
-        assertEquals(calibrator.estimatedGyroscopeMxy!!, gyroscope.mg[1], 1e-12)
+        assertEquals(1.0 + calibrator.estimatedGyroscopeSx!!, gyroscope.mg.getElementAt(0, 0), 1e-12)
+        assertEquals(calibrator.estimatedGyroscopeMxy!!, gyroscope.mg.getElementAt(0, 1), 1e-12)
         assertEquals(calibrator.estimatedGyroscopeBiasZ!!, gyroscope.biasZ, 0.0)
-        assertEquals(9, gyroscope.gg.size)
+        assertEquals(3, gyroscope.gg.rows)
+        assertEquals(3, gyroscope.gg.columns)
         assertEquals(gyroscope, CalibrationResult.fromProperties(result.toProperties()).gyroscope)
     }
 

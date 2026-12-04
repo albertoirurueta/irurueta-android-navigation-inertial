@@ -23,109 +23,321 @@ import com.irurueta.android.navigation.inertial.collectors.measurements.Magnetom
 import com.irurueta.android.navigation.inertial.processors.correction.MeasurementCorrector
 import java.io.InputStream
 import java.io.OutputStream
+import java.util.Objects
 import java.util.Properties
 
-private const val MATRIX_SIZE = 9
+/** Number of rows and columns of the calibration matrices. */
+private const val MATRIX_ROWS = 3
 
+/** Number of values of a calibration matrix. */
+private const val MATRIX_SIZE = MATRIX_ROWS * MATRIX_ROWS
+
+/**
+ * Requires a value to be finite.
+ *
+ * @param value value to check.
+ * @param name name of the value, used in the error message.
+ * @throws IllegalArgumentException if the value is NaN or infinite.
+ */
 private fun requireFinite(value: Double, name: String) {
     require(value.isFinite()) { "$name must be finite" }
 }
 
-private fun requireMatrix(values: List<Double>, name: String) {
-    require(values.size == MATRIX_SIZE) { "$name must have $MATRIX_SIZE values" }
-    values.forEachIndexed { i, v -> requireFinite(v, "$name[$i]") }
+/**
+ * Requires a matrix to be 3x3 with finite values and returns a private copy of it.
+ *
+ * [Matrix] is mutable, so the calibration blocks never keep the instance they are given: they keep
+ * this copy, and hand out copies too.
+ *
+ * @param matrix matrix to check.
+ * @param name name of the matrix, used in the error message.
+ * @return a copy of the matrix.
+ * @throws IllegalArgumentException if the matrix is not 3x3 or has a value that is not finite.
+ */
+private fun copyOfMatrix(matrix: Matrix, name: String): Matrix {
+    require(matrix.rows == MATRIX_ROWS && matrix.columns == MATRIX_ROWS) {
+        "$name must be ${MATRIX_ROWS}x$MATRIX_ROWS"
+    }
+    for (row in 0 until MATRIX_ROWS) {
+        for (column in 0 until MATRIX_ROWS) {
+            requireFinite(matrix.getElementAt(row, column), "$name[$row, $column]")
+        }
+    }
+    return Matrix(matrix)
 }
 
-private val IDENTITY: List<Double> = listOf(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
+/**
+ * Creates a new 3x3 identity matrix.
+ *
+ * @return a new identity matrix.
+ */
+private fun identityMatrix(): Matrix = Matrix.identity(MATRIX_ROWS, MATRIX_ROWS)
+
+/**
+ * Creates a new 3x3 matrix of zeros.
+ *
+ * @return a new zero matrix.
+ */
+private fun zeroMatrix(): Matrix = Matrix(MATRIX_ROWS, MATRIX_ROWS)
 
 /**
  * Accelerometer calibration parameters, expressed in the body (device) frame and SI units.
  *
  * The calibrated specific force is `f = Ma^-1 * (f_measured - bias)`.
  *
+ * The instance is immutable: [Matrix] is mutable, so the matrix given at construction is copied and
+ * [ma] returns a new copy on every call (use [getMa] to reuse an instance).
+ *
  * @property biasX bias along the x axis in m/s². Must be finite.
  * @property biasY bias along the y axis in m/s². Must be finite.
  * @property biasZ bias along the z axis in m/s². Must be finite.
- * @property ma scale factor and cross coupling matrix (dimensionless), 9 finite values in row-major
- * order (xx, xy, xz, yx, yy, yz, zx, zy, zz). Defaults to the identity.
+ * @param ma scale factor and cross coupling matrix (dimensionless), 3x3 with finite values.
+ * Defaults to the identity. It is copied.
  * @property sensorType sensor type the parameters were solved with. A bias solved from the
  * uncalibrated type includes the bias Android removes in the calibrated type, so the parameters are
  * only valid for measurements of this same type (see [CalibrationResult.requireSensorTypes]).
- * @throws IllegalArgumentException if any value is not finite or `ma` does not have 9 values.
+ * @throws IllegalArgumentException if any value is not finite or `ma` is not 3x3.
  */
-data class AccelerometerCalibration(
+class AccelerometerCalibration(
     val biasX: Double = 0.0,
     val biasY: Double = 0.0,
     val biasZ: Double = 0.0,
-    val ma: List<Double> = IDENTITY,
+    ma: Matrix = identityMatrix(),
     val sensorType: AccelerometerSensorType = AccelerometerSensorType.ACCELEROMETER_UNCALIBRATED
 ) {
+    /** Private copy of the scale factor and cross coupling matrix. */
+    private val maMatrix: Matrix
+
     init {
         requireFinite(biasX, "biasX")
         requireFinite(biasY, "biasY")
         requireFinite(biasZ, "biasZ")
-        requireMatrix(ma, "ma")
+        maMatrix = copyOfMatrix(ma, "ma")
     }
+
+    /**
+     * Scale factor and cross coupling matrix (dimensionless, 3x3). A new copy is returned on every
+     * call, so modifying it has no effect on this instance.
+     */
+    val ma: Matrix
+        get() = Matrix(maMatrix)
+
+    /**
+     * Copies the scale factor and cross coupling matrix into the provided instance.
+     *
+     * @param result instance where the matrix is stored. It is resized if needed.
+     */
+    fun getMa(result: Matrix) {
+        result.copyFrom(maMatrix)
+    }
+
+    /**
+     * Indicates whether another object is an accelerometer calibration with the same values.
+     *
+     * @param other object to compare.
+     * @return `true` if both have the same bias, matrix and sensor type.
+     */
+    override fun equals(other: Any?): Boolean =
+        this === other || (other is AccelerometerCalibration && biasX == other.biasX &&
+                biasY == other.biasY && biasZ == other.biasZ && maMatrix == other.maMatrix &&
+                sensorType == other.sensorType)
+
+    /**
+     * Computes a hash code consistent with [equals].
+     *
+     * @return hash code.
+     */
+    override fun hashCode(): Int = Objects.hash(biasX, biasY, biasZ, maMatrix, sensorType)
+
+    /**
+     * Returns a text with the values of this calibration.
+     *
+     * @return text representation.
+     */
+    override fun toString(): String =
+        "AccelerometerCalibration(biasX=$biasX, biasY=$biasY, biasZ=$biasZ, " +
+                "ma=${maMatrix.toArray(false).contentToString()}, sensorType=$sensorType)"
 }
 
 /**
  * Gyroscope calibration parameters, expressed in the body (device) frame and SI units.
  *
+ * The instance is immutable: [Matrix] is mutable, so the matrices given at construction are copied
+ * and [mg] and [gg] return a new copy on every call (use [getMg] and [getGg] to reuse an instance).
+ *
  * @property biasX bias along the x axis in rad/s. Must be finite.
  * @property biasY bias along the y axis in rad/s. Must be finite.
  * @property biasZ bias along the z axis in rad/s. Must be finite.
- * @property mg scale factor and cross coupling matrix (dimensionless), 9 finite values in row-major
- * order. Defaults to the identity.
- * @property gg g-sensitivity matrix in (rad/s)/(m/s²), 9 finite values in row-major order. Defaults
- * to zero.
+ * @param mg scale factor and cross coupling matrix (dimensionless), 3x3 with finite values.
+ * Defaults to the identity. It is copied.
+ * @param gg g-sensitivity matrix in (rad/s)/(m/s²), 3x3 with finite values. Defaults to zero. It is
+ * copied.
  * @property sensorType sensor type the parameters were solved with. A bias solved from the
  * uncalibrated type includes the bias Android removes in the calibrated type, so the parameters are
  * only valid for measurements of this same type (see [CalibrationResult.requireSensorTypes]).
- * @throws IllegalArgumentException if any value is not finite or a matrix does not have 9 values.
+ * @throws IllegalArgumentException if any value is not finite or a matrix is not 3x3.
  */
-data class GyroscopeCalibration(
+class GyroscopeCalibration(
     val biasX: Double = 0.0,
     val biasY: Double = 0.0,
     val biasZ: Double = 0.0,
-    val mg: List<Double> = IDENTITY,
-    val gg: List<Double> = List(MATRIX_SIZE) { 0.0 },
+    mg: Matrix = identityMatrix(),
+    gg: Matrix = zeroMatrix(),
     val sensorType: GyroscopeSensorType = GyroscopeSensorType.GYROSCOPE_UNCALIBRATED
 ) {
+    /** Private copy of the scale factor and cross coupling matrix. */
+    private val mgMatrix: Matrix
+
+    /** Private copy of the g-sensitivity matrix. */
+    private val ggMatrix: Matrix
+
     init {
         requireFinite(biasX, "biasX")
         requireFinite(biasY, "biasY")
         requireFinite(biasZ, "biasZ")
-        requireMatrix(mg, "mg")
-        requireMatrix(gg, "gg")
+        mgMatrix = copyOfMatrix(mg, "mg")
+        ggMatrix = copyOfMatrix(gg, "gg")
     }
+
+    /**
+     * Scale factor and cross coupling matrix (dimensionless, 3x3). A new copy is returned on every
+     * call, so modifying it has no effect on this instance.
+     */
+    val mg: Matrix
+        get() = Matrix(mgMatrix)
+
+    /**
+     * G-sensitivity matrix in (rad/s)/(m/s²) (3x3). A new copy is returned on every call, so
+     * modifying it has no effect on this instance.
+     */
+    val gg: Matrix
+        get() = Matrix(ggMatrix)
+
+    /**
+     * Copies the scale factor and cross coupling matrix into the provided instance.
+     *
+     * @param result instance where the matrix is stored. It is resized if needed.
+     */
+    fun getMg(result: Matrix) {
+        result.copyFrom(mgMatrix)
+    }
+
+    /**
+     * Copies the g-sensitivity matrix into the provided instance.
+     *
+     * @param result instance where the matrix is stored. It is resized if needed.
+     */
+    fun getGg(result: Matrix) {
+        result.copyFrom(ggMatrix)
+    }
+
+    /**
+     * Indicates whether another object is a gyroscope calibration with the same values.
+     *
+     * @param other object to compare.
+     * @return `true` if both have the same bias, matrices and sensor type.
+     */
+    override fun equals(other: Any?): Boolean =
+        this === other || (other is GyroscopeCalibration && biasX == other.biasX &&
+                biasY == other.biasY && biasZ == other.biasZ && mgMatrix == other.mgMatrix &&
+                ggMatrix == other.ggMatrix && sensorType == other.sensorType)
+
+    /**
+     * Computes a hash code consistent with [equals].
+     *
+     * @return hash code.
+     */
+    override fun hashCode(): Int =
+        Objects.hash(biasX, biasY, biasZ, mgMatrix, ggMatrix, sensorType)
+
+    /**
+     * Returns a text with the values of this calibration.
+     *
+     * @return text representation.
+     */
+    override fun toString(): String =
+        "GyroscopeCalibration(biasX=$biasX, biasY=$biasY, biasZ=$biasZ, " +
+                "mg=${mgMatrix.toArray(false).contentToString()}, " +
+                "gg=${ggMatrix.toArray(false).contentToString()}, sensorType=$sensorType)"
 }
 
 /**
  * Magnetometer calibration parameters, expressed in the body (device) frame and SI units.
  *
+ * The instance is immutable: [Matrix] is mutable, so the matrix given at construction is copied and
+ * [mm] returns a new copy on every call (use [getMm] to reuse an instance).
+ *
  * @property hardIronX hard iron along the x axis in tesla (not microtesla). Must be finite.
  * @property hardIronY hard iron along the y axis in tesla. Must be finite.
  * @property hardIronZ hard iron along the z axis in tesla. Must be finite.
- * @property mm soft iron matrix (dimensionless), 9 finite values in row-major order. Defaults to the
- * identity.
+ * @param mm soft iron matrix (dimensionless), 3x3 with finite values. Defaults to the identity. It
+ * is copied.
  * @property sensorType sensor type the parameters were solved with. A bias solved from the
  * uncalibrated type includes the bias Android removes in the calibrated type, so the parameters are
  * only valid for measurements of this same type (see [CalibrationResult.requireSensorTypes]).
- * @throws IllegalArgumentException if any value is not finite or `mm` does not have 9 values.
+ * @throws IllegalArgumentException if any value is not finite or `mm` is not 3x3.
  */
-data class MagnetometerCalibration(
+class MagnetometerCalibration(
     val hardIronX: Double = 0.0,
     val hardIronY: Double = 0.0,
     val hardIronZ: Double = 0.0,
-    val mm: List<Double> = IDENTITY,
+    mm: Matrix = identityMatrix(),
     val sensorType: MagnetometerSensorType = MagnetometerSensorType.MAGNETOMETER_UNCALIBRATED
 ) {
+    /** Private copy of the soft iron matrix. */
+    private val mmMatrix: Matrix
+
     init {
         requireFinite(hardIronX, "hardIronX")
         requireFinite(hardIronY, "hardIronY")
         requireFinite(hardIronZ, "hardIronZ")
-        requireMatrix(mm, "mm")
+        mmMatrix = copyOfMatrix(mm, "mm")
     }
+
+    /**
+     * Soft iron matrix (dimensionless, 3x3). A new copy is returned on every call, so modifying it
+     * has no effect on this instance.
+     */
+    val mm: Matrix
+        get() = Matrix(mmMatrix)
+
+    /**
+     * Copies the soft iron matrix into the provided instance.
+     *
+     * @param result instance where the matrix is stored. It is resized if needed.
+     */
+    fun getMm(result: Matrix) {
+        result.copyFrom(mmMatrix)
+    }
+
+    /**
+     * Indicates whether another object is a magnetometer calibration with the same values.
+     *
+     * @param other object to compare.
+     * @return `true` if both have the same hard iron, matrix and sensor type.
+     */
+    override fun equals(other: Any?): Boolean =
+        this === other || (other is MagnetometerCalibration && hardIronX == other.hardIronX &&
+                hardIronY == other.hardIronY && hardIronZ == other.hardIronZ &&
+                mmMatrix == other.mmMatrix && sensorType == other.sensorType)
+
+    /**
+     * Computes a hash code consistent with [equals].
+     *
+     * @return hash code.
+     */
+    override fun hashCode(): Int =
+        Objects.hash(hardIronX, hardIronY, hardIronZ, mmMatrix, sensorType)
+
+    /**
+     * Returns a text with the values of this calibration.
+     *
+     * @return text representation.
+     */
+    override fun toString(): String =
+        "MagnetometerCalibration(hardIronX=$hardIronX, hardIronY=$hardIronY, " +
+                "hardIronZ=$hardIronZ, mm=${mmMatrix.toArray(false).contentToString()}, " +
+                "sensorType=$sensorType)"
 }
 
 /**
@@ -255,30 +467,45 @@ data class CalibrationResult(
     fun toMeasurementCorrector(): MeasurementCorrector {
         val corrector = MeasurementCorrector()
         accelerometer?.let {
-            corrector.setAccelerometer(it.biasX, it.biasY, it.biasZ, it.ma.toDoubleArray())
+            corrector.setAccelerometer(it.biasX, it.biasY, it.biasZ, it.ma)
         }
         gyroscope?.let {
             corrector.setGyroscope(
-                it.biasX, it.biasY, it.biasZ, it.mg.toDoubleArray(), it.gg.toDoubleArray()
+                it.biasX, it.biasY, it.biasZ, it.mg, it.gg
             )
         }
         magnetometer?.let {
             corrector.setMagnetometer(
-                it.hardIronX, it.hardIronY, it.hardIronZ, it.mm.toDoubleArray()
+                it.hardIronX, it.hardIronY, it.hardIronZ, it.mm
             )
         }
         return corrector
     }
 
+    /**
+     * Serialization format constants and the factories that restore a result or build it from a
+     * solved calibrator.
+     */
     companion object {
         /** Current serialization format version. */
         const val VERSION = 1
 
+        /** Key of the serialization format version. */
         private const val KEY_VERSION = "version"
+
+        /** Key of the time the calibration was solved, in milliseconds since the epoch. */
         private const val KEY_TIMESTAMP = "timestampMillis"
+
+        /** Key of the optional temperature, in degrees Celsius. */
         private const val KEY_TEMPERATURE = "temperatureCelsius"
+
+        /** Key of the sensor type the accelerometer block was solved with. */
         private const val KEY_ACCELEROMETER_TYPE = "accelerometer.sensorType"
+
+        /** Key of the sensor type the gyroscope block was solved with. */
         private const val KEY_GYROSCOPE_TYPE = "gyroscope.sensorType"
+
+        /** Key of the sensor type the magnetometer block was solved with. */
         private const val KEY_MAGNETOMETER_TYPE = "magnetometer.sensorType"
 
         /**
@@ -565,6 +792,17 @@ data class CalibrationResult(
             )
         }
 
+        /**
+         * Builds the accelerometer block from the values estimated by a calibrator.
+         *
+         * @param biasX estimated bias along x in m/s², or `null` if not solved.
+         * @param biasY estimated bias along y in m/s², or `null` if not solved.
+         * @param biasZ estimated bias along z in m/s², or `null` if not solved.
+         * @param ma estimated scale factor and cross coupling errors (`M`, so that the full matrix
+         * is `I + M`), or `null` if not solved.
+         * @param sensorType sensor type the calibrator used.
+         * @return the block, or `null` if any value is missing, is not finite or `ma` is not 3x3.
+         */
         private fun accelerometerOf(
             biasX: Double?,
             biasY: Double?,
@@ -576,9 +814,22 @@ data class CalibrationResult(
             if (biasX == null || biasY == null || biasZ == null || m == null) {
                 return null
             }
-            return finiteOrNull { AccelerometerCalibration(biasX, biasY, biasZ, m, sensorType) }
+            return validOrNull { AccelerometerCalibration(biasX, biasY, biasZ, m, sensorType) }
         }
 
+        /**
+         * Builds the gyroscope block from the values estimated by a calibrator.
+         *
+         * @param biasX estimated bias along x in rad/s, or `null` if not solved.
+         * @param biasY estimated bias along y in rad/s, or `null` if not solved.
+         * @param biasZ estimated bias along z in rad/s, or `null` if not solved.
+         * @param mg estimated scale factor and cross coupling errors (`M`, so that the full matrix
+         * is `I + M`), or `null` if not solved.
+         * @param gg estimated g-sensitivity matrix, or `null` to use zero.
+         * @param sensorType sensor type the calibrator used.
+         * @return the block, or `null` if any required value is missing, is not finite or a matrix
+         * is not 3x3.
+         */
         private fun gyroscopeOf(
             biasX: Double?,
             biasY: Double?,
@@ -591,10 +842,21 @@ data class CalibrationResult(
             if (biasX == null || biasY == null || biasZ == null || m == null) {
                 return null
             }
-            val g = rowMajor(gg) ?: List(MATRIX_SIZE) { 0.0 }
-            return finiteOrNull { GyroscopeCalibration(biasX, biasY, biasZ, m, g, sensorType) }
+            val g = gg ?: zeroMatrix()
+            return validOrNull { GyroscopeCalibration(biasX, biasY, biasZ, m, g, sensorType) }
         }
 
+        /**
+         * Builds the magnetometer block from the values estimated by a calibrator.
+         *
+         * @param hardIronX estimated hard iron along x in tesla, or `null` if not solved.
+         * @param hardIronY estimated hard iron along y in tesla, or `null` if not solved.
+         * @param hardIronZ estimated hard iron along z in tesla, or `null` if not solved.
+         * @param mm estimated soft iron errors (`M`, so that the full matrix is `I + M`), or
+         * `null` if not solved.
+         * @param sensorType sensor type the calibrator used.
+         * @return the block, or `null` if any value is missing, is not finite or `mm` is not 3x3.
+         */
         private fun magnetometerOf(
             hardIronX: Double?,
             hardIronY: Double?,
@@ -606,55 +868,152 @@ data class CalibrationResult(
             if (hardIronX == null || hardIronY == null || hardIronZ == null || m == null) {
                 return null
             }
-            return finiteOrNull { MagnetometerCalibration(hardIronX, hardIronY, hardIronZ, m, sensorType)
+            return validOrNull {
+                MagnetometerCalibration(hardIronX, hardIronY, hardIronZ, m, sensorType)
             }
         }
 
-        private fun <T> finiteOrNull(block: () -> T): T? =
+        /**
+         * Runs a block that builds a calibration block and returns `null` when its values are
+         * rejected.
+         *
+         * @param block builder to run.
+         * @return the built value, or `null` if the builder throws [IllegalArgumentException].
+         */
+        private fun <T> validOrNull(block: () -> T): T? =
             try {
                 block()
             } catch (_: IllegalArgumentException) {
                 null
             }
 
-        private fun rowMajor(matrix: Matrix?): List<Double>? {
-            if (matrix == null || matrix.rows != 3 || matrix.columns != 3) {
+        /**
+         * Adds the identity to an error matrix reported by a calibrator. Calibrators report the
+         * scale factor and cross coupling errors `M` of the model `measured = bias + (I + M) true`,
+         * while the calibration blocks hold the full matrix `I + M`.
+         *
+         * @param matrix 3x3 error matrix, or `null`.
+         * @return a new matrix `I + M`, or `null` if the matrix is `null` or is not 3x3.
+         */
+        private fun identityPlus(matrix: Matrix?): Matrix? {
+            if (matrix == null || matrix.rows != MATRIX_ROWS || matrix.columns != MATRIX_ROWS) {
                 return null
             }
-            return List(MATRIX_SIZE) { matrix.getElementAt(it / 3, it % 3) }
+            val result = Matrix(matrix)
+            for (i in 0 until MATRIX_ROWS) {
+                result.setElementAt(i, i, result.getElementAt(i, i) + 1.0)
+            }
+            return result
         }
 
-        private fun identityPlus(matrix: Matrix?): List<Double>? =
-            rowMajor(matrix)?.mapIndexed { i, v -> if (i % 4 == 0) v + 1.0 else v }
-
+        /**
+         * Stores the three coordinates of a vector under the keys `<prefix>X`, `<prefix>Y` and
+         * `<prefix>Z`.
+         *
+         * @param p properties to write to.
+         * @param prefix key prefix.
+         * @param x x coordinate.
+         * @param y y coordinate.
+         * @param z z coordinate.
+         */
         private fun putVector(p: Properties, prefix: String, x: Double, y: Double, z: Double) {
             p.setProperty(prefix + "X", x.toString())
             p.setProperty(prefix + "Y", y.toString())
             p.setProperty(prefix + "Z", z.toString())
         }
 
-        private fun putMatrix(p: Properties, prefix: String, values: List<Double>) {
-            values.forEachIndexed { i, v -> p.setProperty("$prefix.$i", v.toString()) }
+        /**
+         * Stores the values of a 3x3 matrix in row-major order under the keys `<prefix>.0` to
+         * `<prefix>.8`.
+         *
+         * @param p properties to write to.
+         * @param prefix key prefix.
+         * @param matrix matrix to store.
+         */
+        private fun putMatrix(p: Properties, prefix: String, matrix: Matrix) {
+            for (i in 0 until MATRIX_SIZE) {
+                val value = matrix.getElementAt(i / MATRIX_ROWS, i % MATRIX_ROWS)
+                p.setProperty("$prefix.$i", value.toString())
+            }
         }
 
+        /**
+         * Stores a value when it is not `null`.
+         *
+         * @param p properties to write to.
+         * @param key key of the value.
+         * @param value value to store, or `null` to store nothing.
+         */
         private fun putOptional(p: Properties, key: String, value: Double?) {
             value?.let { p.setProperty(key, it.toString()) }
         }
 
+        /**
+         * Reads a required text value.
+         *
+         * @param p properties to read from.
+         * @param key key of the value.
+         * @return the value.
+         * @throws IllegalArgumentException if the key is missing.
+         */
         private fun getString(p: Properties, key: String): String =
             requireNotNull(p.getProperty(key)) { "Missing $key" }
 
+        /**
+         * Reads a required number.
+         *
+         * @param p properties to read from.
+         * @param key key of the value.
+         * @return the value.
+         * @throws IllegalArgumentException if the key is missing.
+         * @throws NumberFormatException if the value is not a number.
+         */
         private fun getRequired(p: Properties, key: String): Double {
             val v = requireNotNull(p.getProperty(key)) { "Missing $key" }
             return v.toDouble()
         }
 
+        /**
+         * Reads the three coordinates of a vector stored by [putVector].
+         *
+         * @param p properties to read from.
+         * @param prefix key prefix.
+         * @return the x, y and z coordinates.
+         * @throws IllegalArgumentException if a key is missing.
+         * @throws NumberFormatException if a value is not a number.
+         */
         private fun getVector(p: Properties, prefix: String): List<Double> =
             listOf("X", "Y", "Z").map { getRequired(p, prefix + it) }
 
-        private fun getMatrix(p: Properties, prefix: String): List<Double> =
-            List(MATRIX_SIZE) { getRequired(p, "$prefix.$it") }
+        /**
+         * Reads a 3x3 matrix stored by [putMatrix].
+         *
+         * @param p properties to read from.
+         * @param prefix key prefix.
+         * @return a new matrix.
+         * @throws IllegalArgumentException if a key is missing.
+         * @throws NumberFormatException if a value is not a number.
+         */
+        private fun getMatrix(p: Properties, prefix: String): Matrix {
+            val result = Matrix(MATRIX_ROWS, MATRIX_ROWS)
+            for (i in 0 until MATRIX_SIZE) {
+                result.setElementAt(
+                    i / MATRIX_ROWS,
+                    i % MATRIX_ROWS,
+                    getRequired(p, "$prefix.$i")
+                )
+            }
+            return result
+        }
 
+        /**
+         * Reads an optional number.
+         *
+         * @param p properties to read from.
+         * @param key key of the value.
+         * @return the value, or `null` if the key is missing.
+         * @throws NumberFormatException if the value is not a number.
+         */
         private fun getOptional(p: Properties, key: String): Double? =
             p.getProperty(key)?.toDouble()
     }

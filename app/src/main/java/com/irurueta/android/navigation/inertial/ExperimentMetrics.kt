@@ -80,12 +80,44 @@ class ExperimentMetrics(val expectedDisplacementMeters: Double = 0.0) {
             return abs(sqrt(dx * dx + dy * dy + dz * dz) - expectedDisplacementMeters)
         }
 
+    /**
+     * Attitude of the first sample as a unit quaternion (w, x, y, z). Only meaningful when
+     * [sampleCount] is greater than zero.
+     */
     private val firstAttitude = DoubleArray(4)
+
+    /**
+     * Attitude of the last sample as a unit quaternion (w, x, y, z). Only meaningful when
+     * [sampleCount] is greater than zero.
+     */
     private val lastAttitude = DoubleArray(4)
+
+    /**
+     * Position of the first sample (x, y, z) in meters. Only meaningful when [sampleCount] is
+     * greater than zero.
+     */
     private val firstPosition = DoubleArray(3)
+
+    /**
+     * Position of the last sample (x, y, z) in meters. Only meaningful when [sampleCount] is
+     * greater than zero.
+     */
     private val lastPosition = DoubleArray(3)
+
+    /**
+     * Largest angle between the first attitude and any later one, in degrees. Zero until a
+     * second sample is added.
+     */
     private var maxDriftDegrees = 0.0
+
+    /**
+     * Timestamp of the first sample in nanoseconds, zero when there are no samples.
+     */
     private var firstTimestampNanos = 0L
+
+    /**
+     * Timestamp of the last sample in nanoseconds, zero when there are no samples.
+     */
     private var lastTimestampNanos = 0L
 
     init {
@@ -201,6 +233,19 @@ class ExperimentMetrics(val expectedDisplacementMeters: Double = 0.0) {
         lastTimestampNanos = 0L
     }
 
+    /**
+     * Angle of the rotation between two unit quaternions `a` and `b`, computed as
+     * `2 * atan2(||v||, |w|)` from the relative quaternion `conj(a) * b = w + v`. Taking `|w|`
+     * makes `b` and `-b` (the same rotation) give the same angle, so the result is in
+     * range 0 to 180 degrees.
+     *
+     * @param a first unit quaternion (w, x, y, z).
+     * @param w scalar part of the second unit quaternion.
+     * @param x first vector component of the second unit quaternion.
+     * @param y second vector component of the second unit quaternion.
+     * @param z third vector component of the second unit quaternion.
+     * @return angle between both attitudes in degrees.
+     */
     private fun angleDegrees(a: DoubleArray, w: Double, x: Double, y: Double, z: Double): Double {
         // relative = conj(a) * b
         val rw = a[0] * w + a[1] * x + a[2] * y + a[3] * z
@@ -211,7 +256,13 @@ class ExperimentMetrics(val expectedDisplacementMeters: Double = 0.0) {
         return Math.toDegrees(2.0 * atan2(vectorNorm, abs(rw)))
     }
 
+    /**
+     * Constants of the metrics.
+     */
     private companion object {
+        /**
+         * Factor that converts nanoseconds to seconds.
+         */
         const val NANOS_TO_SECONDS = 1e-9
     }
 }

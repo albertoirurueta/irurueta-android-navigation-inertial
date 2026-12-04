@@ -36,6 +36,10 @@ class AndroidCalibrationRunner(
     private val temperatureCelsius: () -> Double? = { null }
 ) : CalibrationRunner {
 
+    /**
+     * Calibrator of the current run, or null when none has been started or it was stopped. It is
+     * only set when the calibrator started successfully.
+     */
     private var calibrator: StaticIntervalAccelerometerCalibrator? = null
 
     /**

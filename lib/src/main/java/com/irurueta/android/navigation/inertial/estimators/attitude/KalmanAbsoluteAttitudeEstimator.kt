@@ -378,6 +378,7 @@ class KalmanAbsoluteAttitudeEstimator(
         )
     }
 
+    /** Factory that builds an estimator from a calibration result. */
     companion object {
         /**
          * Creates an estimator using a calibration result.

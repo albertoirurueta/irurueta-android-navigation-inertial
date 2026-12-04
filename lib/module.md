@@ -138,7 +138,7 @@ optional accelerometer, gyroscope and magnetometer calibrations, the time and te
 they were computed and the measured sensor noise profile, all in the body frame and SI units. The
 accelerometer, gyroscope and magnetometer calibrations are plain value classes with their bias
 vectors (accelerometer and gyroscope) or hard iron vector (magnetometer) and scale and cross-coupling
-matrices, each stored as 9 row-major values. A result can be saved to and restored from a flat
+matrices, given and returned as copied 3x3 `Matrix` instances and saved as 9 row-major values. A result can be saved to and restored from a flat
 `Properties` text format with a version key, which round trips every double exactly. Blocks that
 were not calibrated are `null`.
 

@@ -19,7 +19,9 @@ import com.irurueta.android.navigation.inertial.calibration.noise.SensorNoisePro
 import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorType
 import com.irurueta.android.navigation.inertial.collectors.measurements.GyroscopeSensorType
 import com.irurueta.android.navigation.inertial.collectors.measurements.MagnetometerSensorType
+import com.irurueta.algebra.Matrix
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -44,9 +46,9 @@ class CalibrationResultTest {
 
     @Test
     fun blockDefaults_areIdentityAndZero() {
-        assertEquals(listOf(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0), AccelerometerCalibration().ma)
-        assertEquals(List(9) { 0.0 }, GyroscopeCalibration().gg)
-        assertEquals(1.0, MagnetometerCalibration().mm[8], 0.0)
+        assertEquals(Matrix.identity(3, 3), AccelerometerCalibration().ma)
+        assertEquals(Matrix(3, 3), GyroscopeCalibration().gg)
+        assertEquals(1.0, MagnetometerCalibration().mm.getElementAt(2, 2), 0.0)
     }
 
     @Test
@@ -101,11 +103,11 @@ class CalibrationResultTest {
     @Test
     fun constructors_whenInvalid_throw() {
         assertThrows { AccelerometerCalibration(biasX = Double.NaN) }
-        assertThrows { AccelerometerCalibration(ma = listOf(1.0)) }
+        assertThrows { AccelerometerCalibration(ma = Matrix(1, 1)) }
         assertThrows { GyroscopeCalibration(biasY = Double.POSITIVE_INFINITY) }
-        assertThrows { GyroscopeCalibration(gg = List(10) { 0.0 }) }
+        assertThrows { GyroscopeCalibration(gg = Matrix(3, 4)) }
         assertThrows { MagnetometerCalibration(hardIronZ = Double.NEGATIVE_INFINITY) }
-        assertThrows { MagnetometerCalibration(mm = List(9) { Double.NaN }) }
+        assertThrows { MagnetometerCalibration(mm = matrix(*DoubleArray(9) { Double.NaN })) }
         assertThrows { CalibrationResult(temperatureCelsius = Double.NaN) }
     }
 
@@ -207,19 +209,81 @@ class CalibrationResultTest {
         )
     }
 
+    @Test
+    fun blocks_copyTheirMatricesAndReturnCopies() {
+        val ma = matrix(2.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 2.0)
+        val calibration = AccelerometerCalibration(ma = ma)
+
+        // the block does not keep the instance it was given
+        ma.setElementAt(0, 0, 5.0)
+        assertEquals(2.0, calibration.ma.getElementAt(0, 0), 0.0)
+
+        // and does not hand out its own
+        calibration.ma.setElementAt(0, 0, 7.0)
+        assertEquals(2.0, calibration.ma.getElementAt(0, 0), 0.0)
+
+        val result = Matrix(1, 1)
+        calibration.getMa(result)
+        assertEquals(calibration.ma, result)
+
+        val gyroscope = GyroscopeCalibration(gg = matrix(*DoubleArray(9) { it.toDouble() }))
+        gyroscope.gg.setElementAt(0, 1, 9.0)
+        gyroscope.mg.setElementAt(0, 0, 9.0)
+        assertEquals(1.0, gyroscope.gg.getElementAt(0, 1), 0.0)
+        assertEquals(1.0, gyroscope.mg.getElementAt(0, 0), 0.0)
+        gyroscope.getMg(result)
+        assertEquals(Matrix.identity(3, 3), result)
+        gyroscope.getGg(result)
+        assertEquals(gyroscope.gg, result)
+
+        val magnetometer = MagnetometerCalibration()
+        magnetometer.mm.setElementAt(0, 0, 9.0)
+        assertEquals(1.0, magnetometer.mm.getElementAt(0, 0), 0.0)
+        magnetometer.getMm(result)
+        assertEquals(Matrix.identity(3, 3), result)
+    }
+
+    @Test
+    fun blocks_equalsHashCodeAndToString_useValues() {
+        val a = full()
+        val b = full()
+
+        assertEquals(a.accelerometer, b.accelerometer)
+        assertEquals(a.accelerometer.hashCode(), b.accelerometer.hashCode())
+        assertEquals(a.gyroscope, b.gyroscope)
+        assertEquals(a.gyroscope.hashCode(), b.gyroscope.hashCode())
+        assertEquals(a.magnetometer, b.magnetometer)
+        assertEquals(a.magnetometer.hashCode(), b.magnetometer.hashCode())
+
+        assertNotEquals(a.accelerometer, AccelerometerCalibration())
+        assertNotEquals(a.gyroscope, GyroscopeCalibration())
+        assertNotEquals(a.magnetometer, MagnetometerCalibration())
+        assertNotEquals(a.accelerometer, Any())
+
+        assertTrue(a.accelerometer.toString().contains("1.001"))
+        assertTrue(a.gyroscope.toString().contains("GyroscopeCalibration"))
+        assertTrue(a.magnetometer.toString().contains("1.1"))
+    }
+
+    private fun matrix(vararg values: Double): Matrix {
+        val result = Matrix(3, 3)
+        result.fromArray(values, false)
+        return result
+    }
+
     private fun full() = CalibrationResult(
         accelerometer = AccelerometerCalibration(
             0.1, -0.2, 0.30000000000000004,
-            listOf(1.001, 0.002, -0.003, 0.0, 0.999, 1e-4, 0.0, 0.0, 1.0 / 3.0)
+            matrix(1.001, 0.002, -0.003, 0.0, 0.999, 1e-4, 0.0, 0.0, 1.0 / 3.0)
         ),
         gyroscope = GyroscopeCalibration(
             1e-3, -2e-3, 3e-3,
-            listOf(1.0, 1e-3, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0),
-            List(9) { it * 1e-5 }
+            matrix(1.0, 1e-3, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0),
+            matrix(*DoubleArray(9) { it * 1e-5 })
         ),
         magnetometer = MagnetometerCalibration(
             1.5e-5, -2.5e-5, 3.5e-5,
-            listOf(1.1, 0.0, 0.0, 0.0, 0.9, 0.0, 0.0, 0.0, 1.0)
+            matrix(1.1, 0.0, 0.0, 0.0, 0.9, 0.0, 0.0, 0.0, 1.0)
         ),
         timestampMillis = 1_700_000_000_123L,
         temperatureCelsius = 23.456789,

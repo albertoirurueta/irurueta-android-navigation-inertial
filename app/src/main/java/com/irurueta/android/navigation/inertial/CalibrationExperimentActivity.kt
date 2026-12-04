@@ -35,6 +35,10 @@ import java.io.File
  */
 class CalibrationExperimentActivity : AppCompatActivity() {
 
+    /**
+     * View model holding the logic and state of the screen, or null before [onCreate]. It lives
+     * as long as this activity instance and is not retained across configuration changes.
+     */
     private var viewModel: CalibrationExperimentViewModel? = null
 
     /**
@@ -95,6 +99,12 @@ class CalibrationExperimentActivity : AppCompatActivity() {
         super.onPause()
     }
 
+    /**
+     * Opens the system share sheet to send a report as plain text.
+     *
+     * @param content text to share (the report as text or JSON); nothing is shared when null,
+     * which happens when there is no report to export.
+     */
     private fun share(content: String?) {
         if (content == null) {
             return

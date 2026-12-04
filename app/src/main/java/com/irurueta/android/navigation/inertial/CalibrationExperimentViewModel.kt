@@ -84,16 +84,66 @@ class CalibrationExperimentViewModel(
     var result: CalibrationResult? = null
         private set
 
+    /**
+     * Monitor guarding the fields of a run ([metrics], [failures], [running],
+     * [firstTimestampNanos], [lastPublishNanos], [runProtocol] and
+     * [reportCalibrationTimestamp]), which are shared by the UI thread and the sensor threads.
+     */
     private val lock = Any()
+
+    /**
+     * Metrics of the variants of the current or last run that started and have not failed.
+     * Guarded by [lock].
+     */
     private val metrics = HashMap<ExperimentVariant, ExperimentMetrics>()
+
+    /**
+     * Reason of the failure of each variant of the current or last run that could not start or
+     * received an invalid sample. Guarded by [lock].
+     */
     private val failures = HashMap<ExperimentVariant, String>()
+
+    /**
+     * True while the experiment accepts samples. Samples that arrive when it is false are
+     * discarded. Guarded by [lock].
+     */
     private var running = false
+
+    /**
+     * Sensor timestamp of the first sample accepted in the current run in nanoseconds, or a
+     * negative value when no sample has been accepted yet. Guarded by [lock].
+     */
     private var firstTimestampNanos = -1L
+
+    /**
+     * Sensor timestamp, in nanoseconds, of the sample that last published a state to the UI
+     * thread (the first sample of the run until a state is published). Guarded by [lock].
+     */
     private var lastPublishNanos = 0L
+
+    /**
+     * Protocol of the current or last run. It is captured when the run starts, so selecting
+     * another protocol afterwards does not change the report. Written under [lock].
+     */
     private var runProtocol = ExperimentProtocol.REST_POSE
+
+    /**
+     * Time of the calibration result used by the library variant in the current or last run, in
+     * milliseconds since the epoch, or null when the run had no calibration. Written under
+     * [lock].
+     */
     private var reportCalibrationTimestamp: Long? = null
 
+    /**
+     * Listener given to [calibrationRunner]: stores the solved result and moves the calibrator
+     * phase to done or error. It changes [state], so it must be called on the UI thread.
+     */
     private val calibrationListener = object : CalibrationRunner.Listener {
+        /**
+         * Keeps the solved calibration in memory and marks the calibrator as done.
+         *
+         * @param result solved calibration.
+         */
         override fun onCompleted(result: CalibrationResult) {
             this@CalibrationExperimentViewModel.result = result
             state = state.copy(
@@ -103,6 +153,11 @@ class CalibrationExperimentViewModel(
             )
         }
 
+        /**
+         * Marks the calibrator as failed, keeping any previous result in memory.
+         *
+         * @param reason description of the failure, shown to the user.
+         */
         override fun onError(reason: String) {
             state = state.copy(calibratorPhase = CalibratorPhase.ERROR, calibratorError = reason)
         }
@@ -314,12 +369,22 @@ class CalibrationExperimentViewModel(
         }
     }
 
+    /**
+     * Row of a variant that has no metrics yet.
+     *
+     * @param variant variant of the row.
+     * @return row with the name of the variant and the [VariantStatus.EMPTY] status.
+     */
     private fun emptyRow(variant: ExperimentVariant) =
         VariantMetricsState(id = variant.name, name = variantName(variant))
 
     /**
      * Rows of the variants from the current metrics. The caller must hold [lock] or be on the
      * UI thread.
+     *
+     * @return one row per variant, in declaration order: an error row when the variant failed,
+     * an empty or running row when it has no samples yet, and otherwise its attitude drift and
+     * position error.
      */
     private fun rows(): List<VariantMetricsState> = ExperimentVariant.entries.map { variant ->
         val failure = failures[variant]
@@ -345,12 +410,18 @@ class CalibrationExperimentViewModel(
         }
     }
 
+    /**
+     * Constants of the view model.
+     */
     companion object {
         /**
          * Minimum sensor time between two state updates, in nanoseconds (500 ms).
          */
         const val PUBLISH_PERIOD_NANOS = 500_000_000L
 
+        /**
+         * Number of nanoseconds in one second, to convert sensor timestamps.
+         */
         private const val NANOS_PER_SECOND = 1_000_000_000L
     }
 }

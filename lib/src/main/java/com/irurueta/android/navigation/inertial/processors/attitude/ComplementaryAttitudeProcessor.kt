@@ -296,7 +296,14 @@ class ComplementaryAttitudeProcessor(
     private val accelerationTriad = AccelerationTriad()
     private val angularSpeedTriad = AngularSpeedTriad()
     private val magneticTriad = MagneticFluxDensityTriad()
+
+    /**
+     * Whether [accelerationTriad] holds the specific force of the sample being processed (an
+     * accelerometer sample) rather than a gravity sensor sample, so that it can be used for the
+     * g-dependent term of the gyroscope correction.
+     */
     private var specificForceAvailable = false
+
     private val workQuaternion = Quaternion()
     private val incrementQuaternion = Quaternion()
 

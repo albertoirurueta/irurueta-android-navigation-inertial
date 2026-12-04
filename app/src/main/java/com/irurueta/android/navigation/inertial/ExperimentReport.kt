@@ -88,11 +88,32 @@ class ExperimentReport(
         append("}\n")
     }
 
+    /**
+     * Formats a value of the text report with four decimals and a dot as decimal separator,
+     * whatever the locale of the device.
+     *
+     * @param value value to format.
+     * @return formatted value.
+     */
     private fun format(value: Double): String = String.format(Locale.ROOT, "%.4f", value)
 
+    /**
+     * Formats an optional value as a JSON number.
+     *
+     * @param value value to format, or null when unknown.
+     * @return the value, or the JSON literal `null` when it is null or not finite (JSON has no
+     * NaN or infinity).
+     */
     private fun number(value: Double?): String =
         if (value == null || !value.isFinite()) "null" else value.toString()
 
+    /**
+     * Formats a text as a JSON string: wraps it in double quotes and escapes quotes,
+     * backslashes and control characters.
+     *
+     * @param value text to format.
+     * @return JSON string literal, including the surrounding quotes.
+     */
     private fun quote(value: String): String = buildString {
         append('"')
         for (c in value) {

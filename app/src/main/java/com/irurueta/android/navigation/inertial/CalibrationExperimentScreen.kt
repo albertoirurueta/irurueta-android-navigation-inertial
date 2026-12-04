@@ -239,6 +239,13 @@ private fun calibratorText(state: CalibrationExperimentUiState): String = when (
     CalibratorPhase.ERROR -> stringResource(R.string.calibrator_error, state.calibratorError.orEmpty())
 }
 
+/**
+ * Title of a region of the screen, marked as a heading for accessibility services.
+ *
+ * @param titleRes string resource of the visible title.
+ * @param descriptionRes string resource of the content description read by accessibility
+ * services in place of the title.
+ */
 @Composable
 private fun RegionTitle(titleRes: Int, descriptionRes: Int) {
     val description = stringResource(descriptionRes)
@@ -254,6 +261,15 @@ private fun RegionTitle(titleRes: Int, descriptionRes: Int) {
     )
 }
 
+/**
+ * Full-width button with a minimum height of 48 dp (the minimum touch target).
+ *
+ * @param text label of the button.
+ * @param enabled false to render the button disabled and ignore clicks.
+ * @param onClick called when the user presses the button.
+ * @param primary true to render a filled button for the main action of a region, false (the
+ * default) to render an outlined one.
+ */
 @Composable
 private fun ActionButton(
     text: String,

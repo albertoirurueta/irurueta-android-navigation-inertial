@@ -16,6 +16,7 @@
 
 package com.irurueta.android.navigation.inertial.processors.correction
 
+import com.irurueta.algebra.Matrix
 import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.GyroscopeSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.MagnetometerSensorMeasurement
@@ -68,20 +69,28 @@ import kotlin.math.abs
  */
 class MeasurementCorrector {
 
+    /** Accelerometer bias in m/s² (x, y, z). */
     private val accelerometerBias = DoubleArray(3)
 
+    /** Inverse of the accelerometer matrix `Ma`, row-major. */
     private val accelerometerInverse = identity()
 
+    /** Gyroscope bias in rad/s (x, y, z). */
     private val gyroscopeBias = DoubleArray(3)
 
+    /** Inverse of the gyroscope matrix `Mg`, row-major. */
     private val gyroscopeInverse = identity()
 
+    /** Gyroscope g-dependent cross-bias matrix `Gg` in (rad/s)/(m/s²), row-major. */
     private val gyroscopeGg = DoubleArray(9)
 
+    /** Magnetometer hard iron in tesla (x, y, z). */
     private val hardIron = DoubleArray(3)
 
+    /** Inverse of the magnetometer matrix `Mm`, row-major. */
     private val magnetometerInverse = identity()
 
+    /** Zero specific force used when the gyroscope is corrected without an accelerometer sample. */
     private val zeroSpecificForce = AccelerationTriad()
 
     /**
@@ -186,6 +195,62 @@ class MeasurementCorrector {
         hardIron[2] = hardIronZ
         inverse.copyInto(magnetometerInverse)
         hasMagnetometer = true
+    }
+
+    /**
+     * Sets the accelerometer parameters from a matrix.
+     *
+     * Nothing is modified if an exception is thrown.
+     *
+     * @param biasX x coordinate of the bias in m/s².
+     * @param biasY y coordinate of the bias in m/s².
+     * @param biasZ z coordinate of the bias in m/s².
+     * @param ma 3x3 scale factor and cross-coupling matrix (identity when neutral). It is not kept.
+     * @throws IllegalArgumentException if [ma] is not 3x3, contains a value that is not finite or
+     * is singular.
+     */
+    fun setAccelerometer(biasX: Double, biasY: Double, biasZ: Double, ma: Matrix) {
+        setAccelerometer(biasX, biasY, biasZ, rowMajor(ma, "ma"))
+    }
+
+    /**
+     * Sets the gyroscope parameters from matrices.
+     *
+     * Nothing is modified if an exception is thrown.
+     *
+     * @param biasX x coordinate of the bias in rad/s.
+     * @param biasY y coordinate of the bias in rad/s.
+     * @param biasZ z coordinate of the bias in rad/s.
+     * @param mg 3x3 scale factor and cross-coupling matrix (identity when neutral). It is not kept.
+     * @param gg 3x3 g-dependent cross-bias matrix in (rad/s)/(m/s²), or `null` for zero. It is not
+     * kept.
+     * @throws IllegalArgumentException if a matrix is not 3x3, [mg] contains a value that is not
+     * finite or is singular.
+     */
+    fun setGyroscope(biasX: Double, biasY: Double, biasZ: Double, mg: Matrix, gg: Matrix? = null) {
+        setGyroscope(
+            biasX,
+            biasY,
+            biasZ,
+            rowMajor(mg, "mg"),
+            if (gg != null) rowMajor(gg, "gg") else DoubleArray(9)
+        )
+    }
+
+    /**
+     * Sets the magnetometer parameters from a matrix.
+     *
+     * Nothing is modified if an exception is thrown.
+     *
+     * @param hardIronX x coordinate of the hard iron in tesla.
+     * @param hardIronY y coordinate of the hard iron in tesla.
+     * @param hardIronZ z coordinate of the hard iron in tesla.
+     * @param mm 3x3 soft iron matrix (identity when neutral). It is not kept.
+     * @throws IllegalArgumentException if [mm] is not 3x3, contains a value that is not finite or
+     * is singular.
+     */
+    fun setMagnetometer(hardIronX: Double, hardIronY: Double, hardIronZ: Double, mm: Matrix) {
+        setMagnetometer(hardIronX, hardIronY, hardIronZ, rowMajor(mm, "mm"))
     }
 
     /**
@@ -367,30 +432,73 @@ class MeasurementCorrector {
         return true
     }
 
+    /**
+     * Converts an acceleration to m/s². No conversion is done when the unit is already the SI one.
+     *
+     * @param value value in [unit].
+     * @param unit unit of the value.
+     * @return the value in m/s².
+     */
     private fun toSiAcceleration(value: Double, unit: AccelerationUnit) =
         if (unit == AccelerationUnit.METERS_PER_SQUARED_SECOND) value
         else AccelerationConverter.convert(value, unit, AccelerationUnit.METERS_PER_SQUARED_SECOND)
 
+    /**
+     * Converts an acceleration in m/s² to another unit. No conversion is done when the unit is already the SI one.
+     *
+     * @param value value in m/s².
+     * @param unit unit to convert to.
+     * @return the value in [unit].
+     */
     private fun fromSiAcceleration(value: Double, unit: AccelerationUnit) =
         if (unit == AccelerationUnit.METERS_PER_SQUARED_SECOND) value
         else AccelerationConverter.convert(value, AccelerationUnit.METERS_PER_SQUARED_SECOND, unit)
 
+    /**
+     * Converts an angular speed to rad/s. No conversion is done when the unit is already the SI one.
+     *
+     * @param value value in [unit].
+     * @param unit unit of the value.
+     * @return the value in rad/s.
+     */
     private fun toSiAngularSpeed(value: Double, unit: AngularSpeedUnit) =
         if (unit == AngularSpeedUnit.RADIANS_PER_SECOND) value
         else AngularSpeedConverter.convert(value, unit, AngularSpeedUnit.RADIANS_PER_SECOND)
 
+    /**
+     * Converts an angular speed in rad/s to another unit. No conversion is done when the unit is already the SI one.
+     *
+     * @param value value in rad/s.
+     * @param unit unit to convert to.
+     * @return the value in [unit].
+     */
     private fun fromSiAngularSpeed(value: Double, unit: AngularSpeedUnit) =
         if (unit == AngularSpeedUnit.RADIANS_PER_SECOND) value
         else AngularSpeedConverter.convert(value, AngularSpeedUnit.RADIANS_PER_SECOND, unit)
 
+    /**
+     * Converts a magnetic flux density to tesla. No conversion is done when the unit is already the SI one.
+     *
+     * @param value value in [unit].
+     * @param unit unit of the value.
+     * @return the value in tesla.
+     */
     private fun toTesla(value: Double, unit: MagneticFluxDensityUnit) =
         if (unit == MagneticFluxDensityUnit.TESLA) value
         else MagneticFluxDensityConverter.convert(value, unit, MagneticFluxDensityUnit.TESLA)
 
+    /**
+     * Converts a magnetic flux density in tesla to another unit. No conversion is done when the unit is already the SI one.
+     *
+     * @param value value in tesla.
+     * @param unit unit to convert to.
+     * @return the value in [unit].
+     */
     private fun fromTesla(value: Double, unit: MagneticFluxDensityUnit) =
         if (unit == MagneticFluxDensityUnit.TESLA) value
         else MagneticFluxDensityConverter.convert(value, MagneticFluxDensityUnit.TESLA, unit)
 
+    /** Constants and 3x3 matrix helpers working on row-major arrays. */
     companion object {
         /**
          * Relative determinant threshold below which a matrix is considered singular:
@@ -398,8 +506,18 @@ class MeasurementCorrector {
          */
         private const val SINGULAR_EPS = 1e-12
 
+        /**
+         * Creates a 3x3 identity matrix.
+         *
+         * @return a new row-major array with the identity.
+         */
         private fun identity() = doubleArrayOf(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
 
+        /**
+         * Sets a 3x3 matrix to the identity.
+         *
+         * @param m row-major array to modify.
+         */
         private fun setIdentity(m: DoubleArray) {
             m.fill(0.0)
             m[0] = 1.0
@@ -432,6 +550,19 @@ class MeasurementCorrector {
             result[6] = c02 * inv
             result[7] = (a[1] * a[6] - a[0] * a[7]) * inv
             result[8] = (a[0] * a[4] - a[1] * a[3]) * inv
+        }
+
+        /**
+         * Copies a 3x3 matrix into a new row-major array.
+         *
+         * @param matrix matrix to copy.
+         * @param name name of the matrix, used in the error message.
+         * @return a new array with the 9 values in row-major order.
+         * @throws IllegalArgumentException if the matrix is not 3x3.
+         */
+        private fun rowMajor(matrix: Matrix, name: String): DoubleArray {
+            require(matrix.rows == 3 && matrix.columns == 3) { "$name must be 3x3" }
+            return matrix.toArray(false)
         }
     }
 }

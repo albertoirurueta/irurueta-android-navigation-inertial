@@ -16,6 +16,7 @@
 
 package com.irurueta.android.navigation.inertial.processors.correction
 
+import com.irurueta.algebra.Matrix
 import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.GyroscopeSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.MagnetometerSensorMeasurement
@@ -249,6 +250,61 @@ class MeasurementCorrectorTest {
 
         corrector.resetGyroscope()
         assertFalse(corrector.hasGDependentCrossBias)
+    }
+
+    @Test
+    fun matrixSettersMatchArraySetters() {
+        val ma = doubleArrayOf(2.0, 1.0, 0.0, 0.0, 4.0, 0.0, 0.0, 0.0, 5.0)
+        val gg = doubleArrayOf(0.01, 0.0, 0.0, 0.0, 0.02, 0.0, 0.0, 0.0, 0.0)
+        val fromArrays = MeasurementCorrector()
+        fromArrays.setAccelerometer(1.0, 2.0, 3.0, ma)
+        fromArrays.setGyroscope(0.1, 0.2, 0.3, ma, gg)
+        fromArrays.setMagnetometer(1e-6, 2e-6, 3e-6, ma)
+        val fromMatrices = MeasurementCorrector()
+        fromMatrices.setAccelerometer(1.0, 2.0, 3.0, matrix(ma))
+        fromMatrices.setGyroscope(0.1, 0.2, 0.3, matrix(ma), matrix(gg))
+        fromMatrices.setMagnetometer(1e-6, 2e-6, 3e-6, matrix(ma))
+        assertTrue(fromMatrices.hasAccelerometer)
+        assertTrue(fromMatrices.hasGyroscope)
+        assertTrue(fromMatrices.hasGDependentCrossBias)
+        assertTrue(fromMatrices.hasMagnetometer)
+
+        val f = AccelerationTriad(5.0, 6.0, 8.0)
+        val fa = AccelerationTriad()
+        val fm = AccelerationTriad()
+        fromArrays.correctAcceleration(f, fa)
+        fromMatrices.correctAcceleration(f, fm)
+        assertTriad(fm.valueX, fm.valueY, fm.valueZ, fa.valueX, fa.valueY, fa.valueZ)
+
+        val w = AngularSpeedTriad(1.0, 2.0, 3.0)
+        val wa = AngularSpeedTriad()
+        val wm = AngularSpeedTriad()
+        fromArrays.correctAngularSpeed(w, f, wa)
+        fromMatrices.correctAngularSpeed(w, f, wm)
+        assertTriad(wm.valueX, wm.valueY, wm.valueZ, wa.valueX, wa.valueY, wa.valueZ)
+
+        val m = MagneticFluxDensityTriad(MagneticFluxDensityUnit.TESLA, 2e-5, 3e-5, 4e-5)
+        val mA = MagneticFluxDensityTriad()
+        val mM = MagneticFluxDensityTriad()
+        fromArrays.correctMagneticFlux(m, mA)
+        fromMatrices.correctMagneticFlux(m, mM)
+        assertTriad(mM.valueX, mM.valueY, mM.valueZ, mA.valueX, mA.valueY, mA.valueZ)
+
+        // a null Gg is zero, and a matrix that is not 3x3 is rejected
+        fromMatrices.setGyroscope(0.1, 0.2, 0.3, matrix(ma))
+        assertFalse(fromMatrices.hasGDependentCrossBias)
+        assertThrows(IllegalArgumentException::class.java) {
+            fromMatrices.setAccelerometer(0.0, 0.0, 0.0, Matrix(2, 3))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            fromMatrices.setGyroscope(0.0, 0.0, 0.0, matrix(ma), Matrix(3, 2))
+        }
+    }
+
+    private fun matrix(values: DoubleArray): Matrix {
+        val result = Matrix(3, 3)
+        result.fromArray(values, false)
+        return result
     }
 
     private fun assertTriad(x: Double, y: Double, z: Double, ex: Double, ey: Double, ez: Double) {

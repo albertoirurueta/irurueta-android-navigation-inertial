@@ -108,6 +108,7 @@ data class SensorNoiseProfile(
             ?: KalmanAbsoluteAttitudeProcessor.DEFAULT_MAGNETOMETER_NOISE_STANDARD_DEVIATION
     )
 
+    /** Factory that builds a profile from noise estimators, and its helpers. */
     companion object {
 
         /**
