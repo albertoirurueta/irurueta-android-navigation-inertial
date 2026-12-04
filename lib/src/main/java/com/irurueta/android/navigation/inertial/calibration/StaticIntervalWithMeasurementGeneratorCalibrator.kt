@@ -387,14 +387,15 @@ interface StaticIntervalWithMeasurementGeneratorCalibrator<C : StaticIntervalWit
     fun stop()
 
     /**
-     * Solves calibration using collected measurements.
+     * Starts solving calibration using collected measurements. Solving is run off the calling
+     * thread, and its start, completion or numerical error are notified on the callback handler.
      * This must be explicitly called after enough measurements are collected if
      * [solveCalibrationWhenEnoughMeasurements] is false.
      *
-     * @return true if calibration completes successfully, false if a numerical error occurs while
-     * solving calibration (which is notified using provided [errorListener].
-     * @throws IllegalStateException if calibrator is already running or not enough measurements
-     * have already been collected.
+     * @return true when solving has been started (its outcome is notified using
+     * [calibrationCompletedListener] or [errorListener]).
+     * @throws IllegalStateException if calibrator is already running, not enough measurements
+     * have already been collected or a solve is already in progress.
      */
     @Throws(IllegalStateException::class)
     fun calibrate(): Boolean

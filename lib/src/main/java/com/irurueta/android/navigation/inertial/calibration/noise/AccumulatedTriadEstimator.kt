@@ -748,6 +748,8 @@ abstract class AccumulatedTriadEstimator<E, P, C, U, M, T, SM>(
 
         running = true
         if (!collector.start()) {
+            // start is atomic: a failed start leaves the estimator stopped
+            running = false
             throw IllegalStateException("Unavailable sensor")
         }
     }

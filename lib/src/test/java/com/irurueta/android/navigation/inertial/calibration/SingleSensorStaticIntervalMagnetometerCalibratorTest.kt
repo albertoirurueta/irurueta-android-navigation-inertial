@@ -78,6 +78,7 @@ import io.mockk.justRun
 import io.mockk.mockkStatic
 import io.mockk.spyk
 import io.mockk.verify
+import java.util.concurrent.Executor
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -2397,7 +2398,7 @@ class SingleSensorStaticIntervalMagnetometerCalibratorTest {
         }
 
         assertEquals(reqMeasurements, calibrator.measurements.size)
-        assertTrue(calibrator.running)
+        assertFalse(calibrator.running)
         verify(exactly = 1) { intervalDetectorSpy.stop() }
 
         val internalCalibrator2: MagnetometerNonLinearCalibrator? =
@@ -2469,7 +2470,7 @@ class SingleSensorStaticIntervalMagnetometerCalibratorTest {
         }
 
         assertEquals(reqMeasurements, calibrator.measurements.size)
-        assertTrue(calibrator.running)
+        assertFalse(calibrator.running)
         verify(exactly = 1) { readyToSolveCalibrationListener.onReadyToSolveCalibration(calibrator) }
         verify(exactly = 1) { stoppedListener.onStopped(calibrator) }
 
@@ -2497,6 +2498,7 @@ class SingleSensorStaticIntervalMagnetometerCalibratorTest {
             context,
             solveCalibrationWhenEnoughMeasurements = true
         )
+        calibrator.solveExecutor = Executor { it.run() }
 
         assertFalse(calibrator.isCommonAxisUsed)
         assertFalse(calibrator.isGroundTruthInitialHardIron)
@@ -2625,6 +2627,7 @@ class SingleSensorStaticIntervalMagnetometerCalibratorTest {
             calibrationCompletedListener = calibrationCompletedListener,
             errorListener = errorListener
         )
+        calibrator.solveExecutor = Executor { it.run() }
 
         assertFalse(calibrator.isCommonAxisUsed)
         assertFalse(calibrator.isGroundTruthInitialHardIron)
@@ -3710,6 +3713,7 @@ class SingleSensorStaticIntervalMagnetometerCalibratorTest {
             calibrationSolvingStartedListener = calibrationSolvingStartedListener,
             calibrationCompletedListener = calibrationCompletedListener
         )
+        calibrator.solveExecutor = Executor { it.run() }
 
         (1..13).forEach { _ ->
             calibrator.measurements.add(measurement)
@@ -3746,6 +3750,7 @@ class SingleSensorStaticIntervalMagnetometerCalibratorTest {
             val calibrator = SingleSensorStaticIntervalMagnetometerCalibrator(
                 context
             )
+            calibrator.solveExecutor = Executor { it.run() }
 
             (1..13).forEach { _ ->
                 calibrator.measurements.add(measurement)
@@ -3757,7 +3762,7 @@ class SingleSensorStaticIntervalMagnetometerCalibratorTest {
             every { internalCalibrator.calibrate() }.throws(CalibrationException())
             calibrator.setPrivateProperty("internalCalibrator", internalCalibrator)
 
-            assertFalse(calibrator.calibrate())
+            assertTrue(calibrator.calibrate())
 
             assertFalse(calibrator.running)
         }
@@ -3778,6 +3783,7 @@ class SingleSensorStaticIntervalMagnetometerCalibratorTest {
                 context,
                 errorListener = errorListener
             )
+            calibrator.solveExecutor = Executor { it.run() }
 
             (1..13).forEach { _ ->
                 calibrator.measurements.add(measurement)
@@ -3789,7 +3795,7 @@ class SingleSensorStaticIntervalMagnetometerCalibratorTest {
             every { internalCalibrator.calibrate() }.throws(CalibrationException())
             calibrator.setPrivateProperty("internalCalibrator", internalCalibrator)
 
-            assertFalse(calibrator.calibrate())
+            assertTrue(calibrator.calibrate())
 
             assertFalse(calibrator.running)
             verify(exactly = 1) {

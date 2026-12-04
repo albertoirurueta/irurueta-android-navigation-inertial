@@ -18,7 +18,6 @@ package com.irurueta.android.navigation.inertial.calibration
 
 import android.content.Context
 import android.location.Location
-import android.util.Log
 import com.irurueta.algebra.Matrix
 import com.irurueta.android.navigation.inertial.GravityHelper
 import com.irurueta.android.navigation.inertial.calibration.builder.InternalAccelerometerCalibratorBuilder
@@ -450,7 +449,10 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator private cons
      */
     private val gravityNormCompletedListener =
         AccumulatedMeasurementEstimator.OnEstimationCompletedListener<GravityNormEstimator> { estimator ->
-            gravityNorm = estimator.averageNorm
+            // gravity norm obtained from a location is kept, sensor is only used otherwise
+            if (isGravityNormEstimated) {
+                gravityNorm = estimator.averageNorm
+            }
         }
 
     /**
@@ -463,6 +465,12 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator private cons
             accelerometerResultUnreliable = true
             unreliableGravityNormEstimationListener?.onUnreliableGravityEstimation(this@StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator)
         }
+
+    /**
+     * Seeds initial biases from the bias reported by Android with the first measurement of
+     * each sensor, unless they have been explicitly set.
+     */
+    private val initialBiasSeeder = InitialBiasSeeder()
 
     /**
      * Internal generator to generate measurements for calibration.
@@ -486,6 +494,10 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator private cons
         generatorGeneratedGyroscopeMeasurementListener,
         generatorGeneratedMagnetometerMeasurementListener
     )
+
+    init {
+        generator.initialBiasSeeder = initialBiasSeeder
+    }
 
     /**
      * Gravity norm estimator. It is used to estimate gravity norm when no location is provided.
@@ -548,9 +560,11 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator private cons
         private set
 
     /**
-     * Gets x-coordinate of accelerometer bias used as an initial guess and expressed in meters per
-     * squared second (m/s^2).
-     * This value is determined once the calibrator starts.
+     * Gets or sets x-coordinate of accelerometer bias used as an initial guess and expressed in
+     * meters per squared second (m/s^2).
+     * If not set explicitly, it is seeded once the calibrator starts from the bias reported by the
+     * first measurement of the sensor and expressed in NED coordinates. A value set explicitly
+     * takes precedence and is kept when the calibrator is started or reset.
      * If [accelerometerSensorType] is
      * [AccelerometerSensorType.ACCELEROMETER_UNCALIBRATED], this will be equal to
      * the value used internally by the device as part of the accelerometer hardware calibration.
@@ -561,14 +575,23 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator private cons
      * [estimatedAccelerometerBiasX] will be equal to this value, otherwise
      * [estimatedAccelerometerBiasX] will be the estimated bias after solving calibration, which
      * will differ from [accelerometerInitialBiasX].
+     *
+     * @throws IllegalStateException if calibrator is currently running.
      */
     var accelerometerInitialBiasX: Double? = null
-        private set
+        get() = field ?: initialBiasSeeder.accelerometer.x
+        @Throws(IllegalStateException::class)
+        set(value) {
+            check(!running)
+            field = value
+        }
 
     /**
-     * Gets y-coordinate of accelerometer bias used as an initial guess and expressed in meters per
-     * squared second (m/s^2).
-     * This value is determined once the calibrator starts.
+     * Gets or sets y-coordinate of accelerometer bias used as an initial guess and expressed in
+     * meters per squared second (m/s^2).
+     * If not set explicitly, it is seeded once the calibrator starts from the bias reported by the
+     * first measurement of the sensor and expressed in NED coordinates. A value set explicitly
+     * takes precedence and is kept when the calibrator is started or reset.
      * If [accelerometerSensorType] is
      * [AccelerometerSensorType.ACCELEROMETER_UNCALIBRATED], this will be equal to
      * the value used internally by the device as part of the accelerometer hardware calibration.
@@ -579,14 +602,23 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator private cons
      * [estimatedAccelerometerBiasY] will be equal to this value, otherwise
      * [estimatedAccelerometerBiasY] will be the estimated bias after solving calibration, which
      * will differ from [accelerometerInitialBiasY].
+     *
+     * @throws IllegalStateException if calibrator is currently running.
      */
     var accelerometerInitialBiasY: Double? = null
-        private set
+        get() = field ?: initialBiasSeeder.accelerometer.y
+        @Throws(IllegalStateException::class)
+        set(value) {
+            check(!running)
+            field = value
+        }
 
     /**
-     * Gets z-coordinate of accelerometer bias used as an initial guess and expressed in meters per
-     * squared second (m/s^2).
-     * This value is determined once the calibrator starts.
+     * Gets or sets z-coordinate of accelerometer bias used as an initial guess and expressed in
+     * meters per squared second (m/s^2).
+     * If not set explicitly, it is seeded once the calibrator starts from the bias reported by the
+     * first measurement of the sensor and expressed in NED coordinates. A value set explicitly
+     * takes precedence and is kept when the calibrator is started or reset.
      * If [accelerometerSensorType] is
      * [AccelerometerSensorType.ACCELEROMETER_UNCALIBRATED], this will be equal to
      * the value used internally by the device as part of the accelerometer hardware calibration.
@@ -597,9 +629,16 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator private cons
      * [estimatedAccelerometerBiasZ] will be equal to this value, otherwise
      * [estimatedAccelerometerBiasZ] will be the estimated bias after solving calibration, which
      * will differ from [accelerometerInitialBiasZ].
+     *
+     * @throws IllegalStateException if calibrator is currently running.
      */
     var accelerometerInitialBiasZ: Double? = null
-        private set
+        get() = field ?: initialBiasSeeder.accelerometer.z
+        @Throws(IllegalStateException::class)
+        set(value) {
+            check(!running)
+            field = value
+        }
 
     /**
      * Gets accelerometer X-coordinate of bias used as an initial guess.
@@ -811,9 +850,11 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator private cons
     }
 
     /**
-     * Gets x-coordinate of gyroscope bias used as an initial guess and expressed in radians per
-     * second (rad/s).
-     * This value is determined once the calibrator starts.
+     * Gets or sets x-coordinate of gyroscope bias used as an initial guess and expressed in radians
+     * per second (rad/s).
+     * If not set explicitly, it is seeded once the calibrator starts from the bias reported by the
+     * first measurement of the sensor and expressed in NED coordinates. A value set explicitly
+     * takes precedence and is kept when the calibrator is started or reset.
      * If [gyroscopeSensorType] is [GyroscopeSensorType.GYROSCOPE_UNCALIBRATED],
      * this will be equal to the value used internally by the device as part of the gyroscope
      * hardware calibration.
@@ -824,14 +865,23 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator private cons
      * [estimatedGyroscopeBiasX] will be equal to this value, otherwise [estimatedGyroscopeBiasX]
      * will be the estimated bias after solving calibration, which will differ from
      * [gyroscopeInitialBiasX].
+     *
+     * @throws IllegalStateException if calibrator is currently running.
      */
     var gyroscopeInitialBiasX: Double? = null
-        private set
+        get() = field ?: initialBiasSeeder.gyroscope.x
+        @Throws(IllegalStateException::class)
+        set(value) {
+            check(!running)
+            field = value
+        }
 
     /**
-     * Gets y-coordinate of gyroscope bias used as an initial guess and expressed in radians per
-     * second (rad/s).
-     * This value is determined once the calibrator starts.
+     * Gets or sets y-coordinate of gyroscope bias used as an initial guess and expressed in radians
+     * per second (rad/s).
+     * If not set explicitly, it is seeded once the calibrator starts from the bias reported by the
+     * first measurement of the sensor and expressed in NED coordinates. A value set explicitly
+     * takes precedence and is kept when the calibrator is started or reset.
      * If [gyroscopeSensorType] is [GyroscopeSensorType.GYROSCOPE_UNCALIBRATED],
      * this will be equal to the value used internally by the device as part of the gyroscope
      * hardware calibration.
@@ -842,14 +892,23 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator private cons
      * [estimatedGyroscopeBiasY] will be equal to this value, otherwise [estimatedGyroscopeBiasY]
      * will be the estimated bias after solving calibration, which will differ from
      * [gyroscopeInitialBiasY].
+     *
+     * @throws IllegalStateException if calibrator is currently running.
      */
     var gyroscopeInitialBiasY: Double? = null
-        private set
+        get() = field ?: initialBiasSeeder.gyroscope.y
+        @Throws(IllegalStateException::class)
+        set(value) {
+            check(!running)
+            field = value
+        }
 
     /**
-     * Gets z-coordinate of gyroscope bias used as an initial guess and expressed in radians per
-     * second (rad/s).
-     * This value is determined once the calibrator starts.
+     * Gets or sets z-coordinate of gyroscope bias used as an initial guess and expressed in radians
+     * per second (rad/s).
+     * If not set explicitly, it is seeded once the calibrator starts from the bias reported by the
+     * first measurement of the sensor and expressed in NED coordinates. A value set explicitly
+     * takes precedence and is kept when the calibrator is started or reset.
      * If [gyroscopeSensorType] is [GyroscopeSensorType.GYROSCOPE_UNCALIBRATED],
      * this will be equal to the value used internally by the device as part of the gyroscope
      * hardware calibration.
@@ -860,9 +919,16 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator private cons
      * [estimatedGyroscopeBiasZ] will be equal to this value, otherwise [estimatedGyroscopeBiasZ]
      * will be the estimated bias after solving calibration, which will differ from
      * [gyroscopeInitialBiasZ].
+     *
+     * @throws IllegalStateException if calibrator is currently running.
      */
     var gyroscopeInitialBiasZ: Double? = null
-        private set
+        get() = field ?: initialBiasSeeder.gyroscope.z
+        @Throws(IllegalStateException::class)
+        set(value) {
+            check(!running)
+            field = value
+        }
 
     /**
      * Gets x-coordinate of gyroscope bias used as an initial guess.
@@ -1071,8 +1137,10 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator private cons
     }
 
     /**
-     * Gets X-coordinate of hard iron used as an initial guess and expressed in Teslas (T).
-     * This value is determined once the calibration starts.
+     * Gets or sets X-coordinate of hard iron used as an initial guess and expressed in Teslas (T).
+     * If not set explicitly, it is seeded once the calibrator starts from the bias reported by the
+     * first measurement of the sensor and expressed in NED coordinates. A value set explicitly
+     * takes precedence and is kept when the calibrator is started or reset.
      * If [magnetometerSensorType] is
      * [MagnetometerSensorType.MAGNETOMETER_UNCALIBRATED], this will be equal to
      * the value used internally by the device as part of the magnetometer hardware calibration.
@@ -1083,13 +1151,22 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator private cons
      * iron, and [estimatedMagnetometerHardIronX] will be equal to this value, otherwise
      * [estimatedMagnetometerHardIronX] will be the estimated hard iron after solving calibration,
      * which will differ from [magnetometerInitialHardIronX].
+     *
+     * @throws IllegalStateException if calibrator is currently running.
      */
     var magnetometerInitialHardIronX: Double? = null
-        private set
+        get() = field ?: initialBiasSeeder.magnetometer.x
+        @Throws(IllegalStateException::class)
+        set(value) {
+            check(!running)
+            field = value
+        }
 
     /**
-     * Gets Y-coordinate of hard iron used as an initial guess and expressed in Teslas (T).
-     * This value is determined once the calibration starts.
+     * Gets or sets Y-coordinate of hard iron used as an initial guess and expressed in Teslas (T).
+     * If not set explicitly, it is seeded once the calibrator starts from the bias reported by the
+     * first measurement of the sensor and expressed in NED coordinates. A value set explicitly
+     * takes precedence and is kept when the calibrator is started or reset.
      * If [magnetometerSensorType] is
      * [MagnetometerSensorType.MAGNETOMETER_UNCALIBRATED], this will be equal to
      * the value used internally by the device as part of the magnetometer hardware calibration.
@@ -1100,13 +1177,22 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator private cons
      * iron, and [estimatedMagnetometerHardIronY] will be equal to this value, otherwise
      * [estimatedMagnetometerHardIronY] will be the estimated hard iron after solving calibration,
      * which will differ from [magnetometerInitialHardIronY].
+     *
+     * @throws IllegalStateException if calibrator is currently running.
      */
     var magnetometerInitialHardIronY: Double? = null
-        private set
+        get() = field ?: initialBiasSeeder.magnetometer.y
+        @Throws(IllegalStateException::class)
+        set(value) {
+            check(!running)
+            field = value
+        }
 
     /**
-     * Gets Y-coordinate of hard iron used as an initial guess and expressed in Teslas (T).
-     * This value is determined once the calibration starts.
+     * Gets or sets Y-coordinate of hard iron used as an initial guess and expressed in Teslas (T).
+     * If not set explicitly, it is seeded once the calibrator starts from the bias reported by the
+     * first measurement of the sensor and expressed in NED coordinates. A value set explicitly
+     * takes precedence and is kept when the calibrator is started or reset.
      * If [magnetometerSensorType] is
      * [MagnetometerSensorType.MAGNETOMETER_UNCALIBRATED], this will be equal to
      * the value used internally by the device as part of the magnetometer hardware calibration.
@@ -1117,9 +1203,16 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator private cons
      * iron, and [estimatedMagnetometerHardIronZ] will be equal to this value, otherwise
      * [estimatedMagnetometerHardIronZ] will be the estimated hard iron after solving calibration,
      * which will differ from [magnetometerInitialHardIronZ].
+     *
+     * @throws IllegalStateException if calibrator is currently running.
      */
     var magnetometerInitialHardIronZ: Double? = null
-        private set
+        get() = field ?: initialBiasSeeder.magnetometer.z
+        @Throws(IllegalStateException::class)
+        set(value) {
+            check(!running)
+            field = value
+        }
 
     /**
      * Gets X-coordinate of hard iron used as an initial guess.
@@ -4273,9 +4366,20 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator private cons
      */
     @Throws(IllegalStateException::class)
     override fun start() {
-        super.start()
+        check(!running)
+
+        // gravity sensor is started first, so that a missing gravity sensor leaves nothing running
         if (isGravityNormEstimated) {
             gravityNormEstimator.start()
+        }
+
+        try {
+            super.start()
+        } catch (e: Exception) {
+            if (gravityNormEstimator.running) {
+                gravityNormEstimator.stop()
+            }
+            throw e
         }
     }
 
@@ -4283,15 +4387,14 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator private cons
      * Stops calibrator.
      * When this is called, no more accelerometer, gyroscope or gravity measurements are collected.
      *
-     * @param running specifies the running parameter to be set. This is true when stop occurs
-     * internally during measurement collection to start solving calibration, otherwise is false
-     * when calling public [stop] method.
+     * @param automatic true when stop occurs internally during measurement collection because
+     * enough measurements were collected, false when calling public [stop] method.
      */
-    override fun internalStop(running: Boolean) {
+    override fun internalStop(automatic: Boolean) {
         if (gravityNormEstimator.running) {
             gravityNormEstimator.stop()
         }
-        super.internalStop(running)
+        super.internalStop(automatic)
     }
 
     /**
@@ -4299,59 +4402,33 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator private cons
      * (if either calibrator is already running or enough measurements are available).
      * This is called when calibration occurs automatically when enough measurements are collected.
      * When calling [calibrate] method, pre-requisites are checked before calling this method.
+     * This is executed on the solve executor and does not notify listeners.
      */
-    @Throws(IllegalStateException::class)
-    override fun internalCalibrate(): Boolean {
-        return try {
-            calibrationSolvingStartedListener?.onCalibrationSolvingStarted(this)
-            accelerometerInternalCalibrator?.calibrate()
+    @Throws(NavigationException::class)
+    override fun internalCalibrate() {
+        accelerometerInternalCalibrator?.calibrate()
 
-            // once accelerometer is calibrated, build gyroscope calibrator using estimated
-            // accelerometer parameters
-            gyroscopeInternalCalibrator = buildGyroscopeInternalCalibrator()
-            gyroscopeInternalCalibrator?.calibrate()
+        // once accelerometer is calibrated, build gyroscope calibrator using estimated
+        // accelerometer parameters
+        gyroscopeInternalCalibrator = buildGyroscopeInternalCalibrator()
+        gyroscopeInternalCalibrator?.calibrate()
 
-            magnetometerInternalCalibrator?.calibrate()
-
-            calibrationCompletedListener?.onCalibrationCompleted(this)
-            running = false
-            true
-        } catch (e: NavigationException) {
-            Log.e(
-                StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator::class.qualifiedName,
-                "Calibration estimation failed",
-                e
-            )
-            errorListener?.onError(
-                this,
-                CalibratorErrorReason.NUMERICAL_INSTABILITY_DURING_CALIBRATION
-            )
-            running = false
-            false
-        }
+        magnetometerInternalCalibrator?.calibrate()
     }
 
     /**
      * Resets calibrator to its initial state.
      */
     override fun reset() {
+        // explicit initial biases are kept, seeded ones are taken again from the first measurement
+        initialBiasSeeder.reset()
         accelerometerMeasurements.clear()
         gyroscopeMeasurements.clear()
         magnetometerMeasurements.clear()
 
-        gravityNorm = null
+        // gravity norm obtained from a location is kept, otherwise it is estimated on start
+        gravityNorm = location?.let { GravityHelper.getGravityNormForLocation(it) }
         accelerometerResultUnreliable = false
-        accelerometerInitialBiasX = null
-        accelerometerInitialBiasY = null
-        accelerometerInitialBiasZ = null
-
-        gyroscopeInitialBiasX = null
-        gyroscopeInitialBiasY = null
-        gyroscopeInitialBiasZ = null
-
-        magnetometerInitialHardIronX = null
-        magnetometerInitialHardIronY = null
-        magnetometerInitialHardIronZ = null
 
         accelerometerInternalCalibrator = null
         gyroscopeInternalCalibrator = null
@@ -4377,9 +4454,11 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator private cons
                     && magnetometerMeasurements >= reqMeasurements
 
         if (isReadyToCalibrate) {
-            readyToSolveCalibrationListener?.onReadyToSolveCalibration(
-                this@StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator
-            )
+            notifyOnCallbackThread {
+                readyToSolveCalibrationListener?.onReadyToSolveCalibration(
+                    this@StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator
+                )
+            }
 
             // stop internal generator since no more measurements need to be collected
             internalStop(true)
@@ -4390,7 +4469,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator private cons
 
             if (solveCalibrationWhenEnoughMeasurements) {
                 // execute calibration
-                internalCalibrate()
+                solve()
             }
         }
     }

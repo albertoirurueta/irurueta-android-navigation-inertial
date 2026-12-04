@@ -340,7 +340,9 @@ class InternalAccelerometerCalibratorBuilder private constructor(
      * Builds an internal accelerometer calibrator based on all provided parameters.
      *
      * @return an internal accelerometer calibrator.
-     * @throws IllegalStateException if no suitable calibrator can be built.
+     * @throws IllegalStateException if no suitable calibrator can be built, or if the initial
+     * bias is assumed to be ground truth but no value was provided (it is never replaced by
+     * zero).
      */
     @Throws(IllegalStateException::class)
     fun build(): AccelerometerNonLinearCalibrator {
@@ -367,9 +369,9 @@ class InternalAccelerometerCalibratorBuilder private constructor(
                     location.toNEDPosition(),
                     measurements,
                     isCommonAxisUsed,
-                    initialBiasX ?: 0.0,
-                    initialBiasY ?: 0.0,
-                    initialBiasZ ?: 0.0,
+                    requireGroundTruthInitialBiasX(),
+                    requireGroundTruthInitialBiasY(),
+                    requireGroundTruthInitialBiasZ(),
                     initialSx,
                     initialSy,
                     initialSz,
@@ -386,9 +388,9 @@ class InternalAccelerometerCalibratorBuilder private constructor(
                     gravityNorm,
                     measurements,
                     isCommonAxisUsed,
-                    initialBiasX ?: 0.0,
-                    initialBiasY ?: 0.0,
-                    initialBiasZ ?: 0.0,
+                    requireGroundTruthInitialBiasX(),
+                    requireGroundTruthInitialBiasY(),
+                    requireGroundTruthInitialBiasZ(),
                     initialSx,
                     initialSy,
                     initialSz,
@@ -485,9 +487,9 @@ class InternalAccelerometerCalibratorBuilder private constructor(
             robustMethod
         )
         result.setBiasCoordinates(
-            initialBiasX ?: 0.0,
-            initialBiasY ?: 0.0,
-            initialBiasZ ?: 0.0
+            requireGroundTruthInitialBiasX(),
+            requireGroundTruthInitialBiasY(),
+            requireGroundTruthInitialBiasZ()
         )
         result.setInitialScalingFactorsAndCrossCouplingErrors(
             initialSx, initialSy, initialSz,
@@ -572,9 +574,9 @@ class InternalAccelerometerCalibratorBuilder private constructor(
             robustMethod
         )
         result.setBiasCoordinates(
-            initialBiasX ?: 0.0,
-            initialBiasY ?: 0.0,
-            initialBiasZ ?: 0.0
+            requireGroundTruthInitialBiasX(),
+            requireGroundTruthInitialBiasY(),
+            requireGroundTruthInitialBiasZ()
         )
         result.setInitialScalingFactorsAndCrossCouplingErrors(
             initialSx, initialSy, initialSz,
@@ -826,6 +828,45 @@ class InternalAccelerometerCalibratorBuilder private constructor(
             qualityScores[index] = qualityScoreMapper.map(measurement)
         }
         return qualityScores
+    }
+
+    /**
+     * Gets the X-coordinate of the initial bias, which is assumed to be the true value.
+     *
+     * @return X-coordinate of the ground truth initial bias.
+     * @throws IllegalStateException if no initial bias value was provided.
+     */
+    @Throws(IllegalStateException::class)
+    private fun requireGroundTruthInitialBiasX(): Double {
+        return checkNotNull(initialBiasX) {
+            "Initial bias must be provided when it is assumed to be ground truth"
+        }
+    }
+
+    /**
+     * Gets the Y-coordinate of the initial bias, which is assumed to be the true value.
+     *
+     * @return Y-coordinate of the ground truth initial bias.
+     * @throws IllegalStateException if no initial bias value was provided.
+     */
+    @Throws(IllegalStateException::class)
+    private fun requireGroundTruthInitialBiasY(): Double {
+        return checkNotNull(initialBiasY) {
+            "Initial bias must be provided when it is assumed to be ground truth"
+        }
+    }
+
+    /**
+     * Gets the Z-coordinate of the initial bias, which is assumed to be the true value.
+     *
+     * @return Z-coordinate of the ground truth initial bias.
+     * @throws IllegalStateException if no initial bias value was provided.
+     */
+    @Throws(IllegalStateException::class)
+    private fun requireGroundTruthInitialBiasZ(): Double {
+        return checkNotNull(initialBiasZ) {
+            "Initial bias must be provided when it is assumed to be ground truth"
+        }
     }
 
     companion object {

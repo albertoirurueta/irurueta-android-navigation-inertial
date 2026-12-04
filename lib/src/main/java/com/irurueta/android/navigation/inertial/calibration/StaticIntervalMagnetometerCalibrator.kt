@@ -18,7 +18,6 @@ package com.irurueta.android.navigation.inertial.calibration
 
 import android.content.Context
 import android.location.Location
-import android.util.Log
 import com.irurueta.algebra.Matrix
 import com.irurueta.android.navigation.inertial.calibration.builder.InternalMagnetometerCalibratorBuilder
 import com.irurueta.android.navigation.inertial.calibration.intervals.measurements.MagnetometerMeasurementGenerator
@@ -298,9 +297,11 @@ class StaticIntervalMagnetometerCalibrator private constructor(
             // check if enough measurements have been collected
             val isReadyToCalibrate = measurementsSize >= reqMeasurements
             if (isReadyToCalibrate) {
-                readyToSolveCalibrationListener?.onReadyToSolveCalibration(
-                    this@StaticIntervalMagnetometerCalibrator
-                )
+                notifyOnCallbackThread {
+                    readyToSolveCalibrationListener?.onReadyToSolveCalibration(
+                        this@StaticIntervalMagnetometerCalibrator
+                    )
+                }
 
                 // stop internal generator since no more measurements need to be collected
                 internalStop(true)
@@ -310,10 +311,16 @@ class StaticIntervalMagnetometerCalibrator private constructor(
 
                 if (solveCalibrationWhenEnoughMeasurements) {
                     // execute calibration
-                    internalCalibrate()
+                    solve()
                 }
             }
         }
+
+    /**
+     * Seeds initial biases from the bias reported by Android with the first measurement of
+     * each sensor, unless they have been explicitly set.
+     */
+    private val initialBiasSeeder = InitialBiasSeeder()
 
     /**
      * Internal generator to generate measurements for calibration.
@@ -333,6 +340,10 @@ class StaticIntervalMagnetometerCalibrator private constructor(
         generatorDynamicIntervalSkippedListener,
         generatorGeneratedMeasurementListener
     )
+
+    init {
+        generator.initialBiasSeeder = initialBiasSeeder
+    }
 
     /**
      * Internal calibrator used to solve the calibration parameters once enough measurements are
@@ -355,8 +366,10 @@ class StaticIntervalMagnetometerCalibrator private constructor(
         get() = location == null || timestamp == null
 
     /**
-     * Gets X-coordinate of hard iron used as an initial guess and expressed in Teslas (T).
-     * This value is determined once the calibration starts.
+     * Gets or sets X-coordinate of hard iron used as an initial guess and expressed in Teslas (T).
+     * If not set explicitly, it is seeded once the calibrator starts from the bias reported by the
+     * first measurement of the sensor and expressed in NED coordinates. A value set explicitly
+     * takes precedence and is kept when the calibrator is started or reset.
      * If [magnetometerSensorType] is
      * [MagnetometerSensorType.MAGNETOMETER_UNCALIBRATED], this will be equal to
      * the value used internally by the device as part of the magnetometer hardware calibration.
@@ -367,13 +380,22 @@ class StaticIntervalMagnetometerCalibrator private constructor(
      * iron, and [estimatedMagnetometerHardIronX] will be equal to this value, otherwise
      * [estimatedMagnetometerHardIronX] will be the estimated hard iron after solving calibration,
      * which will differ from [magnetometerInitialHardIronX].
+     *
+     * @throws IllegalStateException if calibrator is currently running.
      */
     var magnetometerInitialHardIronX: Double? = null
-        private set
+        get() = field ?: initialBiasSeeder.magnetometer.x
+        @Throws(IllegalStateException::class)
+        set(value) {
+            check(!running)
+            field = value
+        }
 
     /**
-     * Gets Y-coordinate of hard iron used as an initial guess and expressed in Teslas (T).
-     * This value is determined once the calibration starts.
+     * Gets or sets Y-coordinate of hard iron used as an initial guess and expressed in Teslas (T).
+     * If not set explicitly, it is seeded once the calibrator starts from the bias reported by the
+     * first measurement of the sensor and expressed in NED coordinates. A value set explicitly
+     * takes precedence and is kept when the calibrator is started or reset.
      * If [magnetometerSensorType] is
      * [MagnetometerSensorType.MAGNETOMETER_UNCALIBRATED], this will be equal to
      * the value used internally by the device as part of the magnetometer hardware calibration.
@@ -384,13 +406,22 @@ class StaticIntervalMagnetometerCalibrator private constructor(
      * iron, and [estimatedMagnetometerHardIronY] will be equal to this value, otherwise
      * [estimatedMagnetometerHardIronY] will be the estimated hard iron after solving calibration,
      * which will differ from [magnetometerInitialHardIronY].
+     *
+     * @throws IllegalStateException if calibrator is currently running.
      */
     var magnetometerInitialHardIronY: Double? = null
-        private set
+        get() = field ?: initialBiasSeeder.magnetometer.y
+        @Throws(IllegalStateException::class)
+        set(value) {
+            check(!running)
+            field = value
+        }
 
     /**
-     * Gets Y-coordinate of hard iron used as an initial guess and expressed in Teslas (T).
-     * This value is determined once the calibration starts.
+     * Gets or sets Y-coordinate of hard iron used as an initial guess and expressed in Teslas (T).
+     * If not set explicitly, it is seeded once the calibrator starts from the bias reported by the
+     * first measurement of the sensor and expressed in NED coordinates. A value set explicitly
+     * takes precedence and is kept when the calibrator is started or reset.
      * If [magnetometerSensorType] is
      * [MagnetometerSensorType.MAGNETOMETER_UNCALIBRATED], this will be equal to
      * the value used internally by the device as part of the magnetometer hardware calibration.
@@ -401,9 +432,16 @@ class StaticIntervalMagnetometerCalibrator private constructor(
      * iron, and [estimatedMagnetometerHardIronZ] will be equal to this value, otherwise
      * [estimatedMagnetometerHardIronZ] will be the estimated hard iron after solving calibration,
      * which will differ from [magnetometerInitialHardIronZ].
+     *
+     * @throws IllegalStateException if calibrator is currently running.
      */
     var magnetometerInitialHardIronZ: Double? = null
-        private set
+        get() = field ?: initialBiasSeeder.magnetometer.z
+        @Throws(IllegalStateException::class)
+        set(value) {
+            check(!running)
+            field = value
+        }
 
     /**
      * Gets X-coordinate of hard iron used as an initial guess.
@@ -1571,39 +1609,20 @@ class StaticIntervalMagnetometerCalibrator private constructor(
      * (if either calibrator is already running or enough measurements are available).
      * This is called when calibration occurs automatically when enough measurements are collected.
      * When calling [calibrate] method, pre-requisites are checked before calling this method.
+     * This is executed on the solve executor and does not notify listeners.
      */
-    @Throws(IllegalStateException::class)
-    override fun internalCalibrate(): Boolean {
-        return try {
-            calibrationSolvingStartedListener?.onCalibrationSolvingStarted(this)
-            magnetometerInternalCalibrator?.calibrate()
-            calibrationCompletedListener?.onCalibrationCompleted(this)
-            running = false
-            true
-        } catch (e: NavigationException) {
-            Log.e(
-                StaticIntervalMagnetometerCalibrator::class.qualifiedName,
-                "Calibration estimation failed",
-                e
-            )
-            errorListener?.onError(
-                this,
-                CalibratorErrorReason.NUMERICAL_INSTABILITY_DURING_CALIBRATION
-            )
-            running = false
-            false
-        }
+    @Throws(NavigationException::class)
+    override fun internalCalibrate() {
+        magnetometerInternalCalibrator?.calibrate()
     }
 
     /**
      * Resets calibrator to its initial state.
      */
     override fun reset() {
+        // explicit initial biases are kept, seeded ones are taken again from the first measurement
+        initialBiasSeeder.reset()
         magnetometerMeasurements.clear()
-
-        magnetometerInitialHardIronX = null
-        magnetometerInitialHardIronY = null
-        magnetometerInitialHardIronZ = null
 
         magnetometerInternalCalibrator = null
 

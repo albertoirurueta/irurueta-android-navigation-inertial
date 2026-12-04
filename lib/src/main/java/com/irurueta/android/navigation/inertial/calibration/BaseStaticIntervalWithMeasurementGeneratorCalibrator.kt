@@ -17,6 +17,8 @@
 package com.irurueta.android.navigation.inertial.calibration
 
 import android.content.Context
+import android.os.Handler
+import android.util.Log
 import com.irurueta.android.navigation.inertial.calibration.StaticIntervalWithMeasurementGeneratorCalibrator.OnCalibrationCompletedListener
 import com.irurueta.android.navigation.inertial.calibration.StaticIntervalWithMeasurementGeneratorCalibrator.OnCalibrationSolvingStartedListener
 import com.irurueta.android.navigation.inertial.calibration.StaticIntervalWithMeasurementGeneratorCalibrator.OnDynamicIntervalDetectedListener
@@ -34,7 +36,9 @@ import com.irurueta.android.navigation.inertial.collectors.SensorDelay
 import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorType
 import com.irurueta.navigation.inertial.calibration.intervals.TriadStaticIntervalDetector
 import com.irurueta.units.Acceleration
+import com.irurueta.navigation.NavigationException
 import com.irurueta.units.Time
+import java.util.concurrent.Executor
 
 /**
  * Base class for static interval calibrators, which detects static period of accelerometer
@@ -96,11 +100,51 @@ abstract class BaseStaticIntervalWithMeasurementGeneratorCalibrator<
     abstract override val isReadyToSolveCalibration: Boolean
 
     /**
-     * Indicates whether calibrator is running.
+     * Indicates whether calibrator is running, that is, collecting measurements.
      * While calibrator is running, calibrator parameters cannot be changed.
+     * Once enough measurements are collected and calibrator stops automatically, this is false and
+     * calibration can be solved with [calibrate] without calling [stop].
      */
     override var running: Boolean = false
         protected set
+
+    private val solveDispatcher = CalibrationSolveDispatcher()
+
+    /**
+     * Indicates whether a calibration solve is currently in progress.
+     * While solving, calibrator cannot be started and [solveExecutor] and [callbackHandler]
+     * cannot be changed.
+     */
+    val isSolving: Boolean
+        get() = solveDispatcher.solving
+
+    /**
+     * Gets or sets the executor where the (potentially slow) calibration solving is run, so that
+     * the thread where results are notified is never blocked.
+     * By default a single daemon thread is used, which is created on demand and released when
+     * calibrator is stopped while idle.
+     *
+     * @throws IllegalStateException if set while a solve is in progress.
+     */
+    var solveExecutor: Executor
+        get() = solveDispatcher.executor
+        @Throws(IllegalStateException::class)
+        set(value) {
+            solveDispatcher.executor = value
+        }
+
+    /**
+     * Gets or sets the handler where ready to solve, stopped, solving started, completed and
+     * error (when solving) events are notified. By default it is bound to the main looper.
+     *
+     * @throws IllegalStateException if set while a solve is in progress.
+     */
+    var callbackHandler: Handler
+        get() = solveDispatcher.handler
+        @Throws(IllegalStateException::class)
+        set(value) {
+            solveDispatcher.handler = value
+        }
 
     /**
      * Gets or sets length of number of samples to keep within the window being processed to
@@ -416,67 +460,136 @@ abstract class BaseStaticIntervalWithMeasurementGeneratorCalibrator<
      * once enough measurements are collected, otherwise a call to [calibrate] must be done to solve
      * calibration.
      *
-     * @throws IllegalStateException if calibrator is already running or magnetometer sensor is
-     * missing.
+     * Starting is atomic: if it fails, calibrator is left stopped, with nothing registered.
+     *
+     * @throws IllegalStateException if calibrator is already running, a calibration solve is in
+     * progress or a sensor is missing.
      */
     @Throws(IllegalStateException::class)
     override fun start() {
         check(!running)
+        check(!isSolving)
 
         reset()
 
         running = true
-        generator.start()
+        try {
+            generator.start()
+        } catch (e: Exception) {
+            // start must be atomic: leave nothing running or registered
+            generator.stop()
+            running = false
+            throw e
+        }
     }
 
     /**
      * Stops calibrator.
      * When this is called, no more sensor measurements are collected.
+     * If a calibration solve is in progress, its result is discarded and neither completion nor
+     * error is notified.
+     * The default solve executor is released when idle.
      */
     override fun stop() {
+        // a solve in progress is discarded: its result is never notified
+        solveDispatcher.cancel()
         internalStop(false)
+        solveDispatcher.shutdownIfIdle()
     }
 
     /**
-     * Solves calibration using collected measurements.
+     * Starts solving calibration using collected measurements on [solveExecutor], so that the
+     * calling thread is not blocked.
      * This must be explicitly called after enough measurements are collected if
      * [solveCalibrationWhenEnoughMeasurements] is false.
+     * Solving started, completion and numerical errors are notified on [callbackHandler] using
+     * [calibrationSolvingStartedListener], [calibrationCompletedListener] and [errorListener].
+     * Calibration can be solved whenever enough measurements have been collected and calibrator is
+     * not collecting measurements anymore (either because [stop] was called or because calibrator
+     * automatically stopped once enough measurements were collected), without needing to call
+     * [stop] first.
      *
-     * @return true if calibration completes successfully, false if a numerical error occurs while
-     * solving calibration (which is notified using provided [errorListener].
-     * @throws IllegalStateException if calibrator is already running or not enough measurements
-     * have already been collected.
+     * @return true when solving has been started. Its outcome is notified using listeners.
+     *
+     * @throws IllegalStateException if calibrator is still collecting measurements ([running]),
+     * not enough measurements have been collected or a solve is already in progress.
      */
     @Throws(IllegalStateException::class)
     override fun calibrate(): Boolean {
         check(!running)
         check(isReadyToSolveCalibration)
+        check(!isSolving)
 
-        return internalCalibrate()
+        return solve()
+    }
+
+    /**
+     * Solves calibration on [solveExecutor] while keeping track that a solve is in progress, so
+     * that it cannot be reentered nor calibrator started meanwhile.
+     *
+     * @return true if solving has been started, false if a solve was already in progress.
+     */
+    protected fun solve(): Boolean {
+        @Suppress("UNCHECKED_CAST")
+        val calibrator = this as C
+        return solveDispatcher.start({
+            solveDispatcher.post { calibrationSolvingStartedListener?.onCalibrationSolvingStarted(calibrator) }
+            try {
+                internalCalibrate()
+                true
+            } catch (e: NavigationException) {
+                Log.e(this::class.qualifiedName, "Calibration estimation failed", e)
+                false
+            }
+        }, { success ->
+            if (success) {
+                calibrationCompletedListener?.onCalibrationCompleted(calibrator)
+            } else {
+                errorListener?.onError(
+                    calibrator,
+                    CalibratorErrorReason.NUMERICAL_INSTABILITY_DURING_CALIBRATION
+                )
+            }
+        })
+    }
+
+    /**
+     * Notifies an event on [callbackHandler] (immediately if already on its thread).
+     *
+     * @param event event to be notified.
+     */
+    protected fun notifyOnCallbackThread(event: () -> Unit) {
+        solveDispatcher.post(event)
     }
 
     /**
      * Stops calibrator.
      * When this is called, no more magnetometer measurements are collected.
      *
-     * @param running specifies the running parameter to be set. This is true when stop occurs
-     * internally during measurement collection to start solving calibration, otherwise is false
+     * After this call [running] is always false, since it only means "collecting measurements".
+     *
+     * @param automatic true when stop occurs internally during measurement collection because
+     * enough measurements were collected (calibrator is then stopped and ready to solve), false
      * when calling public [stop] method.
      */
-    protected open fun internalStop(running: Boolean) {
+    protected open fun internalStop(automatic: Boolean) {
         generator.stop()
-        this.running = running
+        running = false
 
         @Suppress("UNCHECKED_CAST")
-        stoppedListener?.onStopped(this as C)
+        val calibrator = this as C
+        notifyOnCallbackThread { stoppedListener?.onStopped(calibrator) }
     }
 
     /**
      * Internally solves calibration using collected measurements without checking pre-requisites
      * (if either calibrator is already running or enough measurements are available).
+     * This is executed on [solveExecutor], so it must not notify listeners.
+     *
+     * @throws NavigationException if a numerical error occurs while solving.
      */
-    @Throws(IllegalStateException::class)
-    protected abstract fun internalCalibrate(): Boolean
+    @Throws(NavigationException::class)
+    protected abstract fun internalCalibrate()
 
     /**
      * Resets calibrator to its initial state.

@@ -27,6 +27,7 @@ import com.irurueta.android.testutils.callPrivateFuncWithResult
 import com.irurueta.android.testutils.getPrivateProperty
 import com.irurueta.android.testutils.setPrivateProperty
 import com.irurueta.navigation.inertial.BodyKinematicsAndMagneticFluxDensity
+import com.irurueta.navigation.inertial.BodyKinematics
 import com.irurueta.navigation.inertial.BodyMagneticFluxDensity
 import com.irurueta.navigation.inertial.calibration.StandardDeviationBodyMagneticFluxDensity
 import com.irurueta.navigation.inertial.calibration.TimeIntervalEstimator
@@ -3289,6 +3290,32 @@ class MagnetometerMeasurementGeneratorProcessorTest {
             magneticFluxDensity.by, 0.0)
         assertEquals(MagneticFluxDensityConverter.microTeslaToTesla(-bz.toDouble()),
             magneticFluxDensity.bz, 0.0)
+    }
+
+    @Test
+    fun processAccelerometerMeasurement_whenBiasPresent_usesRawSpecificForce() {
+        val processor = MagnetometerMeasurementGeneratorProcessor()
+
+        val kinematics: BodyKinematics? = processor.getPrivateProperty("kinematics")
+        requireNotNull(kinematics)
+
+        val ax = 1.5f
+        val ay = 2.5f
+        val az = 9.5f
+        // bias is different from zero and must not be subtracted from calibration measurements
+        val bx = 0.1f
+        val by = 0.2f
+        val bz = 0.3f
+        val measurement = AccelerometerSensorMeasurement(
+            ax, ay, az, bx, by, bz, System.nanoTime(),
+            SensorAccuracy.HIGH, AccelerometerSensorType.ACCELEROMETER_UNCALIBRATED
+        )
+        processor.processAccelerometerMeasurement(measurement)
+
+        // ENU to NED: x and y are swapped and z is negated
+        assertEquals(ay.toDouble(), kinematics.fx, 0.0)
+        assertEquals(ax.toDouble(), kinematics.fy, 0.0)
+        assertEquals(-az.toDouble(), kinematics.fz, 0.0)
     }
 
     private companion object {

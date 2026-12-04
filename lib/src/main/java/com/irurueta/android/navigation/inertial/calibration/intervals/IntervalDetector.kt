@@ -17,6 +17,7 @@
 package com.irurueta.android.navigation.inertial.calibration.intervals
 
 import android.content.Context
+import com.irurueta.android.navigation.inertial.calibration.InitialBiasSeeder
 import com.irurueta.android.navigation.inertial.collectors.SensorCollector
 import com.irurueta.android.navigation.inertial.collectors.SensorDelay
 import com.irurueta.navigation.inertial.calibration.TimeIntervalEstimator
@@ -892,6 +893,13 @@ abstract class IntervalDetector<I : IntervalDetector<I, S, U, M, T, D, L>,
         private set
 
     /**
+     * Seeder notified with the first measurement of each run, so that initial biases can be taken
+     * from the bias reported by Android. Measurements are still processed using raw
+     * (uncompensated) values.
+     */
+    internal var initialBiasSeeder: InitialBiasSeeder? = null
+
+    /**
      * Gets status of interval detector.
      * Initially the interval detector will be idle.
      * Once it starts, it will start the initialization phase, and once
@@ -914,6 +922,8 @@ abstract class IntervalDetector<I : IntervalDetector<I, S, U, M, T, D, L>,
 
         running = true
         if (!collector.start()) {
+            // start is atomic: a failed start leaves the detector stopped
+            running = false
             throw IllegalStateException("Unavailable sensor")
         }
     }

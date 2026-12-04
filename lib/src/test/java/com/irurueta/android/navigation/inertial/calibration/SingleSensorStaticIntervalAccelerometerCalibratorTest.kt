@@ -88,6 +88,7 @@ import io.mockk.justRun
 import io.mockk.mockkStatic
 import io.mockk.spyk
 import io.mockk.verify
+import java.util.concurrent.Executor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -2376,7 +2377,7 @@ class SingleSensorStaticIntervalAccelerometerCalibratorTest {
         }
 
         assertEquals(reqMeasurements, calibrator.measurements.size)
-        assertTrue(calibrator.running)
+        assertFalse(calibrator.running)
         verify(exactly = 1) { intervalDetectorSpy.stop() }
         verify(exactly = 1) { gravityNormEstimatorSpy.stop() }
 
@@ -2468,7 +2469,7 @@ class SingleSensorStaticIntervalAccelerometerCalibratorTest {
         }
 
         assertEquals(reqMeasurements, calibrator.measurements.size)
-        assertTrue(calibrator.running)
+        assertFalse(calibrator.running)
         verify(exactly = 1) { readyToSolveCalibrationListener.onReadyToSolveCalibration(calibrator) }
         verify(exactly = 1) { stoppedListener.onStopped(calibrator) }
 
@@ -2499,6 +2500,7 @@ class SingleSensorStaticIntervalAccelerometerCalibratorTest {
             location = location,
             solveCalibrationWhenEnoughMeasurements = true
         )
+        calibrator.solveExecutor = Executor { it.run() }
 
         assertFalse(calibrator.isCommonAxisUsed)
         assertFalse(calibrator.isGroundTruthInitialBias)
@@ -2650,6 +2652,7 @@ class SingleSensorStaticIntervalAccelerometerCalibratorTest {
                 calibrationCompletedListener = calibrationCompletedListener,
                 errorListener = errorListener
             )
+            calibrator.solveExecutor = Executor { it.run() }
 
             assertFalse(calibrator.isCommonAxisUsed)
             assertFalse(calibrator.isGroundTruthInitialBias)
@@ -3988,7 +3991,7 @@ class SingleSensorStaticIntervalAccelerometerCalibratorTest {
         calibrator.start()
 
         // check
-        assertNull(calibrator.gravityNorm)
+        assertEquals(gravityNorm, calibrator.gravityNorm)
         assertFalse(calibrator.resultUnreliable)
         assertEquals(0.0, calibrator.initialBiasX, 0.0)
         assertEquals(0.0, calibrator.initialBiasY, 0.0)
@@ -4247,6 +4250,7 @@ class SingleSensorStaticIntervalAccelerometerCalibratorTest {
             calibrationSolvingStartedListener = calibrationSolvingStartedListener,
             calibrationCompletedListener = calibrationCompletedListener
         )
+        calibrator.solveExecutor = Executor { it.run() }
 
         (1..13).forEach { _ ->
             calibrator.measurements.add(measurement)
@@ -4281,6 +4285,7 @@ class SingleSensorStaticIntervalAccelerometerCalibratorTest {
             }.returns(1)
 
             val calibrator = SingleSensorStaticIntervalAccelerometerCalibrator(context)
+            calibrator.solveExecutor = Executor { it.run() }
 
             (1..13).forEach { _ ->
                 calibrator.measurements.add(measurement)
@@ -4292,7 +4297,7 @@ class SingleSensorStaticIntervalAccelerometerCalibratorTest {
             every { internalCalibrator.calibrate() }.throws(CalibrationException())
             calibrator.setPrivateProperty("internalCalibrator", internalCalibrator)
 
-            assertFalse(calibrator.calibrate())
+            assertTrue(calibrator.calibrate())
 
             assertFalse(calibrator.running)
         }
@@ -4314,6 +4319,7 @@ class SingleSensorStaticIntervalAccelerometerCalibratorTest {
                     context,
                     errorListener = errorListener
                 )
+            calibrator.solveExecutor = Executor { it.run() }
 
             (1..13).forEach { _ ->
                 calibrator.measurements.add(measurement)
@@ -4325,7 +4331,7 @@ class SingleSensorStaticIntervalAccelerometerCalibratorTest {
             every { internalCalibrator.calibrate() }.throws(CalibrationException())
             calibrator.setPrivateProperty("internalCalibrator", internalCalibrator)
 
-            assertFalse(calibrator.calibrate())
+            assertTrue(calibrator.calibrate())
 
             assertFalse(calibrator.running)
             verify(exactly = 1) {

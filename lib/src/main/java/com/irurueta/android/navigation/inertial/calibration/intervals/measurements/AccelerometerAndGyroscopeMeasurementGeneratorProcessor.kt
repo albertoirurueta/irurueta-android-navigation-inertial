@@ -539,6 +539,8 @@ class AccelerometerAndGyroscopeMeasurementGeneratorProcessor(
     fun processGyroscopeMeasurement(
         measurement: GyroscopeSensorMeasurement
     ) {
+        initialBiasSeeder?.onGyroscopeMeasurement(measurement)
+
         // convert from device ENU coordinates to local plane NED coordinates
         measurement.toNed(nedGyroscopeMeasurement)
         nedGyroscopeMeasurement.toRawTriad(angularSpeedTriad)

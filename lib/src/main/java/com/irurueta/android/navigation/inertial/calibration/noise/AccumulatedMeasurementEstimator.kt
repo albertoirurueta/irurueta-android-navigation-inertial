@@ -323,6 +323,8 @@ abstract class AccumulatedMeasurementEstimator<E : AccumulatedMeasurementEstimat
 
         running = true
         if (!collector.start()) {
+            // start is atomic: a failed start leaves the estimator stopped
+            running = false
             throw IllegalStateException("Unavailable sensor")
         }
     }
