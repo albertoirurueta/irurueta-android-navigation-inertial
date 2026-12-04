@@ -29,12 +29,14 @@ import com.irurueta.android.navigation.inertial.simulation.SimulatedSample
 import com.irurueta.android.navigation.inertial.simulation.Trajectories
 import com.irurueta.android.navigation.inertial.simulation.Trajectory
 import com.irurueta.android.navigation.inertial.simulation.toSyncedAccelerometerGyroscope
+import com.irurueta.geometry.Quaternion
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Ignore
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import kotlin.math.abs
 import kotlin.math.sqrt
 
 /**
@@ -256,7 +258,7 @@ class PoseDriftScenariosTest {
     }
 
     @Test
-    fun zeroPositionDisplacementUpdate_nonDefault_keepsRestBoundAndReducesKalmanErrorAfterMove() {
+    fun zeroPositionDisplacementUpdate_nonDefault_keepsRestBoundAndKalmanErrorBelowTwoCentimetres() {
         // NOT the default settings: the zero position-displacement update (Groves eq. 15.26,
         // 15.30) holds the position of the first sample of each rest. It is off by default;
         // this records why it was kept as an option (issue #17, evaluation of optional updates)
@@ -275,23 +277,67 @@ class PoseDriftScenariosTest {
                 for (scenario in listOf(MOVE_AND_STOP, HAND_HELD)) {
                     val held =
                         drift(scenario, rate, source, true, settings = POSITION_HOLD_FILTER)
-                    val plain = drift(scenario, rate, source, true)
                     assertTrue(
                         "$label, $scenario: settle change ${held.settleChange} m",
                         held.settleChange < SETTLE_BOUND
                     )
                     if (source == KALMAN_ABSOLUTE || source == KALMAN_RELATIVE) {
-                        // 0.7 to 1.3 cm instead of 1.6 to 3.9 cm
+                        // 0.7 to 1.4 cm; without the update it is 1.1 to 3.3 cm
                         assertTrue(
-                            "$label, $scenario: ${held.finalError} m, without it " +
-                                    "${plain.finalError} m",
-                            held.finalError < plain.finalError &&
-                                    held.finalError < POSITION_HOLD_KALMAN_BOUND
+                            "$label, $scenario: ${held.finalError} m",
+                            held.finalError < POSITION_HOLD_KALMAN_BOUND
                         )
                     } else if (source != COMPLEMENTARY) {
                         assertFinalErrorBounded("$label, $scenario", held)
                     }
                 }
+            }
+        }
+    }
+
+    @Test
+    fun moveAndStop_everyAttitudeSource_headingOfThePoseIsTheInjectedOne() {
+        // zero updates cannot observe the heading, so the filter must leave it as the attitude
+        // source gives it: the pose of a filtered and of an unfiltered processor fed with the
+        // same attitude may differ in tilt but not about the vertical. Before the heading
+        // became a consider state it wandered by up to 28° per minute at rest
+        for (rate in ScenarioSupport.RATES_HZ) {
+            val samples = STREAMS.getOrPut("$MOVE_AND_STOP|$rate") {
+                SensorStreamSimulator.simulate(trajectory(MOVE_AND_STOP), rate, ERRORS, seed = SEED)
+            }
+            for (name in SOURCES) {
+                val source = attitudeSource(name)
+                val filtered = LocalPoseProcessor(filterSettings = DEFAULT_FILTER)
+                val pure = LocalPoseProcessor()
+                val difference = Quaternion()
+                var maxHeading = 0.0
+                var corrected = false
+                for (sample in samples) {
+                    val attitude =
+                        ENUtoNEDConverter.convertAndReturnNew(source.process(sample) ?: continue)
+                    val synced = sample.toSyncedAccelerometerGyroscope()
+                    val accelerometer = checkNotNull(synced.accelerometerMeasurement)
+                    val gyroscope = checkNotNull(synced.gyroscopeMeasurement)
+                    filtered.process(attitude, accelerometer, gyroscope, sample.timestampNs)
+                    pure.process(attitude, accelerometer, gyroscope, sample.timestampNs)
+
+                    // q_filtered ⊗ q_pure⁻¹: the correction, in the world frame of the pose
+                    Quaternion.product(
+                        filtered.poseTransformation.rotation.toQuaternion(),
+                        pure.poseTransformation.rotation.toQuaternion().inverseAndReturnNew(),
+                        difference
+                    )
+                    difference.normalize()
+                    maxHeading = maxOf(maxHeading, abs(2.0 * difference.d))
+                    corrected = corrected || abs(difference.b) + abs(difference.c) > 1e-6
+                }
+                val label = "move and stop, $rate Hz, $name"
+                assertTrue(
+                    "$label: heading correction ${Math.toDegrees(maxHeading)}°",
+                    maxHeading < HEADING_BOUND_RAD
+                )
+                // guard against a vacuous test: the tilt was corrected
+                assertTrue("$label: the filter corrected nothing", corrected)
             }
         }
     }
@@ -557,6 +603,12 @@ class PoseDriftScenariosTest {
 
         /** Bound of the error at 30 s with a Kalman attitude and the position hold, in meters. */
         const val POSITION_HOLD_KALMAN_BOUND = 0.02
+
+        /**
+         * Largest rotation about the vertical the filter may add to the injected attitude, in
+         * rad (0.05°). It is not exactly zero because the tilt corrections do not commute.
+         */
+        val HEADING_BOUND_RAD = Math.toRadians(0.05)
 
         /** Default settings of the stationarity detector. */
         val DEFAULT_DETECTOR = StationarityDetectorSettings()

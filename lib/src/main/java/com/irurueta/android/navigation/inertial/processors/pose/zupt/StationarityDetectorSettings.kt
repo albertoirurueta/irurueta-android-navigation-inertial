@@ -164,12 +164,20 @@ data class StationarityDetectorSettings(
         const val DEFAULT_WINDOW_NANOSECONDS = 500_000_000L
 
         /**
-         * Default tolerance of the specific force magnitude, in m/s². It covers a consumer-grade
-         * accelerometer bias of 0.05 m/s² on each axis (0.09 m/s² in norm), a 0.2 % scale-factor
-         * error (0.02 m/s²) and the variation of gravity over the Earth surface with respect to
-         * standard gravity when no location is given (up to 0.03 m/s²).
+         * Default tolerance of the specific force magnitude, in m/s². It has to cover the
+         * accelerometer bias along gravity, which the detector does not remove: an uncalibrated
+         * phone accelerometer can be a few tenths of m/s² off, and with a smaller tolerance such
+         * a device would never be reported at rest and the filter would never correct anything.
+         * It also covers a 0.2 % scale-factor error (0.02 m/s²) and the variation of gravity
+         * over the Earth surface with respect to standard gravity when no location is given (up
+         * to 0.03 m/s²).
+         *
+         * The price is small: a horizontal acceleration `a` changes the magnitude only by about
+         * `a² / (2 g)`, so this test never saw accelerations below 2 m/s² and now misses those
+         * below 3 m/s²; motion is caught by the variance tests. Like every default here it is an
+         * order of magnitude that has not been validated on a device.
          */
-        const val DEFAULT_GRAVITY_TOLERANCE = 0.2
+        const val DEFAULT_GRAVITY_TOLERANCE = 0.5
 
         /**
          * Default accelerometer noise standard deviation per axis and per sample, in m/s²:

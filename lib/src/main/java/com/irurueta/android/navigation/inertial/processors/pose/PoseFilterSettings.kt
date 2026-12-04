@@ -74,7 +74,7 @@ import com.irurueta.android.navigation.inertial.calibration.noise.GyroscopeNoise
  * attitude that is injected into the pose processor. Both are the same only for an attitude that
  * is the plain integration of the gyroscope: there the update changed the simulated drift by less
  * than a millimetre, and with a fused attitude it increased the error after a move (4 to 5 cm
- * instead of 0.5 to 4 cm).
+ * instead of 0.5 to 4 cm, measured before the heading became a consider state).
  *
  * **Defaults.** The default values are orders of magnitude for a consumer-grade phone IMU, chosen
  * to overbound rather than to match a specific device. None of them has been validated on a
@@ -136,7 +136,7 @@ import com.irurueta.android.navigation.inertial.calibration.noise.GyroscopeNoise
  * extended stationary periods. Off by default. In simulation (rest for 60 s and a 0.5 m move
  * followed by a rest, consumer-grade sensor errors) it left the drift at rest within a few
  * millimetres of the one without it (final 4 to 5 mm with every attitude source, instead of 1 to
- * 13 mm) and reduced the error after the move from 3–4 cm to 1.2 cm with a Kalman attitude; it
+ * 13 mm) and reduced the error after the move from 1.1–3.3 cm to 0.7–1.4 cm with a Kalman attitude; it
  * has not been tried on a device. A rest that is detected by mistake while the device moves
  * slowly pulls the position back to where that rest began.
  * @throws IllegalArgumentException if any PSD or initial standard deviation is negative or not

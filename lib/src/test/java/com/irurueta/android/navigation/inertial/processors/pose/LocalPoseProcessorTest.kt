@@ -1153,6 +1153,38 @@ class LocalPoseProcessorTest {
         assertArrayEquals(doubleArrayOf(0.0, 0.0, 0.0), displacement(processor), FLOAT_ERROR)
     }
 
+    @Test
+    fun process_whenZeroUpdateFails_restartsCovarianceAndDoesNotThrow() {
+        // a covariance of exactly zero and a measurement noise whose square underflows to zero:
+        // the innovation covariance is singular and the filter refuses the update
+        val settings = PoseFilterSettings(
+            gyroscopeNoisePsd = 0.0,
+            accelerometerNoisePsd = 0.0,
+            accelerometerBiasPsd = 0.0,
+            gyroscopeBiasPsd = 0.0,
+            initialAttitudeStandardDeviation = 0.0,
+            initialVelocityStandardDeviation = 0.0,
+            initialPositionStandardDeviation = 0.0,
+            initialAccelerometerBiasStandardDeviation = 0.0,
+            initialGyroscopeBiasStandardDeviation = 0.0,
+            minZeroVelocityNoiseStandardDeviation = 1e-170,
+            maxZeroVelocityNoiseStandardDeviation = 1e-170
+        )
+        val processor = LocalPoseProcessor(filterSettings = settings)
+        assertEquals(0, processor.filterFaultCount)
+
+        // must not throw: this runs on the thread that delivers the sensor samples
+        rest(processor, 3.0, 200)
+
+        assertTrue(processor.isStationary)
+        assertTrue(processor.filterFaultCount > 0)
+        // the nominal state was kept
+        assertArrayEquals(doubleArrayOf(0.0, 0.0, 0.0), displacement(processor), FLOAT_ERROR)
+
+        processor.reset()
+        assertEquals(0, processor.filterFaultCount)
+    }
+
     /**
      * Feeds a first sample followed by [steps] samples of a constant true acceleration and
      * attitude.

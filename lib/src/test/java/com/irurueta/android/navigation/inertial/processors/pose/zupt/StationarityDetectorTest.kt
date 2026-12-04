@@ -93,14 +93,15 @@ class StationarityDetectorTest {
     @Test
     fun process_whenWrongGravity_isNotStationary() {
         // the specific force magnitude test: a gravity norm off by more than the exit threshold
-        val detector = StationarityDetector(StationarityDetectorSettings(gravityNorm = 9.3))
+        val detector = StationarityDetector(StationarityDetectorSettings(gravityNorm = 8.5))
         val samples = SensorStreamSimulator.simulate(Trajectories.staticFlat(3.0), 200)
         for (sample in samples) {
             assertEquals(0.0, feed(detector, sample), 0.0)
             assertNotStationary(detector)
         }
-        assertEquals(SensorStreamSimulator.GRAVITY - 9.3, detector.specificForceMagnitudeError, 1e-5)
-        assertEquals(detector.specificForceMagnitudeError / 0.2, detector.worstRatio, 1e-9)
+        assertEquals(SensorStreamSimulator.GRAVITY - 8.5, detector.specificForceMagnitudeError, 1e-5)
+        assertEquals(detector.specificForceMagnitudeError / 0.5, detector.worstRatio, 1e-9)
+        assertTrue(detector.worstRatio > detector.settings.hysteresisRatio)
     }
 
     @Test
@@ -709,6 +710,27 @@ class StationarityDetectorTest {
         assertEquals(0.0, detector.process(0.0, 0.0, GRAVITY, 0.0, 0.0, 0.0, last - 1L), 0.0)
         assertNotStationary(detector)
         assertEquals(1, detector.windowSampleCount)
+    }
+
+    @Test
+    fun process_whenRestWithLargeAccelerometerBias_isStationary() {
+        // an uncalibrated accelerometer 0.3 m/s² off along gravity, in either sense: the device
+        // must still be found at rest, or the filter would never correct anything on it
+        for (bias in doubleArrayOf(0.3, -0.3)) {
+            val errors = ImuErrorModel(
+                accelerometerBias = doubleArrayOf(0.0, 0.0, bias),
+                accelerometerNoiseStd = 0.015,
+                gyroscopeNoiseStd = 0.001
+            )
+            val samples =
+                SensorStreamSimulator.simulate(Trajectories.staticFlat(3.0), 200, errors, seed = 1L)
+            val detector = StationarityDetector()
+            for (sample in samples) {
+                feed(detector, sample)
+            }
+            assertTrue("bias $bias", detector.isStationary)
+            assertEquals("bias $bias", 0.3, detector.specificForceMagnitudeError, 0.01)
+        }
     }
 
     private fun checkRestMoveRest(rate: Int, errors: ImuErrorModel, axis: Int, moveSeconds: Double) {

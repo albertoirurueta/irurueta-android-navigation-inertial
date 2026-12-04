@@ -115,7 +115,7 @@ before changing an area.
   while one `StationarityDetector` reports rest; the estimator enables it by default and the old
   `Zupt*` family is gone. In simulation with consumer-grade errors and default settings, rest for
   60 s drifts at most 1.3 cm (51 to 2499 m unfiltered) and a 0.5 m move and stop settles within
-  3 mm with an error of 0.3 to 4 cm at 30 s. Known limits, recorded as `@Ignore`d tests or in the
+  3 mm with an error of 0.3 to 3.3 cm at 30 s. Known limits, recorded as `@Ignore`d tests or in the
   docs:
   - with the complementary attitude source the error after the move is 0.27 to 0.30 m, because
     the attitude filter reads linear acceleration as tilt, and zero updates cannot recover it;
@@ -124,8 +124,10 @@ before changing an area.
     fixed attitude is detected as rest;
   - hand tremor is accepted only up to about 0.2° at 5 Hz, with thin margins, and the simulated
     tremor does not translate as a real hand does;
-  - heading and the yaw gyroscope bias are weakly observable from zero-velocity updates, and a
-    horizontal accelerometer bias is not separable from tilt at constant attitude;
+  - heading is not observable from zero-velocity updates, so it is a consider state the filter
+    never corrects (a free gain made the published heading drift up to 28° per minute at rest);
+    the yaw gyroscope bias estimate is meaningless and a heading drift of the attitude source
+    stays; a horizontal accelerometer bias is not separable from tilt at constant attitude;
   - with fused attitude sources the gyroscope-bias state is the drift of the injected attitude,
     not the gyroscope bias, so there is no zero-angular-rate update (evaluated and removed);
   - every default is an unvalidated order of magnitude.

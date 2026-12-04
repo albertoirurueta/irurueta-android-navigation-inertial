@@ -107,8 +107,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   the same read-only outputs as the processor, guarded by the estimator lock.
 - 6DoF drift in simulation with consumer-grade sensor errors and default settings (issue #17; no device figure exists
   yet): a phone at rest for 60 s drifts at most 1.3 cm with every attitude source at 50, 200 and 500 Hz (51 to 2499 m
-  without the filter); after a 0.5 m move and stop the position settles within 2.6 mm and the error at 30 s is 0.3 to
-  4 cm, except with the complementary attitude source (0.27 to 0.30 m, recorded as an `@Ignore`d test).
+  without the filter); after a 0.5 m move and stop the position settles within 2.2 mm and the error at 30 s is 0.3 to
+  3.3 cm, except with the complementary attitude source (0.27 to 0.30 m, recorded as an `@Ignore`d test).
+- Pose filter (issue #17): the heading error is a consider state that the zero updates never correct, and the estimated
+  attitude drift about the vertical is not removed, so the published heading is the one of the attitude source. With a
+  free gain it drifted by up to 28° per minute at rest. `PoseErrorStateKalmanFilter.HEADING_INDEX`.
+- `StationarityDetectorSettings.DEFAULT_GRAVITY_TOLERANCE` is 0.5 m/s² so that a device with an accelerometer bias of a
+  few tenths of m/s² along gravity is still detected at rest.
+- `LocalPoseProcessor.filterFaultCount` and `LocalPoseEstimator.filterFaultCount`: a zero update refused by the filter
+  (covariance no longer positive definite) restarts the covariance and is counted, instead of throwing into the thread
+  that delivers the sensor samples.
 - Simulation fixture (issue #17): `Trajectories.moveAndStop`, `PoseDriftScenariosTest` (drift with and without the
   filter, per rate and attitude source) and pose replays in `DeviceRecordingReplayTest` for the device recordings
   `recordings/device_pose_rest.csv` and `recordings/device_pose_move_and_stop.csv` (or `POSE_REST_RECORDING` and

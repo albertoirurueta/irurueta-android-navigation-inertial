@@ -1079,7 +1079,7 @@ class LocalPoseEstimatorTest {
     @Ignore(
         "Known limit of the stationarity detector (#17): a noise-free constant acceleration of " +
                 "1 m/s² with a constant attitude and no rotation passes every test (the specific " +
-                "force norm differs from gravity by 0.05 m/s², under the 0.2 m/s² tolerance, " +
+                "force norm differs from gravity by 0.05 m/s², under the 0.5 m/s² tolerance, " +
                 "and both variances are zero), so it is taken as rest and the zero-velocity " +
                 "updates cancel the motion. The detector does not use the injected attitude, " +
                 "which would show a horizontal specific force."

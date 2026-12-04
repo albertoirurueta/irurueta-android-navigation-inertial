@@ -247,7 +247,7 @@ What it achieves, in simulation with consumer-grade sensor errors (accelerometer
 
 |Move 0.5 m and stop, 30 s (steady or with a hand tremor of 0.2° at 5 Hz)
 |5 to 373 m
-|The position settles (it changes at most 2.6 mm over the last 10 s). Error at 30 s: 0.3 to 4 cm, except with the
+|The position settles (it changes at most 2.2 mm over the last 10 s). Error at 30 s: 0.3 to 3.3 cm, except with the
 complementary attitude source, 0.27 to 0.30 m.
 |===
 

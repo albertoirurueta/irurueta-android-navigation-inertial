@@ -183,8 +183,12 @@ import kotlin.math.sqrt
  *   zero-velocity update applied then is wrong. Conversely, a device held in a hand that
  *   wobbles more than the detector tolerates (about 0.2° at 5 Hz with the default settings) is
  *   never detected as stationary, and its position then drifts as in the pure mechanisation.
- * - **Observability.** Heading error and the gyroscope bias about the vertical are weakly
- *   observable from zero-velocity updates (Groves §15.3.2) and are not expected to converge.
+ * - **Observability.** Heading error and the gyroscope bias about the vertical are not
+ *   observable from zero-velocity updates at rest (Groves §15.3.2). The filter therefore never
+ *   corrects the heading and the processor does not remove the estimated drift about the down
+ *   axis: the heading of the pose is the heading of the injected attitude, a heading drift of
+ *   the attitude source is not corrected and the component of [getGyroscopeBias] about the
+ *   vertical is not meaningful.
  *   With a constant attitude a horizontal accelerometer bias cannot be told apart from a tilt
  *   error: the filter corrects their sum, which is what drives the position, and splits it
  *   between both according to their variances.
@@ -306,6 +310,16 @@ class LocalPoseProcessor(
      * closer to 1, the smaller the noise assumed by the zero-velocity update.
      */
     var stationarityConfidence = 0.0
+        private set
+
+    /**
+     * Number of times, since the last [reset], a zero update failed because the covariance of
+     * the filter was no longer positive definite. Each time the covariance is restored to its
+     * initial value, the update is skipped and the pose is kept. It stays 0 in normal operation;
+     * a growing value means the filter settings are not usable (for example a measurement noise
+     * so small that its square underflows).
+     */
+    var filterFaultCount = 0
         private set
 
     /**
@@ -827,6 +841,7 @@ class LocalPoseProcessor(
         compensatedForce.fill(0.0)
         isStationary = false
         stationarityConfidence = 0.0
+        filterFaultCount = 0
         positionHeld = false
         driftFilter?.let {
             it.filter.reset()
@@ -1115,7 +1130,8 @@ class LocalPoseProcessor(
         rotateAttitudeCorrection(
             -(m[0] * bx + m[1] * by + m[2] * bz) * dt,
             -(m[3] * bx + m[4] * by + m[5] * bz) * dt,
-            -(m[6] * bx + m[7] * by + m[8] * bz) * dt
+            // heading is never corrected: the drift about the down axis is left in
+            0.0
         )
     }
 
@@ -1202,37 +1218,45 @@ class LocalPoseProcessor(
         val settings = drift.settings
         val filter = drift.filter
 
-        // zero-velocity update: δz = −v
-        measurementVector[0] = vn
-        measurementVector[1] = ve
-        measurementVector[2] = vd
-        feedBack(
-            filter.updateZeroVelocity(
-                measurementVector,
-                settings.zeroVelocityNoiseStandardDeviation(stationarityConfidence)
-            )
-        )
-
-        if (settings.zeroPositionDisplacementUpdateEnabled) {
-            if (positionHeld) {
-                // zero position-displacement update: δz = d_held − d
-                measurementVector[0] = dn
-                measurementVector[1] = de
-                measurementVector[2] = dd
-                feedBack(
-                    filter.updateZeroPositionDisplacement(
-                        measurementVector,
-                        heldDisplacement,
-                        settings.zeroPositionDisplacementNoiseStandardDeviation
-                    )
+        try {
+            // zero-velocity update: δz = −v
+            measurementVector[0] = vn
+            measurementVector[1] = ve
+            measurementVector[2] = vd
+            feedBack(
+                filter.updateZeroVelocity(
+                    measurementVector,
+                    settings.zeroVelocityNoiseStandardDeviation(stationarityConfidence)
                 )
-            } else {
-                // first sample of the rest: this is the position to hold
-                heldDisplacement[0] = dn
-                heldDisplacement[1] = de
-                heldDisplacement[2] = dd
-                positionHeld = true
+            )
+
+            if (settings.zeroPositionDisplacementUpdateEnabled) {
+                if (positionHeld) {
+                    // zero position-displacement update: δz = d_held − d
+                    measurementVector[0] = dn
+                    measurementVector[1] = de
+                    measurementVector[2] = dd
+                    feedBack(
+                        filter.updateZeroPositionDisplacement(
+                            measurementVector,
+                            heldDisplacement,
+                            settings.zeroPositionDisplacementNoiseStandardDeviation
+                        )
+                    )
+                } else {
+                    // first sample of the rest: this is the position to hold
+                    heldDisplacement[0] = dn
+                    heldDisplacement[1] = de
+                    heldDisplacement[2] = dd
+                    positionHeld = true
+                }
             }
+        } catch (_: IllegalStateException) {
+            // the covariance is no longer positive definite and the update was not applied:
+            // start the covariance again and keep the nominal state, so that a filter fault
+            // never reaches the thread that delivers the sensor samples
+            filter.reset()
+            filterFaultCount++
         }
 
         computeAcceleration()

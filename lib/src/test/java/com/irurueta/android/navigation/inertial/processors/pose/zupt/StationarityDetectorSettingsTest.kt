@@ -41,7 +41,7 @@ class StationarityDetectorSettingsTest {
         assertNull(settings.location)
         assertNull(settings.gravityNorm)
         assertEquals(500_000_000L, settings.windowNanoseconds)
-        assertEquals(0.2, settings.gravityTolerance, 0.0)
+        assertEquals(0.5, settings.gravityTolerance, 0.0)
         assertEquals(0.015, settings.accelerometerNoiseStandardDeviation, 0.0)
         assertEquals(0.001, settings.gyroscopeNoiseStandardDeviation, 0.0)
         assertEquals(4.0, settings.accelerometerVarianceFactor, 0.0)

@@ -180,6 +180,23 @@ A zero-velocity update measures only velocity, but the propagation builds correl
 the position, attitude and bias errors in the off-diagonal terms of stem:[P]. Through them one update also removes most
 of the position drift accumulated since the previous one and corrects tilt and biases (Groves §15.3.2).
 
+[#heading]
+=== Heading is not corrected
+
+The attitude error about the down axis (`HEADING_INDEX`, state 2) is a _consider_ state (Schmidt-Kalman). It is
+propagated like the others, so its uncertainty and its coupling with velocity are accounted for, but its row of
+stem:[K] is set to zero before stem:[\hat x] and stem:[P] are computed. The element returned for it is always zero
+and the Joseph form, valid for any gain, keeps stem:[P] consistent with the gain that was applied.
+
+Gravity carries no heading information, so a zero update at rest cannot observe the heading. With a free gain the
+filter attributed part of the velocity left by a move to a heading error and to the gyroscope bias about the vertical,
+and `LocalPoseProcessor` then kept turning the attitude at that bias: the published heading drifted by up to 28° per
+minute at rest with the Kalman and complementary attitude sources, although those sources were steady. For the same
+reason `LocalPoseProcessor` does not remove the component about the down axis of the estimated drift
+stem:[C_b^n b_g]. The published heading is therefore exactly the one of the injected attitude
+(`PoseDriftScenariosTest` bounds the difference to 0.05°), and a heading drift of a gyroscope-only attitude source is
+left uncorrected: nothing in an IMU at rest can observe it.
+
 There is no zero-angular-rate update (Groves eq. 15.35, 15.36). It was implemented, evaluated and removed; see
 xref:stationarity-zero-updates.adoc#evaluation[what was evaluated].
 
@@ -355,8 +372,10 @@ No method of the filter allocates. The class is not thread-safe.
 * *Simulation only.* The filter was checked against hand-computed steps, against injected biases and on the simulated
   scenarios of xref:stationarity-zero-updates.adoc#drift[Measured drift]. Nothing has been validated on a device.
 * *Unvalidated defaults.* The defaults are orders of magnitude chosen to overbound a consumer phone IMU.
-* *Heading is weakly observable.* Zero-velocity updates barely observe the heading error and the gyroscope bias about
-  the vertical (Groves §15.3.2). No test asserts their convergence; do not expect them to converge.
+* *Heading is not observable and is not corrected.* Zero-velocity updates barely observe the heading error and the
+  gyroscope bias about the vertical (Groves §15.3.2). The heading is a consider state
+  (xref:#heading[Heading is not corrected]) and the component of the gyroscope-bias estimate about the vertical is
+  not meaningful.
 * *Horizontal accelerometer bias and tilt are not separable at constant attitude.* A zero-velocity update only fixes
   the combination stem:[C_b^n b_a - (C_b^n f_b) \times \delta\psi] (the velocity error rate of the model), which is what drives the position. The
   filter corrects that sum and splits it between tilt and bias according to their variances; the individual values are

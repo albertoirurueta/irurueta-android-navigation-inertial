@@ -596,6 +596,36 @@ class PoseErrorStateKalmanFilterTest {
         }
     }
 
+    @Test
+    fun update_whenHeadingIsCoupledToVelocity_neverCorrectsHeading() {
+        // a horizontal specific force couples the heading error to the velocity error, so an
+        // unconstrained gain would correct the heading: it is a consider state and must not be
+        val filter = createFilter()
+        val force = doubleArrayOf(3.0, -2.0, -9.8)
+        val attitude = Quaternion()
+        repeat(200) { filter.predict(0.005, attitude, force) }
+        val heading = PoseErrorStateKalmanFilter.HEADING_INDEX
+        val velocity = PoseErrorStateKalmanFilter.VELOCITY_INDEX
+        assertTrue(abs(filter.getCovarianceAt(heading, velocity)) > 1e-6)
+        val headingVariance = filter.getCovarianceAt(heading, heading)
+
+        val errors = filter.updateZeroVelocity(doubleArrayOf(0.3, -0.2, 0.1), 0.01)
+
+        assertEquals(0.0, errors[heading], 0.0)
+        // the other states are still corrected
+        assertTrue(abs(errors[PoseErrorStateKalmanFilter.ATTITUDE_INDEX]) > 1e-6)
+        assertTrue(abs(errors[velocity]) > 0.1)
+        // nothing was learnt about the heading, and the covariance is still valid
+        assertEquals(headingVariance, filter.getCovarianceAt(heading, heading), 1e-12)
+        assertSymmetric(filter)
+        assertPositiveSemiDefinite(filter)
+
+        val held = filter.updateZeroPositionDisplacement(
+            doubleArrayOf(0.1, 0.2, -0.1), doubleArrayOf(0.0, 0.0, 0.0), 0.01
+        )
+        assertEquals(0.0, held[heading], 0.0)
+    }
+
     /**
      * Runs the closed loop at 50, 200 and 500 Hz on a static trajectory and checks that the bias
      * estimates reach the injected values on the observable axes, with the same result at every

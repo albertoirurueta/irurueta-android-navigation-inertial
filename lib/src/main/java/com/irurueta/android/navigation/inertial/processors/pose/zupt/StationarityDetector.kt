@@ -104,7 +104,7 @@ import kotlin.math.sqrt
  *   the window. Two cases are recorded as ignored tests: a 0.5 m move spread over 3 to 4 s
  *   (0.2 m/s² at most) is reported stationary in the middle of the motion, and a noise-free
  *   constant acceleration of 1 m/s² at a fixed attitude passes every test (it changes the
- *   magnitude by 0.05 m/s², under the default tolerance of 0.2 m/s²).
+ *   magnitude by 0.05 m/s², under the default tolerance of 0.5 m/s²).
  * - Rotations slower than the gyroscope mean threshold, which includes
  *   [StationarityDetectorSettings.gyroscopeBiasTolerance], are not detected.
  * - A rotation that oscillates with a standard deviation under

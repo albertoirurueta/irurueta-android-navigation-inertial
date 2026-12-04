@@ -114,13 +114,24 @@ import kotlin.math.sqrt
  * P ← (I − K H) P (I − K H)ᵀ + K R Kᵀ   (Joseph form, then re-symmetrised)
  * ```
  *
- * A zero-velocity update also corrects position, attitude and biases through the off-diagonal
+ * A zero-velocity update also corrects position, tilt and biases through the off-diagonal
  * terms of `P` that propagation builds up (Groves §15.3.2).
+ *
+ * ## Heading is not corrected
+ *
+ * The attitude error about the down axis ([HEADING_INDEX]) is a *consider* state (Schmidt-Kalman):
+ * it is propagated, so its uncertainty and its coupling with the other states are accounted for,
+ * but its row of the gain is set to zero and the element returned for it is always zero. Gravity
+ * gives no heading information, so a zero update at rest cannot observe it; a correction would
+ * only be the residual of a move attributed to heading, and it made the heading of the corrected
+ * attitude wander by degrees. The Joseph form used for `P` is valid for any gain, so the
+ * covariance stays consistent with the gain actually applied.
  *
  * ## Limits
  *
  * - Heading error and the gyroscope bias about the vertical are weakly observable from
- *   zero-velocity updates (Groves §15.3.2); do not expect them to converge.
+ *   zero-velocity updates (Groves §15.3.2). The heading is never corrected (see above) and the
+ *   component of the gyroscope bias estimate about the vertical is not meaningful.
  * - With a constant attitude, a horizontal accelerometer bias cannot be told apart from a tilt
  *   error: zero-velocity updates only fix the combination `−[(C f)∧] δψ + C b_a`.
  * - The attitude error must stay small (a few degrees) for the linear model to hold.
@@ -645,6 +656,11 @@ class PoseErrorStateKalmanFilter(
             }
         }
 
+        // heading is a consider state: no gain, so it is never corrected (see class documentation)
+        for (m in 0 until MEASUREMENT_SIZE) {
+            gain[HEADING_INDEX * MEASUREMENT_SIZE + m] = 0.0
+        }
+
         // x̂ = K δz
         for (i in 0 until STATE_SIZE) {
             var sum = 0.0
@@ -773,6 +789,12 @@ class PoseErrorStateKalmanFilter(
          * Index of the first attitude error state `δψ` (rad).
          */
         const val ATTITUDE_INDEX = 0
+
+        /**
+         * Index of the heading error state: the attitude error about the down axis (rad). The
+         * updates never correct it.
+         */
+        const val HEADING_INDEX = ATTITUDE_INDEX + 2
 
         /**
          * Index of the first velocity error state `δv` (m/s).

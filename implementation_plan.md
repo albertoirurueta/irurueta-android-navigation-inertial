@@ -313,6 +313,12 @@ for example `Agent({description: "Run StationarityDetectorTest", subagent_type: 
     the decision for Task 11. A barometer that helps becomes a follow-up issue. — decision and numbers below. No
     barometer follow-up is recommended.
 
+    **After the review of PR #36** the heading became a consider state the updates never correct, the default
+    gravity tolerance of the detector went from 0.2 to 0.5 m/s² and a refused update restarts the covariance instead
+    of throwing. The tables of this file were not regenerated; the current figures are in
+    `docs/modules/ROOT/pages/stationarity-zero-updates.adoc` (rest unchanged, at most 1.3 cm; move and stop 0.3 to
+    3.3 cm at 30 s, `complementary` 0.27 to 0.30 m).
+
     **Numbers for Task 11.** Same streams as the Task 8.3 table (seed 17, same sensor errors, 50/200/500 Hz, six
     attitude sources). Every cell is the worst of the three rates. "Final" is the error at the end of the run
     (60 s or 30 s) given as the range over the attitude sources; "max" and "settle" (position change over the last

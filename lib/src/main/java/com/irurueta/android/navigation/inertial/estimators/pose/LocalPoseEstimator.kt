@@ -337,6 +337,14 @@ class LocalPoseEstimator(
         get() = synchronized(lock) { poseProcessor.velocityStandardDeviation }
 
     /**
+     * Number of zero updates the filter has refused since the estimator was started, because its
+     * covariance was no longer positive definite ([LocalPoseProcessor.filterFaultCount]). Each
+     * time the covariance is restarted and the pose is kept. It stays 0 in normal operation.
+     */
+    val filterFaultCount: Int
+        get() = synchronized(lock) { poseProcessor.filterFaultCount }
+
+    /**
      * Indicates whether this estimator is running or not.
      */
     @Volatile
