@@ -141,13 +141,19 @@ abstract class SingleSensorStaticIntervalCalibrator<
      * Once enough measurements are collected and calibrator stops automatically, this is false and
      * calibration can be solved with [calibrate] without calling [stop].
      */
+    @Volatile
     var running: Boolean = false
         protected set
 
     private val solveDispatcher = CalibrationSolveDispatcher()
 
+    private val solveLock = Any()
+
+    private val solveToken = ThreadLocal<Int>()
+
     /**
-     * Indicates whether a calibration solve is currently in progress.
+     * Indicates whether a calibration solve is currently in progress. A solve discarded by
+     * [stop] is not in progress.
      * While solving, calibrator cannot be started and [solveExecutor] and [callbackHandler]
      * cannot be changed.
      */
@@ -907,7 +913,10 @@ abstract class SingleSensorStaticIntervalCalibrator<
         check(!running)
         check(!isSolving)
 
-        reset()
+        // a cancelled solve that is still executing cannot publish into this run
+        synchronized(solveLock) {
+            reset()
+        }
 
         running = true
         try {
@@ -925,6 +934,8 @@ abstract class SingleSensorStaticIntervalCalibrator<
      * When this is called, no more sensor measurements are collected.
      * If a calibration solve is in progress, its result is discarded and neither completion nor
      * error is notified.
+     * The discarded solve is not considered in progress anymore, so calibrator can be started
+     * again right away (a discarded solve that is already executing finishes silently).
      * The default solve executor is released when idle.
      */
     fun stop() {
@@ -949,7 +960,9 @@ abstract class SingleSensorStaticIntervalCalibrator<
      * @return true when solving has been started. Its outcome is notified using listeners.
      *
      * @throws IllegalStateException if calibrator is still collecting measurements ([running]),
-     * not enough measurements have been collected or a solve is already in progress.
+     * not enough measurements have been collected or a solve is already in progress, or if no
+     * suitable internal calibrator can be built with current settings (for instance when gravity
+     * norm or location is still unknown).
      */
     @Throws(IllegalStateException::class)
     fun calibrate(): Boolean {
@@ -967,27 +980,73 @@ abstract class SingleSensorStaticIntervalCalibrator<
      * @return true if solving has been started, false if a solve was already in progress.
      */
     protected fun solve(): Boolean {
-        @Suppress("UNCHECKED_CAST")
-        val calibrator = this as C
-        return solveDispatcher.start({
-            solveDispatcher.post { calibrationSolvingStartedListener?.onCalibrationSolvingStarted(calibrator) }
-            try {
-                internalCalibrate()
-                true
-            } catch (e: NavigationException) {
-                Log.e(this::class.qualifiedName, "Calibration estimation failed", e)
-                false
+        // a solve is checked, prepared and dispatched atomically, so that a second request (for
+        // instance calibrate() called from the ready listener when calibration is also solved
+        // automatically) cannot replace the internal calibrators of a solve already dispatched
+        synchronized(solveLock) {
+            if (isSolving) {
+                return false
             }
-        }, { success ->
-            if (success) {
-                calibrationCompletedListener?.onCalibrationCompleted(calibrator)
-            } else {
-                errorListener?.onError(
-                    calibrator,
-                    CalibratorErrorReason.NUMERICAL_INSTABILITY_DURING_CALIBRATION
-                )
+
+            // internal calibrators are built now, so that settings changed after measurements were
+            // collected are taken into account
+            prepareToSolve()
+
+            @Suppress("UNCHECKED_CAST")
+            val calibrator = this as C
+            return solveDispatcher.start({ token ->
+                solveToken.set(token)
+                try {
+                    internalCalibrate()
+                    true
+                } catch (e: NavigationException) {
+                    Log.e(this::class.qualifiedName, "Calibration estimation failed", e)
+                    false
+                } finally {
+                    solveToken.remove()
+                }
+            }, {
+                calibrationSolvingStartedListener?.onCalibrationSolvingStarted(calibrator)
+            }, { success ->
+                if (success) {
+                    calibrationCompletedListener?.onCalibrationCompleted(calibrator)
+                } else {
+                    errorListener?.onError(
+                        calibrator,
+                        CalibratorErrorReason.NUMERICAL_INSTABILITY_DURING_CALIBRATION
+                    )
+                }
+            })
+        }
+    }
+
+    /**
+     * Indicates whether the solve being executed on the current thread has been cancelled (by
+     * [stop]). Must only be called from [internalCalibrate].
+     *
+     * @return true if the solve has been cancelled and its results must not be published.
+     */
+    protected fun isSolveCancelled(): Boolean {
+        val token = solveToken.get() ?: return false
+        return solveDispatcher.isCancelled(token)
+    }
+
+    /**
+     * Publishes intermediate state of the solve being executed on the current thread, unless
+     * it has been cancelled. This cannot interleave with the reset made by [start], so a
+     * cancelled solve never writes into a later run.
+     *
+     * @param publication assignments to be made.
+     * @return true if the publication was made, false if the solve was cancelled.
+     */
+    protected fun publishUnlessSolveCancelled(publication: () -> Unit): Boolean {
+        synchronized(solveLock) {
+            if (isSolveCancelled()) {
+                return false
             }
-        })
+            publication()
+            return true
+        }
     }
 
     /**
@@ -1015,8 +1074,25 @@ abstract class SingleSensorStaticIntervalCalibrator<
 
         @Suppress("UNCHECKED_CAST")
         val calibrator = this as C
+        if (automatic) {
+            // notified once collection has stopped, so that calibrate() can be called from the
+            // listener
+            notifyOnCallbackThread {
+                readyToSolveCalibrationListener?.onReadyToSolveCalibration(calibrator)
+            }
+        }
         notifyOnCallbackThread { stoppedListener?.onStopped(calibrator) }
     }
+
+    /**
+     * Builds the internal calibrators using collected measurements and current settings.
+     * This is executed on the thread starting the solve, right before [internalCalibrate] is
+     * dispatched to the solve executor.
+     *
+     * @throws IllegalStateException if no suitable calibrator can be built.
+     */
+    @Throws(IllegalStateException::class)
+    protected abstract fun prepareToSolve()
 
     /**
      * Internally solves calibration using collected measurements without checking pre-requisites

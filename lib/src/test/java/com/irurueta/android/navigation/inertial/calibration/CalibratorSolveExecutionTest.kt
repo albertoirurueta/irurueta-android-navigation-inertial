@@ -17,20 +17,28 @@
 package com.irurueta.android.navigation.inertial.calibration
 
 import android.content.Context
+import android.hardware.Sensor
+import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.location.Location
+import android.os.Handler
 import android.os.Looper
-import com.irurueta.android.testutils.setPrivateProperty
+import com.irurueta.android.navigation.inertial.calibration.builder.InternalAccelerometerCalibratorBuilder
+import com.irurueta.android.testutils.getPrivateProperty
 import com.irurueta.navigation.inertial.calibration.StandardDeviationBodyKinematics
 import com.irurueta.navigation.inertial.calibration.accelerometer.AccelerometerNonLinearCalibrator
 import io.mockk.every
 import io.mockk.justRun
 import io.mockk.mockk
+import io.mockk.mockkConstructor
+import io.mockk.unmockkConstructor
 import io.mockk.verify
+import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -46,6 +54,9 @@ import org.robolectric.Shadows.shadowOf
 /**
  * Verifies that calibration is solved on the solve executor, that events are notified on the
  * callback handler and that starting, solving again and stopping while solving are well defined.
+ *
+ * Internal calibrators are built when the solve starts, so the ones used by these tests are
+ * provided by mocking the constructor of the internal calibrator builder.
  */
 @RunWith(RobolectricTestRunner::class)
 class CalibratorSolveExecutionTest {
@@ -56,6 +67,20 @@ class CalibratorSolveExecutionTest {
     @Before
     fun setUp() {
         every { context.getSystemService(Context.SENSOR_SERVICE) }.returns(sensorManager)
+        every {
+            sensorManager.registerListener(
+                any<SensorEventListener>(),
+                any<Sensor>(),
+                any<Int>(),
+                any<Handler>()
+            )
+        }.returns(true)
+        mockkConstructor(InternalAccelerometerCalibratorBuilder::class)
+    }
+
+    @After
+    fun tearDown() {
+        unmockkConstructor(InternalAccelerometerCalibratorBuilder::class)
     }
 
     @Test
@@ -67,13 +92,17 @@ class CalibratorSolveExecutionTest {
         )
         val internalCalibrator = mockk<AccelerometerNonLinearCalibrator>()
         every { internalCalibrator.calibrate() }.answers { events.add("solve") }
-        calibrator.setPrivateProperty("accelerometerInternalCalibrator", internalCalibrator)
+        useInternalCalibrator(internalCalibrator)
         calibrator.solveExecutor = Executor { it.run() }
 
         assertTrue(calibrator.calibrate())
 
         assertEquals(listOf("started", "solve", "completed"), events)
         assertFalse(calibrator.isSolving)
+        assertSame(
+            internalCalibrator,
+            calibrator.getPrivateProperty("accelerometerInternalCalibrator")
+        )
     }
 
     @Test
@@ -88,7 +117,7 @@ class CalibratorSolveExecutionTest {
         every { internalCalibrator.calibrate() }.throws(
             com.irurueta.navigation.inertial.calibration.CalibrationException()
         )
-        calibrator.setPrivateProperty("accelerometerInternalCalibrator", internalCalibrator)
+        useInternalCalibrator(internalCalibrator)
         calibrator.solveExecutor = Executor { it.run() }
 
         assertTrue(calibrator.calibrate())
@@ -96,57 +125,7 @@ class CalibratorSolveExecutionTest {
         assertEquals(CalibratorErrorReason.NUMERICAL_INSTABILITY_DURING_CALIBRATION, reason)
         assertFalse(completed)
         assertFalse(calibrator.isSolving)
-    }
-
-    @Test
-    fun solve_whenInProgress_rejectsCalibrateStartAndConfigurationChanges() {
-        val pending = mutableListOf<Runnable>()
-        var completed = 0
-        val calibrator = readyCalibrator(calibrationCompletedListener = { completed++ })
-        setInternalCalibrator(calibrator)
-        calibrator.solveExecutor = Executor { pending.add(it) }
-
-        assertTrue(calibrator.calibrate())
-        assertTrue(calibrator.isSolving)
-
-        assertThrows(IllegalStateException::class.java) { calibrator.calibrate() }
-        assertThrows(IllegalStateException::class.java) { calibrator.start() }
-        assertThrows(IllegalStateException::class.java) {
-            calibrator.solveExecutor = Executor { it.run() }
-        }
-        assertEquals(1, pending.size)
-
-        pending[0].run()
-
-        assertFalse(calibrator.isSolving)
-        assertEquals(1, completed)
-    }
-
-    @Test
-    fun stop_whenSolving_discardsResultWithoutCompletedNotification() {
-        val pending = mutableListOf<Runnable>()
-        var completed = false
-        var error = false
-        var stopped = 0
-        val calibrator = readyCalibrator(
-            calibrationCompletedListener = { completed = true },
-            errorListener = { _, _ -> error = true },
-            stoppedListener = { stopped++ }
-        )
-        setInternalCalibrator(calibrator)
-        calibrator.solveExecutor = Executor { pending.add(it) }
-
-        assertTrue(calibrator.calibrate())
-        calibrator.stop()
-        assertEquals(1, stopped)
-        // still solving until the running task finishes
-        assertTrue(calibrator.isSolving)
-
-        pending[0].run()
-
-        assertFalse(calibrator.isSolving)
-        assertFalse(completed)
-        assertFalse(error)
+        verify(exactly = 1) { internalCalibrator.calibrate() }
     }
 
     @Test
@@ -162,7 +141,7 @@ class CalibratorSolveExecutionTest {
         every { internalCalibrator.calibrate() }.answers {
             solveThread.set(Thread.currentThread())
         }
-        calibrator.setPrivateProperty("accelerometerInternalCalibrator", internalCalibrator)
+        useInternalCalibrator(internalCalibrator)
 
         assertTrue(calibrator.calibrate())
 
@@ -182,21 +161,166 @@ class CalibratorSolveExecutionTest {
     }
 
     @Test
-    fun singleSensorCalibrate_whenSolvingAndStopped_discardsResult() {
+    fun solve_whenInProgress_rejectsCalibrateStartAndConfigurationChanges() {
         val pending = mutableListOf<Runnable>()
         var completed = 0
+        val calibrator = readyCalibrator(calibrationCompletedListener = { completed++ })
+        val internalCalibrator = useInternalCalibrator()
+        calibrator.solveExecutor = Executor { pending.add(it) }
+
+        assertTrue(calibrator.calibrate())
+        assertTrue(calibrator.isSolving)
+
+        assertThrows(IllegalStateException::class.java) { calibrator.calibrate() }
+        assertThrows(IllegalStateException::class.java) { calibrator.start() }
+        assertThrows(IllegalStateException::class.java) {
+            calibrator.solveExecutor = Executor { it.run() }
+        }
+        assertEquals(1, pending.size)
+        assertFalse(calibrator.running)
+
+        pending[0].run()
+
+        assertFalse(calibrator.isSolving)
+        assertEquals(1, completed)
+        verify(exactly = 1) { internalCalibrator.calibrate() }
+    }
+
+    @Test
+    fun stop_whenSolveNotBegun_discardsSolveAndAllowsStartWithoutWaiting() {
+        val pending = mutableListOf<Runnable>()
+        val events = mutableListOf<String>()
+        val calibrator = readyCalibrator(
+            calibrationSolvingStartedListener = { events.add("started") },
+            calibrationCompletedListener = { events.add("completed") },
+            errorListener = { _, _ -> events.add("error") },
+            stoppedListener = { events.add("stopped") }
+        )
+        val internalCalibrator = useInternalCalibrator()
+        calibrator.solveExecutor = Executor { pending.add(it) }
+
+        assertTrue(calibrator.calibrate())
+        assertTrue(calibrator.isSolving)
+
+        calibrator.stop()
+
+        // the discarded solve is not in progress anymore, without waiting for it
+        assertFalse(calibrator.isSolving)
+        assertEquals(listOf("stopped"), events)
+        assertEquals(1, pending.size)
+
+        // so calibrator can be started right away
+        calibrator.start()
+        assertTrue(calibrator.running)
+        assertFalse(calibrator.isSolving)
+
+        // the discarded solve is skipped and notifies nothing
+        pending[0].run()
+
+        assertEquals(listOf("stopped"), events)
+        verify(exactly = 0) { internalCalibrator.calibrate() }
+        assertTrue(calibrator.running)
+        assertFalse(calibrator.isSolving)
+
+        calibrator.stop()
+    }
+
+    @Test
+    fun stop_whenSolveInFlight_finishesSilentlyAndAllowsStartWithoutWaiting() {
+        val events = Collections.synchronizedList(mutableListOf<String>())
+        val solveEntered = CountDownLatch(1)
+        val releaseSolve = CountDownLatch(1)
+        val solveThread = AtomicReference<Thread>()
+        val calibrator = readyCalibrator(
+            calibrationSolvingStartedListener = { events.add("started") },
+            calibrationCompletedListener = { events.add("completed") },
+            errorListener = { _, _ -> events.add("error") },
+            stoppedListener = { events.add("stopped") }
+        )
+        val internalCalibrator = mockk<AccelerometerNonLinearCalibrator>()
+        every { internalCalibrator.calibrate() }.answers {
+            solveEntered.countDown()
+            releaseSolve.await(TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)
+        }
+        useInternalCalibrator(internalCalibrator)
+        calibrator.solveExecutor = Executor { work ->
+            Thread(work).also { solveThread.set(it) }.start()
+        }
+
+        assertTrue(calibrator.calibrate())
+        assertTrue(solveEntered.await(TIMEOUT_MILLIS, TimeUnit.MILLISECONDS))
+        assertTrue(calibrator.isSolving)
+
+        // the solve is executing and cannot be interrupted, but it is not in progress anymore
+        calibrator.stop()
+
+        assertFalse(calibrator.isSolving)
+        assertEquals(1L, releaseSolve.count)
+
+        // so calibrator can be started right away, while the discarded solve still executes
+        calibrator.start()
+        assertTrue(calibrator.running)
+        assertFalse(calibrator.isSolving)
+
+        releaseSolve.countDown()
+        solveThread.get().join(TIMEOUT_MILLIS)
+        assertFalse(solveThread.get().isAlive)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        // neither solving started, completion nor error are notified
+        assertEquals(listOf("stopped"), events)
+        verify(exactly = 1) { internalCalibrator.calibrate() }
+        assertTrue(calibrator.running)
+        assertFalse(calibrator.isSolving)
+
+        calibrator.stop()
+    }
+
+    @Test
+    fun stop_whenSolveInFlightFails_notifiesNoError() {
+        val pending = mutableListOf<Runnable>()
+        val events = mutableListOf<String>()
+        lateinit var calibrator: StaticIntervalAccelerometerCalibrator
+        calibrator = readyCalibrator(
+            calibrationSolvingStartedListener = { events.add("started") },
+            calibrationCompletedListener = { events.add("completed") },
+            errorListener = { _, _ -> events.add("error") },
+            stoppedListener = { events.add("stopped") }
+        )
+        val internalCalibrator = mockk<AccelerometerNonLinearCalibrator>()
+        every { internalCalibrator.calibrate() }.answers {
+            // stopped while the solve is executing, which then fails
+            calibrator.stop()
+            throw com.irurueta.navigation.inertial.calibration.CalibrationException()
+        }
+        useInternalCalibrator(internalCalibrator)
+        calibrator.solveExecutor = Executor { pending.add(it) }
+
+        assertTrue(calibrator.calibrate())
+        pending[0].run()
+
+        // solving started was notified before the stop; the failure is not notified
+        assertEquals(listOf("started", "stopped"), events)
+        assertFalse(calibrator.isSolving)
+        assertFalse(calibrator.running)
+    }
+
+    @Test
+    fun singleSensorCalibrate_whenSolvingAndStopped_discardsResult() {
+        val pending = mutableListOf<Runnable>()
+        val events = mutableListOf<String>()
         val calibrator = SingleSensorStaticIntervalAccelerometerCalibrator(
             context,
             location = getLocation(),
-            calibrationCompletedListener = { completed++ }
+            calibrationSolvingStartedListener = { events.add("started") },
+            calibrationCompletedListener = { events.add("completed") },
+            errorListener = { _, _ -> events.add("error") }
         )
         val measurement = StandardDeviationBodyKinematics()
         (1..calibrator.requiredMeasurements).forEach { _ ->
             calibrator.measurements.add(measurement)
         }
-        val internalCalibrator = mockk<AccelerometerNonLinearCalibrator>()
-        justRun { internalCalibrator.calibrate() }
-        calibrator.setPrivateProperty("internalCalibrator", internalCalibrator)
+        val internalCalibrator = useInternalCalibrator()
         calibrator.solveExecutor = Executor { pending.add(it) }
 
         assertTrue(calibrator.calibrate())
@@ -205,15 +329,30 @@ class CalibratorSolveExecutionTest {
         assertThrows(IllegalStateException::class.java) { calibrator.start() }
 
         calibrator.stop()
+
+        // the discarded solve is not in progress anymore, without waiting for it
+        assertFalse(calibrator.isSolving)
+
+        // so calibrator can be started right away
+        calibrator.start()
+        assertTrue(calibrator.running)
+        calibrator.stop()
+
+        // the discarded solve is skipped and notifies nothing
         pending[0].run()
 
         assertFalse(calibrator.isSolving)
-        assertEquals(0, completed)
+        assertTrue(events.isEmpty())
+        verify(exactly = 0) { internalCalibrator.calibrate() }
 
-        // a later solve completes normally
+        // a later solve completes normally (measurements were cleared by start)
+        (1..calibrator.requiredMeasurements).forEach { _ ->
+            calibrator.measurements.add(measurement)
+        }
         calibrator.solveExecutor = Executor { it.run() }
         assertTrue(calibrator.calibrate())
-        assertEquals(1, completed)
+        assertEquals(listOf("started", "completed"), events)
+        verify(exactly = 1) { internalCalibrator.calibrate() }
     }
 
     @Test
@@ -247,10 +386,17 @@ class CalibratorSolveExecutionTest {
         return calibrator
     }
 
-    private fun setInternalCalibrator(calibrator: StaticIntervalAccelerometerCalibrator) {
-        val internalCalibrator = mockk<AccelerometerNonLinearCalibrator>()
-        justRun { internalCalibrator.calibrate() }
-        calibrator.setPrivateProperty("accelerometerInternalCalibrator", internalCalibrator)
+    /**
+     * Makes calibrators use provided internal calibrator instead of building one when the solve
+     * starts.
+     */
+    private fun useInternalCalibrator(
+        internalCalibrator: AccelerometerNonLinearCalibrator = mockk<AccelerometerNonLinearCalibrator>()
+            .also { justRun { it.calibrate() } }
+    ): AccelerometerNonLinearCalibrator {
+        every { anyConstructed<InternalAccelerometerCalibratorBuilder>().build() }
+            .returns(internalCalibrator)
+        return internalCalibrator
     }
 
     private fun getLocation(): Location {
@@ -259,5 +405,9 @@ class CalibratorSolveExecutionTest {
         location.longitude = 2.0
         location.altitude = 100.0
         return location
+    }
+
+    private companion object {
+        const val TIMEOUT_MILLIS = 5000L
     }
 }

@@ -23,25 +23,30 @@ import android.hardware.SensorManager
 import android.location.Location
 import android.os.Handler
 import com.irurueta.android.navigation.inertial.GravityHelper
+import com.irurueta.android.navigation.inertial.calibration.builder.InternalAccelerometerCalibratorBuilder
 import com.irurueta.android.navigation.inertial.calibration.intervals.AccelerometerIntervalDetector
+import com.irurueta.android.navigation.inertial.calibration.intervals.IntervalDetector
 import com.irurueta.android.navigation.inertial.calibration.intervals.measurements.AccelerometerMeasurementGenerator
 import com.irurueta.android.navigation.inertial.calibration.intervals.measurements.SingleSensorCalibrationMeasurementGenerator
 import com.irurueta.android.navigation.inertial.calibration.noise.AccelerometerNoiseEstimator
 import com.irurueta.android.navigation.inertial.calibration.noise.AccumulatedMeasurementEstimator
 import com.irurueta.android.navigation.inertial.calibration.noise.GravityNormEstimator
 import com.irurueta.android.testutils.getPrivateProperty
-import com.irurueta.android.testutils.setPrivateProperty
 import com.irurueta.navigation.inertial.calibration.StandardDeviationBodyKinematics
 import com.irurueta.navigation.inertial.calibration.accelerometer.AccelerometerNonLinearCalibrator
+import com.irurueta.navigation.inertial.calibration.accelerometer.KnownPositionAccelerometerCalibrator
 import io.mockk.every
 import io.mockk.justRun
 import io.mockk.mockk
+import io.mockk.mockkConstructor
 import io.mockk.spyk
 import io.mockk.verify
 import java.util.concurrent.Executor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -53,7 +58,9 @@ import org.robolectric.RobolectricTestRunner
  * Verifies the lifecycle contract of calibrators and of the estimators they use:
  * - `start()` is atomic: a failure leaves nothing running or registered and a later `start()`
  * succeeds.
- * - `calibrate()` is valid once calibrator is ready, without needing to call `stop()`.
+ * - `calibrate()` is valid once calibrator is ready, without needing to call `stop()`, also from
+ * the listener notifying that calibrator is ready, which is notified once collection has stopped.
+ * - internal calibrators are built when the solve starts, using the settings at that moment.
  * - `gravityNorm` obtained from a location survives `start()`.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -267,13 +274,7 @@ class CalibratorLifecycleTest {
         assertThrows(IllegalStateException::class.java) { calibrator.calibrate() }
 
         // last measurement triggers the automatic stop
-        val generatedListener: SingleSensorCalibrationMeasurementGenerator.OnGeneratedMeasurementListener<AccelerometerMeasurementGenerator, StandardDeviationBodyKinematics>? =
-            calibrator.getPrivateProperty("generatorGeneratedMeasurementListener")
-        requireNotNull(generatedListener)
-        val generator: AccelerometerMeasurementGenerator? =
-            calibrator.getPrivateProperty("generator")
-        requireNotNull(generator)
-        generatedListener.onGeneratedMeasurement(generator, measurement)
+        generateAccelerometerMeasurement(calibrator, measurement)
 
         verify(exactly = 1) { readyListener.onReadyToSolveCalibration(calibrator) }
         verify(exactly = 1) { stoppedListener.onStopped(calibrator) }
@@ -281,12 +282,20 @@ class CalibratorLifecycleTest {
         assertTrue(registeredSensors.isEmpty())
         assertTrue(calibrator.isReadyToSolveCalibration)
 
+        // nothing is built nor solved until requested
+        assertNull(calibrator.getPrivateProperty("accelerometerInternalCalibrator"))
+        assertFalse(calibrator.isSolving)
+
         val internalCalibrator = mockk<AccelerometerNonLinearCalibrator>()
         justRun { internalCalibrator.calibrate() }
-        calibrator.setPrivateProperty("accelerometerInternalCalibrator", internalCalibrator)
+        usingInternalCalibrator(internalCalibrator) {
+            assertTrue(calibrator.calibrate())
+        }
 
-        assertTrue(calibrator.calibrate())
-
+        assertSame(
+            internalCalibrator,
+            calibrator.getPrivateProperty("accelerometerInternalCalibrator")
+        )
         verify(exactly = 1) { internalCalibrator.calibrate() }
         verify(exactly = 1) { completedListener.onCalibrationCompleted(calibrator) }
         assertFalse(calibrator.running)
@@ -314,9 +323,9 @@ class CalibratorLifecycleTest {
         }
         val internalCalibrator = mockk<AccelerometerNonLinearCalibrator>()
         justRun { internalCalibrator.calibrate() }
-        calibrator.setPrivateProperty("accelerometerInternalCalibrator", internalCalibrator)
-
-        assertTrue(calibrator.calibrate())
+        usingInternalCalibrator(internalCalibrator) {
+            assertTrue(calibrator.calibrate())
+        }
 
         assertTrue(reentrantFailure is IllegalStateException)
         verify(exactly = 1) { internalCalibrator.calibrate() }
@@ -334,30 +343,324 @@ class CalibratorLifecycleTest {
         assertThrows(IllegalStateException::class.java) { calibrator.calibrate() }
 
         calibrator.start()
-        val listener: com.irurueta.android.navigation.inertial.calibration.intervals.IntervalDetector.OnDynamicIntervalDetectedListener<AccelerometerIntervalDetector>? =
-            calibrator.getPrivateProperty("intervalDetectorDynamicIntervalDetectedListener")
-        requireNotNull(listener)
-        val detector: AccelerometerIntervalDetector? =
-            calibrator.getPrivateProperty("intervalDetector")
-        requireNotNull(detector)
-
         (1..calibrator.requiredMeasurements).forEach { _ ->
             assertThrows(IllegalStateException::class.java) { calibrator.calibrate() }
-            listener.onDynamicIntervalDetected(
-                detector, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0
-            )
+            detectDynamicInterval(calibrator)
         }
 
         assertFalse(calibrator.running)
         assertTrue(calibrator.isReadyToSolveCalibration)
         assertTrue(registeredSensors.isEmpty())
 
+        // nothing is built nor solved until requested
+        assertNull(calibrator.getPrivateProperty("internalCalibrator"))
+        assertFalse(calibrator.isSolving)
+
         val internalCalibrator = mockk<AccelerometerNonLinearCalibrator>()
         justRun { internalCalibrator.calibrate() }
-        calibrator.setPrivateProperty("internalCalibrator", internalCalibrator)
+        usingInternalCalibrator(internalCalibrator) {
+            assertTrue(calibrator.calibrate())
+        }
+
+        assertSame(internalCalibrator, calibrator.getPrivateProperty("internalCalibrator"))
+        verify(exactly = 1) { internalCalibrator.calibrate() }
+    }
+
+    @Test
+    fun calibrate_whenInternalCalibratorCannotBeBuilt_throwsIllegalStateExceptionAndDoesNotSolve() {
+        // neither location nor an estimated gravity norm are available
+        val calibrator = StaticIntervalAccelerometerCalibrator(context)
+        val pending = mutableListOf<Runnable>()
+        calibrator.solveExecutor = Executor { pending.add(it) }
+        val measurement = StandardDeviationBodyKinematics()
+        (1..calibrator.requiredMeasurements).forEach { _ ->
+            calibrator.accelerometerMeasurements.add(measurement)
+        }
+        assertTrue(calibrator.isReadyToSolveCalibration)
+        assertNull(calibrator.gravityNorm)
+
+        assertThrows(IllegalStateException::class.java) { calibrator.calibrate() }
+
+        assertFalse(calibrator.isSolving)
+        assertTrue(pending.isEmpty())
+        assertNull(calibrator.getPrivateProperty("accelerometerInternalCalibrator"))
+    }
+
+    @Test
+    fun calibrate_whenSettingsChangeAfterReady_buildsInternalCalibratorWithCurrentSettings() {
+        val calibrator = StaticIntervalAccelerometerCalibrator(
+            context,
+            solveCalibrationWhenEnoughMeasurements = false,
+            location = getLocation()
+        )
+        // the solve is held, so that only what calibrate() builds is checked
+        val pending = mutableListOf<Runnable>()
+        calibrator.solveExecutor = Executor { pending.add(it) }
+
+        calibrator.start()
+        val measurement = StandardDeviationBodyKinematics()
+        (1 until calibrator.requiredMeasurements).forEach { _ ->
+            calibrator.accelerometerMeasurements.add(measurement)
+        }
+        generateAccelerometerMeasurement(calibrator, measurement)
+
+        assertFalse(calibrator.running)
+        assertTrue(calibrator.isReadyToSolveCalibration)
+        assertNull(calibrator.getPrivateProperty("accelerometerInternalCalibrator"))
+
+        // settings changed once measurements have been collected
+        calibrator.accelerometerInitialBiasX = INITIAL_BIAS_X
+        calibrator.accelerometerInitialBiasY = INITIAL_BIAS_Y
+        calibrator.accelerometerInitialBiasZ = INITIAL_BIAS_Z
+        calibrator.isAccelerometerCommonAxisUsed = true
+        assertTrue(calibrator.isReadyToSolveCalibration)
 
         assertTrue(calibrator.calibrate())
+
+        val internalCalibrator: AccelerometerNonLinearCalibrator? =
+            calibrator.getPrivateProperty("accelerometerInternalCalibrator")
+        val built = internalCalibrator as KnownPositionAccelerometerCalibrator
+        assertSame(calibrator.accelerometerMeasurements, built.measurements)
+        assertEquals(INITIAL_BIAS_X, built.initialBiasX, 0.0)
+        assertEquals(INITIAL_BIAS_Y, built.initialBiasY, 0.0)
+        assertEquals(INITIAL_BIAS_Z, built.initialBiasZ, 0.0)
+        assertTrue(built.isCommonAxisUsed)
+        assertEquals(1, pending.size)
+    }
+
+    @Test
+    fun calibrate_whenSingleSensorSettingsChangeAfterReady_buildsInternalCalibratorWithCurrentSettings() {
+        val calibrator = SingleSensorStaticIntervalAccelerometerCalibrator(
+            context,
+            solveCalibrationWhenEnoughMeasurements = false,
+            location = getLocation()
+        )
+        // the solve is held, so that only what calibrate() builds is checked
+        val pending = mutableListOf<Runnable>()
+        calibrator.solveExecutor = Executor { pending.add(it) }
+
+        calibrator.start()
+        (1..calibrator.requiredMeasurements).forEach { _ ->
+            detectDynamicInterval(calibrator)
+        }
+
+        assertFalse(calibrator.running)
+        assertTrue(calibrator.isReadyToSolveCalibration)
+        assertNull(calibrator.getPrivateProperty("internalCalibrator"))
+
+        // settings changed once measurements have been collected
+        calibrator.initialBiasX = INITIAL_BIAS_X
+        calibrator.initialBiasY = INITIAL_BIAS_Y
+        calibrator.initialBiasZ = INITIAL_BIAS_Z
+        calibrator.isCommonAxisUsed = true
+        assertTrue(calibrator.isReadyToSolveCalibration)
+
+        assertTrue(calibrator.calibrate())
+
+        val internalCalibrator: AccelerometerNonLinearCalibrator? =
+            calibrator.getPrivateProperty("internalCalibrator")
+        val built = internalCalibrator as KnownPositionAccelerometerCalibrator
+        assertSame(calibrator.measurements, built.measurements)
+        assertEquals(INITIAL_BIAS_X, built.initialBiasX, 0.0)
+        assertEquals(INITIAL_BIAS_Y, built.initialBiasY, 0.0)
+        assertEquals(INITIAL_BIAS_Z, built.initialBiasZ, 0.0)
+        assertTrue(built.isCommonAxisUsed)
+        assertEquals(1, pending.size)
+    }
+
+    @Test
+    fun readyToSolveCalibration_whenEnoughMeasurements_isNotifiedOnceStoppedAndBeforeStopped() {
+        val events = mutableListOf<String>()
+        val pending = mutableListOf<Runnable>()
+        var runningWhenReady: Boolean? = null
+        var registeredSensorsWhenReady: Int? = null
+        var readyToSolveWhenReady: Boolean? = null
+        var calibrateResult: Boolean? = null
+        val calibrator = StaticIntervalAccelerometerCalibrator(
+            context,
+            solveCalibrationWhenEnoughMeasurements = false,
+            location = getLocation(),
+            readyToSolveCalibrationListener = { c ->
+                events.add("ready")
+                runningWhenReady = c.running
+                registeredSensorsWhenReady = registeredSensors.size
+                readyToSolveWhenReady = c.isReadyToSolveCalibration
+                // calibration can be solved from the listener
+                calibrateResult = c.calibrate()
+            },
+            calibrationSolvingStartedListener = { events.add("started") },
+            calibrationCompletedListener = { events.add("completed") },
+            errorListener = { _, _ -> events.add("error") },
+            stoppedListener = { events.add("stopped") }
+        )
+        calibrator.solveExecutor = Executor { pending.add(it) }
+
+        calibrator.start()
+        assertFalse(registeredSensors.isEmpty())
+        val measurement = StandardDeviationBodyKinematics()
+        (1 until calibrator.requiredMeasurements).forEach { _ ->
+            calibrator.accelerometerMeasurements.add(measurement)
+        }
+        assertTrue(events.isEmpty())
+
+        val internalCalibrator = mockk<AccelerometerNonLinearCalibrator>()
+        justRun { internalCalibrator.calibrate() }
+        usingInternalCalibrator(internalCalibrator) {
+            // last measurement triggers the automatic stop
+            generateAccelerometerMeasurement(calibrator, measurement)
+        }
+
+        // ready is notified once collection has stopped, and before stopped is notified
+        assertEquals(listOf("ready", "stopped"), events)
+        assertEquals(false, runningWhenReady)
+        assertEquals(0, registeredSensorsWhenReady)
+        assertEquals(true, readyToSolveWhenReady)
+        assertEquals(true, calibrateResult)
+        assertFalse(calibrator.running)
+        assertTrue(calibrator.isSolving)
+        assertEquals(1, pending.size)
+        assertSame(
+            internalCalibrator,
+            calibrator.getPrivateProperty("accelerometerInternalCalibrator")
+        )
+
+        // the solve requested from the listener completes
+        pending[0].run()
+
+        assertEquals(listOf("ready", "stopped", "started", "completed"), events)
+        assertFalse(calibrator.isSolving)
         verify(exactly = 1) { internalCalibrator.calibrate() }
+    }
+
+    @Test
+    fun calibrate_whenCalledFromReadyListenerAndSolvedAutomatically_solvesOnlyOnce() {
+        val events = mutableListOf<String>()
+        val pending = mutableListOf<Runnable>()
+        var calibrateResult: Boolean? = null
+        var internalCalibratorWhenReady: Any? = null
+        val calibrator = StaticIntervalAccelerometerCalibrator(
+            context,
+            solveCalibrationWhenEnoughMeasurements = true,
+            location = getLocation(),
+            readyToSolveCalibrationListener = { c ->
+                events.add("ready")
+                calibrateResult = c.calibrate()
+                internalCalibratorWhenReady =
+                    c.getPrivateProperty("accelerometerInternalCalibrator")
+            },
+            calibrationSolvingStartedListener = { events.add("started") },
+            calibrationCompletedListener = { events.add("completed") },
+            errorListener = { _, _ -> events.add("error") },
+            stoppedListener = { events.add("stopped") }
+        )
+        calibrator.solveExecutor = Executor { pending.add(it) }
+
+        calibrator.start()
+        val measurement = StandardDeviationBodyKinematics()
+        (1 until calibrator.requiredMeasurements).forEach { _ ->
+            calibrator.accelerometerMeasurements.add(measurement)
+        }
+
+        // last measurement triggers the automatic stop and the automatic solve; real internal
+        // calibrators are built, so that a second build would yield a different instance
+        generateAccelerometerMeasurement(calibrator, measurement)
+
+        // the solve requested from the listener is the only one dispatched, and the automatic
+        // one does not replace its internal calibrator
+        assertEquals(true, calibrateResult)
+        assertEquals(1, pending.size)
+        assertTrue(calibrator.isSolving)
+        assertNotNull(internalCalibratorWhenReady)
+        assertSame(
+            internalCalibratorWhenReady,
+            calibrator.getPrivateProperty("accelerometerInternalCalibrator")
+        )
+        assertEquals(listOf("ready", "stopped"), events)
+    }
+
+    @Test
+    fun readyToSolveCalibration_whenSingleSensorEnoughMeasurements_isNotifiedOnceStoppedAndBeforeStopped() {
+        val events = mutableListOf<String>()
+        val pending = mutableListOf<Runnable>()
+        var runningWhenReady: Boolean? = null
+        var registeredSensorsWhenReady: Int? = null
+        var readyToSolveWhenReady: Boolean? = null
+        var calibrateResult: Boolean? = null
+        val calibrator = SingleSensorStaticIntervalAccelerometerCalibrator(
+            context,
+            solveCalibrationWhenEnoughMeasurements = false,
+            location = getLocation(),
+            readyToSolveCalibrationListener = { c ->
+                events.add("ready")
+                runningWhenReady = c.running
+                registeredSensorsWhenReady = registeredSensors.size
+                readyToSolveWhenReady = c.isReadyToSolveCalibration
+                // calibration can be solved from the listener
+                calibrateResult = c.calibrate()
+            },
+            calibrationSolvingStartedListener = { events.add("started") },
+            calibrationCompletedListener = { events.add("completed") },
+            errorListener = { _, _ -> events.add("error") },
+            stoppedListener = { events.add("stopped") }
+        )
+        calibrator.solveExecutor = Executor { pending.add(it) }
+
+        calibrator.start()
+        assertFalse(registeredSensors.isEmpty())
+        (1 until calibrator.requiredMeasurements).forEach { _ ->
+            detectDynamicInterval(calibrator)
+        }
+        assertTrue(events.isEmpty())
+        assertTrue(calibrator.running)
+
+        val internalCalibrator = mockk<AccelerometerNonLinearCalibrator>()
+        justRun { internalCalibrator.calibrate() }
+        usingInternalCalibrator(internalCalibrator) {
+            // last measurement triggers the automatic stop
+            detectDynamicInterval(calibrator)
+        }
+
+        // ready is notified once collection has stopped, and before stopped is notified
+        assertEquals(listOf("ready", "stopped"), events)
+        assertEquals(false, runningWhenReady)
+        assertEquals(0, registeredSensorsWhenReady)
+        assertEquals(true, readyToSolveWhenReady)
+        assertEquals(true, calibrateResult)
+        assertFalse(calibrator.running)
+        assertTrue(calibrator.isSolving)
+        assertEquals(1, pending.size)
+        assertSame(internalCalibrator, calibrator.getPrivateProperty("internalCalibrator"))
+
+        // the solve requested from the listener completes
+        pending[0].run()
+
+        assertEquals(listOf("ready", "stopped", "started", "completed"), events)
+        assertFalse(calibrator.isSolving)
+        verify(exactly = 1) { internalCalibrator.calibrate() }
+    }
+
+    @Test
+    fun stop_whenCalledManually_doesNotNotifyReadyToSolveCalibration() {
+        val events = mutableListOf<String>()
+        val calibrator = StaticIntervalAccelerometerCalibrator(
+            context,
+            location = getLocation(),
+            readyToSolveCalibrationListener = { events.add("ready") },
+            stoppedListener = { events.add("stopped") }
+        )
+        val singleSensorCalibrator = SingleSensorStaticIntervalAccelerometerCalibrator(
+            context,
+            location = getLocation(),
+            readyToSolveCalibrationListener = { events.add("single sensor ready") },
+            stoppedListener = { events.add("single sensor stopped") }
+        )
+
+        calibrator.start()
+        calibrator.stop()
+        singleSensorCalibrator.start()
+        singleSensorCalibrator.stop()
+
+        assertEquals(listOf("stopped", "single sensor stopped"), events)
     }
 
     @Test
@@ -457,6 +760,48 @@ class CalibratorLifecycleTest {
         listener.onInitializationCompleted(generator, 1.0)
     }
 
+    private fun generateAccelerometerMeasurement(
+        calibrator: StaticIntervalAccelerometerCalibrator,
+        measurement: StandardDeviationBodyKinematics
+    ) {
+        val listener: SingleSensorCalibrationMeasurementGenerator.OnGeneratedMeasurementListener<AccelerometerMeasurementGenerator, StandardDeviationBodyKinematics>? =
+            calibrator.getPrivateProperty("generatorGeneratedMeasurementListener")
+        requireNotNull(listener)
+        val generator: AccelerometerMeasurementGenerator? =
+            calibrator.getPrivateProperty("generator")
+        requireNotNull(generator)
+        listener.onGeneratedMeasurement(generator, measurement)
+    }
+
+    private fun detectDynamicInterval(
+        calibrator: SingleSensorStaticIntervalAccelerometerCalibrator
+    ) {
+        val listener: IntervalDetector.OnDynamicIntervalDetectedListener<AccelerometerIntervalDetector>? =
+            calibrator.getPrivateProperty("intervalDetectorDynamicIntervalDetectedListener")
+        requireNotNull(listener)
+        val detector: AccelerometerIntervalDetector? =
+            calibrator.getPrivateProperty("intervalDetector")
+        requireNotNull(detector)
+        listener.onDynamicIntervalDetected(
+            detector, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0
+        )
+    }
+
+    /**
+     * Executes provided block making calibrators use provided internal calibrator instead of
+     * building one when the solve starts.
+     */
+    private fun usingInternalCalibrator(
+        internalCalibrator: AccelerometerNonLinearCalibrator,
+        block: () -> Unit
+    ) {
+        mockkConstructor(InternalAccelerometerCalibratorBuilder::class) {
+            every { anyConstructed<InternalAccelerometerCalibratorBuilder>().build() }
+                .returns(internalCalibrator)
+            block()
+        }
+    }
+
     private fun getLocation(): Location {
         val location = Location("test")
         location.latitude = 41.0
@@ -497,5 +842,9 @@ class CalibratorLifecycleTest {
         const val GYROSCOPE = Sensor.TYPE_GYROSCOPE_UNCALIBRATED
         const val MAGNETOMETER = Sensor.TYPE_MAGNETIC_FIELD_UNCALIBRATED
         const val GRAVITY = Sensor.TYPE_GRAVITY
+
+        const val INITIAL_BIAS_X = 0.1
+        const val INITIAL_BIAS_Y = -0.2
+        const val INITIAL_BIAS_Z = 0.3
     }
 }

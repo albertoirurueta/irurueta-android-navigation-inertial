@@ -4398,6 +4398,18 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator private cons
     }
 
     /**
+     * Builds the internal calibrators using collected measurements and current settings.
+     * This is executed on the thread starting the solve.
+     *
+     * @throws IllegalStateException if no suitable calibrator can be built.
+     */
+    @Throws(IllegalStateException::class)
+    override fun prepareToSolve() {
+        accelerometerInternalCalibrator = buildAccelerometerInternalCalibrator()
+        magnetometerInternalCalibrator = buildMagnetometerInternalCalibrator()
+    }
+
+    /**
      * Internally solves calibration using collected measurements without checking pre-requisites
      * (if either calibrator is already running or enough measurements are available).
      * This is called when calibration occurs automatically when enough measurements are collected.
@@ -4406,14 +4418,22 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator private cons
      */
     @Throws(NavigationException::class)
     override fun internalCalibrate() {
+        val magnetometerCalibrator = magnetometerInternalCalibrator
+
         accelerometerInternalCalibrator?.calibrate()
+        if (isSolveCancelled()) {
+            return
+        }
 
         // once accelerometer is calibrated, build gyroscope calibrator using estimated
         // accelerometer parameters
-        gyroscopeInternalCalibrator = buildGyroscopeInternalCalibrator()
-        gyroscopeInternalCalibrator?.calibrate()
+        val gyroscopeCalibrator = buildGyroscopeInternalCalibrator()
+        if (!publishUnlessSolveCancelled { gyroscopeInternalCalibrator = gyroscopeCalibrator }) {
+            return
+        }
+        gyroscopeCalibrator.calibrate()
 
-        magnetometerInternalCalibrator?.calibrate()
+        magnetometerCalibrator?.calibrate()
     }
 
     /**
@@ -4454,18 +4474,9 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator private cons
                     && magnetometerMeasurements >= reqMeasurements
 
         if (isReadyToCalibrate) {
-            notifyOnCallbackThread {
-                readyToSolveCalibrationListener?.onReadyToSolveCalibration(
-                    this@StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator
-                )
-            }
-
-            // stop internal generator since no more measurements need to be collected
+            // stop collecting since no more measurements are needed. This also notifies
+            // that calibrator is ready to solve calibration, once it is actually stopped
             internalStop(true)
-
-            // build accelerometer and magnetometer calibrators
-            accelerometerInternalCalibrator = buildAccelerometerInternalCalibrator()
-            magnetometerInternalCalibrator = buildMagnetometerInternalCalibrator()
 
             if (solveCalibrationWhenEnoughMeasurements) {
                 // execute calibration

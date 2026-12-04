@@ -27,6 +27,9 @@ import android.util.Log
 import com.irurueta.algebra.Matrix
 import com.irurueta.algebra.WrongSizeException
 import com.irurueta.android.navigation.inertial.GravityHelper
+import com.irurueta.android.navigation.inertial.calibration.builder.InternalAccelerometerCalibratorBuilder
+import com.irurueta.android.navigation.inertial.calibration.builder.InternalGyroscopeCalibratorBuilder
+import com.irurueta.android.navigation.inertial.calibration.builder.InternalMagnetometerCalibratorBuilder
 import com.irurueta.android.navigation.inertial.calibration.intervals.ErrorReason
 import com.irurueta.android.navigation.inertial.calibration.intervals.measurements.AccelerometerGyroscopeAndMagnetometerMeasurementGenerator
 import com.irurueta.android.navigation.inertial.calibration.noise.AccumulatedMeasurementEstimator
@@ -126,6 +129,7 @@ import io.mockk.every
 import io.mockk.impl.annotations.MockK
 import io.mockk.junit4.MockKRule
 import io.mockk.justRun
+import io.mockk.mockkConstructor
 import io.mockk.mockkStatic
 import io.mockk.spyk
 import io.mockk.verify
@@ -6174,7 +6178,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
     }
 
     @Test
-    fun onGeneratedAccelerometerMeasurement_whenReadyToCalibrate_stopsAndBuildsCalibrator() {
+    fun onGeneratedAccelerometerMeasurement_whenReadyToCalibrate_stopsAndDoesNotBuildCalibrator() {
         every { context.getSystemService(Context.SENSOR_SERVICE) }
             .returns(sensorManager)
         every {
@@ -6263,12 +6267,13 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
 
         verify(exactly = 1) { generatorSpy.stop() }
 
+        // internal calibrators are not built until calibration is solved
         accelerometerInternalCalibrator =
             calibrator.getPrivateProperty("accelerometerInternalCalibrator")
-        assertNotNull(accelerometerInternalCalibrator)
+        assertNull(accelerometerInternalCalibrator)
         magnetometerInternalCalibrator =
             calibrator.getPrivateProperty("magnetometerInternalCalibrator")
-        assertNotNull(magnetometerInternalCalibrator)
+        assertNull(magnetometerInternalCalibrator)
 
         // gyroscope internal calibrator is only built once accelerometer calibration is solved
         gyroscopeInternalCalibrator =
@@ -6368,12 +6373,13 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
         verify(exactly = 1) { readyToSolveCalibrationListener.onReadyToSolveCalibration(calibrator) }
         verify(exactly = 1) { generatorSpy.stop() }
 
+        // internal calibrators are not built until calibration is solved
         accelerometerInternalCalibrator =
             calibrator.getPrivateProperty("accelerometerInternalCalibrator")
-        assertNotNull(accelerometerInternalCalibrator)
+        assertNull(accelerometerInternalCalibrator)
         magnetometerInternalCalibrator =
             calibrator.getPrivateProperty("magnetometerInternalCalibrator")
-        assertNotNull(magnetometerInternalCalibrator)
+        assertNull(magnetometerInternalCalibrator)
 
         // gyroscope internal calibrator is only built once accelerometer calibration is solved
         gyroscopeInternalCalibrator =
@@ -7265,7 +7271,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
     }
 
     @Test
-    fun onGeneratedGyroscopeMeasurement_whenReadyToCalibrate_stopsAndBuildsCalibrator() {
+    fun onGeneratedGyroscopeMeasurement_whenReadyToCalibrate_stopsAndDoesNotBuildCalibrator() {
         every { context.getSystemService(Context.SENSOR_SERVICE) }
             .returns(sensorManager)
         every {
@@ -7354,12 +7360,13 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
 
         verify(exactly = 1) { generatorSpy.stop() }
 
+        // internal calibrators are not built until calibration is solved
         accelerometerInternalCalibrator =
             calibrator.getPrivateProperty("accelerometerInternalCalibrator")
-        assertNotNull(accelerometerInternalCalibrator)
+        assertNull(accelerometerInternalCalibrator)
         magnetometerInternalCalibrator =
             calibrator.getPrivateProperty("magnetometerInternalCalibrator")
-        assertNotNull(magnetometerInternalCalibrator)
+        assertNull(magnetometerInternalCalibrator)
 
         // gyroscope internal calibrator is only built once accelerometer calibration is solved
         gyroscopeInternalCalibrator =
@@ -7459,12 +7466,13 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
         verify(exactly = 1) { readyToSolveCalibrationListener.onReadyToSolveCalibration(calibrator) }
         verify(exactly = 1) { generatorSpy.stop() }
 
+        // internal calibrators are not built until calibration is solved
         accelerometerInternalCalibrator =
             calibrator.getPrivateProperty("accelerometerInternalCalibrator")
-        assertNotNull(accelerometerInternalCalibrator)
+        assertNull(accelerometerInternalCalibrator)
         magnetometerInternalCalibrator =
             calibrator.getPrivateProperty("magnetometerInternalCalibrator")
-        assertNotNull(magnetometerInternalCalibrator)
+        assertNull(magnetometerInternalCalibrator)
 
         // gyroscope internal calibrator is only built once accelerometer calibration is solved
         gyroscopeInternalCalibrator =
@@ -8415,7 +8423,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
     }
 
     @Test
-    fun onGeneratedMagnetometerMeasurement_whenReadyToCalibrate_stopsAndBuildsCalibrator() {
+    fun onGeneratedMagnetometerMeasurement_whenReadyToCalibrate_stopsAndDoesNotBuildCalibrator() {
         every { context.getSystemService(Context.SENSOR_SERVICE) }
             .returns(sensorManager)
         every {
@@ -8504,12 +8512,13 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
 
         verify(exactly = 1) { generatorSpy.stop() }
 
+        // internal calibrators are not built until calibration is solved
         accelerometerInternalCalibrator =
             calibrator.getPrivateProperty("accelerometerInternalCalibrator")
-        assertNotNull(accelerometerInternalCalibrator)
+        assertNull(accelerometerInternalCalibrator)
         magnetometerInternalCalibrator =
             calibrator.getPrivateProperty("magnetometerInternalCalibrator")
-        assertNotNull(magnetometerInternalCalibrator)
+        assertNull(magnetometerInternalCalibrator)
 
         // gyroscope internal calibrator is only built once accelerometer calibration is solved
         gyroscopeInternalCalibrator =
@@ -8609,12 +8618,13 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
         verify(exactly = 1) { readyToSolveCalibrationListener.onReadyToSolveCalibration(calibrator) }
         verify(exactly = 1) { generatorSpy.stop() }
 
+        // internal calibrators are not built until calibration is solved
         accelerometerInternalCalibrator =
             calibrator.getPrivateProperty("accelerometerInternalCalibrator")
-        assertNotNull(accelerometerInternalCalibrator)
+        assertNull(accelerometerInternalCalibrator)
         magnetometerInternalCalibrator =
             calibrator.getPrivateProperty("magnetometerInternalCalibrator")
-        assertNotNull(magnetometerInternalCalibrator)
+        assertNull(magnetometerInternalCalibrator)
 
         // gyroscope internal calibrator is only built once accelerometer calibration is solved
         gyroscopeInternalCalibrator =
@@ -11417,24 +11427,41 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
                 1
             )
         )
-        calibrator.setPrivateProperty(
-            "accelerometerInternalCalibrator",
-            accelerometerNonLinearInternalCalibrator
-        )
-
         justRun { gyroscopeNonLinearInternalCalibrator.calibrate() }
-        calibrator.setPrivateProperty(
-            "gyroscopeInternalCalibrator",
-            gyroscopeNonLinearInternalCalibrator
-        )
-
         justRun { magnetometerNonLinearInternalCalibrator.calibrate() }
-        calibrator.setPrivateProperty(
-            "magnetometerInternalCalibrator",
-            magnetometerNonLinearInternalCalibrator
-        )
 
-        assertTrue(calibrator.calibrate())
+        // internal calibrators are built from current settings when the solve starts, and the
+        // gyroscope one once accelerometer calibration is solved
+        mockkConstructor(
+            InternalAccelerometerCalibratorBuilder::class,
+            InternalGyroscopeCalibratorBuilder::class,
+            InternalMagnetometerCalibratorBuilder::class
+        ) {
+            every { anyConstructed<InternalAccelerometerCalibratorBuilder>().build() }
+                .returns(accelerometerNonLinearInternalCalibrator)
+            every { anyConstructed<InternalGyroscopeCalibratorBuilder>().build() }
+                .returns(gyroscopeNonLinearInternalCalibrator)
+            every { anyConstructed<InternalMagnetometerCalibratorBuilder>().build() }
+                .returns(magnetometerNonLinearInternalCalibrator)
+
+            assertTrue(calibrator.calibrate())
+        }
+
+        assertSame(
+            accelerometerNonLinearInternalCalibrator,
+            calibrator.getPrivateProperty("accelerometerInternalCalibrator")
+        )
+        assertSame(
+            gyroscopeNonLinearInternalCalibrator,
+            calibrator.getPrivateProperty("gyroscopeInternalCalibrator")
+        )
+        assertSame(
+            magnetometerNonLinearInternalCalibrator,
+            calibrator.getPrivateProperty("magnetometerInternalCalibrator")
+        )
+        verify(exactly = 1) { accelerometerNonLinearInternalCalibrator.calibrate() }
+        verify(exactly = 1) { gyroscopeNonLinearInternalCalibrator.calibrate() }
+        verify(exactly = 1) { magnetometerNonLinearInternalCalibrator.calibrate() }
 
         assertFalse(calibrator.running)
         verify(exactly = 1) {
@@ -11471,12 +11498,27 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
             every { accelerometerNonLinearInternalCalibrator.calibrate() }.throws(
                 CalibrationException()
             )
-            calibrator.setPrivateProperty(
-                "accelerometerInternalCalibrator",
-                accelerometerNonLinearInternalCalibrator
-            )
+            // internal calibrators are built from current settings when the solve starts
+            mockkConstructor(
+                InternalAccelerometerCalibratorBuilder::class,
+                InternalMagnetometerCalibratorBuilder::class
+            ) {
+                every { anyConstructed<InternalAccelerometerCalibratorBuilder>().build() }
+                    .returns(accelerometerNonLinearInternalCalibrator)
+                every { anyConstructed<InternalMagnetometerCalibratorBuilder>().build() }
+                    .returns(magnetometerNonLinearInternalCalibrator)
 
-            assertTrue(calibrator.calibrate())
+                assertTrue(calibrator.calibrate())
+            }
+
+            assertSame(
+                accelerometerNonLinearInternalCalibrator,
+                calibrator.getPrivateProperty("accelerometerInternalCalibrator")
+            )
+            verify(exactly = 1) { accelerometerNonLinearInternalCalibrator.calibrate() }
+            // solve stops at the accelerometer failure
+            assertNull(calibrator.getPrivateProperty("gyroscopeInternalCalibrator"))
+            verify(exactly = 0) { magnetometerNonLinearInternalCalibrator.calibrate() }
 
             assertFalse(calibrator.running)
         }
@@ -11509,12 +11551,27 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
             every { accelerometerNonLinearInternalCalibrator.calibrate() }.throws(
                 CalibrationException()
             )
-            calibrator.setPrivateProperty(
-                "accelerometerInternalCalibrator",
-                accelerometerNonLinearInternalCalibrator
-            )
+            // internal calibrators are built from current settings when the solve starts
+            mockkConstructor(
+                InternalAccelerometerCalibratorBuilder::class,
+                InternalMagnetometerCalibratorBuilder::class
+            ) {
+                every { anyConstructed<InternalAccelerometerCalibratorBuilder>().build() }
+                    .returns(accelerometerNonLinearInternalCalibrator)
+                every { anyConstructed<InternalMagnetometerCalibratorBuilder>().build() }
+                    .returns(magnetometerNonLinearInternalCalibrator)
 
-            assertTrue(calibrator.calibrate())
+                assertTrue(calibrator.calibrate())
+            }
+
+            assertSame(
+                accelerometerNonLinearInternalCalibrator,
+                calibrator.getPrivateProperty("accelerometerInternalCalibrator")
+            )
+            verify(exactly = 1) { accelerometerNonLinearInternalCalibrator.calibrate() }
+            // solve stops at the accelerometer failure
+            assertNull(calibrator.getPrivateProperty("gyroscopeInternalCalibrator"))
+            verify(exactly = 0) { magnetometerNonLinearInternalCalibrator.calibrate() }
 
             assertFalse(calibrator.running)
             verify(exactly = 1) {

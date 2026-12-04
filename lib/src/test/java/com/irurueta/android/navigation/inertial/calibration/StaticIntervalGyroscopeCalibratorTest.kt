@@ -24,6 +24,7 @@ import android.os.Handler
 import android.os.SystemClock
 import android.util.Log
 import com.irurueta.algebra.Matrix
+import com.irurueta.android.navigation.inertial.calibration.builder.InternalGyroscopeCalibratorBuilder
 import com.irurueta.android.navigation.inertial.calibration.intervals.ErrorReason
 import com.irurueta.android.navigation.inertial.calibration.intervals.measurements.GyroscopeMeasurementGenerator
 import com.irurueta.android.navigation.inertial.calibration.intervals.measurements.SingleSensorCalibrationMeasurementGenerator
@@ -79,6 +80,7 @@ import io.mockk.every
 import io.mockk.impl.annotations.MockK
 import io.mockk.junit4.MockKRule
 import io.mockk.justRun
+import io.mockk.mockkConstructor
 import io.mockk.mockkStatic
 import io.mockk.spyk
 import io.mockk.verify
@@ -4034,7 +4036,7 @@ class StaticIntervalGyroscopeCalibratorTest {
     }
 
     @Test
-    fun onGeneratedMeasurement_whenReadyToCalibrate_stopsAndBuildsCalibrator() {
+    fun onGeneratedMeasurement_whenReadyToCalibrate_stopsAndDoesNotBuildCalibrator() {
         every { context.getSystemService(Context.SENSOR_SERVICE) }
             .returns(sensorManager)
         every {
@@ -4093,9 +4095,10 @@ class StaticIntervalGyroscopeCalibratorTest {
 
         verify(exactly = 1) { generatorSpy.stop() }
 
+        // internal calibrators are not built until calibration is solved
         gyroscopeInternalCalibrator =
             calibrator.getPrivateProperty("gyroscopeInternalCalibrator")
-        assertNotNull(gyroscopeInternalCalibrator)
+        assertNull(gyroscopeInternalCalibrator)
     }
 
     @Test
@@ -4160,9 +4163,10 @@ class StaticIntervalGyroscopeCalibratorTest {
         verify(exactly = 1) { readyToSolveCalibrationListener.onReadyToSolveCalibration(calibrator) }
         verify(exactly = 1) { generatorSpy.stop() }
 
+        // internal calibrators are not built until calibration is solved
         gyroscopeInternalCalibrator =
             calibrator.getPrivateProperty("gyroscopeInternalCalibrator")
-        assertNotNull(gyroscopeInternalCalibrator)
+        assertNull(gyroscopeInternalCalibrator)
     }
 
     @Test
@@ -5643,20 +5647,34 @@ class StaticIntervalGyroscopeCalibratorTest {
     }
 
     @Test
-    fun calibrate_whenReadyNotRunningAndNoInternalCalibrator_makesNoAction() {
+    fun calibrate_whenReadyNotRunning_buildsInternalCalibratorFromCollectedMeasurements() {
         val calibrator = StaticIntervalGyroscopeCalibrator(context)
+        // the solve is held, so that only what calibrate() builds is checked
+        val pending = mutableListOf<Runnable>()
+        calibrator.solveExecutor = Executor { pending.add(it) }
 
         val measurement = BodyKinematicsSequence<StandardDeviationTimedBodyKinematics>()
-        (1..13).forEach { _ ->
+        (1..calibrator.requiredMeasurements).forEach { _ ->
             calibrator.gyroscopeMeasurements.add(measurement)
         }
 
         assertTrue(calibrator.isReadyToSolveCalibration)
         assertFalse(calibrator.running)
 
+        // internal calibrator is not built while measurements are collected
+        assertNull(calibrator.getPrivateProperty("gyroscopeInternalCalibrator"))
+
         assertTrue(calibrator.calibrate())
 
         assertFalse(calibrator.running)
+        assertTrue(calibrator.isSolving)
+        assertEquals(1, pending.size)
+
+        val builtCalibrator: GyroscopeNonLinearCalibrator? =
+            calibrator.getPrivateProperty("gyroscopeInternalCalibrator")
+        requireNotNull(builtCalibrator)
+        val builtCalibrator2 = builtCalibrator as EasyGyroscopeCalibrator
+        assertSame(calibrator.gyroscopeMeasurements, builtCalibrator2.sequences)
     }
 
     @Test
@@ -5677,9 +5695,15 @@ class StaticIntervalGyroscopeCalibratorTest {
         assertFalse(calibrator.running)
 
         justRun { internalCalibrator.calibrate() }
-        calibrator.setPrivateProperty("gyroscopeInternalCalibrator", internalCalibrator)
+        // internal calibrator is built from current settings when the solve starts
+        mockkConstructor(InternalGyroscopeCalibratorBuilder::class) {
+            every { anyConstructed<InternalGyroscopeCalibratorBuilder>().build() }.returns(internalCalibrator)
 
-        assertTrue(calibrator.calibrate())
+            assertTrue(calibrator.calibrate())
+        }
+
+        assertSame(internalCalibrator, calibrator.getPrivateProperty("gyroscopeInternalCalibrator"))
+        verify(exactly = 1) { internalCalibrator.calibrate() }
 
         assertFalse(calibrator.running)
         verify(exactly = 1) {
@@ -5707,9 +5731,15 @@ class StaticIntervalGyroscopeCalibratorTest {
             assertFalse(calibrator.running)
 
             every { internalCalibrator.calibrate() }.throws(CalibrationException())
-            calibrator.setPrivateProperty("gyroscopeInternalCalibrator", internalCalibrator)
+            // internal calibrator is built from current settings when the solve starts
+            mockkConstructor(InternalGyroscopeCalibratorBuilder::class) {
+                every { anyConstructed<InternalGyroscopeCalibratorBuilder>().build() }.returns(internalCalibrator)
 
-            assertTrue(calibrator.calibrate())
+                assertTrue(calibrator.calibrate())
+            }
+
+            assertSame(internalCalibrator, calibrator.getPrivateProperty("gyroscopeInternalCalibrator"))
+            verify(exactly = 1) { internalCalibrator.calibrate() }
 
             assertFalse(calibrator.running)
         }
@@ -5735,9 +5765,15 @@ class StaticIntervalGyroscopeCalibratorTest {
             assertFalse(calibrator.running)
 
             every { internalCalibrator.calibrate() }.throws(CalibrationException())
-            calibrator.setPrivateProperty("gyroscopeInternalCalibrator", internalCalibrator)
+            // internal calibrator is built from current settings when the solve starts
+            mockkConstructor(InternalGyroscopeCalibratorBuilder::class) {
+                every { anyConstructed<InternalGyroscopeCalibratorBuilder>().build() }.returns(internalCalibrator)
 
-            assertTrue(calibrator.calibrate())
+                assertTrue(calibrator.calibrate())
+            }
+
+            assertSame(internalCalibrator, calibrator.getPrivateProperty("gyroscopeInternalCalibrator"))
+            verify(exactly = 1) { internalCalibrator.calibrate() }
 
             assertFalse(calibrator.running)
             verify(exactly = 1) {

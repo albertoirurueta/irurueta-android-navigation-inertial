@@ -26,6 +26,7 @@ import android.os.SystemClock
 import android.util.Log
 import com.irurueta.algebra.Matrix
 import com.irurueta.algebra.WrongSizeException
+import com.irurueta.android.navigation.inertial.calibration.builder.InternalMagnetometerCalibratorBuilder
 import com.irurueta.android.navigation.inertial.calibration.intervals.ErrorReason
 import com.irurueta.android.navigation.inertial.calibration.intervals.measurements.MagnetometerMeasurementGenerator
 import com.irurueta.android.navigation.inertial.calibration.intervals.measurements.SingleSensorCalibrationMeasurementGenerator
@@ -76,6 +77,7 @@ import io.mockk.every
 import io.mockk.impl.annotations.MockK
 import io.mockk.junit4.MockKRule
 import io.mockk.justRun
+import io.mockk.mockkConstructor
 import io.mockk.mockkStatic
 import io.mockk.spyk
 import io.mockk.verify
@@ -2658,7 +2660,7 @@ class StaticIntervalMagnetometerCalibratorTest {
     }
 
     @Test
-    fun onGeneratedMeasurement_whenReadyToCalibrate_stopsAndBuildsCalibrator() {
+    fun onGeneratedMeasurement_whenReadyToCalibrate_stopsAndDoesNotBuildCalibrator() {
         every { context.getSystemService(Context.SENSOR_SERVICE) }
             .returns(sensorManager)
         every {
@@ -2718,9 +2720,10 @@ class StaticIntervalMagnetometerCalibratorTest {
 
         verify(exactly = 1) { generatorSpy.stop() }
 
+        // internal calibrators are not built until calibration is solved
         magnetometerInternalCalibrator =
             calibrator.getPrivateProperty("magnetometerInternalCalibrator")
-        assertNotNull(magnetometerInternalCalibrator)
+        assertNull(magnetometerInternalCalibrator)
 
         val norm2 = calibrator.initialMagneticFluxDensityNorm
         requireNotNull(norm2)
@@ -2799,9 +2802,10 @@ class StaticIntervalMagnetometerCalibratorTest {
         verify(exactly = 1) { readyToSolveCalibrationListener.onReadyToSolveCalibration(calibrator) }
         verify(exactly = 1) { generatorSpy.stop() }
 
+        // internal calibrators are not built until calibration is solved
         magnetometerInternalCalibrator =
             calibrator.getPrivateProperty("magnetometerInternalCalibrator")
-        assertNotNull(magnetometerInternalCalibrator)
+        assertNull(magnetometerInternalCalibrator)
     }
 
     @Test
@@ -4005,20 +4009,41 @@ class StaticIntervalMagnetometerCalibratorTest {
     }
 
     @Test
-    fun calibrate_whenReadyNotRunningAndNoInternalCalibrator_makesNoAction() {
+    fun calibrate_whenReadyNotRunning_buildsInternalCalibratorFromCollectedMeasurements() {
         val calibrator = StaticIntervalMagnetometerCalibrator(context)
+        // the solve is held, so that only what calibrate() builds is checked
+        val pending = mutableListOf<Runnable>()
+        calibrator.solveExecutor = Executor { pending.add(it) }
+
+        val randomizer = UniformRandomizer()
+        val initialMagneticFluxDensityNorm = randomizer.nextDouble()
+        calibrator.setPrivateProperty(
+            "initialMagneticFluxDensityNorm",
+            initialMagneticFluxDensityNorm
+        )
 
         val measurement = StandardDeviationBodyMagneticFluxDensity()
-        (1..13).forEach { _ ->
+        (1..calibrator.requiredMeasurements).forEach { _ ->
             calibrator.magnetometerMeasurements.add(measurement)
         }
 
         assertTrue(calibrator.isReadyToSolveCalibration)
         assertFalse(calibrator.running)
 
+        // internal calibrator is not built while measurements are collected
+        assertNull(calibrator.getPrivateProperty("magnetometerInternalCalibrator"))
+
         assertTrue(calibrator.calibrate())
 
         assertFalse(calibrator.running)
+        assertTrue(calibrator.isSolving)
+        assertEquals(1, pending.size)
+
+        val builtCalibrator: MagnetometerNonLinearCalibrator? =
+            calibrator.getPrivateProperty("magnetometerInternalCalibrator")
+        requireNotNull(builtCalibrator)
+        val builtCalibrator2 = builtCalibrator as KnownMagneticFluxDensityNormMagnetometerCalibrator
+        assertSame(calibrator.magnetometerMeasurements, builtCalibrator2.measurements)
     }
 
     @Test
@@ -4039,9 +4064,15 @@ class StaticIntervalMagnetometerCalibratorTest {
         assertFalse(calibrator.running)
 
         justRun { internalCalibrator.calibrate() }
-        calibrator.setPrivateProperty("magnetometerInternalCalibrator", internalCalibrator)
+        // internal calibrator is built from current settings when the solve starts
+        mockkConstructor(InternalMagnetometerCalibratorBuilder::class) {
+            every { anyConstructed<InternalMagnetometerCalibratorBuilder>().build() }.returns(internalCalibrator)
 
-        assertTrue(calibrator.calibrate())
+            assertTrue(calibrator.calibrate())
+        }
+
+        assertSame(internalCalibrator, calibrator.getPrivateProperty("magnetometerInternalCalibrator"))
+        verify(exactly = 1) { internalCalibrator.calibrate() }
 
         assertFalse(calibrator.running)
         verify(exactly = 1) {
@@ -4069,9 +4100,15 @@ class StaticIntervalMagnetometerCalibratorTest {
             assertFalse(calibrator.running)
 
             every { internalCalibrator.calibrate() }.throws(CalibrationException())
-            calibrator.setPrivateProperty("magnetometerInternalCalibrator", internalCalibrator)
+            // internal calibrator is built from current settings when the solve starts
+            mockkConstructor(InternalMagnetometerCalibratorBuilder::class) {
+                every { anyConstructed<InternalMagnetometerCalibratorBuilder>().build() }.returns(internalCalibrator)
 
-            assertTrue(calibrator.calibrate())
+                assertTrue(calibrator.calibrate())
+            }
+
+            assertSame(internalCalibrator, calibrator.getPrivateProperty("magnetometerInternalCalibrator"))
+            verify(exactly = 1) { internalCalibrator.calibrate() }
 
             assertFalse(calibrator.running)
         }
@@ -4097,9 +4134,15 @@ class StaticIntervalMagnetometerCalibratorTest {
             assertFalse(calibrator.running)
 
             every { internalCalibrator.calibrate() }.throws(CalibrationException())
-            calibrator.setPrivateProperty("magnetometerInternalCalibrator", internalCalibrator)
+            // internal calibrator is built from current settings when the solve starts
+            mockkConstructor(InternalMagnetometerCalibratorBuilder::class) {
+                every { anyConstructed<InternalMagnetometerCalibratorBuilder>().build() }.returns(internalCalibrator)
 
-            assertTrue(calibrator.calibrate())
+                assertTrue(calibrator.calibrate())
+            }
+
+            assertSame(internalCalibrator, calibrator.getPrivateProperty("magnetometerInternalCalibrator"))
+            verify(exactly = 1) { internalCalibrator.calibrate() }
 
             assertFalse(calibrator.running)
             verify(exactly = 1) {

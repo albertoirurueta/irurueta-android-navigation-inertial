@@ -284,17 +284,9 @@ class StaticIntervalGyroscopeCalibrator private constructor(
             // check if enough measurements have been collected
             val isReadyToCalibrate = measurementsSize >= reqMeasurements
             if (isReadyToCalibrate) {
-                notifyOnCallbackThread {
-                    readyToSolveCalibrationListener?.onReadyToSolveCalibration(
-                        this@StaticIntervalGyroscopeCalibrator
-                    )
-                }
-
-                // stop internal generator since no more measurements need to be collected
+                // stop collecting since no more measurements are needed. This also notifies
+                // that calibrator is ready to solve calibration, once it is actually stopped
                 internalStop(true)
-
-                // build calibrator
-                gyroscopeInternalCalibrator = buildGyroscopeInternalCalibrator()
 
                 if (solveCalibrationWhenEnoughMeasurements) {
                     // execute calibration
@@ -2417,6 +2409,17 @@ class StaticIntervalGyroscopeCalibrator private constructor(
         get() = gyroscopeMeasurements.size >= requiredMeasurements.coerceAtLeast(
             minimumRequiredMeasurements
         )
+
+    /**
+     * Builds the internal calibrators using collected measurements and current settings.
+     * This is executed on the thread starting the solve.
+     *
+     * @throws IllegalStateException if no suitable calibrator can be built.
+     */
+    @Throws(IllegalStateException::class)
+    override fun prepareToSolve() {
+        gyroscopeInternalCalibrator = buildGyroscopeInternalCalibrator()
+    }
 
     /**
      * Internally solves calibration using collected measurements without checking pre-requisites

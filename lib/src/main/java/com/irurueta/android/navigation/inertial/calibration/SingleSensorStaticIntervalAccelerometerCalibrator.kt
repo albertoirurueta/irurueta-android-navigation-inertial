@@ -221,17 +221,9 @@ class SingleSensorStaticIntervalAccelerometerCalibrator private constructor(
             // check if enough measurements have been collected
             val isReadyToCalibrate = measurementsSize >= reqMeasurements
             if (isReadyToCalibrate) {
-                notifyOnCallbackThread {
-                    readyToSolveCalibrationListener?.onReadyToSolveCalibration(
-                        this@SingleSensorStaticIntervalAccelerometerCalibrator
-                    )
-                }
-
-                // stop interval detector since no more measurements need to be collected
+                // stop collecting since no more measurements are needed. This also notifies
+                // that calibrator is ready to solve calibration, once it is actually stopped
                 internalStop(true)
-
-                // build calibrator
-                internalCalibrator = buildInternalCalibrator()
 
                 if (solveCalibrationWhenEnoughMeasurements) {
                     // execute calibration
@@ -1275,6 +1267,17 @@ class SingleSensorStaticIntervalAccelerometerCalibrator private constructor(
             gravityNormEstimator.stop()
         }
         super.internalStop(automatic)
+    }
+
+    /**
+     * Builds the internal calibrators using collected measurements and current settings.
+     * This is executed on the thread starting the solve.
+     *
+     * @throws IllegalStateException if no suitable calibrator can be built.
+     */
+    @Throws(IllegalStateException::class)
+    override fun prepareToSolve() {
+        internalCalibrator = buildInternalCalibrator()
     }
 
     /**

@@ -150,75 +150,6 @@ internal class InitialBiasSeeder {
         magnetometer.reset()
     }
 
-    /**
-     * Seeded coordinates of one sensor.
-     */
-    class SeededTriad {
-        /**
-         * Seeded x-coordinate, or null if not seeded yet.
-         */
-        var x: Double? = null
-            private set
-
-        /**
-         * Seeded y-coordinate, or null if not seeded yet.
-         */
-        var y: Double? = null
-            private set
-
-        /**
-         * Seeded z-coordinate, or null if not seeded yet.
-         */
-        var z: Double? = null
-            private set
-
-        /**
-         * Indicates whether the x-coordinate has been explicitly set by the user. Explicit values
-         * take precedence over seeded ones and are not cleared by [reset].
-         */
-        var isXExplicit = false
-
-        /**
-         * Indicates whether the y-coordinate has been explicitly set by the user. Explicit values
-         * take precedence over seeded ones and are not cleared by [reset].
-         */
-        var isYExplicit = false
-
-        /**
-         * Indicates whether the z-coordinate has been explicitly set by the user. Explicit values
-         * take precedence over seeded ones and are not cleared by [reset].
-         */
-        var isZExplicit = false
-
-        /**
-         * Indicates whether this triad has been seeded since the last [reset].
-         */
-        val isSeeded
-            get() = x != null
-
-        /**
-         * Seeds the triad.
-         *
-         * @param x x-coordinate.
-         * @param y y-coordinate.
-         * @param z z-coordinate.
-         */
-        fun seed(x: Double, y: Double, z: Double) {
-            this.x = x
-            this.y = y
-            this.z = z
-        }
-
-        /**
-         * Clears seeded values. Explicitly set values are kept.
-         */
-        fun reset() {
-            x = null
-            y = null
-            z = null
-        }
-    }
-
     private companion object {
         fun microteslaToTesla(value: Float?): Double {
             return if (value != null) {
@@ -230,6 +161,81 @@ internal class InitialBiasSeeder {
             } else {
                 0.0
             }
+        }
+    }
+
+    /**
+     * Seeded coordinates of one sensor.
+     */
+    class SeededTriad {
+        /**
+         * Seeded x-coordinate, or null if not seeded yet.
+         */
+        val x: Double?
+            get() = seeded?.get(0)
+
+        /**
+         * Seeded y-coordinate, or null if not seeded yet.
+         */
+        val y: Double?
+            get() = seeded?.get(1)
+
+        /**
+         * Seeded z-coordinate, or null if not seeded yet.
+         */
+        val z: Double?
+            get() = seeded?.get(2)
+
+        /**
+         * Indicates whether the x-coordinate has been explicitly set by the user. Explicit values
+         * take precedence over seeded ones and are not cleared by [reset].
+         */
+        @Volatile
+        var isXExplicit = false
+
+        /**
+         * Indicates whether the y-coordinate has been explicitly set by the user. Explicit values
+         * take precedence over seeded ones and are not cleared by [reset].
+         */
+        @Volatile
+        var isYExplicit = false
+
+        /**
+         * Indicates whether the z-coordinate has been explicitly set by the user. Explicit values
+         * take precedence over seeded ones and are not cleared by [reset].
+         */
+        @Volatile
+        var isZExplicit = false
+
+        /**
+         * Indicates whether this triad has been seeded since the last [reset].
+         */
+        val isSeeded
+            get() = seeded != null
+
+        /**
+         * Seeded coordinates, published together since they are written on the sensor thread
+         * and read from other threads. The array is never modified once published.
+         */
+        @Volatile
+        private var seeded: DoubleArray? = null
+
+        /**
+         * Seeds the triad.
+         *
+         * @param x x-coordinate.
+         * @param y y-coordinate.
+         * @param z z-coordinate.
+         */
+        fun seed(x: Double, y: Double, z: Double) {
+            seeded = doubleArrayOf(x, y, z)
+        }
+
+        /**
+         * Clears seeded values. Explicitly set values are kept.
+         */
+        fun reset() {
+            seeded = null
         }
     }
 }

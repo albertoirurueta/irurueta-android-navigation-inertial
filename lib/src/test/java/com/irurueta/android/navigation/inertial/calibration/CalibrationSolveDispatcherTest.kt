@@ -17,6 +17,7 @@
 package com.irurueta.android.navigation.inertial.calibration
 
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
 import io.mockk.mockk
 import java.util.concurrent.CountDownLatch
@@ -45,7 +46,7 @@ class CalibrationSolveDispatcherTest {
         dispatcher.executor = Executor { it.run() }
         var outcome: Boolean? = null
 
-        assertTrue(dispatcher.start({ true }, { outcome = it }))
+        assertTrue(dispatcher.start({ true }, { }, { outcome = it }))
 
         assertEquals(true, outcome)
         assertFalse(dispatcher.solving)
@@ -57,7 +58,7 @@ class CalibrationSolveDispatcherTest {
         dispatcher.executor = Executor { it.run() }
         var outcome: Boolean? = null
 
-        assertTrue(dispatcher.start({ throw IllegalArgumentException() }, { outcome = it }))
+        assertTrue(dispatcher.start({ throw IllegalArgumentException() }, { }, { outcome = it }))
 
         assertEquals(false, outcome)
         assertFalse(dispatcher.solving)
@@ -70,10 +71,10 @@ class CalibrationSolveDispatcherTest {
         dispatcher.executor = Executor { pending.add(it) }
         var notified = 0
 
-        assertTrue(dispatcher.start({ true }, { notified++ }))
+        assertTrue(dispatcher.start({ true }, { }, { notified++ }))
         assertTrue(dispatcher.solving)
 
-        assertFalse(dispatcher.start({ true }, { notified++ }))
+        assertFalse(dispatcher.start({ true }, { }, { notified++ }))
         assertEquals(1, pending.size)
         assertThrows(IllegalStateException::class.java) {
             dispatcher.executor = Executor { it.run() }
@@ -89,15 +90,92 @@ class CalibrationSolveDispatcherTest {
     }
 
     @Test
-    fun cancel_whenSolving_discardsOutcome() {
+    fun start_notifiesStartedBeforeOutcome() {
+        val dispatcher = CalibrationSolveDispatcher()
+        dispatcher.executor = Executor { it.run() }
+        val events = mutableListOf<String>()
+
+        assertTrue(dispatcher.start({
+            events.add("solve")
+            true
+        }, { events.add("started") }, { events.add("solved") }))
+
+        assertEquals(listOf("started", "solve", "solved"), events)
+    }
+
+    @Test
+    fun cancel_beforeSolveBegins_skipsSolveAndNotifiesNothing() {
         val dispatcher = CalibrationSolveDispatcher()
         val pending = mutableListOf<Runnable>()
         dispatcher.executor = Executor { pending.add(it) }
+        val events = mutableListOf<String>()
+
+        assertTrue(dispatcher.start({
+            events.add("solve")
+            true
+        }, { events.add("started") }, { events.add("solved") }))
+        dispatcher.cancel()
+
+        // a cancelled solve is not in progress anymore
+        assertFalse(dispatcher.solving)
+
+        pending[0].run()
+
+        assertTrue(events.isEmpty())
+        assertFalse(dispatcher.solving)
+    }
+
+    @Test
+    fun cancel_whileSolveExecutes_discardsOutcomeAndReportsCancellation() {
+        val dispatcher = CalibrationSolveDispatcher()
+        dispatcher.executor = Executor { it.run() }
+        val cancelled = mutableListOf<Boolean>()
         var notified = false
 
-        assertTrue(dispatcher.start({ true }, { notified = true }))
+        assertTrue(dispatcher.start({ token ->
+            cancelled.add(dispatcher.isCancelled(token))
+            dispatcher.cancel()
+            cancelled.add(dispatcher.isCancelled(token))
+            true
+        }, { }, { notified = true }))
+
+        assertEquals(listOf(false, true), cancelled)
+        assertFalse(notified)
+        assertFalse(dispatcher.solving)
+    }
+
+    @Test
+    fun start_afterCancel_isAllowedAndOnlyNewSolveIsNotified() {
+        val dispatcher = CalibrationSolveDispatcher()
+        val pending = mutableListOf<Runnable>()
+        dispatcher.executor = Executor { pending.add(it) }
+        val outcomes = mutableListOf<String>()
+
+        assertTrue(dispatcher.start({ true }, { }, { outcomes.add("first") }))
         dispatcher.cancel()
+        assertTrue(dispatcher.start({ true }, { }, { outcomes.add("second") }))
+        assertTrue(dispatcher.solving)
+
         pending[0].run()
+        assertTrue(dispatcher.solving)
+        pending[1].run()
+
+        assertEquals(listOf("second"), outcomes)
+        assertFalse(dispatcher.solving)
+    }
+
+    @Test
+    fun start_whenHandlerRejectsOutcome_isNotSolvingAnymore() {
+        val dispatcher = CalibrationSolveDispatcher()
+        dispatcher.executor = Executor { it.run() }
+        val thread = HandlerThread("quit").apply { start() }
+        val handler = Handler(thread.looper)
+        thread.quit()
+        thread.join()
+        dispatcher.handler = handler
+        var notified = false
+
+        assertTrue(dispatcher.start({ true }, { }, { notified = true }))
 
         assertFalse(notified)
         assertFalse(dispatcher.solving)
@@ -109,7 +187,7 @@ class CalibrationSolveDispatcherTest {
         dispatcher.executor = Executor { throw java.util.concurrent.RejectedExecutionException() }
 
         assertThrows(IllegalStateException::class.java) {
-            dispatcher.start({ true }, { })
+            dispatcher.start({ true }, { }, { })
         }
 
         assertFalse(dispatcher.solving)
@@ -125,7 +203,7 @@ class CalibrationSolveDispatcherTest {
         assertTrue(dispatcher.start({
             solveThread.set(Thread.currentThread())
             true
-        }, {
+        }, { }, {
             callbackThread.set(Thread.currentThread())
             done.countDown()
         }))
@@ -149,7 +227,7 @@ class CalibrationSolveDispatcherTest {
 
         assertTrue(dispatcher.start({
             release.await(5, TimeUnit.SECONDS)
-        }, { done.countDown() }))
+        }, { }, { done.countDown() }))
 
         dispatcher.shutdownIfIdle()
         assertSame(first, dispatcher.executor)
