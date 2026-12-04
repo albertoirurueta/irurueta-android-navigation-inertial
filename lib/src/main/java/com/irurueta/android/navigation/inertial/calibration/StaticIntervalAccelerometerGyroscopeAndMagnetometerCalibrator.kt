@@ -18,7 +18,6 @@ package com.irurueta.android.navigation.inertial.calibration
 
 import android.content.Context
 import android.location.Location
-import android.util.Log
 import com.irurueta.algebra.Matrix
 import com.irurueta.android.navigation.inertial.GravityHelper
 import com.irurueta.android.navigation.inertial.calibration.builder.InternalAccelerometerCalibratorBuilder
@@ -144,7 +143,8 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator private cons
     var unreliableGravityNormEstimationListener: OnUnreliableGravityEstimationListener?,
     val accelerometerQualityScoreMapper: QualityScoreMapper<StandardDeviationBodyKinematics>,
     val gyroscopeQualityScoreMapper: QualityScoreMapper<BodyKinematicsSequence<StandardDeviationTimedBodyKinematics>>,
-    val magnetometerQualityScoreMapper: QualityScoreMapper<StandardDeviationBodyMagneticFluxDensity>
+    val magnetometerQualityScoreMapper: QualityScoreMapper<StandardDeviationBodyMagneticFluxDensity>,
+    private val initialBiasSeeder: InitialBiasSeeder = InitialBiasSeeder()
 ) : BaseStaticIntervalWithMeasurementGeneratorCalibrator<
         StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator,
         TimedBodyKinematicsAndMagneticFluxDensity,
@@ -164,7 +164,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator private cons
     calibrationSolvingStartedListener,
     calibrationCompletedListener,
     stoppedListener
-) {
+), AccelerometerInitialBias by initialBiasSeeder, GyroscopeInitialBias by initialBiasSeeder, MagnetometerInitialHardIron by initialBiasSeeder {
     /**
      * Constructor.
      *
@@ -450,7 +450,10 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator private cons
      */
     private val gravityNormCompletedListener =
         AccumulatedMeasurementEstimator.OnEstimationCompletedListener<GravityNormEstimator> { estimator ->
-            gravityNorm = estimator.averageNorm
+            // gravity norm obtained from a location is kept, sensor is only used otherwise
+            if (isGravityNormEstimated) {
+                gravityNorm = estimator.averageNorm
+            }
         }
 
     /**
@@ -486,6 +489,11 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator private cons
         generatorGeneratedGyroscopeMeasurementListener,
         generatorGeneratedMagnetometerMeasurementListener
     )
+
+    init {
+        generator.initialBiasSeeder = initialBiasSeeder
+        initialBiasSeeder.isLocked = { running }
+    }
 
     /**
      * Gravity norm estimator. It is used to estimate gravity norm when no location is provided.
@@ -545,60 +553,6 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator private cons
      * probably be discarded.
      */
     var accelerometerResultUnreliable = false
-        private set
-
-    /**
-     * Gets x-coordinate of accelerometer bias used as an initial guess and expressed in meters per
-     * squared second (m/s^2).
-     * This value is determined once the calibrator starts.
-     * If [accelerometerSensorType] is
-     * [AccelerometerSensorType.ACCELEROMETER_UNCALIBRATED], this will be equal to
-     * the value used internally by the device as part of the accelerometer hardware calibration.
-     * If [accelerometerSensorType] is [AccelerometerSensorType.ACCELEROMETER], then
-     * accelerometer sensor measurements are assumed to be already bias compensated, and the initial
-     * bias is assumed to be zero.
-     * If [isAccelerometerGroundTruthInitialBias] is true, this is assumed to be the true bias, and
-     * [estimatedAccelerometerBiasX] will be equal to this value, otherwise
-     * [estimatedAccelerometerBiasX] will be the estimated bias after solving calibration, which
-     * will differ from [accelerometerInitialBiasX].
-     */
-    var accelerometerInitialBiasX: Double? = null
-        private set
-
-    /**
-     * Gets y-coordinate of accelerometer bias used as an initial guess and expressed in meters per
-     * squared second (m/s^2).
-     * This value is determined once the calibrator starts.
-     * If [accelerometerSensorType] is
-     * [AccelerometerSensorType.ACCELEROMETER_UNCALIBRATED], this will be equal to
-     * the value used internally by the device as part of the accelerometer hardware calibration.
-     * If [accelerometerSensorType] is [AccelerometerSensorType.ACCELEROMETER], then
-     * accelerometer sensor measurements are assumed to be already bias compensated, and the initial
-     * bias is assumed to be zero.
-     * If [isAccelerometerGroundTruthInitialBias] is true, this is assumed to be the true bias, and
-     * [estimatedAccelerometerBiasY] will be equal to this value, otherwise
-     * [estimatedAccelerometerBiasY] will be the estimated bias after solving calibration, which
-     * will differ from [accelerometerInitialBiasY].
-     */
-    var accelerometerInitialBiasY: Double? = null
-        private set
-
-    /**
-     * Gets z-coordinate of accelerometer bias used as an initial guess and expressed in meters per
-     * squared second (m/s^2).
-     * This value is determined once the calibrator starts.
-     * If [accelerometerSensorType] is
-     * [AccelerometerSensorType.ACCELEROMETER_UNCALIBRATED], this will be equal to
-     * the value used internally by the device as part of the accelerometer hardware calibration.
-     * If [accelerometerSensorType] is [AccelerometerSensorType.ACCELEROMETER], then
-     * accelerometer sensor measurements are assumed to be already bias compensated, and the initial
-     * bias is assumed to be zero.
-     * If [isAccelerometerGroundTruthInitialBias] is true, this is assumed to be the true bias, and
-     * [estimatedAccelerometerBiasZ] will be equal to this value, otherwise
-     * [estimatedAccelerometerBiasZ] will be the estimated bias after solving calibration, which
-     * will differ from [accelerometerInitialBiasZ].
-     */
-    var accelerometerInitialBiasZ: Double? = null
         private set
 
     /**
@@ -811,60 +765,6 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator private cons
     }
 
     /**
-     * Gets x-coordinate of gyroscope bias used as an initial guess and expressed in radians per
-     * second (rad/s).
-     * This value is determined once the calibrator starts.
-     * If [gyroscopeSensorType] is [GyroscopeSensorType.GYROSCOPE_UNCALIBRATED],
-     * this will be equal to the value used internally by the device as part of the gyroscope
-     * hardware calibration.
-     * If [gyroscopeSensorType] is [GyroscopeSensorType.GYROSCOPE], then gyroscope
-     * sensor measurements are assumed to be already bias compensated, and the initial bias is
-     * assumed to be zero.
-     * If [isGyroscopeGroundTruthInitialBias] is true, this is assumed to be the true bias, and
-     * [estimatedGyroscopeBiasX] will be equal to this value, otherwise [estimatedGyroscopeBiasX]
-     * will be the estimated bias after solving calibration, which will differ from
-     * [gyroscopeInitialBiasX].
-     */
-    var gyroscopeInitialBiasX: Double? = null
-        private set
-
-    /**
-     * Gets y-coordinate of gyroscope bias used as an initial guess and expressed in radians per
-     * second (rad/s).
-     * This value is determined once the calibrator starts.
-     * If [gyroscopeSensorType] is [GyroscopeSensorType.GYROSCOPE_UNCALIBRATED],
-     * this will be equal to the value used internally by the device as part of the gyroscope
-     * hardware calibration.
-     * If [gyroscopeSensorType] is [GyroscopeSensorType.GYROSCOPE], then gyroscope
-     * sensor measurements are assumed to be already bias compensated, and the initial bias is
-     * assumed to be zero.
-     * If [isGyroscopeGroundTruthInitialBias] is true, this is assumed to be the true bias, and
-     * [estimatedGyroscopeBiasY] will be equal to this value, otherwise [estimatedGyroscopeBiasY]
-     * will be the estimated bias after solving calibration, which will differ from
-     * [gyroscopeInitialBiasY].
-     */
-    var gyroscopeInitialBiasY: Double? = null
-        private set
-
-    /**
-     * Gets z-coordinate of gyroscope bias used as an initial guess and expressed in radians per
-     * second (rad/s).
-     * This value is determined once the calibrator starts.
-     * If [gyroscopeSensorType] is [GyroscopeSensorType.GYROSCOPE_UNCALIBRATED],
-     * this will be equal to the value used internally by the device as part of the gyroscope
-     * hardware calibration.
-     * If [gyroscopeSensorType] is [GyroscopeSensorType.GYROSCOPE], then gyroscope
-     * sensor measurements are assumed to be already bias compensated, and the initial bias is
-     * assumed to be zero.
-     * If [isGyroscopeGroundTruthInitialBias] is true, this is assumed to be the true bias, and
-     * [estimatedGyroscopeBiasZ] will be equal to this value, otherwise [estimatedGyroscopeBiasZ]
-     * will be the estimated bias after solving calibration, which will differ from
-     * [gyroscopeInitialBiasZ].
-     */
-    var gyroscopeInitialBiasZ: Double? = null
-        private set
-
-    /**
      * Gets x-coordinate of gyroscope bias used as an initial guess.
      * This value is determined once the calibrator starts.
      * If [gyroscopeSensorType] is [GyroscopeSensorType.GYROSCOPE_UNCALIBRATED],
@@ -1069,57 +969,6 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator private cons
             false
         }
     }
-
-    /**
-     * Gets X-coordinate of hard iron used as an initial guess and expressed in Teslas (T).
-     * This value is determined once the calibration starts.
-     * If [magnetometerSensorType] is
-     * [MagnetometerSensorType.MAGNETOMETER_UNCALIBRATED], this will be equal to
-     * the value used internally by the device as part of the magnetometer hardware calibration.
-     * If [magnetometerSensorType] is [MagnetometerSensorType.MAGNETOMETER], then
-     * magnetometer sensor measurements are assumed to be already hard iron compensated, and the
-     * initial hard iron is assumed to be zero.
-     * If [isMagnetometerGroundTruthInitialHardIron] is true, this is assumed to be the true hard
-     * iron, and [estimatedMagnetometerHardIronX] will be equal to this value, otherwise
-     * [estimatedMagnetometerHardIronX] will be the estimated hard iron after solving calibration,
-     * which will differ from [magnetometerInitialHardIronX].
-     */
-    var magnetometerInitialHardIronX: Double? = null
-        private set
-
-    /**
-     * Gets Y-coordinate of hard iron used as an initial guess and expressed in Teslas (T).
-     * This value is determined once the calibration starts.
-     * If [magnetometerSensorType] is
-     * [MagnetometerSensorType.MAGNETOMETER_UNCALIBRATED], this will be equal to
-     * the value used internally by the device as part of the magnetometer hardware calibration.
-     * If [magnetometerSensorType] is [MagnetometerSensorType.MAGNETOMETER], then
-     * magnetometer sensor measurements are assumed to be already hard iron compensated, and the
-     * initial hard iron is assumed to be zero.
-     * If [isMagnetometerGroundTruthInitialHardIron] is true, this is assumed to be the true hard
-     * iron, and [estimatedMagnetometerHardIronY] will be equal to this value, otherwise
-     * [estimatedMagnetometerHardIronY] will be the estimated hard iron after solving calibration,
-     * which will differ from [magnetometerInitialHardIronY].
-     */
-    var magnetometerInitialHardIronY: Double? = null
-        private set
-
-    /**
-     * Gets Y-coordinate of hard iron used as an initial guess and expressed in Teslas (T).
-     * This value is determined once the calibration starts.
-     * If [magnetometerSensorType] is
-     * [MagnetometerSensorType.MAGNETOMETER_UNCALIBRATED], this will be equal to
-     * the value used internally by the device as part of the magnetometer hardware calibration.
-     * If [magnetometerSensorType] is [MagnetometerSensorType.MAGNETOMETER], then
-     * magnetometer sensor measurements are assumed to be already hard iron compensated, and the
-     * initial hard iron is assumed to be zero.
-     * If [isMagnetometerGroundTruthInitialHardIron] is true, this is assumed to be the true hard
-     * iron, and [estimatedMagnetometerHardIronZ] will be equal to this value, otherwise
-     * [estimatedMagnetometerHardIronZ] will be the estimated hard iron after solving calibration,
-     * which will differ from [magnetometerInitialHardIronZ].
-     */
-    var magnetometerInitialHardIronZ: Double? = null
-        private set
 
     /**
      * Gets X-coordinate of hard iron used as an initial guess.
@@ -4257,41 +4106,48 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator private cons
         get() = isReadyToSolveAccelerometerCalibration && isReadyToSolveGyroscopeCalibration && isReadyToSolveMagnetometerCalibration
 
     /**
-     * Starts calibrator.
-     * This method starts collecting accelerometer and gyroscope measurements.
-     * When calibrator is started, it begins with an initialization stage where accelerometer noise
-     * is estimated while device remains static. If no location is provided, during initialization
-     * gravity norm is also estimated.
-     * Once initialization is completed, calibrator determines intervals where device remains static
-     * when device has different poses, so that measurements are collected to solve calibration.
-     * If [solveCalibrationWhenEnoughMeasurements] is true, calibration is automatically solved
-     * once enough measurements are collected, otherwise a call to [calibrate] must be done to solve
-     * calibration.
+     * Starts the gravity norm estimator when gravity norm is not known from a location. It is
+     * started before measurements are collected, so that a missing gravity sensor leaves nothing
+     * running.
      *
-     * @throws IllegalStateException if calibrator is already running or a sensor is missing
-     * (either accelerometer or gravity if it is being used when no location is provided).
+     * @throws IllegalStateException if gravity sensor is missing.
      */
     @Throws(IllegalStateException::class)
-    override fun start() {
-        super.start()
+    override fun startAuxiliaryEstimators() {
         if (isGravityNormEstimated) {
             gravityNormEstimator.start()
         }
     }
 
     /**
-     * Stops calibrator.
-     * When this is called, no more accelerometer, gyroscope or gravity measurements are collected.
-     *
-     * @param running specifies the running parameter to be set. This is true when stop occurs
-     * internally during measurement collection to start solving calibration, otherwise is false
-     * when calling public [stop] method.
+     * Stops the gravity norm estimator if it is running.
      */
-    override fun internalStop(running: Boolean) {
+    override fun stopAuxiliaryEstimators() {
         if (gravityNormEstimator.running) {
             gravityNormEstimator.stop()
         }
-        super.internalStop(running)
+    }
+
+    /**
+     * Drops the internal calibrators of a solve that has been discarded, so that its estimated
+     * values are never exposed.
+     */
+    override fun discardSolveResults() {
+        accelerometerInternalCalibrator = null
+        gyroscopeInternalCalibrator = null
+        magnetometerInternalCalibrator = null
+    }
+
+    /**
+     * Builds the internal calibrators using collected measurements and current settings.
+     * This is executed on the thread starting the solve.
+     *
+     * @throws IllegalStateException if no suitable calibrator can be built.
+     */
+    @Throws(IllegalStateException::class)
+    override fun prepareToSolve() {
+        accelerometerInternalCalibrator = buildAccelerometerInternalCalibrator()
+        magnetometerInternalCalibrator = buildMagnetometerInternalCalibrator()
     }
 
     /**
@@ -4299,59 +4155,41 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator private cons
      * (if either calibrator is already running or enough measurements are available).
      * This is called when calibration occurs automatically when enough measurements are collected.
      * When calling [calibrate] method, pre-requisites are checked before calling this method.
+     * This is executed on the solve executor and does not notify listeners.
      */
-    @Throws(IllegalStateException::class)
-    override fun internalCalibrate(): Boolean {
-        return try {
-            calibrationSolvingStartedListener?.onCalibrationSolvingStarted(this)
-            accelerometerInternalCalibrator?.calibrate()
+    @Throws(NavigationException::class)
+    override fun internalCalibrate() {
+        val magnetometerCalibrator = magnetometerInternalCalibrator
 
-            // once accelerometer is calibrated, build gyroscope calibrator using estimated
-            // accelerometer parameters
-            gyroscopeInternalCalibrator = buildGyroscopeInternalCalibrator()
-            gyroscopeInternalCalibrator?.calibrate()
-
-            magnetometerInternalCalibrator?.calibrate()
-
-            calibrationCompletedListener?.onCalibrationCompleted(this)
-            running = false
-            true
-        } catch (e: NavigationException) {
-            Log.e(
-                StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator::class.qualifiedName,
-                "Calibration estimation failed",
-                e
-            )
-            errorListener?.onError(
-                this,
-                CalibratorErrorReason.NUMERICAL_INSTABILITY_DURING_CALIBRATION
-            )
-            running = false
-            false
+        accelerometerInternalCalibrator?.calibrate()
+        if (isSolveCancelled()) {
+            return
         }
+
+        // once accelerometer is calibrated, build gyroscope calibrator using estimated
+        // accelerometer parameters
+        val gyroscopeCalibrator = buildGyroscopeInternalCalibrator()
+        if (!publishUnlessSolveCancelled { gyroscopeInternalCalibrator = gyroscopeCalibrator }) {
+            return
+        }
+        gyroscopeCalibrator.calibrate()
+
+        magnetometerCalibrator?.calibrate()
     }
 
     /**
      * Resets calibrator to its initial state.
      */
     override fun reset() {
+        // explicit initial biases are kept, seeded ones are taken again from the first measurement
+        initialBiasSeeder.reset()
         accelerometerMeasurements.clear()
         gyroscopeMeasurements.clear()
         magnetometerMeasurements.clear()
 
-        gravityNorm = null
+        // gravity norm obtained from a location is kept, otherwise it is estimated on start
+        gravityNorm = location?.let { GravityHelper.getGravityNormForLocation(it) }
         accelerometerResultUnreliable = false
-        accelerometerInitialBiasX = null
-        accelerometerInitialBiasY = null
-        accelerometerInitialBiasZ = null
-
-        gyroscopeInitialBiasX = null
-        gyroscopeInitialBiasY = null
-        gyroscopeInitialBiasZ = null
-
-        magnetometerInitialHardIronX = null
-        magnetometerInitialHardIronY = null
-        magnetometerInitialHardIronZ = null
 
         accelerometerInternalCalibrator = null
         gyroscopeInternalCalibrator = null
@@ -4377,20 +4215,13 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator private cons
                     && magnetometerMeasurements >= reqMeasurements
 
         if (isReadyToCalibrate) {
-            readyToSolveCalibrationListener?.onReadyToSolveCalibration(
-                this@StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator
-            )
-
-            // stop internal generator since no more measurements need to be collected
+            // stop collecting since no more measurements are needed. This also notifies
+            // that calibrator is ready to solve calibration, once it is actually stopped
             internalStop(true)
-
-            // build accelerometer and magnetometer calibrators
-            accelerometerInternalCalibrator = buildAccelerometerInternalCalibrator()
-            magnetometerInternalCalibrator = buildMagnetometerInternalCalibrator()
 
             if (solveCalibrationWhenEnoughMeasurements) {
                 // execute calibration
-                internalCalibrate()
+                solve()
             }
         }
     }

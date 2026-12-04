@@ -27,6 +27,9 @@ import android.util.Log
 import com.irurueta.algebra.Matrix
 import com.irurueta.algebra.WrongSizeException
 import com.irurueta.android.navigation.inertial.GravityHelper
+import com.irurueta.android.navigation.inertial.calibration.builder.InternalAccelerometerCalibratorBuilder
+import com.irurueta.android.navigation.inertial.calibration.builder.InternalGyroscopeCalibratorBuilder
+import com.irurueta.android.navigation.inertial.calibration.builder.InternalMagnetometerCalibratorBuilder
 import com.irurueta.android.navigation.inertial.calibration.intervals.ErrorReason
 import com.irurueta.android.navigation.inertial.calibration.intervals.measurements.AccelerometerGyroscopeAndMagnetometerMeasurementGenerator
 import com.irurueta.android.navigation.inertial.calibration.noise.AccumulatedMeasurementEstimator
@@ -126,9 +129,11 @@ import io.mockk.every
 import io.mockk.impl.annotations.MockK
 import io.mockk.junit4.MockKRule
 import io.mockk.justRun
+import io.mockk.mockkConstructor
 import io.mockk.mockkStatic
 import io.mockk.spyk
 import io.mockk.verify
+import java.util.concurrent.Executor
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -6173,7 +6178,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
     }
 
     @Test
-    fun onGeneratedAccelerometerMeasurement_whenReadyToCalibrate_stopsAndBuildsCalibrator() {
+    fun onGeneratedAccelerometerMeasurement_whenReadyToCalibrate_stopsAndDoesNotBuildCalibrator() {
         every { context.getSystemService(Context.SENSOR_SERVICE) }
             .returns(sensorManager)
         every {
@@ -6262,12 +6267,13 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
 
         verify(exactly = 1) { generatorSpy.stop() }
 
+        // internal calibrators are not built until calibration is solved
         accelerometerInternalCalibrator =
             calibrator.getPrivateProperty("accelerometerInternalCalibrator")
-        assertNotNull(accelerometerInternalCalibrator)
+        assertNull(accelerometerInternalCalibrator)
         magnetometerInternalCalibrator =
             calibrator.getPrivateProperty("magnetometerInternalCalibrator")
-        assertNotNull(magnetometerInternalCalibrator)
+        assertNull(magnetometerInternalCalibrator)
 
         // gyroscope internal calibrator is only built once accelerometer calibration is solved
         gyroscopeInternalCalibrator =
@@ -6367,12 +6373,13 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
         verify(exactly = 1) { readyToSolveCalibrationListener.onReadyToSolveCalibration(calibrator) }
         verify(exactly = 1) { generatorSpy.stop() }
 
+        // internal calibrators are not built until calibration is solved
         accelerometerInternalCalibrator =
             calibrator.getPrivateProperty("accelerometerInternalCalibrator")
-        assertNotNull(accelerometerInternalCalibrator)
+        assertNull(accelerometerInternalCalibrator)
         magnetometerInternalCalibrator =
             calibrator.getPrivateProperty("magnetometerInternalCalibrator")
-        assertNotNull(magnetometerInternalCalibrator)
+        assertNull(magnetometerInternalCalibrator)
 
         // gyroscope internal calibrator is only built once accelerometer calibration is solved
         gyroscopeInternalCalibrator =
@@ -6417,6 +6424,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
             context,
             solveCalibrationWhenEnoughMeasurements = true
         )
+        calibrator.solveExecutor = Executor { it.run() }
 
         assertEquals(
             StaticIntervalGyroscopeCalibrator.GYROSCOPE_UNKNOWN_BIAS_MINIMUM_SEQUENCES_GENERAL,
@@ -6828,6 +6836,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
             calibrationCompletedListener = calibrationCompletedListener,
             errorListener = errorListener
         )
+        calibrator.solveExecutor = Executor { it.run() }
 
         assertEquals(
             StaticIntervalGyroscopeCalibrator.GYROSCOPE_UNKNOWN_BIAS_MINIMUM_SEQUENCES_GENERAL,
@@ -7262,7 +7271,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
     }
 
     @Test
-    fun onGeneratedGyroscopeMeasurement_whenReadyToCalibrate_stopsAndBuildsCalibrator() {
+    fun onGeneratedGyroscopeMeasurement_whenReadyToCalibrate_stopsAndDoesNotBuildCalibrator() {
         every { context.getSystemService(Context.SENSOR_SERVICE) }
             .returns(sensorManager)
         every {
@@ -7351,12 +7360,13 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
 
         verify(exactly = 1) { generatorSpy.stop() }
 
+        // internal calibrators are not built until calibration is solved
         accelerometerInternalCalibrator =
             calibrator.getPrivateProperty("accelerometerInternalCalibrator")
-        assertNotNull(accelerometerInternalCalibrator)
+        assertNull(accelerometerInternalCalibrator)
         magnetometerInternalCalibrator =
             calibrator.getPrivateProperty("magnetometerInternalCalibrator")
-        assertNotNull(magnetometerInternalCalibrator)
+        assertNull(magnetometerInternalCalibrator)
 
         // gyroscope internal calibrator is only built once accelerometer calibration is solved
         gyroscopeInternalCalibrator =
@@ -7456,12 +7466,13 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
         verify(exactly = 1) { readyToSolveCalibrationListener.onReadyToSolveCalibration(calibrator) }
         verify(exactly = 1) { generatorSpy.stop() }
 
+        // internal calibrators are not built until calibration is solved
         accelerometerInternalCalibrator =
             calibrator.getPrivateProperty("accelerometerInternalCalibrator")
-        assertNotNull(accelerometerInternalCalibrator)
+        assertNull(accelerometerInternalCalibrator)
         magnetometerInternalCalibrator =
             calibrator.getPrivateProperty("magnetometerInternalCalibrator")
-        assertNotNull(magnetometerInternalCalibrator)
+        assertNull(magnetometerInternalCalibrator)
 
         // gyroscope internal calibrator is only built once accelerometer calibration is solved
         gyroscopeInternalCalibrator =
@@ -7506,6 +7517,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
             context,
             solveCalibrationWhenEnoughMeasurements = true
         )
+        calibrator.solveExecutor = Executor { it.run() }
 
         assertEquals(
             StaticIntervalGyroscopeCalibrator.GYROSCOPE_UNKNOWN_BIAS_MINIMUM_SEQUENCES_GENERAL,
@@ -7917,6 +7929,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
             calibrationCompletedListener = calibrationCompletedListener,
             errorListener = errorListener
         )
+        calibrator.solveExecutor = Executor { it.run() }
 
         assertEquals(
             StaticIntervalGyroscopeCalibrator.GYROSCOPE_UNKNOWN_BIAS_MINIMUM_SEQUENCES_GENERAL,
@@ -8410,7 +8423,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
     }
 
     @Test
-    fun onGeneratedMagnetometerMeasurement_whenReadyToCalibrate_stopsAndBuildsCalibrator() {
+    fun onGeneratedMagnetometerMeasurement_whenReadyToCalibrate_stopsAndDoesNotBuildCalibrator() {
         every { context.getSystemService(Context.SENSOR_SERVICE) }
             .returns(sensorManager)
         every {
@@ -8499,12 +8512,13 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
 
         verify(exactly = 1) { generatorSpy.stop() }
 
+        // internal calibrators are not built until calibration is solved
         accelerometerInternalCalibrator =
             calibrator.getPrivateProperty("accelerometerInternalCalibrator")
-        assertNotNull(accelerometerInternalCalibrator)
+        assertNull(accelerometerInternalCalibrator)
         magnetometerInternalCalibrator =
             calibrator.getPrivateProperty("magnetometerInternalCalibrator")
-        assertNotNull(magnetometerInternalCalibrator)
+        assertNull(magnetometerInternalCalibrator)
 
         // gyroscope internal calibrator is only built once accelerometer calibration is solved
         gyroscopeInternalCalibrator =
@@ -8604,12 +8618,13 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
         verify(exactly = 1) { readyToSolveCalibrationListener.onReadyToSolveCalibration(calibrator) }
         verify(exactly = 1) { generatorSpy.stop() }
 
+        // internal calibrators are not built until calibration is solved
         accelerometerInternalCalibrator =
             calibrator.getPrivateProperty("accelerometerInternalCalibrator")
-        assertNotNull(accelerometerInternalCalibrator)
+        assertNull(accelerometerInternalCalibrator)
         magnetometerInternalCalibrator =
             calibrator.getPrivateProperty("magnetometerInternalCalibrator")
-        assertNotNull(magnetometerInternalCalibrator)
+        assertNull(magnetometerInternalCalibrator)
 
         // gyroscope internal calibrator is only built once accelerometer calibration is solved
         gyroscopeInternalCalibrator =
@@ -8654,6 +8669,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
             context,
             solveCalibrationWhenEnoughMeasurements = true
         )
+        calibrator.solveExecutor = Executor { it.run() }
 
         assertEquals(
             StaticIntervalGyroscopeCalibrator.GYROSCOPE_UNKNOWN_BIAS_MINIMUM_SEQUENCES_GENERAL,
@@ -9061,6 +9077,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
             calibrationCompletedListener = calibrationCompletedListener,
             errorListener = errorListener
         )
+        calibrator.solveExecutor = Executor { it.run() }
 
         assertEquals(
             StaticIntervalGyroscopeCalibrator.GYROSCOPE_UNKNOWN_BIAS_MINIMUM_SEQUENCES_GENERAL,
@@ -10819,19 +10836,28 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
         calibrator.start()
 
         // check
-        assertNull(calibrator.gravityNorm)
+        assertEquals(gravityNorm, calibrator.gravityNorm)
         assertFalse(calibrator.accelerometerResultUnreliable)
-        assertNull(calibrator.accelerometerInitialBiasX)
-        assertNull(calibrator.accelerometerInitialBiasY)
-        assertNull(calibrator.accelerometerInitialBiasZ)
+        // explicit initial values are kept
+        assertEquals(0.0, calibrator.accelerometerInitialBiasX!!, 0.0)
+        // explicit initial values are kept
+        assertEquals(0.0, calibrator.accelerometerInitialBiasY!!, 0.0)
+        // explicit initial values are kept
+        assertEquals(0.0, calibrator.accelerometerInitialBiasZ!!, 0.0)
         assertNull(calibrator.getPrivateProperty("accelerometerInternalCalibrator"))
-        assertNull(calibrator.gyroscopeInitialBiasX)
-        assertNull(calibrator.gyroscopeInitialBiasY)
-        assertNull(calibrator.gyroscopeInitialBiasZ)
+        // explicit initial values are kept
+        assertEquals(0.0, calibrator.gyroscopeInitialBiasX!!, 0.0)
+        // explicit initial values are kept
+        assertEquals(0.0, calibrator.gyroscopeInitialBiasY!!, 0.0)
+        // explicit initial values are kept
+        assertEquals(0.0, calibrator.gyroscopeInitialBiasZ!!, 0.0)
         assertNull(calibrator.getPrivateProperty("gyroscopeInternalCalibrator"))
-        assertNull(calibrator.magnetometerInitialHardIronX)
-        assertNull(calibrator.magnetometerInitialHardIronY)
-        assertNull(calibrator.magnetometerInitialHardIronZ)
+        // explicit initial values are kept
+        assertEquals(0.0, calibrator.magnetometerInitialHardIronX!!, 0.0)
+        // explicit initial values are kept
+        assertEquals(0.0, calibrator.magnetometerInitialHardIronY!!, 0.0)
+        // explicit initial values are kept
+        assertEquals(0.0, calibrator.magnetometerInitialHardIronZ!!, 0.0)
         assertNull(calibrator.getPrivateProperty("magnetometerInternalCalibrator"))
 
         assertTrue(calibrator.running)
@@ -10898,17 +10924,26 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
         // check
         assertNull(calibrator.gravityNorm)
         assertFalse(calibrator.accelerometerResultUnreliable)
-        assertNull(calibrator.accelerometerInitialBiasX)
-        assertNull(calibrator.accelerometerInitialBiasY)
-        assertNull(calibrator.accelerometerInitialBiasZ)
+        // explicit initial values are kept
+        assertEquals(0.0, calibrator.accelerometerInitialBiasX!!, 0.0)
+        // explicit initial values are kept
+        assertEquals(0.0, calibrator.accelerometerInitialBiasY!!, 0.0)
+        // explicit initial values are kept
+        assertEquals(0.0, calibrator.accelerometerInitialBiasZ!!, 0.0)
         assertNull(calibrator.getPrivateProperty("accelerometerInternalCalibrator"))
-        assertNull(calibrator.gyroscopeInitialBiasX)
-        assertNull(calibrator.gyroscopeInitialBiasY)
-        assertNull(calibrator.gyroscopeInitialBiasZ)
+        // explicit initial values are kept
+        assertEquals(0.0, calibrator.gyroscopeInitialBiasX!!, 0.0)
+        // explicit initial values are kept
+        assertEquals(0.0, calibrator.gyroscopeInitialBiasY!!, 0.0)
+        // explicit initial values are kept
+        assertEquals(0.0, calibrator.gyroscopeInitialBiasZ!!, 0.0)
         assertNull(calibrator.getPrivateProperty("gyroscopeInternalCalibrator"))
-        assertNull(calibrator.magnetometerInitialHardIronX)
-        assertNull(calibrator.magnetometerInitialHardIronY)
-        assertNull(calibrator.magnetometerInitialHardIronZ)
+        // explicit initial values are kept
+        assertEquals(0.0, calibrator.magnetometerInitialHardIronX!!, 0.0)
+        // explicit initial values are kept
+        assertEquals(0.0, calibrator.magnetometerInitialHardIronY!!, 0.0)
+        // explicit initial values are kept
+        assertEquals(0.0, calibrator.magnetometerInitialHardIronZ!!, 0.0)
         assertNull(calibrator.getPrivateProperty("magnetometerInternalCalibrator"))
 
         assertTrue(calibrator.running)
@@ -11110,6 +11145,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
             calibrationSolvingStartedListener = calibrationSolvingStartedListener,
             calibrationCompletedListener = calibrationCompletedListener
         )
+        calibrator.solveExecutor = Executor { it.run() }
 
         // add enough measurements
         val requiredMeasurements = calibrator.requiredMeasurements
@@ -11391,24 +11427,41 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
                 1
             )
         )
-        calibrator.setPrivateProperty(
-            "accelerometerInternalCalibrator",
-            accelerometerNonLinearInternalCalibrator
-        )
-
         justRun { gyroscopeNonLinearInternalCalibrator.calibrate() }
-        calibrator.setPrivateProperty(
-            "gyroscopeInternalCalibrator",
-            gyroscopeNonLinearInternalCalibrator
-        )
-
         justRun { magnetometerNonLinearInternalCalibrator.calibrate() }
-        calibrator.setPrivateProperty(
-            "magnetometerInternalCalibrator",
-            magnetometerNonLinearInternalCalibrator
-        )
 
-        assertTrue(calibrator.calibrate())
+        // internal calibrators are built from current settings when the solve starts, and the
+        // gyroscope one once accelerometer calibration is solved
+        mockkConstructor(
+            InternalAccelerometerCalibratorBuilder::class,
+            InternalGyroscopeCalibratorBuilder::class,
+            InternalMagnetometerCalibratorBuilder::class
+        ) {
+            every { anyConstructed<InternalAccelerometerCalibratorBuilder>().build() }
+                .returns(accelerometerNonLinearInternalCalibrator)
+            every { anyConstructed<InternalGyroscopeCalibratorBuilder>().build() }
+                .returns(gyroscopeNonLinearInternalCalibrator)
+            every { anyConstructed<InternalMagnetometerCalibratorBuilder>().build() }
+                .returns(magnetometerNonLinearInternalCalibrator)
+
+            assertTrue(calibrator.calibrate())
+        }
+
+        assertSame(
+            accelerometerNonLinearInternalCalibrator,
+            calibrator.getPrivateProperty("accelerometerInternalCalibrator")
+        )
+        assertSame(
+            gyroscopeNonLinearInternalCalibrator,
+            calibrator.getPrivateProperty("gyroscopeInternalCalibrator")
+        )
+        assertSame(
+            magnetometerNonLinearInternalCalibrator,
+            calibrator.getPrivateProperty("magnetometerInternalCalibrator")
+        )
+        verify(exactly = 1) { accelerometerNonLinearInternalCalibrator.calibrate() }
+        verify(exactly = 1) { gyroscopeNonLinearInternalCalibrator.calibrate() }
+        verify(exactly = 1) { magnetometerNonLinearInternalCalibrator.calibrate() }
 
         assertFalse(calibrator.running)
         verify(exactly = 1) {
@@ -11427,6 +11480,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
             val calibrator = StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator(
                 context
             )
+            calibrator.solveExecutor = Executor { it.run() }
 
             val accelerometerMeasurement = StandardDeviationBodyKinematics()
             val gyroscopeMeasurement =
@@ -11444,12 +11498,27 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
             every { accelerometerNonLinearInternalCalibrator.calibrate() }.throws(
                 CalibrationException()
             )
-            calibrator.setPrivateProperty(
-                "accelerometerInternalCalibrator",
-                accelerometerNonLinearInternalCalibrator
-            )
+            // internal calibrators are built from current settings when the solve starts
+            mockkConstructor(
+                InternalAccelerometerCalibratorBuilder::class,
+                InternalMagnetometerCalibratorBuilder::class
+            ) {
+                every { anyConstructed<InternalAccelerometerCalibratorBuilder>().build() }
+                    .returns(accelerometerNonLinearInternalCalibrator)
+                every { anyConstructed<InternalMagnetometerCalibratorBuilder>().build() }
+                    .returns(magnetometerNonLinearInternalCalibrator)
 
-            assertFalse(calibrator.calibrate())
+                assertTrue(calibrator.calibrate())
+            }
+
+            assertSame(
+                accelerometerNonLinearInternalCalibrator,
+                calibrator.getPrivateProperty("accelerometerInternalCalibrator")
+            )
+            verify(exactly = 1) { accelerometerNonLinearInternalCalibrator.calibrate() }
+            // solve stops at the accelerometer failure
+            assertNull(calibrator.getPrivateProperty("gyroscopeInternalCalibrator"))
+            verify(exactly = 0) { magnetometerNonLinearInternalCalibrator.calibrate() }
 
             assertFalse(calibrator.running)
         }
@@ -11464,6 +11533,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
                 context,
                 errorListener = errorListener
             )
+            calibrator.solveExecutor = Executor { it.run() }
 
             val accelerometerMeasurement = StandardDeviationBodyKinematics()
             val gyroscopeMeasurement =
@@ -11481,12 +11551,27 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
             every { accelerometerNonLinearInternalCalibrator.calibrate() }.throws(
                 CalibrationException()
             )
-            calibrator.setPrivateProperty(
-                "accelerometerInternalCalibrator",
-                accelerometerNonLinearInternalCalibrator
-            )
+            // internal calibrators are built from current settings when the solve starts
+            mockkConstructor(
+                InternalAccelerometerCalibratorBuilder::class,
+                InternalMagnetometerCalibratorBuilder::class
+            ) {
+                every { anyConstructed<InternalAccelerometerCalibratorBuilder>().build() }
+                    .returns(accelerometerNonLinearInternalCalibrator)
+                every { anyConstructed<InternalMagnetometerCalibratorBuilder>().build() }
+                    .returns(magnetometerNonLinearInternalCalibrator)
 
-            assertFalse(calibrator.calibrate())
+                assertTrue(calibrator.calibrate())
+            }
+
+            assertSame(
+                accelerometerNonLinearInternalCalibrator,
+                calibrator.getPrivateProperty("accelerometerInternalCalibrator")
+            )
+            verify(exactly = 1) { accelerometerNonLinearInternalCalibrator.calibrate() }
+            // solve stops at the accelerometer failure
+            assertNull(calibrator.getPrivateProperty("gyroscopeInternalCalibrator"))
+            verify(exactly = 0) { magnetometerNonLinearInternalCalibrator.calibrate() }
 
             assertFalse(calibrator.running)
             verify(exactly = 1) {
@@ -13137,7 +13222,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
     }
 
     @Test
-    fun buildAccelerometerInternalCalibrator_whenLocation_buildsExpectedCalibrator() {
+    fun buildAccelerometerInternalCalibrator_whenLocation_throwsIllegalStateException() {
         val location = getLocation()
         val calibrator = StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator(
             context,
@@ -13180,35 +13265,14 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
         val gravityNorm = GravityHelper.getGravityNormForLocation(location)
         calibrator.setPrivateProperty("gravityNorm", gravityNorm)
 
-        val internalCalibrator: AccelerometerNonLinearCalibrator? =
-            calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator")
-        requireNotNull(internalCalibrator)
-
-        // check
-        val internalCalibrator2 =
-            internalCalibrator as KnownBiasAndPositionAccelerometerCalibrator
-        assertTrue(location.toNEDPosition().equals(internalCalibrator2.nedPosition,
-            ABSOLUTE_ERROR
-        ))
-        assertEquals(gravityNorm, internalCalibrator2.groundTruthGravityNorm, 0.0)
-        assertSame(calibrator.accelerometerMeasurements, internalCalibrator2.measurements)
-        assertFalse(internalCalibrator2.isCommonAxisUsed)
-        assertEquals(0.0, internalCalibrator2.biasX, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasY, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasZ, 0.0)
-        assertEquals(initialSx, internalCalibrator2.initialSx, 0.0)
-        assertEquals(initialSy, internalCalibrator2.initialSy, 0.0)
-        assertEquals(initialSz, internalCalibrator2.initialSz, 0.0)
-        assertEquals(initialMxy, internalCalibrator2.initialMxy, 0.0)
-        assertEquals(initialMxz, internalCalibrator2.initialMxz, 0.0)
-        assertEquals(initialMyx, internalCalibrator2.initialMyx, 0.0)
-        assertEquals(initialMyz, internalCalibrator2.initialMyz, 0.0)
-        assertEquals(initialMzx, internalCalibrator2.initialMzx, 0.0)
-        assertEquals(initialMzy, internalCalibrator2.initialMzy, 0.0)
+        val ex = assertThrows(InvocationTargetException::class.java) {
+            assertNull(calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator"))
+        }
+        assertTrue(ex.cause is IllegalStateException)
     }
 
     @Test
-    fun buildAccelerometerInternalCalibrator_whenNonRobustGroundTruthBiasBiasNotSetAndCommonAxisNotUsed_buildsExpectedCalibrator() {
+    fun buildAccelerometerInternalCalibrator_whenNonRobustGroundTruthBiasBiasNotSetAndCommonAxisNotUsed_throwsIllegalStateException() {
         val location = getLocation()
         val calibrator = StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator(
             context,
@@ -13250,28 +13314,10 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
         val gravityNorm = GravityHelper.getGravityNormForLocation(location)
         calibrator.setPrivateProperty("gravityNorm", gravityNorm)
 
-        val internalCalibrator: AccelerometerNonLinearCalibrator? =
-            calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator")
-        requireNotNull(internalCalibrator)
-
-        // check
-        val internalCalibrator2 =
-            internalCalibrator as KnownBiasAndGravityNormAccelerometerCalibrator
-        assertEquals(gravityNorm, internalCalibrator2.groundTruthGravityNorm, 0.0)
-        assertSame(calibrator.accelerometerMeasurements, internalCalibrator2.measurements)
-        assertFalse(internalCalibrator2.isCommonAxisUsed)
-        assertEquals(0.0, internalCalibrator2.biasX, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasY, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasZ, 0.0)
-        assertEquals(initialSx, internalCalibrator2.initialSx, 0.0)
-        assertEquals(initialSy, internalCalibrator2.initialSy, 0.0)
-        assertEquals(initialSz, internalCalibrator2.initialSz, 0.0)
-        assertEquals(initialMxy, internalCalibrator2.initialMxy, 0.0)
-        assertEquals(initialMxz, internalCalibrator2.initialMxz, 0.0)
-        assertEquals(initialMyx, internalCalibrator2.initialMyx, 0.0)
-        assertEquals(initialMyz, internalCalibrator2.initialMyz, 0.0)
-        assertEquals(initialMzx, internalCalibrator2.initialMzx, 0.0)
-        assertEquals(initialMzy, internalCalibrator2.initialMzy, 0.0)
+        val ex = assertThrows(InvocationTargetException::class.java) {
+            assertNull(calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator"))
+        }
+        assertTrue(ex.cause is IllegalStateException)
     }
 
     @Test
@@ -13355,7 +13401,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
     }
 
     @Test
-    fun buildAccelerometerInternalCalibrator_whenNonRobustGroundTruthBiasBiasNotSetAndCommonAxisUsed_buildsExpectedCalibrator() {
+    fun buildAccelerometerInternalCalibrator_whenNonRobustGroundTruthBiasBiasNotSetAndCommonAxisUsed_throwsIllegalStateException() {
         val location = getLocation()
         val calibrator = StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator(
             context,
@@ -13397,35 +13443,10 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
         val gravityNorm = GravityHelper.getGravityNormForLocation(location)
         calibrator.setPrivateProperty("gravityNorm", gravityNorm)
 
-        val internalCalibrator: AccelerometerNonLinearCalibrator? =
-            calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator")
-        requireNotNull(internalCalibrator)
-
-        // check
-        val internalCalibrator2 =
-            internalCalibrator as KnownBiasAndGravityNormAccelerometerCalibrator
-        assertEquals(gravityNorm, internalCalibrator2.groundTruthGravityNorm, 0.0)
-        assertSame(calibrator.accelerometerMeasurements, internalCalibrator2.measurements)
-        assertTrue(internalCalibrator2.isCommonAxisUsed)
-        assertEquals(0.0, internalCalibrator2.biasX, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasY, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasZ, 0.0)
-        assertEquals(initialSx, internalCalibrator2.initialSx, 0.0)
-        assertEquals(initialSy, internalCalibrator2.initialSy, 0.0)
-        assertEquals(initialSz, internalCalibrator2.initialSz, 0.0)
-        assertEquals(initialMxy, internalCalibrator2.initialMxy, 0.0)
-        assertEquals(initialMxz, internalCalibrator2.initialMxz, 0.0)
-        assertEquals(initialMyx, internalCalibrator2.initialMyx, 0.0)
-        assertEquals(initialMyz, internalCalibrator2.initialMyz, 0.0)
-        assertEquals(initialMzx, internalCalibrator2.initialMzx, 0.0)
-        assertEquals(initialMzy, internalCalibrator2.initialMzy, 0.0)
-
-        assertTrue(internalCalibrator2.isReady)
-        assertEquals(7, internalCalibrator2.minimumRequiredMeasurements)
-        assertEquals(
-            calibrator.minimumRequiredAccelerometerMeasurements,
-            internalCalibrator2.minimumRequiredMeasurements
-        )
+        val ex = assertThrows(InvocationTargetException::class.java) {
+            assertNull(calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator"))
+        }
+        assertTrue(ex.cause is IllegalStateException)
     }
 
     @Test
@@ -13654,7 +13675,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
     }
 
     @Test
-    fun buildAccelerometerInternalCalibrator_whenRANSACGroundTruthBiasBiasNotSetAndRobustThreshold_buildsExpectedCalibrator() {
+    fun buildAccelerometerInternalCalibrator_whenRANSACGroundTruthBiasBiasNotSetAndRobustThreshold_throwsIllegalStateException() {
         val location = getLocation()
         val calibrator = StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator(
             context,
@@ -13710,39 +13731,10 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
         val gravityNorm = GravityHelper.getGravityNormForLocation(location)
         calibrator.setPrivateProperty("gravityNorm", gravityNorm)
 
-        val internalCalibrator: AccelerometerNonLinearCalibrator? =
-            calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator")
-        requireNotNull(internalCalibrator)
-
-        // check
-        val internalCalibrator2 =
-            internalCalibrator as RANSACRobustKnownBiasAndGravityNormAccelerometerCalibrator
-        assertEquals(gravityNorm, internalCalibrator2.groundTruthGravityNorm, 0.0)
-        assertSame(calibrator.accelerometerMeasurements, internalCalibrator2.measurements)
-        assertFalse(internalCalibrator2.isCommonAxisUsed)
-        assertEquals(0.0, internalCalibrator2.biasX, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasY, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasZ, 0.0)
-        assertEquals(initialSx, internalCalibrator2.initialSx, 0.0)
-        assertEquals(initialSy, internalCalibrator2.initialSy, 0.0)
-        assertEquals(initialSz, internalCalibrator2.initialSz, 0.0)
-        assertEquals(initialMxy, internalCalibrator2.initialMxy, 0.0)
-        assertEquals(initialMxz, internalCalibrator2.initialMxz, 0.0)
-        assertEquals(initialMyx, internalCalibrator2.initialMyx, 0.0)
-        assertEquals(initialMyz, internalCalibrator2.initialMyz, 0.0)
-        assertEquals(initialMzx, internalCalibrator2.initialMzx, 0.0)
-        assertEquals(initialMzy, internalCalibrator2.initialMzy, 0.0)
-        assertEquals(ROBUST_CONFIDENCE, internalCalibrator2.confidence, 0.0)
-        assertEquals(ROBUST_MAX_ITERATIONS, internalCalibrator2.maxIterations)
-        assertEquals(ROBUST_PRELIMINARY_SUBSET_SIZE, internalCalibrator2.preliminarySubsetSize)
-        assertEquals(ROBUST_THRESHOLD, internalCalibrator2.threshold, 0.0)
-
-        assertTrue(internalCalibrator2.isReady)
-        assertEquals(10, internalCalibrator2.minimumRequiredMeasurements)
-        assertEquals(
-            calibrator.minimumRequiredAccelerometerMeasurements,
-            internalCalibrator2.minimumRequiredMeasurements
-        )
+        val ex = assertThrows(InvocationTargetException::class.java) {
+            assertNull(calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator"))
+        }
+        assertTrue(ex.cause is IllegalStateException)
     }
 
     @Test
@@ -13844,7 +13836,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
     }
 
     @Test
-    fun buildAccelerometerInternalCalibrator_whenRANSACGroundTruthBiasBiasNotSetAndNoRobustThreshold_buildsExpectedCalibrator() {
+    fun buildAccelerometerInternalCalibrator_whenRANSACGroundTruthBiasBiasNotSetAndNoRobustThreshold_throwsIllegalStateException() {
         val location = getLocation()
         val calibrator = StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator(
             context,
@@ -13911,39 +13903,10 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
         val gravityNorm = GravityHelper.getGravityNormForLocation(location)
         calibrator.setPrivateProperty("gravityNorm", gravityNorm)
 
-        val internalCalibrator: AccelerometerNonLinearCalibrator? =
-            calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator")
-        requireNotNull(internalCalibrator)
-
-        // check
-        val internalCalibrator2 =
-            internalCalibrator as RANSACRobustKnownBiasAndGravityNormAccelerometerCalibrator
-        assertEquals(gravityNorm, internalCalibrator2.groundTruthGravityNorm, 0.0)
-        assertSame(calibrator.accelerometerMeasurements, internalCalibrator2.measurements)
-        assertFalse(internalCalibrator2.isCommonAxisUsed)
-        assertEquals(0.0, internalCalibrator2.biasX, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasY, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasZ, 0.0)
-        assertEquals(initialSx, internalCalibrator2.initialSx, 0.0)
-        assertEquals(initialSy, internalCalibrator2.initialSy, 0.0)
-        assertEquals(initialSz, internalCalibrator2.initialSz, 0.0)
-        assertEquals(initialMxy, internalCalibrator2.initialMxy, 0.0)
-        assertEquals(initialMxz, internalCalibrator2.initialMxz, 0.0)
-        assertEquals(initialMyx, internalCalibrator2.initialMyx, 0.0)
-        assertEquals(initialMyz, internalCalibrator2.initialMyz, 0.0)
-        assertEquals(initialMzx, internalCalibrator2.initialMzx, 0.0)
-        assertEquals(initialMzy, internalCalibrator2.initialMzy, 0.0)
-        assertEquals(ROBUST_CONFIDENCE, internalCalibrator2.confidence, 0.0)
-        assertEquals(ROBUST_MAX_ITERATIONS, internalCalibrator2.maxIterations)
-        assertEquals(ROBUST_PRELIMINARY_SUBSET_SIZE, internalCalibrator2.preliminarySubsetSize)
-        assertEquals(ROBUST_THRESHOLD_FACTOR * baseNoiseLevel, internalCalibrator2.threshold, 0.0)
-
-        assertTrue(internalCalibrator2.isReady)
-        assertEquals(10, internalCalibrator2.minimumRequiredMeasurements)
-        assertEquals(
-            calibrator.minimumRequiredAccelerometerMeasurements,
-            internalCalibrator2.minimumRequiredMeasurements
-        )
+        val ex = assertThrows(InvocationTargetException::class.java) {
+            assertNull(calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator"))
+        }
+        assertTrue(ex.cause is IllegalStateException)
     }
 
     @Test
@@ -14068,39 +14031,10 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
         val gravityNorm = GravityHelper.getGravityNormForLocation(location)
         calibrator.setPrivateProperty("gravityNorm", gravityNorm)
 
-        val internalCalibrator: AccelerometerNonLinearCalibrator? =
-            calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator")
-        requireNotNull(internalCalibrator)
-
-        // check
-        val internalCalibrator2 =
-            internalCalibrator as MSACRobustKnownBiasAndGravityNormAccelerometerCalibrator
-        assertEquals(gravityNorm, internalCalibrator2.groundTruthGravityNorm, 0.0)
-        assertSame(calibrator.accelerometerMeasurements, internalCalibrator2.measurements)
-        assertFalse(internalCalibrator2.isCommonAxisUsed)
-        assertEquals(0.0, internalCalibrator2.biasX, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasY, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasZ, 0.0)
-        assertEquals(initialSx, internalCalibrator2.initialSx, 0.0)
-        assertEquals(initialSy, internalCalibrator2.initialSy, 0.0)
-        assertEquals(initialSz, internalCalibrator2.initialSz, 0.0)
-        assertEquals(initialMxy, internalCalibrator2.initialMxy, 0.0)
-        assertEquals(initialMxz, internalCalibrator2.initialMxz, 0.0)
-        assertEquals(initialMyx, internalCalibrator2.initialMyx, 0.0)
-        assertEquals(initialMyz, internalCalibrator2.initialMyz, 0.0)
-        assertEquals(initialMzx, internalCalibrator2.initialMzx, 0.0)
-        assertEquals(initialMzy, internalCalibrator2.initialMzy, 0.0)
-        assertEquals(ROBUST_CONFIDENCE, internalCalibrator2.confidence, 0.0)
-        assertEquals(ROBUST_MAX_ITERATIONS, internalCalibrator2.maxIterations)
-        assertEquals(ROBUST_PRELIMINARY_SUBSET_SIZE, internalCalibrator2.preliminarySubsetSize)
-        assertEquals(ROBUST_THRESHOLD, internalCalibrator2.threshold, 0.0)
-
-        assertTrue(internalCalibrator2.isReady)
-        assertEquals(10, internalCalibrator2.minimumRequiredMeasurements)
-        assertEquals(
-            calibrator.minimumRequiredAccelerometerMeasurements,
-            internalCalibrator2.minimumRequiredMeasurements
-        )
+        val ex = assertThrows(InvocationTargetException::class.java) {
+            assertNull(calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator"))
+        }
+        assertTrue(ex.cause is IllegalStateException)
     }
 
     @Test
@@ -14202,7 +14136,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
     }
 
     @Test
-    fun buildAccelerometerInternalCalibrator_whenMSACGroundTruthBiasBiasNotSetAndNoRobustThreshold_buildsExpectedCalibrator() {
+    fun buildAccelerometerInternalCalibrator_whenMSACGroundTruthBiasBiasNotSetAndNoRobustThreshold_throwsIllegalStateException() {
         val location = getLocation()
         val calibrator = StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator(
             context,
@@ -14268,39 +14202,10 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
         val gravityNorm = GravityHelper.getGravityNormForLocation(location)
         calibrator.setPrivateProperty("gravityNorm", gravityNorm)
 
-        val internalCalibrator: AccelerometerNonLinearCalibrator? =
-            calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator")
-        requireNotNull(internalCalibrator)
-
-        // check
-        val internalCalibrator2 =
-            internalCalibrator as MSACRobustKnownBiasAndGravityNormAccelerometerCalibrator
-        assertEquals(gravityNorm, internalCalibrator2.groundTruthGravityNorm, 0.0)
-        assertSame(calibrator.accelerometerMeasurements, internalCalibrator2.measurements)
-        assertFalse(internalCalibrator2.isCommonAxisUsed)
-        assertEquals(0.0, internalCalibrator2.biasX, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasY, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasZ, 0.0)
-        assertEquals(initialSx, internalCalibrator2.initialSx, 0.0)
-        assertEquals(initialSy, internalCalibrator2.initialSy, 0.0)
-        assertEquals(initialSz, internalCalibrator2.initialSz, 0.0)
-        assertEquals(initialMxy, internalCalibrator2.initialMxy, 0.0)
-        assertEquals(initialMxz, internalCalibrator2.initialMxz, 0.0)
-        assertEquals(initialMyx, internalCalibrator2.initialMyx, 0.0)
-        assertEquals(initialMyz, internalCalibrator2.initialMyz, 0.0)
-        assertEquals(initialMzx, internalCalibrator2.initialMzx, 0.0)
-        assertEquals(initialMzy, internalCalibrator2.initialMzy, 0.0)
-        assertEquals(ROBUST_CONFIDENCE, internalCalibrator2.confidence, 0.0)
-        assertEquals(ROBUST_MAX_ITERATIONS, internalCalibrator2.maxIterations)
-        assertEquals(ROBUST_PRELIMINARY_SUBSET_SIZE, internalCalibrator2.preliminarySubsetSize)
-        assertEquals(ROBUST_THRESHOLD_FACTOR * baseNoiseLevel, internalCalibrator2.threshold, 0.0)
-
-        assertTrue(internalCalibrator2.isReady)
-        assertEquals(10, internalCalibrator2.minimumRequiredMeasurements)
-        assertEquals(
-            calibrator.minimumRequiredAccelerometerMeasurements,
-            internalCalibrator2.minimumRequiredMeasurements
-        )
+        val ex = assertThrows(InvocationTargetException::class.java) {
+            assertNull(calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator"))
+        }
+        assertTrue(ex.cause is IllegalStateException)
     }
 
     @Test
@@ -14369,7 +14274,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
     }
 
     @Test
-    fun buildAccelerometerInternalCalibrator_whenPROSACGroundTruthBiasBiasNotSetAndRobustThreshold_buildsExpectedCalibrator() {
+    fun buildAccelerometerInternalCalibrator_whenPROSACGroundTruthBiasBiasNotSetAndRobustThreshold_throwsIllegalStateException() {
         val location = getLocation()
         val calibrator = StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator(
             context,
@@ -14428,43 +14333,10 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
         val gravityNorm = GravityHelper.getGravityNormForLocation(location)
         calibrator.setPrivateProperty("gravityNorm", gravityNorm)
 
-        val internalCalibrator: AccelerometerNonLinearCalibrator? =
-            calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator")
-        requireNotNull(internalCalibrator)
-
-        // check
-        val internalCalibrator2 =
-            internalCalibrator as PROSACRobustKnownBiasAndGravityNormAccelerometerCalibrator
-        assertEquals(gravityNorm, internalCalibrator2.groundTruthGravityNorm, 0.0)
-        assertSame(calibrator.accelerometerMeasurements, internalCalibrator2.measurements)
-        assertFalse(internalCalibrator2.isCommonAxisUsed)
-        assertEquals(0.0, internalCalibrator2.biasX, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasY, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasZ, 0.0)
-        assertEquals(initialSx, internalCalibrator2.initialSx, 0.0)
-        assertEquals(initialSy, internalCalibrator2.initialSy, 0.0)
-        assertEquals(initialSz, internalCalibrator2.initialSz, 0.0)
-        assertEquals(initialMxy, internalCalibrator2.initialMxy, 0.0)
-        assertEquals(initialMxz, internalCalibrator2.initialMxz, 0.0)
-        assertEquals(initialMyx, internalCalibrator2.initialMyx, 0.0)
-        assertEquals(initialMyz, internalCalibrator2.initialMyz, 0.0)
-        assertEquals(initialMzx, internalCalibrator2.initialMzx, 0.0)
-        assertEquals(initialMzy, internalCalibrator2.initialMzy, 0.0)
-        assertEquals(ROBUST_CONFIDENCE, internalCalibrator2.confidence, 0.0)
-        assertEquals(ROBUST_MAX_ITERATIONS, internalCalibrator2.maxIterations)
-        assertEquals(ROBUST_PRELIMINARY_SUBSET_SIZE, internalCalibrator2.preliminarySubsetSize)
-        assertEquals(ROBUST_THRESHOLD, internalCalibrator2.threshold, 0.0)
-        assertEquals(
-            calibrator.accelerometerMeasurements.size,
-            internalCalibrator2.qualityScores.size
-        )
-
-        assertTrue(internalCalibrator2.isReady)
-        assertEquals(10, internalCalibrator2.minimumRequiredMeasurements)
-        assertEquals(
-            calibrator.minimumRequiredAccelerometerMeasurements,
-            internalCalibrator2.minimumRequiredMeasurements
-        )
+        val ex = assertThrows(InvocationTargetException::class.java) {
+            assertNull(calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator"))
+        }
+        assertTrue(ex.cause is IllegalStateException)
     }
 
     @Test
@@ -14573,7 +14445,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
     }
 
     @Test
-    fun buildAccelerometerInternalCalibrator_whenPROSACGroundTruthBiasBiasNotSetAndNoRobustThreshold_buildsExpectedCalibrator() {
+    fun buildAccelerometerInternalCalibrator_whenPROSACGroundTruthBiasBiasNotSetAndNoRobustThreshold_throwsIllegalStateException() {
         val location = getLocation()
         val calibrator = StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator(
             context,
@@ -14642,43 +14514,10 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
         val gravityNorm = GravityHelper.getGravityNormForLocation(location)
         calibrator.setPrivateProperty("gravityNorm", gravityNorm)
 
-        val internalCalibrator: AccelerometerNonLinearCalibrator? =
-            calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator")
-        requireNotNull(internalCalibrator)
-
-        // check
-        val internalCalibrator2 =
-            internalCalibrator as PROSACRobustKnownBiasAndGravityNormAccelerometerCalibrator
-        assertEquals(gravityNorm, internalCalibrator2.groundTruthGravityNorm, 0.0)
-        assertSame(calibrator.accelerometerMeasurements, internalCalibrator2.measurements)
-        assertFalse(internalCalibrator2.isCommonAxisUsed)
-        assertEquals(0.0, internalCalibrator2.biasX, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasY, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasZ, 0.0)
-        assertEquals(initialSx, internalCalibrator2.initialSx, 0.0)
-        assertEquals(initialSy, internalCalibrator2.initialSy, 0.0)
-        assertEquals(initialSz, internalCalibrator2.initialSz, 0.0)
-        assertEquals(initialMxy, internalCalibrator2.initialMxy, 0.0)
-        assertEquals(initialMxz, internalCalibrator2.initialMxz, 0.0)
-        assertEquals(initialMyx, internalCalibrator2.initialMyx, 0.0)
-        assertEquals(initialMyz, internalCalibrator2.initialMyz, 0.0)
-        assertEquals(initialMzx, internalCalibrator2.initialMzx, 0.0)
-        assertEquals(initialMzy, internalCalibrator2.initialMzy, 0.0)
-        assertEquals(ROBUST_CONFIDENCE, internalCalibrator2.confidence, 0.0)
-        assertEquals(ROBUST_MAX_ITERATIONS, internalCalibrator2.maxIterations)
-        assertEquals(ROBUST_PRELIMINARY_SUBSET_SIZE, internalCalibrator2.preliminarySubsetSize)
-        assertEquals(ROBUST_THRESHOLD_FACTOR * baseNoiseLevel, internalCalibrator2.threshold, 0.0)
-        assertEquals(
-            calibrator.accelerometerMeasurements.size,
-            internalCalibrator2.qualityScores.size
-        )
-
-        assertTrue(internalCalibrator2.isReady)
-        assertEquals(10, internalCalibrator2.minimumRequiredMeasurements)
-        assertEquals(
-            calibrator.minimumRequiredAccelerometerMeasurements,
-            internalCalibrator2.minimumRequiredMeasurements
-        )
+        val ex = assertThrows(InvocationTargetException::class.java) {
+            assertNull(calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator"))
+        }
+        assertTrue(ex.cause is IllegalStateException)
     }
 
     @Test
@@ -14750,7 +14589,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
     }
 
     @Test
-    fun buildAccelerometerInternalCalibrator_whenLMedSGroundTruthBiasBiasNotSetAndRobustThreshold_buildsExpectedCalibrator() {
+    fun buildAccelerometerInternalCalibrator_whenLMedSGroundTruthBiasBiasNotSetAndRobustThreshold_throwsIllegalStateException() {
         val location = getLocation()
         val calibrator = StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator(
             context,
@@ -14806,39 +14645,10 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
         val gravityNorm = GravityHelper.getGravityNormForLocation(location)
         calibrator.setPrivateProperty("gravityNorm", gravityNorm)
 
-        val internalCalibrator: AccelerometerNonLinearCalibrator? =
-            calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator")
-        requireNotNull(internalCalibrator)
-
-        // check
-        val internalCalibrator2 =
-            internalCalibrator as LMedSRobustKnownBiasAndGravityNormAccelerometerCalibrator
-        assertEquals(gravityNorm, internalCalibrator2.groundTruthGravityNorm, 0.0)
-        assertSame(calibrator.accelerometerMeasurements, internalCalibrator2.measurements)
-        assertFalse(internalCalibrator2.isCommonAxisUsed)
-        assertEquals(0.0, internalCalibrator2.biasX, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasY, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasZ, 0.0)
-        assertEquals(initialSx, internalCalibrator2.initialSx, 0.0)
-        assertEquals(initialSy, internalCalibrator2.initialSy, 0.0)
-        assertEquals(initialSz, internalCalibrator2.initialSz, 0.0)
-        assertEquals(initialMxy, internalCalibrator2.initialMxy, 0.0)
-        assertEquals(initialMxz, internalCalibrator2.initialMxz, 0.0)
-        assertEquals(initialMyx, internalCalibrator2.initialMyx, 0.0)
-        assertEquals(initialMyz, internalCalibrator2.initialMyz, 0.0)
-        assertEquals(initialMzx, internalCalibrator2.initialMzx, 0.0)
-        assertEquals(initialMzy, internalCalibrator2.initialMzy, 0.0)
-        assertEquals(ROBUST_CONFIDENCE, internalCalibrator2.confidence, 0.0)
-        assertEquals(ROBUST_MAX_ITERATIONS, internalCalibrator2.maxIterations)
-        assertEquals(ROBUST_PRELIMINARY_SUBSET_SIZE, internalCalibrator2.preliminarySubsetSize)
-        assertEquals(ROBUST_THRESHOLD, internalCalibrator2.stopThreshold, 0.0)
-
-        assertTrue(internalCalibrator2.isReady)
-        assertEquals(10, internalCalibrator2.minimumRequiredMeasurements)
-        assertEquals(
-            calibrator.minimumRequiredAccelerometerMeasurements,
-            internalCalibrator2.minimumRequiredMeasurements
-        )
+        val ex = assertThrows(InvocationTargetException::class.java) {
+            assertNull(calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator"))
+        }
+        assertTrue(ex.cause is IllegalStateException)
     }
 
     @Test
@@ -14940,7 +14750,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
     }
 
     @Test
-    fun buildAccelerometerInternalCalibrator_whenLMedSGroundTruthBiasBiasNotSetAndNoRobustThreshold_buildsExpectedCalibrator() {
+    fun buildAccelerometerInternalCalibrator_whenLMedSGroundTruthBiasBiasNotSetAndNoRobustThreshold_throwsIllegalStateException() {
         val location = getLocation()
         val calibrator = StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator(
             context,
@@ -15012,43 +14822,10 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
         val gravityNorm = GravityHelper.getGravityNormForLocation(location)
         calibrator.setPrivateProperty("gravityNorm", gravityNorm)
 
-        val internalCalibrator: AccelerometerNonLinearCalibrator? =
-            calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator")
-        requireNotNull(internalCalibrator)
-
-        // check
-        val internalCalibrator2 =
-            internalCalibrator as LMedSRobustKnownBiasAndGravityNormAccelerometerCalibrator
-        assertEquals(gravityNorm, internalCalibrator2.groundTruthGravityNorm, 0.0)
-        assertSame(calibrator.accelerometerMeasurements, internalCalibrator2.measurements)
-        assertFalse(internalCalibrator2.isCommonAxisUsed)
-        assertEquals(0.0, internalCalibrator2.biasX, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasY, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasZ, 0.0)
-        assertEquals(initialSx, internalCalibrator2.initialSx, 0.0)
-        assertEquals(initialSy, internalCalibrator2.initialSy, 0.0)
-        assertEquals(initialSz, internalCalibrator2.initialSz, 0.0)
-        assertEquals(initialMxy, internalCalibrator2.initialMxy, 0.0)
-        assertEquals(initialMxz, internalCalibrator2.initialMxz, 0.0)
-        assertEquals(initialMyx, internalCalibrator2.initialMyx, 0.0)
-        assertEquals(initialMyz, internalCalibrator2.initialMyz, 0.0)
-        assertEquals(initialMzx, internalCalibrator2.initialMzx, 0.0)
-        assertEquals(initialMzy, internalCalibrator2.initialMzy, 0.0)
-        assertEquals(ROBUST_CONFIDENCE, internalCalibrator2.confidence, 0.0)
-        assertEquals(ROBUST_MAX_ITERATIONS, internalCalibrator2.maxIterations)
-        assertEquals(ROBUST_PRELIMINARY_SUBSET_SIZE, internalCalibrator2.preliminarySubsetSize)
-        assertEquals(
-            ROBUST_THRESHOLD_FACTOR * ROBUST_STOP_THRESHOLD_FACTOR * baseNoiseLevel,
-            internalCalibrator2.stopThreshold,
-            0.0
-        )
-
-        assertTrue(internalCalibrator2.isReady)
-        assertEquals(10, internalCalibrator2.minimumRequiredMeasurements)
-        assertEquals(
-            calibrator.minimumRequiredAccelerometerMeasurements,
-            internalCalibrator2.minimumRequiredMeasurements
-        )
+        val ex = assertThrows(InvocationTargetException::class.java) {
+            assertNull(calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator"))
+        }
+        assertTrue(ex.cause is IllegalStateException)
     }
 
     @Test
@@ -15117,7 +14894,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
     }
 
     @Test
-    fun buildAccelerometerInternalCalibrator_whenPROMedSGroundTruthBiasBiasNotSetAndRobustThreshold_buildsExpectedCalibrator() {
+    fun buildAccelerometerInternalCalibrator_whenPROMedSGroundTruthBiasBiasNotSetAndRobustThreshold_throwsIllegalStateException() {
         val location = getLocation()
         val calibrator = StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator(
             context,
@@ -15176,43 +14953,10 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
         val gravityNorm = GravityHelper.getGravityNormForLocation(location)
         calibrator.setPrivateProperty("gravityNorm", gravityNorm)
 
-        val internalCalibrator: AccelerometerNonLinearCalibrator? =
-            calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator")
-        requireNotNull(internalCalibrator)
-
-        // check
-        val internalCalibrator2 =
-            internalCalibrator as PROMedSRobustKnownBiasAndGravityNormAccelerometerCalibrator
-        assertEquals(gravityNorm, internalCalibrator2.groundTruthGravityNorm, 0.0)
-        assertSame(calibrator.accelerometerMeasurements, internalCalibrator2.measurements)
-        assertFalse(internalCalibrator2.isCommonAxisUsed)
-        assertEquals(0.0, internalCalibrator2.biasX, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasY, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasZ, 0.0)
-        assertEquals(initialSx, internalCalibrator2.initialSx, 0.0)
-        assertEquals(initialSy, internalCalibrator2.initialSy, 0.0)
-        assertEquals(initialSz, internalCalibrator2.initialSz, 0.0)
-        assertEquals(initialMxy, internalCalibrator2.initialMxy, 0.0)
-        assertEquals(initialMxz, internalCalibrator2.initialMxz, 0.0)
-        assertEquals(initialMyx, internalCalibrator2.initialMyx, 0.0)
-        assertEquals(initialMyz, internalCalibrator2.initialMyz, 0.0)
-        assertEquals(initialMzx, internalCalibrator2.initialMzx, 0.0)
-        assertEquals(initialMzy, internalCalibrator2.initialMzy, 0.0)
-        assertEquals(ROBUST_CONFIDENCE, internalCalibrator2.confidence, 0.0)
-        assertEquals(ROBUST_MAX_ITERATIONS, internalCalibrator2.maxIterations)
-        assertEquals(ROBUST_PRELIMINARY_SUBSET_SIZE, internalCalibrator2.preliminarySubsetSize)
-        assertEquals(ROBUST_THRESHOLD, internalCalibrator2.stopThreshold, 0.0)
-        assertEquals(
-            calibrator.accelerometerMeasurements.size,
-            internalCalibrator2.qualityScores.size
-        )
-
-        assertTrue(internalCalibrator2.isReady)
-        assertEquals(10, internalCalibrator2.minimumRequiredMeasurements)
-        assertEquals(
-            calibrator.minimumRequiredAccelerometerMeasurements,
-            internalCalibrator2.minimumRequiredMeasurements
-        )
+        val ex = assertThrows(InvocationTargetException::class.java) {
+            assertNull(calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator"))
+        }
+        assertTrue(ex.cause is IllegalStateException)
     }
 
     @Test
@@ -15321,7 +15065,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
     }
 
     @Test
-    fun buildAccelerometerInternalCalibrator_whenPROMedSGroundTruthBiasBiasNotSetAndNoRobustThreshold_buildsExpectedCalibrator() {
+    fun buildAccelerometerInternalCalibrator_whenPROMedSGroundTruthBiasBiasNotSetAndNoRobustThreshold_throwsIllegalStateException() {
         val location = getLocation()
         val calibrator = StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator(
             context,
@@ -15396,47 +15140,10 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
         val gravityNorm = GravityHelper.getGravityNormForLocation(location)
         calibrator.setPrivateProperty("gravityNorm", gravityNorm)
 
-        val internalCalibrator: AccelerometerNonLinearCalibrator? =
-            calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator")
-        requireNotNull(internalCalibrator)
-
-        // check
-        val internalCalibrator2 =
-            internalCalibrator as PROMedSRobustKnownBiasAndGravityNormAccelerometerCalibrator
-        assertEquals(gravityNorm, internalCalibrator2.groundTruthGravityNorm, 0.0)
-        assertSame(calibrator.accelerometerMeasurements, internalCalibrator2.measurements)
-        assertFalse(internalCalibrator2.isCommonAxisUsed)
-        assertEquals(0.0, internalCalibrator2.biasX, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasY, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasZ, 0.0)
-        assertEquals(initialSx, internalCalibrator2.initialSx, 0.0)
-        assertEquals(initialSy, internalCalibrator2.initialSy, 0.0)
-        assertEquals(initialSz, internalCalibrator2.initialSz, 0.0)
-        assertEquals(initialMxy, internalCalibrator2.initialMxy, 0.0)
-        assertEquals(initialMxz, internalCalibrator2.initialMxz, 0.0)
-        assertEquals(initialMyx, internalCalibrator2.initialMyx, 0.0)
-        assertEquals(initialMyz, internalCalibrator2.initialMyz, 0.0)
-        assertEquals(initialMzx, internalCalibrator2.initialMzx, 0.0)
-        assertEquals(initialMzy, internalCalibrator2.initialMzy, 0.0)
-        assertEquals(ROBUST_CONFIDENCE, internalCalibrator2.confidence, 0.0)
-        assertEquals(ROBUST_MAX_ITERATIONS, internalCalibrator2.maxIterations)
-        assertEquals(ROBUST_PRELIMINARY_SUBSET_SIZE, internalCalibrator2.preliminarySubsetSize)
-        assertEquals(
-            ROBUST_THRESHOLD_FACTOR * ROBUST_STOP_THRESHOLD_FACTOR * baseNoiseLevel,
-            internalCalibrator2.stopThreshold,
-            0.0
-        )
-        assertEquals(
-            calibrator.accelerometerMeasurements.size,
-            internalCalibrator2.qualityScores.size
-        )
-
-        assertTrue(internalCalibrator2.isReady)
-        assertEquals(10, internalCalibrator2.minimumRequiredMeasurements)
-        assertEquals(
-            calibrator.minimumRequiredAccelerometerMeasurements,
-            internalCalibrator2.minimumRequiredMeasurements
-        )
+        val ex = assertThrows(InvocationTargetException::class.java) {
+            assertNull(calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator"))
+        }
+        assertTrue(ex.cause is IllegalStateException)
     }
 
     @Test
@@ -17351,7 +17058,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
     }
 
     @Test
-    fun buildGyroscopeInternalCalibrator_whenNonRobustGroundTruthBiasAndNoInitialBias_buildsExpectedCalibrator() {
+    fun buildGyroscopeInternalCalibrator_whenNonRobustGroundTruthBiasAndNoInitialBias_throwsIllegalStateException() {
         val calibrator =
             StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator(
                 context,
@@ -17461,40 +17168,10 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
             accelerometerNonLinearInternalCalibrator
         )
 
-        val internalCalibrator: GyroscopeNonLinearCalibrator? =
-            calibrator.callPrivateFuncWithResult("buildGyroscopeInternalCalibrator")
-        requireNotNull(internalCalibrator)
-
-        // check
-        val internalCalibrator2 =
-            internalCalibrator as KnownBiasEasyGyroscopeCalibrator
-        assertSame(calibrator.gyroscopeMeasurements, internalCalibrator2.sequences)
-        assertTrue(internalCalibrator2.isCommonAxisUsed)
-        assertTrue(internalCalibrator2.isGDependentCrossBiasesEstimated)
-        assertEquals(gg, internalCalibrator2.initialGg)
-        assertEquals(0.0, internalCalibrator2.biasX, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasY, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasZ, 0.0)
-        assertEquals(0.0, internalCalibrator2.accelerometerBiasX, 0.0)
-        assertEquals(0.0, internalCalibrator2.accelerometerBiasY, 0.0)
-        assertEquals(0.0, internalCalibrator2.accelerometerBiasZ, 0.0)
-        assertEquals(initialSx, internalCalibrator2.initialSx, 0.0)
-        assertEquals(initialSy, internalCalibrator2.initialSy, 0.0)
-        assertEquals(initialSz, internalCalibrator2.initialSz, 0.0)
-        assertEquals(initialMxy, internalCalibrator2.initialMxy, 0.0)
-        assertEquals(initialMxz, internalCalibrator2.initialMxz, 0.0)
-        assertEquals(initialMyx, internalCalibrator2.initialMyx, 0.0)
-        assertEquals(initialMyz, internalCalibrator2.initialMyz, 0.0)
-        assertEquals(initialMzx, internalCalibrator2.initialMzx, 0.0)
-        assertEquals(initialMzy, internalCalibrator2.initialMzy, 0.0)
-        assertEquals(ma, internalCalibrator2.accelerometerMa)
-
-        assertTrue(internalCalibrator2.isReady)
-        assertEquals(16, internalCalibrator2.minimumRequiredMeasurementsOrSequences)
-        assertEquals(
-            calibrator.minimumRequiredGyroscopeMeasurements,
-            internalCalibrator2.minimumRequiredMeasurementsOrSequences
-        )
+        val ex = assertThrows(InvocationTargetException::class.java) {
+            assertNull(calibrator.callPrivateFuncWithResult("buildGyroscopeInternalCalibrator"))
+        }
+        assertTrue(ex.cause is IllegalStateException)
     }
 
     @Test
@@ -18826,7 +18503,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
     }
 
     @Test
-    fun buildGyroscopeInternalCalibrator_whenRANSACGroundTruthBiasAndNoInitialBias_buildsExpectedCalibrator() {
+    fun buildGyroscopeInternalCalibrator_whenRANSACGroundTruthBiasAndNoInitialBias_throwsIllegalStateException() {
         val calibrator =
             StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator(
                 context,
@@ -18913,43 +18590,10 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
         requireNotNull(robustThreshold)
         assertEquals(ROBUST_THRESHOLD, robustThreshold, 0.0)
 
-        val internalCalibrator: GyroscopeNonLinearCalibrator? =
-            calibrator.callPrivateFuncWithResult("buildGyroscopeInternalCalibrator")
-        requireNotNull(internalCalibrator)
-
-        // check
-        val internalCalibrator2 =
-            internalCalibrator as RANSACRobustKnownBiasEasyGyroscopeCalibrator
-        assertSame(calibrator.gyroscopeMeasurements, internalCalibrator2.sequences)
-        assertTrue(internalCalibrator2.isCommonAxisUsed)
-        assertTrue(internalCalibrator2.isGDependentCrossBiasesEstimated)
-        assertEquals(gg, internalCalibrator2.initialGg)
-        assertEquals(0.0, internalCalibrator2.biasX, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasY, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasZ, 0.0)
-        assertEquals(accelerometerBiasX, internalCalibrator2.accelerometerBiasX, 0.0)
-        assertEquals(accelerometerBiasY, internalCalibrator2.accelerometerBiasY, 0.0)
-        assertEquals(accelerometerBiasZ, internalCalibrator2.accelerometerBiasZ, 0.0)
-        assertEquals(initialSx, internalCalibrator2.initialSx, 0.0)
-        assertEquals(initialSy, internalCalibrator2.initialSy, 0.0)
-        assertEquals(initialSz, internalCalibrator2.initialSz, 0.0)
-        assertEquals(initialMxy, internalCalibrator2.initialMxy, 0.0)
-        assertEquals(initialMxz, internalCalibrator2.initialMxz, 0.0)
-        assertEquals(initialMyx, internalCalibrator2.initialMyx, 0.0)
-        assertEquals(initialMyz, internalCalibrator2.initialMyz, 0.0)
-        assertEquals(initialMzx, internalCalibrator2.initialMzx, 0.0)
-        assertEquals(initialMzy, internalCalibrator2.initialMzy, 0.0)
-        assertEquals(ROBUST_CONFIDENCE, internalCalibrator2.confidence, 0.0)
-        assertEquals(ROBUST_MAX_ITERATIONS, internalCalibrator2.maxIterations)
-        assertEquals(ROBUST_PRELIMINARY_SUBSET_SIZE, internalCalibrator2.preliminarySubsetSize)
-        assertEquals(ROBUST_THRESHOLD, internalCalibrator2.threshold, 0.0)
-
-        assertTrue(internalCalibrator2.isReady)
-        assertEquals(16, internalCalibrator2.minimumRequiredMeasurementsOrSequences)
-        assertEquals(
-            calibrator.minimumRequiredGyroscopeMeasurements,
-            internalCalibrator2.minimumRequiredMeasurementsOrSequences
-        )
+        val ex = assertThrows(InvocationTargetException::class.java) {
+            assertNull(calibrator.callPrivateFuncWithResult("buildGyroscopeInternalCalibrator"))
+        }
+        assertTrue(ex.cause is IllegalStateException)
     }
 
     @Test
@@ -19328,7 +18972,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
     }
 
     @Test
-    fun buildGyroscopeInternalCalibrator_whenRANSACGroundTruthBiasAndNoRobustThreshold_buildsExpectedCalibrator() {
+    fun buildGyroscopeInternalCalibrator_whenRANSACGroundTruthBiasAndNoRobustThreshold_throwsIllegalStateException() {
         val calibrator =
             StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator(
                 context,
@@ -19416,40 +19060,10 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
             accelerometerInternalCalibrator
         )
 
-        val internalCalibrator: GyroscopeNonLinearCalibrator? =
-            calibrator.callPrivateFuncWithResult("buildGyroscopeInternalCalibrator")
-        requireNotNull(internalCalibrator)
-
-        // check
-        val internalCalibrator2 =
-            internalCalibrator as RANSACRobustKnownBiasEasyGyroscopeCalibrator
-        assertSame(calibrator.gyroscopeMeasurements, internalCalibrator2.sequences)
-        assertTrue(internalCalibrator2.isCommonAxisUsed)
-        assertTrue(internalCalibrator2.isGDependentCrossBiasesEstimated)
-        assertEquals(gg, internalCalibrator2.initialGg)
-        assertEquals(0.0, internalCalibrator2.biasX, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasY, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasZ, 0.0)
-        assertEquals(initialSx, internalCalibrator2.initialSx, 0.0)
-        assertEquals(initialSy, internalCalibrator2.initialSy, 0.0)
-        assertEquals(initialSz, internalCalibrator2.initialSz, 0.0)
-        assertEquals(initialMxy, internalCalibrator2.initialMxy, 0.0)
-        assertEquals(initialMxz, internalCalibrator2.initialMxz, 0.0)
-        assertEquals(initialMyx, internalCalibrator2.initialMyx, 0.0)
-        assertEquals(initialMyz, internalCalibrator2.initialMyz, 0.0)
-        assertEquals(initialMzx, internalCalibrator2.initialMzx, 0.0)
-        assertEquals(initialMzy, internalCalibrator2.initialMzy, 0.0)
-        assertEquals(ROBUST_CONFIDENCE, internalCalibrator2.confidence, 0.0)
-        assertEquals(ROBUST_MAX_ITERATIONS, internalCalibrator2.maxIterations)
-        assertEquals(ROBUST_PRELIMINARY_SUBSET_SIZE, internalCalibrator2.preliminarySubsetSize)
-        assertEquals(ROBUST_THRESHOLD_FACTOR * baseNoiseLevel, internalCalibrator2.threshold, 0.0)
-
-        assertTrue(internalCalibrator2.isReady)
-        assertEquals(16, internalCalibrator2.minimumRequiredMeasurementsOrSequences)
-        assertEquals(
-            calibrator.minimumRequiredGyroscopeMeasurements,
-            internalCalibrator2.minimumRequiredMeasurementsOrSequences
-        )
+        val ex = assertThrows(InvocationTargetException::class.java) {
+            assertNull(calibrator.callPrivateFuncWithResult("buildGyroscopeInternalCalibrator"))
+        }
+        assertTrue(ex.cause is IllegalStateException)
     }
 
     @Test
@@ -19644,7 +19258,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
     }
 
     @Test
-    fun buildGyroscopeInternalCalibrator_whenMSACGroundTruthBiasAndNoInitialBias_buildsExpectedCalibrator() {
+    fun buildGyroscopeInternalCalibrator_whenMSACGroundTruthBiasAndNoInitialBias_throwsIllegalStateException() {
         val calibrator =
             StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator(
                 context,
@@ -19729,43 +19343,10 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
             accelerometerInternalCalibrator
         )
 
-        val internalCalibrator: GyroscopeNonLinearCalibrator? =
-            calibrator.callPrivateFuncWithResult("buildGyroscopeInternalCalibrator")
-        requireNotNull(internalCalibrator)
-
-        // check
-        val internalCalibrator2 =
-            internalCalibrator as MSACRobustKnownBiasEasyGyroscopeCalibrator
-        assertSame(calibrator.gyroscopeMeasurements, internalCalibrator2.sequences)
-        assertTrue(internalCalibrator2.isCommonAxisUsed)
-        assertTrue(internalCalibrator2.isGDependentCrossBiasesEstimated)
-        assertEquals(gg, internalCalibrator2.initialGg)
-        assertEquals(0.0, internalCalibrator2.biasX, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasY, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasZ, 0.0)
-        assertEquals(accelerometerBiasX, internalCalibrator2.accelerometerBiasX, 0.0)
-        assertEquals(accelerometerBiasY, internalCalibrator2.accelerometerBiasY, 0.0)
-        assertEquals(accelerometerBiasZ, internalCalibrator2.accelerometerBiasZ, 0.0)
-        assertEquals(initialSx, internalCalibrator2.initialSx, 0.0)
-        assertEquals(initialSy, internalCalibrator2.initialSy, 0.0)
-        assertEquals(initialSz, internalCalibrator2.initialSz, 0.0)
-        assertEquals(initialMxy, internalCalibrator2.initialMxy, 0.0)
-        assertEquals(initialMxz, internalCalibrator2.initialMxz, 0.0)
-        assertEquals(initialMyx, internalCalibrator2.initialMyx, 0.0)
-        assertEquals(initialMyz, internalCalibrator2.initialMyz, 0.0)
-        assertEquals(initialMzx, internalCalibrator2.initialMzx, 0.0)
-        assertEquals(initialMzy, internalCalibrator2.initialMzy, 0.0)
-        assertEquals(ROBUST_CONFIDENCE, internalCalibrator2.confidence, 0.0)
-        assertEquals(ROBUST_MAX_ITERATIONS, internalCalibrator2.maxIterations)
-        assertEquals(ROBUST_PRELIMINARY_SUBSET_SIZE, internalCalibrator2.preliminarySubsetSize)
-        assertEquals(ROBUST_THRESHOLD, internalCalibrator2.threshold, 0.0)
-
-        assertTrue(internalCalibrator2.isReady)
-        assertEquals(16, internalCalibrator2.minimumRequiredMeasurementsOrSequences)
-        assertEquals(
-            calibrator.minimumRequiredGyroscopeMeasurements,
-            internalCalibrator2.minimumRequiredMeasurementsOrSequences
-        )
+        val ex = assertThrows(InvocationTargetException::class.java) {
+            assertNull(calibrator.callPrivateFuncWithResult("buildGyroscopeInternalCalibrator"))
+        }
+        assertTrue(ex.cause is IllegalStateException)
     }
 
     @Test
@@ -20144,7 +19725,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
     }
 
     @Test
-    fun buildGyroscopeInternalCalibrator_whenMSACGroundTruthBiasAndNoRobustThreshold_buildsExpectedCalibrator() {
+    fun buildGyroscopeInternalCalibrator_whenMSACGroundTruthBiasAndNoRobustThreshold_throwsIllegalStateException() {
         val calibrator =
             StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator(
                 context,
@@ -20232,40 +19813,10 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
             accelerometerInternalCalibrator
         )
 
-        val internalCalibrator: GyroscopeNonLinearCalibrator? =
-            calibrator.callPrivateFuncWithResult("buildGyroscopeInternalCalibrator")
-        requireNotNull(internalCalibrator)
-
-        // check
-        val internalCalibrator2 =
-            internalCalibrator as MSACRobustKnownBiasEasyGyroscopeCalibrator
-        assertSame(calibrator.gyroscopeMeasurements, internalCalibrator2.sequences)
-        assertTrue(internalCalibrator2.isCommonAxisUsed)
-        assertTrue(internalCalibrator2.isGDependentCrossBiasesEstimated)
-        assertEquals(gg, internalCalibrator2.initialGg)
-        assertEquals(0.0, internalCalibrator2.biasX, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasY, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasZ, 0.0)
-        assertEquals(initialSx, internalCalibrator2.initialSx, 0.0)
-        assertEquals(initialSy, internalCalibrator2.initialSy, 0.0)
-        assertEquals(initialSz, internalCalibrator2.initialSz, 0.0)
-        assertEquals(initialMxy, internalCalibrator2.initialMxy, 0.0)
-        assertEquals(initialMxz, internalCalibrator2.initialMxz, 0.0)
-        assertEquals(initialMyx, internalCalibrator2.initialMyx, 0.0)
-        assertEquals(initialMyz, internalCalibrator2.initialMyz, 0.0)
-        assertEquals(initialMzx, internalCalibrator2.initialMzx, 0.0)
-        assertEquals(initialMzy, internalCalibrator2.initialMzy, 0.0)
-        assertEquals(ROBUST_CONFIDENCE, internalCalibrator2.confidence, 0.0)
-        assertEquals(ROBUST_MAX_ITERATIONS, internalCalibrator2.maxIterations)
-        assertEquals(ROBUST_PRELIMINARY_SUBSET_SIZE, internalCalibrator2.preliminarySubsetSize)
-        assertEquals(ROBUST_THRESHOLD_FACTOR * baseNoiseLevel, internalCalibrator2.threshold, 0.0)
-
-        assertTrue(internalCalibrator2.isReady)
-        assertEquals(16, internalCalibrator2.minimumRequiredMeasurementsOrSequences)
-        assertEquals(
-            calibrator.minimumRequiredGyroscopeMeasurements,
-            internalCalibrator2.minimumRequiredMeasurementsOrSequences
-        )
+        val ex = assertThrows(InvocationTargetException::class.java) {
+            assertNull(calibrator.callPrivateFuncWithResult("buildGyroscopeInternalCalibrator"))
+        }
+        assertTrue(ex.cause is IllegalStateException)
     }
 
     @Test
@@ -20460,7 +20011,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
     }
 
     @Test
-    fun buildGyroscopeInternalCalibrator_whenPROSACGroundTruthBiasAndNoInitialBias_buildsExpectedCalibrator() {
+    fun buildGyroscopeInternalCalibrator_whenPROSACGroundTruthBiasAndNoInitialBias_throwsIllegalStateException() {
         val calibrator =
             StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator(
                 context,
@@ -20545,44 +20096,10 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
             accelerometerInternalCalibrator
         )
 
-        val internalCalibrator: GyroscopeNonLinearCalibrator? =
-            calibrator.callPrivateFuncWithResult("buildGyroscopeInternalCalibrator")
-        requireNotNull(internalCalibrator)
-
-        // check
-        val internalCalibrator2 =
-            internalCalibrator as PROSACRobustKnownBiasEasyGyroscopeCalibrator
-        assertSame(calibrator.gyroscopeMeasurements, internalCalibrator2.sequences)
-        assertTrue(internalCalibrator2.isCommonAxisUsed)
-        assertTrue(internalCalibrator2.isGDependentCrossBiasesEstimated)
-        assertEquals(gg, internalCalibrator2.initialGg)
-        assertEquals(0.0, internalCalibrator2.biasX, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasY, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasZ, 0.0)
-        assertEquals(accelerometerBiasX, internalCalibrator2.accelerometerBiasX, 0.0)
-        assertEquals(accelerometerBiasY, internalCalibrator2.accelerometerBiasY, 0.0)
-        assertEquals(accelerometerBiasZ, internalCalibrator2.accelerometerBiasZ, 0.0)
-        assertEquals(initialSx, internalCalibrator2.initialSx, 0.0)
-        assertEquals(initialSy, internalCalibrator2.initialSy, 0.0)
-        assertEquals(initialSz, internalCalibrator2.initialSz, 0.0)
-        assertEquals(initialMxy, internalCalibrator2.initialMxy, 0.0)
-        assertEquals(initialMxz, internalCalibrator2.initialMxz, 0.0)
-        assertEquals(initialMyx, internalCalibrator2.initialMyx, 0.0)
-        assertEquals(initialMyz, internalCalibrator2.initialMyz, 0.0)
-        assertEquals(initialMzx, internalCalibrator2.initialMzx, 0.0)
-        assertEquals(initialMzy, internalCalibrator2.initialMzy, 0.0)
-        assertEquals(ROBUST_CONFIDENCE, internalCalibrator2.confidence, 0.0)
-        assertEquals(ROBUST_MAX_ITERATIONS, internalCalibrator2.maxIterations)
-        assertEquals(ROBUST_PRELIMINARY_SUBSET_SIZE, internalCalibrator2.preliminarySubsetSize)
-        assertEquals(ROBUST_THRESHOLD, internalCalibrator2.threshold, 0.0)
-        assertEquals(calibrator.gyroscopeMeasurements.size, internalCalibrator2.qualityScores.size)
-
-        assertTrue(internalCalibrator2.isReady)
-        assertEquals(16, internalCalibrator2.minimumRequiredMeasurementsOrSequences)
-        assertEquals(
-            calibrator.minimumRequiredGyroscopeMeasurements,
-            internalCalibrator2.minimumRequiredMeasurementsOrSequences
-        )
+        val ex = assertThrows(InvocationTargetException::class.java) {
+            assertNull(calibrator.callPrivateFuncWithResult("buildGyroscopeInternalCalibrator"))
+        }
+        assertTrue(ex.cause is IllegalStateException)
     }
 
     @Test
@@ -20964,7 +20481,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
     }
 
     @Test
-    fun buildGyroscopeInternalCalibrator_whenPROSACGroundTruthBiasAndNoRobustThreshold_buildsExpectedCalibrator() {
+    fun buildGyroscopeInternalCalibrator_whenPROSACGroundTruthBiasAndNoRobustThreshold_throwsIllegalStateException() {
         val calibrator =
             StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator(
                 context,
@@ -21052,41 +20569,10 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
             accelerometerInternalCalibrator
         )
 
-        val internalCalibrator: GyroscopeNonLinearCalibrator? =
-            calibrator.callPrivateFuncWithResult("buildGyroscopeInternalCalibrator")
-        requireNotNull(internalCalibrator)
-
-        // check
-        val internalCalibrator2 =
-            internalCalibrator as PROSACRobustKnownBiasEasyGyroscopeCalibrator
-        assertSame(calibrator.gyroscopeMeasurements, internalCalibrator2.sequences)
-        assertTrue(internalCalibrator2.isCommonAxisUsed)
-        assertTrue(internalCalibrator2.isGDependentCrossBiasesEstimated)
-        assertEquals(gg, internalCalibrator2.initialGg)
-        assertEquals(0.0, internalCalibrator2.biasX, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasY, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasZ, 0.0)
-        assertEquals(initialSx, internalCalibrator2.initialSx, 0.0)
-        assertEquals(initialSy, internalCalibrator2.initialSy, 0.0)
-        assertEquals(initialSz, internalCalibrator2.initialSz, 0.0)
-        assertEquals(initialMxy, internalCalibrator2.initialMxy, 0.0)
-        assertEquals(initialMxz, internalCalibrator2.initialMxz, 0.0)
-        assertEquals(initialMyx, internalCalibrator2.initialMyx, 0.0)
-        assertEquals(initialMyz, internalCalibrator2.initialMyz, 0.0)
-        assertEquals(initialMzx, internalCalibrator2.initialMzx, 0.0)
-        assertEquals(initialMzy, internalCalibrator2.initialMzy, 0.0)
-        assertEquals(ROBUST_CONFIDENCE, internalCalibrator2.confidence, 0.0)
-        assertEquals(ROBUST_MAX_ITERATIONS, internalCalibrator2.maxIterations)
-        assertEquals(ROBUST_PRELIMINARY_SUBSET_SIZE, internalCalibrator2.preliminarySubsetSize)
-        assertEquals(ROBUST_THRESHOLD_FACTOR * baseNoiseLevel, internalCalibrator2.threshold, 0.0)
-        assertEquals(calibrator.gyroscopeMeasurements.size, internalCalibrator2.qualityScores.size)
-
-        assertTrue(internalCalibrator2.isReady)
-        assertEquals(16, internalCalibrator2.minimumRequiredMeasurementsOrSequences)
-        assertEquals(
-            calibrator.minimumRequiredGyroscopeMeasurements,
-            internalCalibrator2.minimumRequiredMeasurementsOrSequences
-        )
+        val ex = assertThrows(InvocationTargetException::class.java) {
+            assertNull(calibrator.callPrivateFuncWithResult("buildGyroscopeInternalCalibrator"))
+        }
+        assertTrue(ex.cause is IllegalStateException)
     }
 
     @Test
@@ -21303,7 +20789,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
     }
 
     @Test
-    fun buildGyroscopeInternalCalibrator_whenLMedSGroundTruthBiasAndNoInitialBias_buildsExpectedCalibrator() {
+    fun buildGyroscopeInternalCalibrator_whenLMedSGroundTruthBiasAndNoInitialBias_throwsIllegalStateException() {
         val calibrator =
             StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator(
                 context,
@@ -21388,43 +20874,10 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
             accelerometerInternalCalibrator
         )
 
-        val internalCalibrator: GyroscopeNonLinearCalibrator? =
-            calibrator.callPrivateFuncWithResult("buildGyroscopeInternalCalibrator")
-        requireNotNull(internalCalibrator)
-
-        // check
-        val internalCalibrator2 =
-            internalCalibrator as LMedSRobustKnownBiasEasyGyroscopeCalibrator
-        assertSame(calibrator.gyroscopeMeasurements, internalCalibrator2.sequences)
-        assertTrue(internalCalibrator2.isCommonAxisUsed)
-        assertTrue(internalCalibrator2.isGDependentCrossBiasesEstimated)
-        assertEquals(gg, internalCalibrator2.initialGg)
-        assertEquals(0.0, internalCalibrator2.biasX, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasY, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasZ, 0.0)
-        assertEquals(accelerometerBiasX, internalCalibrator2.accelerometerBiasX, 0.0)
-        assertEquals(accelerometerBiasY, internalCalibrator2.accelerometerBiasY, 0.0)
-        assertEquals(accelerometerBiasZ, internalCalibrator2.accelerometerBiasZ, 0.0)
-        assertEquals(initialSx, internalCalibrator2.initialSx, 0.0)
-        assertEquals(initialSy, internalCalibrator2.initialSy, 0.0)
-        assertEquals(initialSz, internalCalibrator2.initialSz, 0.0)
-        assertEquals(initialMxy, internalCalibrator2.initialMxy, 0.0)
-        assertEquals(initialMxz, internalCalibrator2.initialMxz, 0.0)
-        assertEquals(initialMyx, internalCalibrator2.initialMyx, 0.0)
-        assertEquals(initialMyz, internalCalibrator2.initialMyz, 0.0)
-        assertEquals(initialMzx, internalCalibrator2.initialMzx, 0.0)
-        assertEquals(initialMzy, internalCalibrator2.initialMzy, 0.0)
-        assertEquals(ROBUST_CONFIDENCE, internalCalibrator2.confidence, 0.0)
-        assertEquals(ROBUST_MAX_ITERATIONS, internalCalibrator2.maxIterations)
-        assertEquals(ROBUST_PRELIMINARY_SUBSET_SIZE, internalCalibrator2.preliminarySubsetSize)
-        assertEquals(ROBUST_THRESHOLD, internalCalibrator2.stopThreshold, 0.0)
-
-        assertTrue(internalCalibrator2.isReady)
-        assertEquals(16, internalCalibrator2.minimumRequiredMeasurementsOrSequences)
-        assertEquals(
-            calibrator.minimumRequiredGyroscopeMeasurements,
-            internalCalibrator2.minimumRequiredMeasurementsOrSequences
-        )
+        val ex = assertThrows(InvocationTargetException::class.java) {
+            assertNull(calibrator.callPrivateFuncWithResult("buildGyroscopeInternalCalibrator"))
+        }
+        assertTrue(ex.cause is IllegalStateException)
     }
 
     @Test
@@ -21803,7 +21256,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
     }
 
     @Test
-    fun buildGyroscopeInternalCalibrator_whenLMedSGroundTruthBiasAndNoRobustThreshold_buildsExpectedCalibrator() {
+    fun buildGyroscopeInternalCalibrator_whenLMedSGroundTruthBiasAndNoRobustThreshold_throwsIllegalStateException() {
         val calibrator =
             StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator(
                 context,
@@ -21892,44 +21345,10 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
             accelerometerInternalCalibrator
         )
 
-        val internalCalibrator: GyroscopeNonLinearCalibrator? =
-            calibrator.callPrivateFuncWithResult("buildGyroscopeInternalCalibrator")
-        requireNotNull(internalCalibrator)
-
-        // check
-        val internalCalibrator2 =
-            internalCalibrator as LMedSRobustKnownBiasEasyGyroscopeCalibrator
-        assertSame(calibrator.gyroscopeMeasurements, internalCalibrator2.sequences)
-        assertTrue(internalCalibrator2.isCommonAxisUsed)
-        assertTrue(internalCalibrator2.isGDependentCrossBiasesEstimated)
-        assertEquals(gg, internalCalibrator2.initialGg)
-        assertEquals(0.0, internalCalibrator2.biasX, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasY, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasZ, 0.0)
-        assertEquals(initialSx, internalCalibrator2.initialSx, 0.0)
-        assertEquals(initialSy, internalCalibrator2.initialSy, 0.0)
-        assertEquals(initialSz, internalCalibrator2.initialSz, 0.0)
-        assertEquals(initialMxy, internalCalibrator2.initialMxy, 0.0)
-        assertEquals(initialMxz, internalCalibrator2.initialMxz, 0.0)
-        assertEquals(initialMyx, internalCalibrator2.initialMyx, 0.0)
-        assertEquals(initialMyz, internalCalibrator2.initialMyz, 0.0)
-        assertEquals(initialMzx, internalCalibrator2.initialMzx, 0.0)
-        assertEquals(initialMzy, internalCalibrator2.initialMzy, 0.0)
-        assertEquals(ROBUST_CONFIDENCE, internalCalibrator2.confidence, 0.0)
-        assertEquals(ROBUST_MAX_ITERATIONS, internalCalibrator2.maxIterations)
-        assertEquals(ROBUST_PRELIMINARY_SUBSET_SIZE, internalCalibrator2.preliminarySubsetSize)
-        assertEquals(
-            ROBUST_THRESHOLD_FACTOR * ROBUST_STOP_THRESHOLD_FACTOR * baseNoiseLevel,
-            internalCalibrator2.stopThreshold,
-            0.0
-        )
-
-        assertTrue(internalCalibrator2.isReady)
-        assertEquals(16, internalCalibrator2.minimumRequiredMeasurementsOrSequences)
-        assertEquals(
-            calibrator.minimumRequiredGyroscopeMeasurements,
-            internalCalibrator2.minimumRequiredMeasurementsOrSequences
-        )
+        val ex = assertThrows(InvocationTargetException::class.java) {
+            assertNull(calibrator.callPrivateFuncWithResult("buildGyroscopeInternalCalibrator"))
+        }
+        assertTrue(ex.cause is IllegalStateException)
     }
 
     @Test
@@ -22129,7 +21548,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
     }
 
     @Test
-    fun buildGyroscopeInternalCalibrator_whenPROMedSGroundTruthBiasAndNoInitialBias_buildsExpectedCalibrator() {
+    fun buildGyroscopeInternalCalibrator_whenPROMedSGroundTruthBiasAndNoInitialBias_throwsIllegalStateException() {
         val calibrator =
             StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator(
                 context,
@@ -22214,44 +21633,10 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
             accelerometerInternalCalibrator
         )
 
-        val internalCalibrator: GyroscopeNonLinearCalibrator? =
-            calibrator.callPrivateFuncWithResult("buildGyroscopeInternalCalibrator")
-        requireNotNull(internalCalibrator)
-
-        // check
-        val internalCalibrator2 =
-            internalCalibrator as PROMedSRobustKnownBiasEasyGyroscopeCalibrator
-        assertSame(calibrator.gyroscopeMeasurements, internalCalibrator2.sequences)
-        assertTrue(internalCalibrator2.isCommonAxisUsed)
-        assertTrue(internalCalibrator2.isGDependentCrossBiasesEstimated)
-        assertEquals(gg, internalCalibrator2.initialGg)
-        assertEquals(0.0, internalCalibrator2.biasX, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasY, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasZ, 0.0)
-        assertEquals(accelerometerBiasX, internalCalibrator2.accelerometerBiasX, 0.0)
-        assertEquals(accelerometerBiasY, internalCalibrator2.accelerometerBiasY, 0.0)
-        assertEquals(accelerometerBiasZ, internalCalibrator2.accelerometerBiasZ, 0.0)
-        assertEquals(initialSx, internalCalibrator2.initialSx, 0.0)
-        assertEquals(initialSy, internalCalibrator2.initialSy, 0.0)
-        assertEquals(initialSz, internalCalibrator2.initialSz, 0.0)
-        assertEquals(initialMxy, internalCalibrator2.initialMxy, 0.0)
-        assertEquals(initialMxz, internalCalibrator2.initialMxz, 0.0)
-        assertEquals(initialMyx, internalCalibrator2.initialMyx, 0.0)
-        assertEquals(initialMyz, internalCalibrator2.initialMyz, 0.0)
-        assertEquals(initialMzx, internalCalibrator2.initialMzx, 0.0)
-        assertEquals(initialMzy, internalCalibrator2.initialMzy, 0.0)
-        assertEquals(ROBUST_CONFIDENCE, internalCalibrator2.confidence, 0.0)
-        assertEquals(ROBUST_MAX_ITERATIONS, internalCalibrator2.maxIterations)
-        assertEquals(ROBUST_PRELIMINARY_SUBSET_SIZE, internalCalibrator2.preliminarySubsetSize)
-        assertEquals(ROBUST_THRESHOLD, internalCalibrator2.stopThreshold, 0.0)
-        assertEquals(calibrator.gyroscopeMeasurements.size, internalCalibrator2.qualityScores.size)
-
-        assertTrue(internalCalibrator2.isReady)
-        assertEquals(16, internalCalibrator2.minimumRequiredMeasurementsOrSequences)
-        assertEquals(
-            calibrator.minimumRequiredGyroscopeMeasurements,
-            internalCalibrator2.minimumRequiredMeasurementsOrSequences
-        )
+        val ex = assertThrows(InvocationTargetException::class.java) {
+            assertNull(calibrator.callPrivateFuncWithResult("buildGyroscopeInternalCalibrator"))
+        }
+        assertTrue(ex.cause is IllegalStateException)
     }
 
     @Test
@@ -22633,7 +22018,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
     }
 
     @Test
-    fun buildGyroscopeInternalCalibrator_whenPROMedSGroundTruthBiasAndNoRobustThreshold_buildsExpectedCalibrator() {
+    fun buildGyroscopeInternalCalibrator_whenPROMedSGroundTruthBiasAndNoRobustThreshold_throwsIllegalStateException() {
         val calibrator =
             StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator(
                 context,
@@ -22722,45 +22107,10 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
             accelerometerInternalCalibrator
         )
 
-        val internalCalibrator: GyroscopeNonLinearCalibrator? =
-            calibrator.callPrivateFuncWithResult("buildGyroscopeInternalCalibrator")
-        requireNotNull(internalCalibrator)
-
-        // check
-        val internalCalibrator2 =
-            internalCalibrator as PROMedSRobustKnownBiasEasyGyroscopeCalibrator
-        assertSame(calibrator.gyroscopeMeasurements, internalCalibrator2.sequences)
-        assertTrue(internalCalibrator2.isCommonAxisUsed)
-        assertTrue(internalCalibrator2.isGDependentCrossBiasesEstimated)
-        assertEquals(gg, internalCalibrator2.initialGg)
-        assertEquals(0.0, internalCalibrator2.biasX, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasY, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasZ, 0.0)
-        assertEquals(initialSx, internalCalibrator2.initialSx, 0.0)
-        assertEquals(initialSy, internalCalibrator2.initialSy, 0.0)
-        assertEquals(initialSz, internalCalibrator2.initialSz, 0.0)
-        assertEquals(initialMxy, internalCalibrator2.initialMxy, 0.0)
-        assertEquals(initialMxz, internalCalibrator2.initialMxz, 0.0)
-        assertEquals(initialMyx, internalCalibrator2.initialMyx, 0.0)
-        assertEquals(initialMyz, internalCalibrator2.initialMyz, 0.0)
-        assertEquals(initialMzx, internalCalibrator2.initialMzx, 0.0)
-        assertEquals(initialMzy, internalCalibrator2.initialMzy, 0.0)
-        assertEquals(ROBUST_CONFIDENCE, internalCalibrator2.confidence, 0.0)
-        assertEquals(ROBUST_MAX_ITERATIONS, internalCalibrator2.maxIterations)
-        assertEquals(ROBUST_PRELIMINARY_SUBSET_SIZE, internalCalibrator2.preliminarySubsetSize)
-        assertEquals(
-            ROBUST_THRESHOLD_FACTOR * ROBUST_STOP_THRESHOLD_FACTOR * baseNoiseLevel,
-            internalCalibrator2.stopThreshold,
-            0.0
-        )
-        assertEquals(calibrator.gyroscopeMeasurements.size, internalCalibrator2.qualityScores.size)
-
-        assertTrue(internalCalibrator2.isReady)
-        assertEquals(16, internalCalibrator2.minimumRequiredMeasurementsOrSequences)
-        assertEquals(
-            calibrator.minimumRequiredGyroscopeMeasurements,
-            internalCalibrator2.minimumRequiredMeasurementsOrSequences
-        )
+        val ex = assertThrows(InvocationTargetException::class.java) {
+            assertNull(calibrator.callPrivateFuncWithResult("buildGyroscopeInternalCalibrator"))
+        }
+        assertTrue(ex.cause is IllegalStateException)
     }
 
     @Test
@@ -22998,7 +22348,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
     }
 
     @Test
-    fun buildMagnetometerInternalCalibrator_whenLocation_buildsExpectedCalibrator() {
+    fun buildMagnetometerInternalCalibrator_whenLocation_throwsIllegalStateException() {
         val location = getLocation()
         val worldMagneticModel = WorldMagneticModel()
         val calibrator =
@@ -23049,49 +22399,14 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
 
         assertNull(calibrator.initialMagneticFluxDensityNorm)
 
-        val internalCalibrator: MagnetometerNonLinearCalibrator? =
-            calibrator.callPrivateFuncWithResult("buildMagnetometerInternalCalibrator")
-        requireNotNull(internalCalibrator)
-
-        // check
-        val internalCalibrator2 =
-            internalCalibrator as KnownHardIronPositionAndInstantMagnetometerCalibrator
-        assertNull(internalCalibrator2.groundTruthMagneticFluxDensityNorm)
-        assertTrue(location.toNEDPosition().equals(internalCalibrator2.nedPosition,
-            ABSOLUTE_ERROR
-        ))
-        val calendar = GregorianCalendar()
-        val timestamp = calibrator.timestamp
-        requireNotNull(timestamp)
-        calendar.time = timestamp
-        val year = WMMEarthMagneticFluxDensityEstimator.convertTime(calendar)
-        assertEquals(year, internalCalibrator2.year, 0.0)
-        assertSame(worldMagneticModel, internalCalibrator2.magneticModel)
-        assertSame(calibrator.magnetometerMeasurements, internalCalibrator2.measurements)
-        assertFalse(internalCalibrator2.isCommonAxisUsed)
-        assertEquals(0.0, internalCalibrator2.hardIronX, 0.0)
-        assertEquals(0.0, internalCalibrator2.hardIronY, 0.0)
-        assertEquals(0.0, internalCalibrator2.hardIronZ, 0.0)
-        assertEquals(initialSx, internalCalibrator2.initialSx, 0.0)
-        assertEquals(initialSy, internalCalibrator2.initialSy, 0.0)
-        assertEquals(initialSz, internalCalibrator2.initialSz, 0.0)
-        assertEquals(initialMxy, internalCalibrator2.initialMxy, 0.0)
-        assertEquals(initialMxz, internalCalibrator2.initialMxz, 0.0)
-        assertEquals(initialMyx, internalCalibrator2.initialMyx, 0.0)
-        assertEquals(initialMyz, internalCalibrator2.initialMyz, 0.0)
-        assertEquals(initialMzx, internalCalibrator2.initialMzx, 0.0)
-        assertEquals(initialMzy, internalCalibrator2.initialMzy, 0.0)
-
-        assertTrue(internalCalibrator2.isReady)
-        assertEquals(10, internalCalibrator2.minimumRequiredMeasurements)
-        assertEquals(
-            calibrator.minimumRequiredMagnetometerMeasurements,
-            internalCalibrator2.minimumRequiredMeasurements
-        )
+        val ex = assertThrows(InvocationTargetException::class.java) {
+            assertNull(calibrator.callPrivateFuncWithResult("buildMagnetometerInternalCalibrator"))
+        }
+        assertTrue(ex.cause is IllegalStateException)
     }
 
     @Test
-    fun buildMagnetometerInternalCalibrator_whenNonRobustGroundTruthHardIronSetAndNoCommonAxis_buildsExpectedCalibrator() {
+    fun buildMagnetometerInternalCalibrator_whenNonRobustGroundTruthHardIronSetAndNoCommonAxis_throwsIllegalStateException() {
         val calibrator =
             StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator(
                 context,
@@ -23136,39 +22451,14 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
             initialMagneticFluxDensityNorm
         )
 
-        val internalCalibrator: MagnetometerNonLinearCalibrator? =
-            calibrator.callPrivateFuncWithResult("buildMagnetometerInternalCalibrator")
-        requireNotNull(internalCalibrator)
-
-        // check
-        val internalCalibrator2 =
-            internalCalibrator as KnownHardIronMagneticFluxDensityNormMagnetometerCalibrator
-        assertEquals(initialMagneticFluxDensityNorm, calibrator.initialMagneticFluxDensityNorm)
-        assertSame(calibrator.magnetometerMeasurements, internalCalibrator2.measurements)
-        assertFalse(internalCalibrator2.isCommonAxisUsed)
-        assertEquals(0.0, internalCalibrator2.hardIronX, 0.0)
-        assertEquals(0.0, internalCalibrator2.hardIronY, 0.0)
-        assertEquals(0.0, internalCalibrator2.hardIronZ, 0.0)
-        assertEquals(initialSx, internalCalibrator2.initialSx, 0.0)
-        assertEquals(initialSy, internalCalibrator2.initialSy, 0.0)
-        assertEquals(initialSz, internalCalibrator2.initialSz, 0.0)
-        assertEquals(initialMxy, internalCalibrator2.initialMxy, 0.0)
-        assertEquals(initialMxz, internalCalibrator2.initialMxz, 0.0)
-        assertEquals(initialMyx, internalCalibrator2.initialMyx, 0.0)
-        assertEquals(initialMyz, internalCalibrator2.initialMyz, 0.0)
-        assertEquals(initialMzx, internalCalibrator2.initialMzx, 0.0)
-        assertEquals(initialMzy, internalCalibrator2.initialMzy, 0.0)
-
-        assertTrue(internalCalibrator2.isReady)
-        assertEquals(10, internalCalibrator2.minimumRequiredMeasurements)
-        assertEquals(
-            calibrator.minimumRequiredMagnetometerMeasurements,
-            internalCalibrator2.minimumRequiredMeasurements
-        )
+        val ex = assertThrows(InvocationTargetException::class.java) {
+            assertNull(calibrator.callPrivateFuncWithResult("buildMagnetometerInternalCalibrator"))
+        }
+        assertTrue(ex.cause is IllegalStateException)
     }
 
     @Test
-    fun buildMagnetometerInternalCalibrator_whenNonRobustGroundTruthHardIronSetAndCommonAxisUsed_buildsExpectedCalibrator() {
+    fun buildMagnetometerInternalCalibrator_whenNonRobustGroundTruthHardIronSetAndCommonAxisUsed_throwsIllegalStateException() {
         val calibrator =
             StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator(
                 context,
@@ -23213,35 +22503,10 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
             initialMagneticFluxDensityNorm
         )
 
-        val internalCalibrator: MagnetometerNonLinearCalibrator? =
-            calibrator.callPrivateFuncWithResult("buildMagnetometerInternalCalibrator")
-        requireNotNull(internalCalibrator)
-
-        // check
-        val internalCalibrator2 =
-            internalCalibrator as KnownHardIronMagneticFluxDensityNormMagnetometerCalibrator
-        assertEquals(initialMagneticFluxDensityNorm, calibrator.initialMagneticFluxDensityNorm)
-        assertSame(calibrator.magnetometerMeasurements, internalCalibrator2.measurements)
-        assertTrue(internalCalibrator2.isCommonAxisUsed)
-        assertEquals(0.0, internalCalibrator2.hardIronX, 0.0)
-        assertEquals(0.0, internalCalibrator2.hardIronY, 0.0)
-        assertEquals(0.0, internalCalibrator2.hardIronZ, 0.0)
-        assertEquals(initialSx, internalCalibrator2.initialSx, 0.0)
-        assertEquals(initialSy, internalCalibrator2.initialSy, 0.0)
-        assertEquals(initialSz, internalCalibrator2.initialSz, 0.0)
-        assertEquals(initialMxy, internalCalibrator2.initialMxy, 0.0)
-        assertEquals(initialMxz, internalCalibrator2.initialMxz, 0.0)
-        assertEquals(initialMyx, internalCalibrator2.initialMyx, 0.0)
-        assertEquals(initialMyz, internalCalibrator2.initialMyz, 0.0)
-        assertEquals(initialMzx, internalCalibrator2.initialMzx, 0.0)
-        assertEquals(initialMzy, internalCalibrator2.initialMzy, 0.0)
-
-        assertTrue(internalCalibrator2.isReady)
-        assertEquals(7, internalCalibrator2.minimumRequiredMeasurements)
-        assertEquals(
-            calibrator.minimumRequiredMagnetometerMeasurements,
-            internalCalibrator2.minimumRequiredMeasurements
-        )
+        val ex = assertThrows(InvocationTargetException::class.java) {
+            assertNull(calibrator.callPrivateFuncWithResult("buildMagnetometerInternalCalibrator"))
+        }
+        assertTrue(ex.cause is IllegalStateException)
     }
 
     @Test
@@ -23903,7 +23168,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
     }
 
     @Test
-    fun buildMagnetometerInternalCalibrator_whenRANSACGroundTruthHardIronSetAndNoRobustThreshold_buildsExpectedCalibrator() {
+    fun buildMagnetometerInternalCalibrator_whenRANSACGroundTruthHardIronSetAndNoRobustThreshold_throwsIllegalStateException() {
         val calibrator =
             StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator(
                 context,
@@ -23971,39 +23236,10 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
             initialMagneticFluxDensityNorm
         )
 
-        val internalCalibrator: MagnetometerNonLinearCalibrator? =
-            calibrator.callPrivateFuncWithResult("buildMagnetometerInternalCalibrator")
-        requireNotNull(internalCalibrator)
-
-        // check
-        val internalCalibrator2 =
-            internalCalibrator as RANSACRobustKnownHardIronMagneticFluxDensityNormMagnetometerCalibrator
-        assertEquals(initialMagneticFluxDensityNorm, calibrator.initialMagneticFluxDensityNorm)
-        assertSame(calibrator.magnetometerMeasurements, internalCalibrator2.measurements)
-        assertFalse(internalCalibrator2.isCommonAxisUsed)
-        assertEquals(0.0, internalCalibrator2.hardIronX, 0.0)
-        assertEquals(0.0, internalCalibrator2.hardIronY, 0.0)
-        assertEquals(0.0, internalCalibrator2.hardIronZ, 0.0)
-        assertEquals(initialSx, internalCalibrator2.initialSx, 0.0)
-        assertEquals(initialSy, internalCalibrator2.initialSy, 0.0)
-        assertEquals(initialSz, internalCalibrator2.initialSz, 0.0)
-        assertEquals(initialMxy, internalCalibrator2.initialMxy, 0.0)
-        assertEquals(initialMxz, internalCalibrator2.initialMxz, 0.0)
-        assertEquals(initialMyx, internalCalibrator2.initialMyx, 0.0)
-        assertEquals(initialMyz, internalCalibrator2.initialMyz, 0.0)
-        assertEquals(initialMzx, internalCalibrator2.initialMzx, 0.0)
-        assertEquals(initialMzy, internalCalibrator2.initialMzy, 0.0)
-        assertEquals(ROBUST_CONFIDENCE, internalCalibrator2.confidence, 0.0)
-        assertEquals(ROBUST_MAX_ITERATIONS, internalCalibrator2.maxIterations)
-        assertEquals(ROBUST_PRELIMINARY_SUBSET_SIZE, internalCalibrator2.preliminarySubsetSize)
-        assertEquals(ROBUST_THRESHOLD_FACTOR * baseNoiseLevel, internalCalibrator2.threshold, 0.0)
-
-        assertTrue(internalCalibrator2.isReady)
-        assertEquals(10, internalCalibrator2.minimumRequiredMeasurements)
-        assertEquals(
-            calibrator.minimumRequiredMagnetometerMeasurements,
-            internalCalibrator2.minimumRequiredMeasurements
-        )
+        val ex = assertThrows(InvocationTargetException::class.java) {
+            assertNull(calibrator.callPrivateFuncWithResult("buildMagnetometerInternalCalibrator"))
+        }
+        assertTrue(ex.cause is IllegalStateException)
     }
 
     @Test
@@ -24633,7 +23869,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
     }
 
     @Test
-    fun buildMagnetometerInternalCalibrator_whenMSACGroundTruthHardIronSetAndNoRobustThreshold_buildsExpectedCalibrator() {
+    fun buildMagnetometerInternalCalibrator_whenMSACGroundTruthHardIronSetAndNoRobustThreshold_throwsIllegalStateException() {
         val calibrator =
             StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator(
                 context,
@@ -24701,39 +23937,10 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
             initialMagneticFluxDensityNorm
         )
 
-        val internalCalibrator: MagnetometerNonLinearCalibrator? =
-            calibrator.callPrivateFuncWithResult("buildMagnetometerInternalCalibrator")
-        requireNotNull(internalCalibrator)
-
-        // check
-        val internalCalibrator2 =
-            internalCalibrator as MSACRobustKnownHardIronMagneticFluxDensityNormMagnetometerCalibrator
-        assertEquals(initialMagneticFluxDensityNorm, calibrator.initialMagneticFluxDensityNorm)
-        assertSame(calibrator.magnetometerMeasurements, internalCalibrator2.measurements)
-        assertFalse(internalCalibrator2.isCommonAxisUsed)
-        assertEquals(0.0, internalCalibrator2.hardIronX, 0.0)
-        assertEquals(0.0, internalCalibrator2.hardIronY, 0.0)
-        assertEquals(0.0, internalCalibrator2.hardIronZ, 0.0)
-        assertEquals(initialSx, internalCalibrator2.initialSx, 0.0)
-        assertEquals(initialSy, internalCalibrator2.initialSy, 0.0)
-        assertEquals(initialSz, internalCalibrator2.initialSz, 0.0)
-        assertEquals(initialMxy, internalCalibrator2.initialMxy, 0.0)
-        assertEquals(initialMxz, internalCalibrator2.initialMxz, 0.0)
-        assertEquals(initialMyx, internalCalibrator2.initialMyx, 0.0)
-        assertEquals(initialMyz, internalCalibrator2.initialMyz, 0.0)
-        assertEquals(initialMzx, internalCalibrator2.initialMzx, 0.0)
-        assertEquals(initialMzy, internalCalibrator2.initialMzy, 0.0)
-        assertEquals(ROBUST_CONFIDENCE, internalCalibrator2.confidence, 0.0)
-        assertEquals(ROBUST_MAX_ITERATIONS, internalCalibrator2.maxIterations)
-        assertEquals(ROBUST_PRELIMINARY_SUBSET_SIZE, internalCalibrator2.preliminarySubsetSize)
-        assertEquals(ROBUST_THRESHOLD_FACTOR * baseNoiseLevel, internalCalibrator2.threshold, 0.0)
-
-        assertTrue(internalCalibrator2.isReady)
-        assertEquals(10, internalCalibrator2.minimumRequiredMeasurements)
-        assertEquals(
-            calibrator.minimumRequiredMagnetometerMeasurements,
-            internalCalibrator2.minimumRequiredMeasurements
-        )
+        val ex = assertThrows(InvocationTargetException::class.java) {
+            assertNull(calibrator.callPrivateFuncWithResult("buildMagnetometerInternalCalibrator"))
+        }
+        assertTrue(ex.cause is IllegalStateException)
     }
 
     @Test
@@ -25403,7 +24610,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
     }
 
     @Test
-    fun buildMagnetometerInternalCalibrator_whenPROSACGroundTruthHardIronSetAndNoRobustThreshold_buildsExpectedCalibrator() {
+    fun buildMagnetometerInternalCalibrator_whenPROSACGroundTruthHardIronSetAndNoRobustThreshold_throwsIllegalStateException() {
         val calibrator =
             StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator(
                 context,
@@ -25475,43 +24682,10 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
             initialMagneticFluxDensityNorm
         )
 
-        val internalCalibrator: MagnetometerNonLinearCalibrator? =
-            calibrator.callPrivateFuncWithResult("buildMagnetometerInternalCalibrator")
-        requireNotNull(internalCalibrator)
-
-        // check
-        val internalCalibrator2 =
-            internalCalibrator as PROSACRobustKnownHardIronMagneticFluxDensityNormMagnetometerCalibrator
-        assertEquals(initialMagneticFluxDensityNorm, calibrator.initialMagneticFluxDensityNorm)
-        assertSame(calibrator.magnetometerMeasurements, internalCalibrator2.measurements)
-        assertFalse(internalCalibrator2.isCommonAxisUsed)
-        assertEquals(0.0, internalCalibrator2.hardIronX, 0.0)
-        assertEquals(0.0, internalCalibrator2.hardIronY, 0.0)
-        assertEquals(0.0, internalCalibrator2.hardIronZ, 0.0)
-        assertEquals(initialSx, internalCalibrator2.initialSx, 0.0)
-        assertEquals(initialSy, internalCalibrator2.initialSy, 0.0)
-        assertEquals(initialSz, internalCalibrator2.initialSz, 0.0)
-        assertEquals(initialMxy, internalCalibrator2.initialMxy, 0.0)
-        assertEquals(initialMxz, internalCalibrator2.initialMxz, 0.0)
-        assertEquals(initialMyx, internalCalibrator2.initialMyx, 0.0)
-        assertEquals(initialMyz, internalCalibrator2.initialMyz, 0.0)
-        assertEquals(initialMzx, internalCalibrator2.initialMzx, 0.0)
-        assertEquals(initialMzy, internalCalibrator2.initialMzy, 0.0)
-        assertEquals(ROBUST_CONFIDENCE, internalCalibrator2.confidence, 0.0)
-        assertEquals(ROBUST_MAX_ITERATIONS, internalCalibrator2.maxIterations)
-        assertEquals(ROBUST_PRELIMINARY_SUBSET_SIZE, internalCalibrator2.preliminarySubsetSize)
-        assertEquals(ROBUST_THRESHOLD_FACTOR * baseNoiseLevel, internalCalibrator2.threshold, 0.0)
-        assertEquals(
-            calibrator.magnetometerMeasurements.size,
-            internalCalibrator2.qualityScores.size
-        )
-
-        assertTrue(internalCalibrator2.isReady)
-        assertEquals(10, internalCalibrator2.minimumRequiredMeasurements)
-        assertEquals(
-            calibrator.minimumRequiredMagnetometerMeasurements,
-            internalCalibrator2.minimumRequiredMeasurements
-        )
+        val ex = assertThrows(InvocationTargetException::class.java) {
+            assertNull(calibrator.callPrivateFuncWithResult("buildMagnetometerInternalCalibrator"))
+        }
+        assertTrue(ex.cause is IllegalStateException)
     }
 
     @Test
@@ -26154,7 +25328,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
     }
 
     @Test
-    fun buildMagnetometerInternalCalibrator_whenLMedSGroundTruthHardIronSetAndNoRobustThreshold_buildsExpectedCalibrator() {
+    fun buildMagnetometerInternalCalibrator_whenLMedSGroundTruthHardIronSetAndNoRobustThreshold_throwsIllegalStateException() {
         val calibrator =
             StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator(
                 context,
@@ -26223,43 +25397,10 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
             initialMagneticFluxDensityNorm
         )
 
-        val internalCalibrator: MagnetometerNonLinearCalibrator? =
-            calibrator.callPrivateFuncWithResult("buildMagnetometerInternalCalibrator")
-        requireNotNull(internalCalibrator)
-
-        // check
-        val internalCalibrator2 =
-            internalCalibrator as LMedSRobustKnownHardIronMagneticFluxDensityNormMagnetometerCalibrator
-        assertEquals(initialMagneticFluxDensityNorm, calibrator.initialMagneticFluxDensityNorm)
-        assertSame(calibrator.magnetometerMeasurements, internalCalibrator2.measurements)
-        assertFalse(internalCalibrator2.isCommonAxisUsed)
-        assertEquals(0.0, internalCalibrator2.hardIronX, 0.0)
-        assertEquals(0.0, internalCalibrator2.hardIronY, 0.0)
-        assertEquals(0.0, internalCalibrator2.hardIronZ, 0.0)
-        assertEquals(initialSx, internalCalibrator2.initialSx, 0.0)
-        assertEquals(initialSy, internalCalibrator2.initialSy, 0.0)
-        assertEquals(initialSz, internalCalibrator2.initialSz, 0.0)
-        assertEquals(initialMxy, internalCalibrator2.initialMxy, 0.0)
-        assertEquals(initialMxz, internalCalibrator2.initialMxz, 0.0)
-        assertEquals(initialMyx, internalCalibrator2.initialMyx, 0.0)
-        assertEquals(initialMyz, internalCalibrator2.initialMyz, 0.0)
-        assertEquals(initialMzx, internalCalibrator2.initialMzx, 0.0)
-        assertEquals(initialMzy, internalCalibrator2.initialMzy, 0.0)
-        assertEquals(ROBUST_CONFIDENCE, internalCalibrator2.confidence, 0.0)
-        assertEquals(ROBUST_MAX_ITERATIONS, internalCalibrator2.maxIterations)
-        assertEquals(ROBUST_PRELIMINARY_SUBSET_SIZE, internalCalibrator2.preliminarySubsetSize)
-        assertEquals(
-            ROBUST_THRESHOLD_FACTOR * ROBUST_STOP_THRESHOLD_FACTOR * baseNoiseLevel,
-            internalCalibrator2.stopThreshold,
-            0.0
-        )
-
-        assertTrue(internalCalibrator2.isReady)
-        assertEquals(10, internalCalibrator2.minimumRequiredMeasurements)
-        assertEquals(
-            calibrator.minimumRequiredMagnetometerMeasurements,
-            internalCalibrator2.minimumRequiredMeasurements
-        )
+        val ex = assertThrows(InvocationTargetException::class.java) {
+            assertNull(calibrator.callPrivateFuncWithResult("buildMagnetometerInternalCalibrator"))
+        }
+        assertTrue(ex.cause is IllegalStateException)
     }
 
     @Test
@@ -26930,7 +26071,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
     }
 
     @Test
-    fun buildMagnetometerInternalCalibrator_whenPROMedSGroundTruthHardIronSetAndNoRobustThreshold_buildsExpectedCalibrator() {
+    fun buildMagnetometerInternalCalibrator_whenPROMedSGroundTruthHardIronSetAndNoRobustThreshold_throwsIllegalStateException() {
         val calibrator =
             StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator(
                 context,
@@ -27008,47 +26149,10 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
             initialMagneticFluxDensityNorm
         )
 
-        val internalCalibrator: MagnetometerNonLinearCalibrator? =
-            calibrator.callPrivateFuncWithResult("buildMagnetometerInternalCalibrator")
-        requireNotNull(internalCalibrator)
-
-        // check
-        val internalCalibrator2 =
-            internalCalibrator as PROMedSRobustKnownHardIronMagneticFluxDensityNormMagnetometerCalibrator
-        assertEquals(initialMagneticFluxDensityNorm, calibrator.initialMagneticFluxDensityNorm)
-        assertSame(calibrator.magnetometerMeasurements, internalCalibrator2.measurements)
-        assertFalse(internalCalibrator2.isCommonAxisUsed)
-        assertEquals(0.0, internalCalibrator2.hardIronX, 0.0)
-        assertEquals(0.0, internalCalibrator2.hardIronY, 0.0)
-        assertEquals(0.0, internalCalibrator2.hardIronZ, 0.0)
-        assertEquals(initialSx, internalCalibrator2.initialSx, 0.0)
-        assertEquals(initialSy, internalCalibrator2.initialSy, 0.0)
-        assertEquals(initialSz, internalCalibrator2.initialSz, 0.0)
-        assertEquals(initialMxy, internalCalibrator2.initialMxy, 0.0)
-        assertEquals(initialMxz, internalCalibrator2.initialMxz, 0.0)
-        assertEquals(initialMyx, internalCalibrator2.initialMyx, 0.0)
-        assertEquals(initialMyz, internalCalibrator2.initialMyz, 0.0)
-        assertEquals(initialMzx, internalCalibrator2.initialMzx, 0.0)
-        assertEquals(initialMzy, internalCalibrator2.initialMzy, 0.0)
-        assertEquals(ROBUST_CONFIDENCE, internalCalibrator2.confidence, 0.0)
-        assertEquals(ROBUST_MAX_ITERATIONS, internalCalibrator2.maxIterations)
-        assertEquals(ROBUST_PRELIMINARY_SUBSET_SIZE, internalCalibrator2.preliminarySubsetSize)
-        assertEquals(
-            ROBUST_THRESHOLD_FACTOR * ROBUST_STOP_THRESHOLD_FACTOR * baseNoiseLevel,
-            internalCalibrator2.stopThreshold,
-            0.0
-        )
-        assertEquals(
-            calibrator.magnetometerMeasurements.size,
-            internalCalibrator2.qualityScores.size
-        )
-
-        assertTrue(internalCalibrator2.isReady)
-        assertEquals(10, internalCalibrator2.minimumRequiredMeasurements)
-        assertEquals(
-            calibrator.minimumRequiredMagnetometerMeasurements,
-            internalCalibrator2.minimumRequiredMeasurements
-        )
+        val ex = assertThrows(InvocationTargetException::class.java) {
+            assertNull(calibrator.callPrivateFuncWithResult("buildMagnetometerInternalCalibrator"))
+        }
+        assertTrue(ex.cause is IllegalStateException)
     }
 
     @Test

@@ -340,7 +340,9 @@ class InternalAccelerometerCalibratorBuilder private constructor(
      * Builds an internal accelerometer calibrator based on all provided parameters.
      *
      * @return an internal accelerometer calibrator.
-     * @throws IllegalStateException if no suitable calibrator can be built.
+     * @throws IllegalStateException if no suitable calibrator can be built, or if the initial
+     * bias is assumed to be ground truth but no value was provided (it is never replaced by
+     * zero).
      */
     @Throws(IllegalStateException::class)
     fun build(): AccelerometerNonLinearCalibrator {
@@ -367,9 +369,9 @@ class InternalAccelerometerCalibratorBuilder private constructor(
                     location.toNEDPosition(),
                     measurements,
                     isCommonAxisUsed,
-                    initialBiasX ?: 0.0,
-                    initialBiasY ?: 0.0,
-                    initialBiasZ ?: 0.0,
+                    requireGroundTruthInitialValue(initialBiasX),
+                    requireGroundTruthInitialValue(initialBiasY),
+                    requireGroundTruthInitialValue(initialBiasZ),
                     initialSx,
                     initialSy,
                     initialSz,
@@ -386,9 +388,9 @@ class InternalAccelerometerCalibratorBuilder private constructor(
                     gravityNorm,
                     measurements,
                     isCommonAxisUsed,
-                    initialBiasX ?: 0.0,
-                    initialBiasY ?: 0.0,
-                    initialBiasZ ?: 0.0,
+                    requireGroundTruthInitialValue(initialBiasX),
+                    requireGroundTruthInitialValue(initialBiasY),
+                    requireGroundTruthInitialValue(initialBiasZ),
                     initialSx,
                     initialSy,
                     initialSz,
@@ -485,9 +487,9 @@ class InternalAccelerometerCalibratorBuilder private constructor(
             robustMethod
         )
         result.setBiasCoordinates(
-            initialBiasX ?: 0.0,
-            initialBiasY ?: 0.0,
-            initialBiasZ ?: 0.0
+            requireGroundTruthInitialValue(initialBiasX),
+            requireGroundTruthInitialValue(initialBiasY),
+            requireGroundTruthInitialValue(initialBiasZ)
         )
         result.setInitialScalingFactorsAndCrossCouplingErrors(
             initialSx, initialSy, initialSz,
@@ -572,9 +574,9 @@ class InternalAccelerometerCalibratorBuilder private constructor(
             robustMethod
         )
         result.setBiasCoordinates(
-            initialBiasX ?: 0.0,
-            initialBiasY ?: 0.0,
-            initialBiasZ ?: 0.0
+            requireGroundTruthInitialValue(initialBiasX),
+            requireGroundTruthInitialValue(initialBiasY),
+            requireGroundTruthInitialValue(initialBiasZ)
         )
         result.setInitialScalingFactorsAndCrossCouplingErrors(
             initialSx, initialSy, initialSz,

@@ -19,6 +19,7 @@ import android.content.Context
 import com.irurueta.android.navigation.inertial.calibration.intervals.Status
 import com.irurueta.android.navigation.inertial.collectors.AccelerometerSensorCollector
 import com.irurueta.android.navigation.inertial.collectors.SensorCollector
+import com.irurueta.android.navigation.inertial.calibration.InitialBiasSeeder
 import com.irurueta.android.navigation.inertial.collectors.SensorDelay
 import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorType
@@ -53,6 +54,16 @@ abstract class CalibrationMeasurementGenerator<I, P : CalibrationMeasurementGene
      * Internal processor to process sensor measurements.
      */
     protected abstract val processor: P
+
+    /**
+     * Seeder notified with the first measurement of each sensor, so that initial biases can be
+     * taken from the bias reported by Android.
+     */
+    internal var initialBiasSeeder: InitialBiasSeeder?
+        get() = processor.initialBiasSeeder
+        set(value) {
+            processor.initialBiasSeeder = value
+        }
 
     /**
      * Gets or sets minimum number of samples required in a static interval to be taken into

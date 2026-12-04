@@ -396,7 +396,9 @@ class InternalGyroscopeCalibratorBuilder private constructor(
      * Builds an internal gyroscope calibrator based on all provided parameters.
      *
      * @return an internal gyroscope calibrator.
-     * @throws IllegalStateException if no suitable calibrator can be built.
+     * @throws IllegalStateException if no suitable calibrator can be built, or if the initial
+     * bias is assumed to be ground truth but no value was provided (it is never replaced by
+     * zero).
      */
     @Throws(IllegalStateException::class)
     fun build(): GyroscopeNonLinearCalibrator {
@@ -420,9 +422,9 @@ class InternalGyroscopeCalibratorBuilder private constructor(
             result.sequences = measurements
             result.isCommonAxisUsed = isCommonAxisUsed
             result.setBiasCoordinates(
-                initialBiasX ?: 0.0,
-                initialBiasY ?: 0.0,
-                initialBiasZ ?: 0.0
+                requireGroundTruthInitialValue(initialBiasX),
+                requireGroundTruthInitialValue(initialBiasY),
+                requireGroundTruthInitialValue(initialBiasZ)
             )
             result.setInitialScalingFactorsAndCrossCouplingErrors(
                 initialSx,
@@ -522,9 +524,9 @@ class InternalGyroscopeCalibratorBuilder private constructor(
         result.sequences = measurements
         result.isCommonAxisUsed = isCommonAxisUsed
         result.setBiasCoordinates(
-            initialBiasX ?: 0.0,
-            initialBiasY ?: 0.0,
-            initialBiasZ ?: 0.0
+            requireGroundTruthInitialValue(initialBiasX),
+            requireGroundTruthInitialValue(initialBiasY),
+            requireGroundTruthInitialValue(initialBiasZ)
         )
         result.setInitialScalingFactorsAndCrossCouplingErrors(
             initialSx,

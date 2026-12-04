@@ -1128,7 +1128,8 @@ class GyroscopeNormProcessorTest {
 
         val psd = processor.psd
         requireNotNull(psd)
-        assertTrue(psd > 0.0)
+        // the same measurement is repeated, so the variance (and the PSD) can be exactly zero
+        assertTrue(psd >= 0.0)
 
         val averageTimeInterval = processor.averageTimeInterval
         requireNotNull(averageTimeInterval)
@@ -1193,7 +1194,8 @@ class GyroscopeNormProcessorTest {
 
         val psd = processor.psd
         requireNotNull(psd)
-        assertTrue(psd > 0.0)
+        // the same measurement is repeated, so the variance (and the PSD) can be exactly zero
+        assertTrue(psd >= 0.0)
 
         val averageTimeInterval = processor.averageTimeInterval
         requireNotNull(averageTimeInterval)
@@ -1260,7 +1262,8 @@ class GyroscopeNormProcessorTest {
 
         val psd = processor.psd
         requireNotNull(psd)
-        assertTrue(psd > 0.0)
+        // the same measurement is repeated, so the variance (and the PSD) can be exactly zero
+        assertTrue(psd >= 0.0)
 
         val averageTimeInterval = processor.averageTimeInterval
         requireNotNull(averageTimeInterval)
@@ -1328,7 +1331,8 @@ class GyroscopeNormProcessorTest {
 
         val psd = processor.psd
         requireNotNull(psd)
-        assertTrue(psd > 0.0)
+        // the same measurement is repeated, so the variance (and the PSD) can be exactly zero
+        assertTrue(psd >= 0.0)
 
         val averageTimeInterval = processor.averageTimeInterval
         requireNotNull(averageTimeInterval)

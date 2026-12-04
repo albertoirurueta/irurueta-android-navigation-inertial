@@ -3859,6 +3859,98 @@ class AccelerometerGyroscopeAndMagnetometerMeasurementGeneratorProcessorTest {
         assertEquals(magneticFluxDensity4, magneticFluxDensity5)
     }
 
+    @Test
+    fun processAccelerometerMeasurement_whenBiasPresent_usesRawSpecificForce() {
+        val processor = AccelerometerGyroscopeAndMagnetometerMeasurementGeneratorProcessor()
+
+        val kinematics: BodyKinematics? = processor.getPrivateProperty("kinematics")
+        requireNotNull(kinematics)
+
+        val ax = 1.5f
+        val ay = 2.5f
+        val az = 9.5f
+        // bias is different from zero and must not be subtracted from calibration measurements
+        val bx = 0.1f
+        val by = 0.2f
+        val bz = 0.3f
+        val measurement = AccelerometerSensorMeasurement(
+            ax, ay, az, bx, by, bz, System.nanoTime(),
+            SensorAccuracy.HIGH, AccelerometerSensorType.ACCELEROMETER_UNCALIBRATED
+        )
+        processor.processAccelerometerMeasurement(measurement)
+
+        // ENU to NED: x and y are swapped and z is negated
+        assertEquals(ay.toDouble(), kinematics.fx, 0.0)
+        assertEquals(ax.toDouble(), kinematics.fy, 0.0)
+        assertEquals(-az.toDouble(), kinematics.fz, 0.0)
+    }
+
+    @Test
+    fun processGyroscopeMeasurement_whenBiasPresent_usesRawAngularSpeed() {
+        val processor = AccelerometerGyroscopeAndMagnetometerMeasurementGeneratorProcessor()
+
+        val kinematics: BodyKinematics? = processor.getPrivateProperty("kinematics")
+        requireNotNull(kinematics)
+
+        val wx = 0.5f
+        val wy = 0.25f
+        val wz = 0.125f
+        // bias is different from zero and must not be subtracted from calibration measurements
+        val bx = 0.1f
+        val by = 0.2f
+        val bz = 0.3f
+        val measurement = GyroscopeSensorMeasurement(
+            wx, wy, wz, bx, by, bz, System.nanoTime(),
+            SensorAccuracy.HIGH, GyroscopeSensorType.GYROSCOPE_UNCALIBRATED
+        )
+        processor.processGyroscopeMeasurement(measurement)
+
+        // ENU to NED: x and y are swapped and z is negated
+        assertEquals(wy.toDouble(), kinematics.angularRateX, 0.0)
+        assertEquals(wx.toDouble(), kinematics.angularRateY, 0.0)
+        assertEquals(-wz.toDouble(), kinematics.angularRateZ, 0.0)
+    }
+
+    @Test
+    fun processMagnetometerMeasurement_whenHardIronPresent_usesRawMagneticFluxDensity() {
+        val processor = AccelerometerGyroscopeAndMagnetometerMeasurementGeneratorProcessor()
+
+        val magneticFluxDensity: BodyMagneticFluxDensity? =
+            processor.getPrivateProperty("magneticFluxDensity")
+        requireNotNull(magneticFluxDensity)
+
+        val bx = 20.0f
+        val by = 30.0f
+        val bz = 40.0f
+        // hard iron is different from zero and must not be subtracted from calibration
+        // measurements
+        val hardIronX = 1.0f
+        val hardIronY = 2.0f
+        val hardIronZ = 3.0f
+        val measurement = MagnetometerSensorMeasurement(
+            bx, by, bz, hardIronX, hardIronY, hardIronZ, System.nanoTime(),
+            SensorAccuracy.HIGH, MagnetometerSensorType.MAGNETOMETER_UNCALIBRATED
+        )
+        processor.processMagnetometerMeasurement(measurement)
+
+        // ENU to NED: x and y are swapped and z is negated
+        assertEquals(
+            MagneticFluxDensityConverter.microTeslaToTesla(by.toDouble()),
+            magneticFluxDensity.bx,
+            0.0
+        )
+        assertEquals(
+            MagneticFluxDensityConverter.microTeslaToTesla(bx.toDouble()),
+            magneticFluxDensity.by,
+            0.0
+        )
+        assertEquals(
+            MagneticFluxDensityConverter.microTeslaToTesla(-bz.toDouble()),
+            magneticFluxDensity.bz,
+            0.0
+        )
+    }
+
     private companion object {
         const val MIN_STATIC_SAMPLES = 501
 

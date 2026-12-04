@@ -650,6 +650,8 @@ class AccelerometerGyroscopeAndMagnetometerMeasurementGeneratorProcessor(
     fun processGyroscopeMeasurement(
         measurement: GyroscopeSensorMeasurement
     ) {
+        initialBiasSeeder?.onGyroscopeMeasurement(measurement)
+
         // convert from device ENU coordinates to local plane NED coordinates
         measurement.toNed(nedGyroscopeMeasurement)
         nedGyroscopeMeasurement.toRawTriad(angularSpeedTriad)
@@ -678,6 +680,8 @@ class AccelerometerGyroscopeAndMagnetometerMeasurementGeneratorProcessor(
     fun processMagnetometerMeasurement(
         measurement: MagnetometerSensorMeasurement
     ) {
+        initialBiasSeeder?.onMagnetometerMeasurement(measurement)
+
         measurement.toNed(nedMagnetometerMeasurement)
         nedMagnetometerMeasurement.toRawTriad(magneticFluxDensityTriad)
 

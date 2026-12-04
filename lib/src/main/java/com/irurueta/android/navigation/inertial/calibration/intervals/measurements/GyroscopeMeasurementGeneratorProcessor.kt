@@ -260,6 +260,8 @@ class GyroscopeMeasurementGeneratorProcessor(
     fun processGyroscopeMeasurement(
         measurement: GyroscopeSensorMeasurement
     ) {
+        initialBiasSeeder?.onGyroscopeMeasurement(measurement)
+
         measurement.toNed(nedGyroscopeMeasurement)
         nedGyroscopeMeasurement.toRawTriad(angularSpeedTriad)
 

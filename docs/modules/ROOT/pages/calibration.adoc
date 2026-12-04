@@ -45,6 +45,9 @@ recommends `StaticIntervalMagnetometerCalibrator` instead for better results.
 
 === Raw measurements
 
+Decision (#11, confirmed in #18): calibrators receive raw values and the reported Android bias is only an initial guess.
+Every generator processor is covered by a test that asserts it receives raw values.
+
 Measurements handed to a calibrator are built with `toRawTriad()`, i.e. the raw uncalibrated readings without
 subtracting the sensor bias reported by Android, since the calibration estimates the bias itself. The interval
 detectors also work on raw values, so the accumulated averages that the single-sensor calibrators use as measurements
@@ -71,13 +74,54 @@ stateDiagram-v2
 2. Once initialized, static and dynamic intervals are detected (`OnStaticIntervalDetectedListener`,
    `OnDynamicIntervalDetectedListener`); intervals that are too short or too long are skipped
    (`OnStaticIntervalSkippedListener`, `OnDynamicIntervalSkippedListener`).
-3. When `requiredMeasurements` have been generated, `OnReadyToSolveCalibrationListener` is notified. If
-   `solveCalibrationWhenEnoughMeasurements` is `true` (default) the calibration is solved automatically; otherwise
-   call `calibrate()`, which throws `IllegalStateException` if the calibrator is running or not ready.
+3. When `requiredMeasurements` have been generated, the calibrator stops collecting (`running` is `false` after this
+   automatic stop; `running` only means "collecting") and then notifies `OnReadyToSolveCalibrationListener`, followed
+   by `OnStoppedListener`. The ready event is posted only once collection has stopped, so `calibrate()` can be called
+   from the listener.
+   If `solveCalibrationWhenEnoughMeasurements` is `true` (default) the calibration is solved automatically; otherwise
+   call `calibrate()`, which is valid as soon as the calibrator is ready (no `stop()` needed) and throws
+   `IllegalStateException` while it is still collecting, not ready, or already solving. The internal calibrators are
+   built when the solve starts, so settings changed between the ready event and `calibrate()` are used.
 4. `OnCalibrationSolvingStartedListener`, `OnCalibrationCompletedListener` and `OnStoppedListener` report the end of
    the process. Errors are reported through `OnErrorListener` with a `CalibratorErrorReason`:
    `SUDDEN_EXCESSIVE_MOVEMENT_DETECTED_DURING_INITIALIZATION`,
-   `OVERALL_EXCESSIVE_MOVEMENT_DETECTED_DURING_INITIALIZATION` or `UNRELIABLE_SENSOR`.
+   `OVERALL_EXCESSIVE_MOVEMENT_DETECTED_DURING_INITIALIZATION`, `UNRELIABLE_SENSOR` or
+   `NUMERICAL_INSTABILITY_DURING_CALIBRATION` (the solve failed).
+
+`start()` is atomic: if any collaborator fails to start (for example a missing sensor), `running` stays `false`,
+everything already started is stopped, nothing remains registered, and a later `start()` can succeed.
+
+=== Solve thread and listener dispatch
+
+The robust solve is expensive, so it does not run on the sensor callback thread. This behaviour is implemented once, in
+`BackgroundSolvingCalibrator`, the base class of every static interval calibrator. Each calibrator owns a
+`solveExecutor` (a single daemon thread by default, injectable for deterministic tests) and a `callbackHandler`
+(main looper by default). `calibrate()` returns `true` when solving has started; the outcome (solving started,
+completed or error) arrives later through the listeners, which are posted to the main looper. Calling `stop()` while a
+solve is in progress discards it: no solving started, completed or error callback is delivered for it, `isSolving`
+becomes `false` and `start()` can be called again right away. A discarded solve that has not begun is skipped; one that
+is already executing cannot be interrupted, so it finishes silently and, on the default single-thread executor, a new
+solve waits for it. If the callback handler can no longer deliver the outcome (its looper has quit), the outcome is
+logged and dropped and the calibrator leaves the solving state. The executor is shut down only when idle.
+
+=== Initial bias
+
+The initial values are declared once, in the `AccelerometerInitialBias`, `GyroscopeInitialBias` and
+`MagnetometerInitialHardIron` interfaces, which the calibrators implement for the sensors they calibrate.
+
+Calibrators start the estimation from an initial bias (accelerometer and gyroscope bias, magnetometer hard iron),
+handled by the internal `InitialBiasSeeder`:
+
+* Unless set explicitly, the initial bias is seeded from the bias reported by the first uncalibrated event of each
+  sensor, converted to NED. The calibrated sensor type seeds 0.
+* An explicit value set by the caller wins over the seeded one, and survives `reset()` and `start()`.
+* Setting an `is...GroundTruthInitialBias` flag to `true` without providing the value throws `IllegalStateException`
+  when the internal calibrator is built, instead of silently using 0.
+
+The gyroscope calibrator also needs the accelerometer bias (explicit or seeded, NED, m/s^2) to remove the
+specific-force contribution; without it the error is much larger (see the simulation results). `gravityNorm` is kept
+from the location (or the ground-truth value) across `reset()` and `start()`, and is only replaced by the gravity norm
+estimator when that estimator is used.
 
 Interval detection can be tuned with `windowSize`, `initialStaticSamples`, `thresholdFactor`,
 `instantaneousNoiseLevelFactor` and `baseNoiseLevelAbsoluteThreshold`.
@@ -115,6 +159,29 @@ val calibrator = StaticIntervalAccelerometerCalibrator(
 )
 calibrator.start()
 ----
+
+=== Simulation results
+
+Measured on the JVM with the ground-truth fixture (see xref:simulation-tests.adoc[Simulation tests]) at 50, 200 and
+500 Hz with `TYPICAL_PHONE` errors. Nothing here has been validated on a device.
+
+* Accelerometer and combined calibrators recover the injected errors: accelerometer bias error about 4.5e-4 to
+  9e-4 m/s^2, scale about 1e-3 to 1.6e-3, gyroscope bias 1e-4 to 1.8e-4 rad/s.
+* The reported covariance of `SingleSensorStaticIntervalAccelerometerCalibrator` is on a different scale from its real
+  error (an `@Ignore`d test records it).
+* Magnetometer: hard iron is recovered to about 3e-9 T. The soft iron matrix M is recovered only up to a global scale
+  `k = true field norm / reference norm` (the WMM norm, or the measured norm including hard iron). This is inherent to
+  the norm reference, not a defect. The reported M covariance is orders of magnitude larger than the actual error
+  (possibly a separate issue).
+* The gyroscope-only calibrator needs the accelerometer bias and Ma: the bias error is 4.8e-3 rad/s without them,
+  1e-4 to 1.6e-4 rad/s with them and 3.5e-4 to 4.9e-4 rad/s with only the Android-reported bias.
+* Pairing each accelerometer sample with the latest gyroscope sample is immaterial: it changes the bias about 30 times
+  less than the reported sigma (see xref:simulation-tests.adoc[Simulation tests]).
+* Limits of the experiment: `ImuErrorModel` has no gyroscope g-dependent bias, so those terms could not be injected;
+  the simulator gravity (9.80665) differs from the `defaultLocation` gravity and adds about 7e-4 to the accelerometer
+  scale in the accelerometer-only test; the antisymmetric part of the `TYPICAL_PHONE` cross-coupling is unobservable.
+
+Whether calibration improves 3DoF or 6DoF results is still unmeasured.
 
 == Interval detectors
 

@@ -360,7 +360,9 @@ class InternalMagnetometerCalibratorBuilder private constructor(
      * Builds an internal magnetometer calibrator based on all provided parameters.
      *
      * @return an internal magnetometer calibrator.
-     * @throws IllegalStateException if no suitable calibrator can be built.
+     * @throws IllegalStateException if no suitable calibrator can be built, or if the initial
+     * hard iron is assumed to be ground truth but no value was provided (it is never replaced by
+     * zero).
      */
     @Throws(IllegalStateException::class)
     fun build(): MagnetometerNonLinearCalibrator {
@@ -396,9 +398,9 @@ class InternalMagnetometerCalibratorBuilder private constructor(
                 isCommonAxisUsed
             )
             result.setHardIronCoordinates(
-                initialHardIronX ?: 0.0,
-                initialHardIronY ?: 0.0,
-                initialHardIronZ ?: 0.0
+                requireGroundTruthInitialValue(initialHardIronX),
+                requireGroundTruthInitialValue(initialHardIronY),
+                requireGroundTruthInitialValue(initialHardIronZ)
             )
             result.setInitialScalingFactorsAndCrossCouplingErrors(
                 initialSx,
@@ -458,9 +460,9 @@ class InternalMagnetometerCalibratorBuilder private constructor(
             )
             result.setTime(timestamp)
             result.setHardIronCoordinates(
-                initialHardIronX ?: 0.0,
-                initialHardIronY ?: 0.0,
-                initialHardIronZ ?: 0.0
+                requireGroundTruthInitialValue(initialHardIronX),
+                requireGroundTruthInitialValue(initialHardIronY),
+                requireGroundTruthInitialValue(initialHardIronZ)
             )
             result.setInitialScalingFactorsAndCrossCouplingErrors(
                 initialSx,
@@ -552,9 +554,9 @@ class InternalMagnetometerCalibratorBuilder private constructor(
             robustMethod
         )
         result.setHardIronCoordinates(
-            initialHardIronX ?: 0.0,
-            initialHardIronY ?: 0.0,
-            initialHardIronZ ?: 0.0
+            requireGroundTruthInitialValue(initialHardIronX),
+            requireGroundTruthInitialValue(initialHardIronY),
+            requireGroundTruthInitialValue(initialHardIronZ)
         )
         result.setInitialScalingFactorsAndCrossCouplingErrors(
             initialSx,
@@ -735,9 +737,9 @@ class InternalMagnetometerCalibratorBuilder private constructor(
         )
         result.setTime(timestamp)
         result.setHardIronCoordinates(
-            initialHardIronX ?: 0.0,
-            initialHardIronY ?: 0.0,
-            initialHardIronZ ?: 0.0
+            requireGroundTruthInitialValue(initialHardIronX),
+            requireGroundTruthInitialValue(initialHardIronY),
+            requireGroundTruthInitialValue(initialHardIronZ)
         )
         result.setInitialScalingFactorsAndCrossCouplingErrors(
             initialSx,

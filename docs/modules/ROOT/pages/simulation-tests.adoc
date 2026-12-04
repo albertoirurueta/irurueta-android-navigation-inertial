@@ -412,6 +412,87 @@ The static columns are 0.008 mm and 0.002 mm/s. These runs use the pure mechanis
 no zero-velocity update. The drift with sensor errors, with and without the filter, is in
 xref:stationarity-zero-updates.adoc#drift[Measured drift (simulation)].
 
+== Calibration scenarios
+
+The static-interval calibrators need a stream where the device rests in several orientations and is rotated by hand in
+between. `StaticIntervalSimulator` generates it and `CalibrationSimulationRunner` pushes it through a real calibrator.
+
+=== StaticIntervalSimulator
+
+The analytic trajectory is `static(pose 0)`, `rotate`, `static(pose 1)`, ..., `static(pose n - 1)`. The first static
+period lasts `initialStaticSeconds` (default 8 s) because the interval detectors use the start of the session to estimate
+the base noise level; every other static period lasts `staticSeconds` (4 s) and each rotation `dynamicSeconds` (1.5 s).
+A rotation is the shortest body-frame rotation between consecutive poses, with unit axis stem:[u] and angle stem:[\Delta]:
+
+[stem]
+++++
+q(t) = q_k \otimes \exp\!\big(u\,\Delta\,h(s)\big), \qquad h(s) = 10 s^3 - 15 s^4 + 6 s^5, \qquad \omega(t) = u\,\Delta\,\frac{h'(s)}{T_{dyn}}
+++++
+
+where stem:[s] is the elapsed fraction of the rotation. The minimum-jerk profile starts and stops every rotation with zero
+angular rate and acceleration, so gyroscope-integrated rotation (Groves eq. 5.7, right multiplication) reaches the next pose
+exactly. There is no translation: the specific force always has norm stem:[g] and only its direction changes. Samples are
+then produced by `SensorStreamSimulator` (same frames, units, `ImuErrorModel`, seeding and timestamps as above), at 50, 200
+or 500 Hz (`StaticIntervalSimulator.RATES_HZ`).
+
+`defaultPoses(count = 20)` returns device-to-ENU attitudes. The first six are the faces of the device pointing up
+(`+z, -z, +x, -x, +y, -y`), the minimum for a determined accelerometer calibration; the others follow a Fibonacci spiral on
+the sphere of up directions with the heading advancing by the golden angle, so the magnetic field direction also changes
+between poses. `poseFromUp(up, heading)` builds one pose.
+
+`simulate(sampleRateHz, errors, poses, staticSeconds, dynamicSeconds, initialStaticSeconds, magneticFieldEnuMicroTesla,
+seed, timestampJitterNs)` returns a `StaticIntervalSimulation` with the `samples`, the `trajectory` (with
+`staticInterval(i)` and `dynamicInterval(i)` in seconds), the `errors` and the field.
+
+=== CalibrationSimulationRunner
+
+`CalibrationSimulationRunner.run(calibrator, simulation, options)` has one overload per calibrator: accelerometer,
+gyroscope, magnetometer, accelerometer and gyroscope, the three sensors together, and the single sensor accelerometer and
+magnetometer calibrators. It pushes the samples where the sensor collectors would push them (the measurement generator
+processor of generator based calibrators, the interval detector measurement listener of single sensor ones) so the real
+interval detection, measurement generation, `InitialBiasSeeder` seeding and solve run. The gyroscope and magnetometer
+sample is pushed before the accelerometer sample of the same instant, as the accelerometer drives the detector. Only sensor
+registration is skipped: the calibrator is marked as running instead of calling `start()`. The solve runs on a direct
+executor, so the call returns with the result; it must be made from a Robolectric test. Feeding stops when the calibrator
+stops collecting (enough measurements); set `requiredMeasurements` on the calibrator to collect more.
+
+By default (`RunOptions.autoTune`) the sample-count parameters of the detectors are scaled to the rate, because their
+defaults (`windowSize` 101, `initialStaticSamples` 5000, `minStaticSamples` 202, `maxDynamicSamples` 3030) do not fit 50,
+200 and 500 Hz alike (with them, 5000 initial samples need 100 s at 50 Hz): `windowSize` 0.4 s, `initialStaticSamples` half
+of the first static period, `minStaticSamples` 1 s and `maxDynamicSamples` three rotations. `reportAndroidBias` makes the
+uncalibrated measurements carry the true bias as the bias Android removed, to exercise the initial bias seeding.
+
+The result (`CalibrationRunResult`) holds `solved`, `errorReason`, `readyToSolve`, `fedSamples`, a `SensorEstimate` per
+estimated sensor (`bias`, `scaleAndCrossCoupling`, `covariance`, with `biasError`, `maxBiasError`,
+`maxScaleAndCrossCouplingError` and `standardDeviation(i)`) and the `CalibrationTruth`. Estimate and truth use the
+calibrators' frame and units: NED, bias in m/s^2^ and rad/s, magnetometer hard iron in tesla, and the row-major matrix
+stem:[M = S + C] of the model stem:[m = b + (I + M)x + n]. The truth is converted from the device frame model as stem:[P b]
+and stem:[P M P], with stem:[P] the ENU/NED permutation. `CalibrationSimulationRunnerTest` checks that the accelerometer,
+magnetometer and combined calibrators recover the injected bias at the three rates.
+
+=== Gyroscope and accelerometer pairing
+
+The gyroscope measurement generator keeps the latest gyroscope sample and pairs it with every accelerometer sample,
+instead of interpolating the gyroscope at the accelerometer timestamp. With unrelated sensor phases the gyroscope value
+is then stale by 0 to one sample period. `GyroscopePairingSimulationTest` delays the simulated gyroscope stream by one
+full period (worst case; half a period on average) and compares the calibration with the aligned (interpolated)
+stream, with `ImuErrorModel.TYPICAL_PHONE`:
+
+[cols="2,1,1,1,1"]
+|===
+|Calibrator |Rate |Bias change (rad/s) |Reported bias sigma (rad/s) |Max scale/cross-coupling change
+
+|Gyroscope only |50 Hz |5.3e-6 |1.7e-4 |9.5e-5
+|Accelerometer and gyroscope |50 Hz |5.2e-6 |1.7e-4 |7.8e-6
+|Gyroscope only |500 Hz |8.7e-7 |1.5e-4 |9.7e-6
+|Accelerometer and gyroscope |500 Hz |8.7e-7 |1.5e-4 |5.9e-7
+|===
+
+The change is about 30 times below the reported standard deviation at both rates, so interpolation is not implemented
+and the item is closed. The test asserts that the bias change stays below the reported sigma. The simulation also shows
+that the gyroscope-only calibrator has a 4.8e-3 rad/s bias error (30 sigma) at both rates, unrelated to pairing, while
+the combined accelerometer and gyroscope calibrator is within about 1 to 2 sigma.
+
 == Recordings
 
 `RecordingReader` parses, and `RecordingWriter` writes, a UTF-8 CSV format. The sample app recorder

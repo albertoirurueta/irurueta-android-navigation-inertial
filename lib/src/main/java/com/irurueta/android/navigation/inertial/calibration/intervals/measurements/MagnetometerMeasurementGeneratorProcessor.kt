@@ -302,6 +302,8 @@ class MagnetometerMeasurementGeneratorProcessor(
     fun processMagnetometerMeasurement(
         measurement: MagnetometerSensorMeasurement
     ) {
+        initialBiasSeeder?.onMagnetometerMeasurement(measurement)
+
         measurement.toNed(nedMagnetometerMeasurement)
         nedMagnetometerMeasurement.toRawTriad(magneticFluxDensityTriad)
 

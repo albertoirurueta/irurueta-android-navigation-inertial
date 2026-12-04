@@ -17,6 +17,7 @@
 package com.irurueta.android.navigation.inertial.calibration.intervals.measurements
 
 import com.irurueta.android.navigation.inertial.calibration.intervals.ErrorReason
+import com.irurueta.android.navigation.inertial.calibration.InitialBiasSeeder
 import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorMeasurement
 import com.irurueta.android.navigation.inertial.calibration.intervals.Status
 import com.irurueta.navigation.inertial.calibration.TimeIntervalEstimator
@@ -60,6 +61,13 @@ abstract class CalibrationMeasurementGeneratorProcessor<I> {
      * the interval detector is considered to be in [Status.FAILED].
      */
     var unreliable = false
+
+    /**
+     * Seeder notified with the first accelerometer, gyroscope and magnetometer measurement of
+     * each run, so that initial biases can be taken from the bias reported by Android.
+     * Measurements are still processed using raw (uncompensated) values.
+     */
+    internal var initialBiasSeeder: InitialBiasSeeder? = null
 
     /**
      * Gets or sets minimum number of samples required in a static interval to be taken into
@@ -349,6 +357,8 @@ abstract class CalibrationMeasurementGeneratorProcessor<I> {
      * @param measurement accelerometer sensor measurement.
      */
     fun processAccelerometerMeasurement(measurement: AccelerometerSensorMeasurement) {
+        initialBiasSeeder?.onAccelerometerMeasurement(measurement)
+
         val status = status
         val timestamp = measurement.timestamp
         val diff = timestamp - initialAccelerometerTimestamp

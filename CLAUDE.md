@@ -134,7 +134,13 @@ before changing an area.
 
   The filter is to be replaced by the upstream one (#35). The device figures of #17 are still
   to be measured (slot in `docs/modules/ROOT/pages/stationarity-zero-updates.adoc`).
-- **Calibration.** Calibrators are still broken and their benefit is unmeasured (#18, #19).
+- **Calibration.** Calibrators were fixed (#18): atomic `start()`, `calibrate()` valid when ready, the solve runs on
+  a background executor, initial bias seeded from the Android-reported bias, gyroscope accelerometer-bias input. They
+  are measured in simulation only: accelerometer and combined calibrators recover `TYPICAL_PHONE` errors at 50 to
+  500 Hz, but the single-sensor accelerometer covariance is not consistent with its real error (`@Ignore`d test),
+  magnetometer soft iron is recovered only up to a global scale (true / reference field norm) with an oversized
+  reported covariance, the gyroscope-only calibrator needs the accelerometer bias and Ma, and the antisymmetric
+  cross-coupling is unobservable. Their benefit for 3DoF and 6DoF is unmeasured (#19).
 - **Device.** None of the above has been validated on a device; the evidence is simulation only.
 
 Unit tests currently verify getters, defaults and wiring, and in places assert the buggy

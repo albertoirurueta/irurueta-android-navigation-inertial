@@ -201,6 +201,8 @@ class AccelerometerIntervalDetector(
      */
     private val measurementListener = SensorCollector.OnMeasurementListener<
             AccelerometerSensorMeasurement, AccelerometerSensorCollector> { _, measurement ->
+        initialBiasSeeder?.onAccelerometerMeasurement(measurement)
+
         val status = status
         if (status == Status.INITIALIZING) {
             // during initialization phase, also estimate time interval duration.

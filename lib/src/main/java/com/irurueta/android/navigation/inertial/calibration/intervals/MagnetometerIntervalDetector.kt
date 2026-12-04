@@ -201,6 +201,8 @@ class MagnetometerIntervalDetector(
      */
     private val measurementListener = SensorCollector.OnMeasurementListener<
             MagnetometerSensorMeasurement, MagnetometerSensorCollector> { _, measurement ->
+        initialBiasSeeder?.onMagnetometerMeasurement(measurement)
+
         val status = status
         if (status == Status.INITIALIZING) {
             // during initialization phase, also estimate time interval duration.
