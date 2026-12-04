@@ -93,7 +93,8 @@ everything already started is stopped, nothing remains registered, and a later `
 
 === Solve thread and listener dispatch
 
-The robust solve is expensive, so it does not run on the sensor callback thread. Each calibrator owns a
+The robust solve is expensive, so it does not run on the sensor callback thread. This behaviour is implemented once, in
+`BackgroundSolvingCalibrator`, the base class of every static interval calibrator. Each calibrator owns a
 `solveExecutor` (a single daemon thread by default, injectable for deterministic tests) and a `callbackHandler`
 (main looper by default). `calibrate()` returns `true` when solving has started; the outcome (solving started,
 completed or error) arrives later through the listeners, which are posted to the main looper. Calling `stop()` while a
@@ -104,6 +105,9 @@ solve waits for it. If the callback handler can no longer deliver the outcome (i
 logged and dropped and the calibrator leaves the solving state. The executor is shut down only when idle.
 
 === Initial bias
+
+The initial values are declared once, in the `AccelerometerInitialBias`, `GyroscopeInitialBias` and
+`MagnetometerInitialHardIron` interfaces, which the calibrators implement for the sensors they calibrate.
 
 Calibrators start the estimation from an initial bias (accelerometer and gyroscope bias, magnetometer hard iron),
 handled by the internal `InitialBiasSeeder`:

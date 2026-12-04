@@ -1222,51 +1222,26 @@ class SingleSensorStaticIntervalAccelerometerCalibrator private constructor(
         }
 
     /**
-     * Starts calibrator.
-     * This method starts collecting accelerometer measurements.
-     * When calibrator is started, it begins with an initialization stage where accelerometer noise
-     * is estimated while device remains static. If no location is provided, during initialization
-     * gravity norm is also estimated.
-     * Once initialization is completed, calibrator determines intervals where device remains static
-     * when device has different poses, so that measurements are collected to solve calibration.
-     * If [solveCalibrationWhenEnoughMeasurements] is true, calibration is automatically solved
-     * once enough measurements are collected, otherwise a call to [calibrate] must be done to solve
-     * calibration.
+     * Starts the gravity norm estimator when gravity norm is not known from a location. It is
+     * started before measurements are collected, so that a missing gravity sensor leaves nothing
+     * running.
      *
-     * @throws IllegalStateException if calibrator is already running or a sensor is missing
-     * (either accelerometer or gravity if it is being used when no location is provided).
+     * @throws IllegalStateException if gravity sensor is missing.
      */
     @Throws(IllegalStateException::class)
-    override fun start() {
-        check(!running)
-
-        // gravity sensor is started first, so that a missing gravity sensor leaves nothing running
+    override fun startAuxiliaryEstimators() {
         if (isGravityNormEstimated) {
             gravityNormEstimator.start()
-        }
-
-        try {
-            super.start()
-        } catch (e: Exception) {
-            if (gravityNormEstimator.running) {
-                gravityNormEstimator.stop()
-            }
-            throw e
         }
     }
 
     /**
-     * Stops calibrator.
-     * When this is called, no more accelerometer or gravity measurements are collected.
-     *
-     * @param automatic true when stop occurs internally during measurement collection because
-     * enough measurements were collected, false when calling public [stop] method.
+     * Stops the gravity norm estimator if it is running.
      */
-    override fun internalStop(automatic: Boolean) {
+    override fun stopAuxiliaryEstimators() {
         if (gravityNormEstimator.running) {
             gravityNormEstimator.stop()
         }
-        super.internalStop(automatic)
     }
 
     /**

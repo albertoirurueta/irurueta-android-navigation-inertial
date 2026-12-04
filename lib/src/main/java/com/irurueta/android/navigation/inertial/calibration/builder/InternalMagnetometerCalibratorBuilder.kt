@@ -398,9 +398,9 @@ class InternalMagnetometerCalibratorBuilder private constructor(
                 isCommonAxisUsed
             )
             result.setHardIronCoordinates(
-                requireGroundTruthInitialHardIronX(),
-                requireGroundTruthInitialHardIronY(),
-                requireGroundTruthInitialHardIronZ()
+                requireGroundTruthInitialValue(initialHardIronX),
+                requireGroundTruthInitialValue(initialHardIronY),
+                requireGroundTruthInitialValue(initialHardIronZ)
             )
             result.setInitialScalingFactorsAndCrossCouplingErrors(
                 initialSx,
@@ -460,9 +460,9 @@ class InternalMagnetometerCalibratorBuilder private constructor(
             )
             result.setTime(timestamp)
             result.setHardIronCoordinates(
-                requireGroundTruthInitialHardIronX(),
-                requireGroundTruthInitialHardIronY(),
-                requireGroundTruthInitialHardIronZ()
+                requireGroundTruthInitialValue(initialHardIronX),
+                requireGroundTruthInitialValue(initialHardIronY),
+                requireGroundTruthInitialValue(initialHardIronZ)
             )
             result.setInitialScalingFactorsAndCrossCouplingErrors(
                 initialSx,
@@ -554,9 +554,9 @@ class InternalMagnetometerCalibratorBuilder private constructor(
             robustMethod
         )
         result.setHardIronCoordinates(
-            requireGroundTruthInitialHardIronX(),
-            requireGroundTruthInitialHardIronY(),
-            requireGroundTruthInitialHardIronZ()
+            requireGroundTruthInitialValue(initialHardIronX),
+            requireGroundTruthInitialValue(initialHardIronY),
+            requireGroundTruthInitialValue(initialHardIronZ)
         )
         result.setInitialScalingFactorsAndCrossCouplingErrors(
             initialSx,
@@ -737,9 +737,9 @@ class InternalMagnetometerCalibratorBuilder private constructor(
         )
         result.setTime(timestamp)
         result.setHardIronCoordinates(
-            requireGroundTruthInitialHardIronX(),
-            requireGroundTruthInitialHardIronY(),
-            requireGroundTruthInitialHardIronZ()
+            requireGroundTruthInitialValue(initialHardIronX),
+            requireGroundTruthInitialValue(initialHardIronY),
+            requireGroundTruthInitialValue(initialHardIronZ)
         )
         result.setInitialScalingFactorsAndCrossCouplingErrors(
             initialSx,
@@ -919,45 +919,6 @@ class InternalMagnetometerCalibratorBuilder private constructor(
             qualityScores[index] = qualityScoreMapper.map(measurement)
         }
         return qualityScores
-    }
-
-    /**
-     * Gets the X-coordinate of the initial hard iron, which is assumed to be the true value.
-     *
-     * @return X-coordinate of the ground truth initial hard iron.
-     * @throws IllegalStateException if no initial hard iron value was provided.
-     */
-    @Throws(IllegalStateException::class)
-    private fun requireGroundTruthInitialHardIronX(): Double {
-        return checkNotNull(initialHardIronX) {
-            "Initial hard iron must be provided when it is assumed to be ground truth"
-        }
-    }
-
-    /**
-     * Gets the Y-coordinate of the initial hard iron, which is assumed to be the true value.
-     *
-     * @return Y-coordinate of the ground truth initial hard iron.
-     * @throws IllegalStateException if no initial hard iron value was provided.
-     */
-    @Throws(IllegalStateException::class)
-    private fun requireGroundTruthInitialHardIronY(): Double {
-        return checkNotNull(initialHardIronY) {
-            "Initial hard iron must be provided when it is assumed to be ground truth"
-        }
-    }
-
-    /**
-     * Gets the Z-coordinate of the initial hard iron, which is assumed to be the true value.
-     *
-     * @return Z-coordinate of the ground truth initial hard iron.
-     * @throws IllegalStateException if no initial hard iron value was provided.
-     */
-    @Throws(IllegalStateException::class)
-    private fun requireGroundTruthInitialHardIronZ(): Double {
-        return checkNotNull(initialHardIronZ) {
-            "Initial hard iron must be provided when it is assumed to be ground truth"
-        }
     }
 
     companion object {

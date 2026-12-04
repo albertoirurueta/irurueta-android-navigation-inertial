@@ -100,7 +100,8 @@ class StaticIntervalGyroscopeCalibrator private constructor(
     calibrationSolvingStartedListener: StaticIntervalWithMeasurementGeneratorCalibrator.OnCalibrationSolvingStartedListener<StaticIntervalGyroscopeCalibrator>?,
     calibrationCompletedListener: StaticIntervalWithMeasurementGeneratorCalibrator.OnCalibrationCompletedListener<StaticIntervalGyroscopeCalibrator>?,
     stoppedListener: StaticIntervalWithMeasurementGeneratorCalibrator.OnStoppedListener<StaticIntervalGyroscopeCalibrator>?,
-    val gyroscopeQualityScoreMapper: QualityScoreMapper<BodyKinematicsSequence<StandardDeviationTimedBodyKinematics>>
+    val gyroscopeQualityScoreMapper: QualityScoreMapper<BodyKinematicsSequence<StandardDeviationTimedBodyKinematics>>,
+    private val initialBiasSeeder: InitialBiasSeeder = InitialBiasSeeder()
 ) : BaseStaticIntervalWithMeasurementGeneratorCalibrator<
         StaticIntervalGyroscopeCalibrator,
         TimedBodyKinematics,
@@ -120,7 +121,7 @@ class StaticIntervalGyroscopeCalibrator private constructor(
     calibrationSolvingStartedListener,
     calibrationCompletedListener,
     stoppedListener
-) {
+), GyroscopeInitialBias by initialBiasSeeder {
     /**
      * Constructor.
      *
@@ -296,12 +297,6 @@ class StaticIntervalGyroscopeCalibrator private constructor(
         }
 
     /**
-     * Seeds initial biases from the bias reported by Android with the first measurement of
-     * each sensor, unless they have been explicitly set.
-     */
-    private val initialBiasSeeder = InitialBiasSeeder()
-
-    /**
      * Internal generator to generate measurements for calibration.
      */
     override val generator = GyroscopeMeasurementGenerator(
@@ -322,6 +317,7 @@ class StaticIntervalGyroscopeCalibrator private constructor(
 
     init {
         generator.initialBiasSeeder = initialBiasSeeder
+        initialBiasSeeder.isLocked = { running }
     }
 
     /**
@@ -649,87 +645,6 @@ class StaticIntervalGyroscopeCalibrator private constructor(
             AccelerationUnit.METERS_PER_SQUARED_SECOND
         )
     }
-
-    /**
-     * Gets or sets x-coordinate of gyroscope bias used as an initial guess and expressed in radians
-     * per second (rad/s).
-     * If not set explicitly, it is seeded once the calibrator starts from the bias reported by the
-     * first measurement of the sensor and expressed in NED coordinates. A value set explicitly
-     * takes precedence and is kept when the calibrator is started or reset.
-     * If [gyroscopeSensorType] is [GyroscopeSensorType.GYROSCOPE_UNCALIBRATED],
-     * this will be equal to the value used internally by the device as part of the gyroscope
-     * hardware calibration.
-     * If [gyroscopeSensorType] is [GyroscopeSensorType.GYROSCOPE], then gyroscope
-     * sensor measurements are assumed to be already bias compensated, and the initial bias is
-     * assumed to be zero.
-     * If [isGyroscopeGroundTruthInitialBias] is true, this is assumed to be the true bias, and
-     * [estimatedGyroscopeBiasX] will be equal to this value, otherwise [estimatedGyroscopeBiasX]
-     * will be the estimated bias after solving calibration, which will differ from
-     * [gyroscopeInitialBiasX].
-     *
-     * @throws IllegalStateException if calibrator is currently running.
-     */
-    var gyroscopeInitialBiasX: Double? = null
-        get() = field ?: initialBiasSeeder.gyroscope.x
-        @Throws(IllegalStateException::class)
-        set(value) {
-            check(!running)
-            field = value
-        }
-
-    /**
-     * Gets or sets y-coordinate of gyroscope bias used as an initial guess and expressed in radians
-     * per second (rad/s).
-     * If not set explicitly, it is seeded once the calibrator starts from the bias reported by the
-     * first measurement of the sensor and expressed in NED coordinates. A value set explicitly
-     * takes precedence and is kept when the calibrator is started or reset.
-     * If [gyroscopeSensorType] is [GyroscopeSensorType.GYROSCOPE_UNCALIBRATED],
-     * this will be equal to the value used internally by the device as part of the gyroscope
-     * hardware calibration.
-     * If [gyroscopeSensorType] is [GyroscopeSensorType.GYROSCOPE], then gyroscope
-     * sensor measurements are assumed to be already bias compensated, and the initial bias is
-     * assumed to be zero.
-     * If [isGyroscopeGroundTruthInitialBias] is true, this is assumed to be the true bias, and
-     * [estimatedGyroscopeBiasY] will be equal to this value, otherwise [estimatedGyroscopeBiasY]
-     * will be the estimated bias after solving calibration, which will differ from
-     * [gyroscopeInitialBiasY].
-     *
-     * @throws IllegalStateException if calibrator is currently running.
-     */
-    var gyroscopeInitialBiasY: Double? = null
-        get() = field ?: initialBiasSeeder.gyroscope.y
-        @Throws(IllegalStateException::class)
-        set(value) {
-            check(!running)
-            field = value
-        }
-
-    /**
-     * Gets or sets z-coordinate of gyroscope bias used as an initial guess and expressed in radians
-     * per second (rad/s).
-     * If not set explicitly, it is seeded once the calibrator starts from the bias reported by the
-     * first measurement of the sensor and expressed in NED coordinates. A value set explicitly
-     * takes precedence and is kept when the calibrator is started or reset.
-     * If [gyroscopeSensorType] is [GyroscopeSensorType.GYROSCOPE_UNCALIBRATED],
-     * this will be equal to the value used internally by the device as part of the gyroscope
-     * hardware calibration.
-     * If [gyroscopeSensorType] is [GyroscopeSensorType.GYROSCOPE], then gyroscope
-     * sensor measurements are assumed to be already bias compensated, and the initial bias is
-     * assumed to be zero.
-     * If [isGyroscopeGroundTruthInitialBias] is true, this is assumed to be the true bias, and
-     * [estimatedGyroscopeBiasZ] will be equal to this value, otherwise [estimatedGyroscopeBiasZ]
-     * will be the estimated bias after solving calibration, which will differ from
-     * [gyroscopeInitialBiasZ].
-     *
-     * @throws IllegalStateException if calibrator is currently running.
-     */
-    var gyroscopeInitialBiasZ: Double? = null
-        get() = field ?: initialBiasSeeder.gyroscope.z
-        @Throws(IllegalStateException::class)
-        set(value) {
-            check(!running)
-            field = value
-        }
 
     /**
      * Gets x-coordinate of gyroscope bias used as an initial guess.

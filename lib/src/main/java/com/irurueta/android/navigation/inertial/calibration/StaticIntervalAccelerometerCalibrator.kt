@@ -106,7 +106,8 @@ class StaticIntervalAccelerometerCalibrator private constructor(
     calibrationCompletedListener: OnCalibrationCompletedListener<StaticIntervalAccelerometerCalibrator>?,
     stoppedListener: OnStoppedListener<StaticIntervalAccelerometerCalibrator>?,
     var unreliableGravityNormEstimationListener: OnUnreliableGravityEstimationListener?,
-    val accelerometerQualityScoreMapper: QualityScoreMapper<StandardDeviationBodyKinematics>
+    val accelerometerQualityScoreMapper: QualityScoreMapper<StandardDeviationBodyKinematics>,
+    private val initialBiasSeeder: InitialBiasSeeder = InitialBiasSeeder()
 ) : BaseStaticIntervalWithMeasurementGeneratorCalibrator<
         StaticIntervalAccelerometerCalibrator,
         BodyKinematics,
@@ -126,7 +127,7 @@ class StaticIntervalAccelerometerCalibrator private constructor(
     calibrationSolvingStartedListener,
     calibrationCompletedListener,
     stoppedListener
-) {
+), AccelerometerInitialBias by initialBiasSeeder {
     /**
      * Constructor.
      *
@@ -338,12 +339,6 @@ class StaticIntervalAccelerometerCalibrator private constructor(
         }
 
     /**
-     * Seeds initial biases from the bias reported by Android with the first measurement of
-     * each sensor, unless they have been explicitly set.
-     */
-    private val initialBiasSeeder = InitialBiasSeeder()
-
-    /**
      * Internal generator to generate measurements for calibration.
      */
     override val generator = AccelerometerMeasurementGenerator(
@@ -362,6 +357,7 @@ class StaticIntervalAccelerometerCalibrator private constructor(
 
     init {
         generator.initialBiasSeeder = initialBiasSeeder
+        initialBiasSeeder.isLocked = { running }
     }
 
     /**
@@ -397,87 +393,6 @@ class StaticIntervalAccelerometerCalibrator private constructor(
      */
     var accelerometerResultUnreliable = false
         private set
-
-    /**
-     * Gets or sets x-coordinate of accelerometer bias used as an initial guess and expressed in
-     * meters per squared second (m/s^2).
-     * If not set explicitly, it is seeded once the calibrator starts from the bias reported by the
-     * first measurement of the sensor and expressed in NED coordinates. A value set explicitly
-     * takes precedence and is kept when the calibrator is started or reset.
-     * If [accelerometerSensorType] is
-     * [AccelerometerSensorType.ACCELEROMETER_UNCALIBRATED], this will be equal to
-     * the value used internally by the device as part of the accelerometer hardware calibration.
-     * If [accelerometerSensorType] is [AccelerometerSensorType.ACCELEROMETER], then
-     * accelerometer sensor measurements are assumed to be already bias compensated, and the initial
-     * bias is assumed to be zero.
-     * If [isAccelerometerGroundTruthInitialBias] is true, this is assumed to be the true bias, and
-     * [estimatedAccelerometerBiasX] will be equal to this value, otherwise
-     * [estimatedAccelerometerBiasX] will be the estimated bias after solving calibration, which
-     * will differ from [accelerometerInitialBiasX].
-     *
-     * @throws IllegalStateException if calibrator is currently running.
-     */
-    var accelerometerInitialBiasX: Double? = null
-        get() = field ?: initialBiasSeeder.accelerometer.x
-        @Throws(IllegalStateException::class)
-        set(value) {
-            check(!running)
-            field = value
-        }
-
-    /**
-     * Gets or sets y-coordinate of accelerometer bias used as an initial guess and expressed in
-     * meters per squared second (m/s^2).
-     * If not set explicitly, it is seeded once the calibrator starts from the bias reported by the
-     * first measurement of the sensor and expressed in NED coordinates. A value set explicitly
-     * takes precedence and is kept when the calibrator is started or reset.
-     * If [accelerometerSensorType] is
-     * [AccelerometerSensorType.ACCELEROMETER_UNCALIBRATED], this will be equal to
-     * the value used internally by the device as part of the accelerometer hardware calibration.
-     * If [accelerometerSensorType] is [AccelerometerSensorType.ACCELEROMETER], then
-     * accelerometer sensor measurements are assumed to be already bias compensated, and the initial
-     * bias is assumed to be zero.
-     * If [isAccelerometerGroundTruthInitialBias] is true, this is assumed to be the true bias, and
-     * [estimatedAccelerometerBiasY] will be equal to this value, otherwise
-     * [estimatedAccelerometerBiasY] will be the estimated bias after solving calibration, which
-     * will differ from [accelerometerInitialBiasY].
-     *
-     * @throws IllegalStateException if calibrator is currently running.
-     */
-    var accelerometerInitialBiasY: Double? = null
-        get() = field ?: initialBiasSeeder.accelerometer.y
-        @Throws(IllegalStateException::class)
-        set(value) {
-            check(!running)
-            field = value
-        }
-
-    /**
-     * Gets or sets z-coordinate of accelerometer bias used as an initial guess and expressed in
-     * meters per squared second (m/s^2).
-     * If not set explicitly, it is seeded once the calibrator starts from the bias reported by the
-     * first measurement of the sensor and expressed in NED coordinates. A value set explicitly
-     * takes precedence and is kept when the calibrator is started or reset.
-     * If [accelerometerSensorType] is
-     * [AccelerometerSensorType.ACCELEROMETER_UNCALIBRATED], this will be equal to
-     * the value used internally by the device as part of the accelerometer hardware calibration.
-     * If [accelerometerSensorType] is [AccelerometerSensorType.ACCELEROMETER], then
-     * accelerometer sensor measurements are assumed to be already bias compensated, and the initial
-     * bias is assumed to be zero.
-     * If [isAccelerometerGroundTruthInitialBias] is true, this is assumed to be the true bias, and
-     * [estimatedAccelerometerBiasZ] will be equal to this value, otherwise
-     * [estimatedAccelerometerBiasZ] will be the estimated bias after solving calibration, which
-     * will differ from [accelerometerInitialBiasZ].
-     *
-     * @throws IllegalStateException if calibrator is currently running.
-     */
-    var accelerometerInitialBiasZ: Double? = null
-        get() = field ?: initialBiasSeeder.accelerometer.z
-        @Throws(IllegalStateException::class)
-        set(value) {
-            check(!running)
-            field = value
-        }
 
     /**
      * Gets accelerometer X-coordinate of bias used as an initial guess.
@@ -1706,51 +1621,26 @@ class StaticIntervalAccelerometerCalibrator private constructor(
         )
 
     /**
-     * Starts calibrator.
-     * This method starts collecting accelerometer measurements.
-     * When calibrator is started, it begins with an initialization stage where accelerometer noise
-     * is estimated while device remains static. If no location is provided, during initialization
-     * gravity norm is also estimated.
-     * Once initialization is completed, calibrator determines intervals where device remains static
-     * when device has different poses, so that measurements are collected to solve calibration.
-     * If [solveCalibrationWhenEnoughMeasurements] is true, calibration is automatically solved
-     * once enough measurements are collected, otherwise a call to [calibrate] must be done to solve
-     * calibration.
+     * Starts the gravity norm estimator when gravity norm is not known from a location. It is
+     * started before measurements are collected, so that a missing gravity sensor leaves nothing
+     * running.
      *
-     * @throws IllegalStateException if calibrator is already running or a sensor is missing
-     * (either accelerometer or gravity if it is being used when no location is provided).
+     * @throws IllegalStateException if gravity sensor is missing.
      */
     @Throws(IllegalStateException::class)
-    override fun start() {
-        check(!running)
-
-        // gravity sensor is started first, so that a missing gravity sensor leaves nothing running
+    override fun startAuxiliaryEstimators() {
         if (isGravityNormEstimated) {
             gravityNormEstimator.start()
-        }
-
-        try {
-            super.start()
-        } catch (e: Exception) {
-            if (gravityNormEstimator.running) {
-                gravityNormEstimator.stop()
-            }
-            throw e
         }
     }
 
     /**
-     * Stops calibrator.
-     * When this is called, no more accelerometer or gravity measurements are collected.
-     *
-     * @param automatic true when stop occurs internally during measurement collection because
-     * enough measurements were collected, false when calling public [stop] method.
+     * Stops the gravity norm estimator if it is running.
      */
-    override fun internalStop(automatic: Boolean) {
+    override fun stopAuxiliaryEstimators() {
         if (gravityNormEstimator.running) {
             gravityNormEstimator.stop()
         }
-        super.internalStop(automatic)
     }
 
     /**

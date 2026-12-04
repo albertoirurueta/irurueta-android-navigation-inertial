@@ -17,19 +17,15 @@
 package com.irurueta.android.navigation.inertial.calibration
 
 import android.content.Context
-import android.os.Handler
-import android.util.Log
 import com.irurueta.algebra.Matrix
 import com.irurueta.android.navigation.inertial.calibration.intervals.IntervalDetector
 import com.irurueta.android.navigation.inertial.collectors.SensorDelay
 import com.irurueta.navigation.inertial.calibration.Triad
 import com.irurueta.navigation.inertial.calibration.intervals.TriadStaticIntervalDetector
 import com.irurueta.navigation.inertial.calibration.intervals.thresholdfactor.QualityScoreMapper
-import com.irurueta.navigation.NavigationException
 import com.irurueta.numerical.robust.RobustEstimatorMethod
 import com.irurueta.units.Measurement
 import com.irurueta.units.Time
-import java.util.concurrent.Executor
 
 /**
  * Base class for static interval calibrators, which detect static periods of sensor measurements
@@ -82,7 +78,7 @@ abstract class SingleSensorStaticIntervalCalibrator<
     var calibrationCompletedListener: OnCalibrationCompletedListener<C>?,
     var stoppedListener: OnStoppedListener<C>?,
     val qualityScoreMapper: QualityScoreMapper<R>
-) {
+) : BackgroundSolvingCalibrator() {
 
     /**
      * Listener used by interval detector to handle events when initialization starts.
@@ -144,49 +140,6 @@ abstract class SingleSensorStaticIntervalCalibrator<
     @Volatile
     var running: Boolean = false
         protected set
-
-    private val solveDispatcher = CalibrationSolveDispatcher()
-
-    private val solveLock = Any()
-
-    private val solveToken = ThreadLocal<Int>()
-
-    /**
-     * Indicates whether a calibration solve is currently in progress. A solve discarded by
-     * [stop] is not in progress.
-     * While solving, calibrator cannot be started and [solveExecutor] and [callbackHandler]
-     * cannot be changed.
-     */
-    val isSolving: Boolean
-        get() = solveDispatcher.solving
-
-    /**
-     * Gets or sets the executor where the (potentially slow) calibration solving is run, so that
-     * the thread where results are notified is never blocked.
-     * By default a single daemon thread is used, which is created on demand and released when
-     * calibrator is stopped while idle.
-     *
-     * @throws IllegalStateException if set while a solve is in progress.
-     */
-    var solveExecutor: Executor
-        get() = solveDispatcher.executor
-        @Throws(IllegalStateException::class)
-        set(value) {
-            solveDispatcher.executor = value
-        }
-
-    /**
-     * Gets or sets the handler where ready to solve, stopped, solving started, completed and
-     * error (when solving) events are notified. By default it is bound to the main looper.
-     *
-     * @throws IllegalStateException if set while a solve is in progress.
-     */
-    var callbackHandler: Handler
-        get() = solveDispatcher.handler
-        @Throws(IllegalStateException::class)
-        set(value) {
-            solveDispatcher.handler = value
-        }
 
     /**
      * Gets or sets length of number of samples to keep within the window being processed to
@@ -913,10 +866,11 @@ abstract class SingleSensorStaticIntervalCalibrator<
         check(!running)
         check(!isSolving)
 
+        // auxiliary estimators are started first, so that a missing sensor leaves nothing running
+        startAuxiliaryEstimators()
+
         // a cancelled solve that is still executing cannot publish into this run
-        synchronized(solveLock) {
-            reset()
-        }
+        resetForNewRun()
 
         running = true
         try {
@@ -924,6 +878,7 @@ abstract class SingleSensorStaticIntervalCalibrator<
         } catch (e: Exception) {
             // start must be atomic: leave nothing running or registered
             intervalDetector.stop()
+            stopAuxiliaryEstimators()
             running = false
             throw e
         }
@@ -940,15 +895,9 @@ abstract class SingleSensorStaticIntervalCalibrator<
      */
     fun stop() {
         // a solve in progress is discarded: its result is never notified nor exposed
-        synchronized(solveLock) {
-            val discarded = isSolving
-            solveDispatcher.cancel()
-            if (discarded) {
-                discardSolveResults()
-            }
-        }
+        discardSolveInProgress()
         internalStop(false)
-        solveDispatcher.shutdownIfIdle()
+        releaseSolveExecutorIfIdle()
     }
 
     /**
@@ -980,88 +929,48 @@ abstract class SingleSensorStaticIntervalCalibrator<
     }
 
     /**
-     * Solves calibration on [solveExecutor] while keeping track that a solve is in progress, so
-     * that it cannot be reentered nor calibrator started meanwhile.
+     * Starts estimators that run along with measurement collection (for instance gravity norm
+     * estimation). Called by [start] before measurements are collected. Does nothing by default.
      *
-     * @return true if solving has been started, false if a solve was already in progress.
+     * @throws IllegalStateException if a required sensor is missing.
      */
-    protected fun solve(): Boolean {
-        // a solve is checked, prepared and dispatched atomically, so that a second request (for
-        // instance calibrate() called from the ready listener when calibration is also solved
-        // automatically) cannot replace the internal calibrators of a solve already dispatched
-        synchronized(solveLock) {
-            if (isSolving) {
-                return false
-            }
+    @Throws(IllegalStateException::class)
+    protected open fun startAuxiliaryEstimators() {
+        // no auxiliary estimators by default
+    }
 
-            // internal calibrators are built now, so that settings changed after measurements were
-            // collected are taken into account
-            prepareToSolve()
+    /**
+     * Stops estimators started by [startAuxiliaryEstimators] that are still running. Called when
+     * calibrator stops or fails to start. Does nothing by default.
+     */
+    protected open fun stopAuxiliaryEstimators() {
+        // no auxiliary estimators by default
+    }
 
-            @Suppress("UNCHECKED_CAST")
-            val calibrator = this as C
-            return solveDispatcher.start({ token ->
-                solveToken.set(token)
-                try {
-                    internalCalibrate()
-                    true
-                } catch (e: NavigationException) {
-                    Log.e(this::class.qualifiedName, "Calibration estimation failed", e)
-                    false
-                } finally {
-                    solveToken.remove()
-                }
-            }, {
-                calibrationSolvingStartedListener?.onCalibrationSolvingStarted(calibrator)
-            }, { success ->
-                if (success) {
-                    calibrationCompletedListener?.onCalibrationCompleted(calibrator)
-                } else {
-                    errorListener?.onError(
-                        calibrator,
-                        CalibratorErrorReason.NUMERICAL_INSTABILITY_DURING_CALIBRATION
-                    )
-                }
-            })
+    /**
+     * Notifies that solving has started.
+     */
+    override fun notifySolvingStarted() {
+        @Suppress("UNCHECKED_CAST")
+        calibrationSolvingStartedListener?.onCalibrationSolvingStarted(this as C)
+    }
+
+    /**
+     * Notifies the outcome of a solve: completion, or a numerical instability error.
+     *
+     * @param success true if calibration was solved, false if a numerical error occurred.
+     */
+    override fun notifySolved(success: Boolean) {
+        @Suppress("UNCHECKED_CAST")
+        val calibrator = this as C
+        if (success) {
+            calibrationCompletedListener?.onCalibrationCompleted(calibrator)
+        } else {
+            errorListener?.onError(
+                calibrator,
+                CalibratorErrorReason.NUMERICAL_INSTABILITY_DURING_CALIBRATION
+            )
         }
-    }
-
-    /**
-     * Indicates whether the solve being executed on the current thread has been cancelled (by
-     * [stop]). Must only be called from [internalCalibrate].
-     *
-     * @return true if the solve has been cancelled and its results must not be published.
-     */
-    protected fun isSolveCancelled(): Boolean {
-        val token = solveToken.get() ?: return false
-        return solveDispatcher.isCancelled(token)
-    }
-
-    /**
-     * Publishes intermediate state of the solve being executed on the current thread, unless
-     * it has been cancelled. This cannot interleave with the reset made by [start], so a
-     * cancelled solve never writes into a later run.
-     *
-     * @param publication assignments to be made.
-     * @return true if the publication was made, false if the solve was cancelled.
-     */
-    protected fun publishUnlessSolveCancelled(publication: () -> Unit): Boolean {
-        synchronized(solveLock) {
-            if (isSolveCancelled()) {
-                return false
-            }
-            publication()
-            return true
-        }
-    }
-
-    /**
-     * Notifies an event on [callbackHandler] (immediately if already on its thread).
-     *
-     * @param event event to be notified.
-     */
-    protected fun notifyOnCallbackThread(event: () -> Unit) {
-        solveDispatcher.post(event)
     }
 
     /**
@@ -1075,6 +984,7 @@ abstract class SingleSensorStaticIntervalCalibrator<
      * when calling public [stop] method.
      */
     protected open fun internalStop(automatic: Boolean) {
+        stopAuxiliaryEstimators()
         intervalDetector.stop()
         running = false
 
@@ -1091,36 +1001,9 @@ abstract class SingleSensorStaticIntervalCalibrator<
     }
 
     /**
-     * Drops the internal calibrators of a solve that has been discarded by [stop], so that
-     * estimated values of a discarded solve are never exposed. Collected measurements are kept,
-     * so calibration can be solved again with [calibrate].
-     */
-    protected abstract fun discardSolveResults()
-
-    /**
-     * Builds the internal calibrators using collected measurements and current settings.
-     * This is executed on the thread starting the solve, right before [internalCalibrate] is
-     * dispatched to the solve executor.
-     *
-     * @throws IllegalStateException if no suitable calibrator can be built.
-     */
-    @Throws(IllegalStateException::class)
-    protected abstract fun prepareToSolve()
-
-    /**
-     * Internally solves calibration using collected measurements without checking pre-requisites
-     * (if either calibrator is already running or enough measurements are available).
-     * This is executed on [solveExecutor], so it must not notify listeners.
-     *
-     * @throws NavigationException if a numerical error occurs while solving.
-     */
-    @Throws(NavigationException::class)
-    protected abstract fun internalCalibrate()
-
-    /**
      * Resets calibrator to its initial state.
      */
-    protected open fun reset() {
+    override fun reset() {
         measurements.clear()
     }
 

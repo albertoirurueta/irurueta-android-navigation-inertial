@@ -42,7 +42,8 @@ import com.irurueta.units.MagneticFluxDensityUnit
  * Values explicitly set by the user take precedence over seeded values (see
  * [SeededTriad.isXExplicit]) and they are never touched by [reset].
  */
-internal class InitialBiasSeeder {
+internal class InitialBiasSeeder : AccelerometerInitialBias, GyroscopeInitialBias,
+    MagnetometerInitialHardIron {
 
     /**
      * Seeded accelerometer bias in NED coordinates expressed in meters per squared second
@@ -61,6 +62,75 @@ internal class InitialBiasSeeder {
      * magnetometer has not been seeded yet.
      */
     val magnetometer = SeededTriad()
+
+    /**
+     * Indicates whether explicit initial values cannot be changed at the moment (the calibrator is
+     * running). Set by the calibrator owning this seeder.
+     */
+    var isLocked: () -> Boolean = { false }
+
+    override var accelerometerInitialBiasX: Double?
+        get() = accelerometer.explicitX ?: accelerometer.x
+        set(value) {
+            checkUnlocked()
+            accelerometer.explicitX = value
+        }
+
+    override var accelerometerInitialBiasY: Double?
+        get() = accelerometer.explicitY ?: accelerometer.y
+        set(value) {
+            checkUnlocked()
+            accelerometer.explicitY = value
+        }
+
+    override var accelerometerInitialBiasZ: Double?
+        get() = accelerometer.explicitZ ?: accelerometer.z
+        set(value) {
+            checkUnlocked()
+            accelerometer.explicitZ = value
+        }
+
+    override var gyroscopeInitialBiasX: Double?
+        get() = gyroscope.explicitX ?: gyroscope.x
+        set(value) {
+            checkUnlocked()
+            gyroscope.explicitX = value
+        }
+
+    override var gyroscopeInitialBiasY: Double?
+        get() = gyroscope.explicitY ?: gyroscope.y
+        set(value) {
+            checkUnlocked()
+            gyroscope.explicitY = value
+        }
+
+    override var gyroscopeInitialBiasZ: Double?
+        get() = gyroscope.explicitZ ?: gyroscope.z
+        set(value) {
+            checkUnlocked()
+            gyroscope.explicitZ = value
+        }
+
+    override var magnetometerInitialHardIronX: Double?
+        get() = magnetometer.explicitX ?: magnetometer.x
+        set(value) {
+            checkUnlocked()
+            magnetometer.explicitX = value
+        }
+
+    override var magnetometerInitialHardIronY: Double?
+        get() = magnetometer.explicitY ?: magnetometer.y
+        set(value) {
+            checkUnlocked()
+            magnetometer.explicitY = value
+        }
+
+    override var magnetometerInitialHardIronZ: Double?
+        get() = magnetometer.explicitZ ?: magnetometer.z
+        set(value) {
+            checkUnlocked()
+            magnetometer.explicitZ = value
+        }
 
     private val nedAccelerometer = AccelerometerSensorMeasurement()
 
@@ -150,6 +220,10 @@ internal class InitialBiasSeeder {
         magnetometer.reset()
     }
 
+    private fun checkUnlocked() {
+        check(!isLocked())
+    }
+
     private companion object {
         fun microteslaToTesla(value: Float?): Double {
             return if (value != null) {
@@ -185,6 +259,27 @@ internal class InitialBiasSeeder {
          */
         val z: Double?
             get() = seeded?.get(2)
+
+        /**
+         * X-coordinate explicitly set by the user, or null if none. It takes precedence over
+         * the seeded one and is not cleared by [reset].
+         */
+        @Volatile
+        var explicitX: Double? = null
+
+        /**
+         * Y-coordinate explicitly set by the user, or null if none. It takes precedence over
+         * the seeded one and is not cleared by [reset].
+         */
+        @Volatile
+        var explicitY: Double? = null
+
+        /**
+         * Z-coordinate explicitly set by the user, or null if none. It takes precedence over
+         * the seeded one and is not cleared by [reset].
+         */
+        @Volatile
+        var explicitZ: Double? = null
 
         /**
          * Indicates whether the x-coordinate has been explicitly set by the user. Explicit values
