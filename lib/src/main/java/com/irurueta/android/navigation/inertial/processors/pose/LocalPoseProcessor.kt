@@ -408,6 +408,13 @@ class LocalPoseProcessor(
     private val specificForce = AccelerationTriad()
 
     /**
+     * Corrector used for the sample being processed. [measurementCorrector] is read once per
+     * sample and kept here, because it can be changed from another thread between the steps of
+     * one sample.
+     */
+    private var sampleCorrector: MeasurementCorrector? = null
+
+    /**
      * Gyroscope measurement converted to NED, reused between samples.
      */
     private val nedGyroscope = GyroscopeSensorMeasurement()
@@ -1085,6 +1092,7 @@ class LocalPoseProcessor(
         // or corrected when there is a corrector
         accelerometerMeasurement.toNed(nedMeasurement)
         val corrector = measurementCorrector
+        sampleCorrector = corrector
         if (corrector != null) {
             corrector.correct(nedMeasurement, specificForce)
         } else {
@@ -1362,7 +1370,9 @@ class LocalPoseProcessor(
         hasDetectorSample = true
         lastDetectorTimestamp = timestamp
 
-        val corrector = measurementCorrector
+        // the corrector readSample used for this sample, so that the specific force and the
+        // angular speed given to the detector are compensated in the same way
+        val corrector = sampleCorrector
         stationarityConfidence = if (corrector != null) {
             // specificForce is the corrected force of this same sample (see readSample)
             gyroscopeMeasurement.toNed(nedGyroscope)

@@ -1379,6 +1379,25 @@ class LocalPoseEstimatorTest {
     }
 
     @Test
+    fun calibration_whenNoiseProfileAndExplicitDefaultValuedSettings_keepsThem() {
+        // settings the caller passes are kept even when they equal the defaults
+        val estimator = LocalPoseEstimator(
+            context,
+            poseFilterSettings = PoseFilterSettings(),
+            stationarityDetectorSettings = StationarityDetectorSettings()
+        )
+
+        estimator.calibration = CalibrationResult(noise = NOISE)
+
+        assertEquals(PoseFilterSettings(), estimator.poseFilterSettings)
+        assertEquals(
+            StationarityDetectorSettings()
+                .copy(gravityNorm = estimator.poseProcessor().gravityNorm),
+            estimator.stationarityDetectorSettings
+        )
+    }
+
+    @Test
     fun calibration_whenNoiseProfileAndLocation_keepsDetectorLocation() {
         val estimator = LocalPoseEstimator(context, createLocation())
 

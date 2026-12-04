@@ -54,6 +54,18 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /**
+ * Default drift filter settings of [LocalPoseEstimator]. A single instance, so that the estimator
+ * can tell settings the caller did not give from settings the caller gave with default values.
+ */
+private val DEFAULT_POSE_FILTER_SETTINGS = PoseFilterSettings()
+
+/**
+ * Default stationarity detector settings of [LocalPoseEstimator]. A single instance, for the same
+ * reason as [DEFAULT_POSE_FILTER_SETTINGS].
+ */
+private val DEFAULT_STATIONARITY_DETECTOR_SETTINGS = StationarityDetectorSettings()
+
+/**
  * Estimates the 6DoF pose (attitude and position) of the device relative to where it started,
  * using only the sensors of the phone.
  *
@@ -269,8 +281,9 @@ class LocalPoseEstimator(
     val useWorldMagneticModel: Boolean = true,
     val worldMagneticModel: WorldMagneticModel? = null,
     val timestamp: Date? = null,
-    poseFilterSettings: PoseFilterSettings? = PoseFilterSettings(),
-    stationarityDetectorSettings: StationarityDetectorSettings = StationarityDetectorSettings(),
+    poseFilterSettings: PoseFilterSettings? = DEFAULT_POSE_FILTER_SETTINGS,
+    stationarityDetectorSettings: StationarityDetectorSettings =
+        DEFAULT_STATIONARITY_DETECTOR_SETTINGS,
     @Volatile var poseAvailableListener: OnPoseAvailableListener? = null,
     @Volatile var accuracyChangedListener: OnAccuracyChangedListener? = null
 ) {
@@ -379,8 +392,8 @@ class LocalPoseEstimator(
      * Android. Setting it corrects the measurements of the pose processor and of the attitude
      * processors with [CalibrationResult.toMeasurementCorrector] and, when the result carries a
      * noise profile, derives the drift filter and stationarity detector settings from it unless
-     * they were given explicitly at construction (settings equal to the defaults are considered
-     * not given). Setting `null` restores the settings given at construction.
+     * they were given explicitly at construction (settings passed by the caller are kept even
+     * when they equal the defaults). Setting `null` restores the settings given at construction.
      *
      * The pose processor is rebuilt, so the pose estimated so far is discarded; it is reset by
      * [start] anyway.
@@ -759,15 +772,15 @@ class LocalPoseEstimator(
         val noise = calibration?.noise
         val configuredFilter = configuredFilterSettings
         val filterSettings =
-            if (noise != null && configuredFilter != null &&
-                configuredFilter == PoseFilterSettings()
-            ) {
+            if (noise != null && configuredFilter === DEFAULT_POSE_FILTER_SETTINGS) {
                 noise.toPoseFilterSettings(configuredFilter)
             } else {
                 configuredFilter
             }
         val detectorSettings =
-            if (noise != null && configuredDetectorSettings == StationarityDetectorSettings()) {
+            if (noise != null &&
+                configuredDetectorSettings === DEFAULT_STATIONARITY_DETECTOR_SETTINGS
+            ) {
                 noise.toStationarityDetectorSettings(configuredDetectorSettings)
             } else {
                 configuredDetectorSettings

@@ -116,7 +116,8 @@ not finish. Conversions reuse the existing factories:
 |===
 
 When a `CalibrationResult` carrying a noise profile is set on a `LocalPoseEstimator`, the filter and detector settings
-are derived from it only if they were left at their defaults: settings given explicitly win. `KalmanAbsoluteAttitudeEstimator`
+are derived from it only if they were not given at construction: settings passed explicitly win, even when they equal
+the defaults. `KalmanAbsoluteAttitudeEstimator`
 takes its noise values from constructor arguments, so it offers a companion factory `fromCalibration(context,
 calibration, ...)` instead of a setter.
 
@@ -134,7 +135,7 @@ xref:ui/screens/CalibrationExperimentScreen.adoc[Calibration experiment screen])
 |===
 |Name |Default |Effect
 
-|`calibration` |`null` |Result applied by the estimator; `null` restores the Android-bias-only path.
+|`calibration` |`null` |Result applied by the estimator; `null` restores the Android-bias-only path. It cannot be changed while the estimator is running (`IllegalStateException`).
 |`CalibrationResult.accelerometer` / `gyroscope` / `magnetometer` |`null` |Blocks to correct; a missing block leaves that sensor with the compensation Android reports. Each block carries the `sensorType` it was solved with.
 |`timestampMillis`, `temperatureCelsius` |0, `null` |Metadata only; not used by the correction.
 |`noise` |`null` |Noise profile used to derive filter settings.

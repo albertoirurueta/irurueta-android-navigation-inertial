@@ -204,18 +204,21 @@ class GeomagneticAttitudeEstimator(
      * reach the internal processor. Null (default) restores the behaviour without any
      * calibration.
      *
-     * The corrector is published to the processor through a volatile property, so the value can
-     * be changed at any time, including while running, and takes effect on the next sample.
+     * It cannot be changed while the estimator is running: the processor keeps its state, and
+     * switching the compensation of the measurements in the middle of a run would show as a
+     * transient in the estimated attitude.
      *
      * Each sensor is corrected only when the result has a block for it; the others keep the
      * compensation Android reports. The result must have been solved with the sensor types this
      * estimator uses (see [CalibrationResult.requireSensorTypes]).
      *
+     * @throws IllegalStateException if set while the estimator is running.
      * @throws IllegalArgumentException if a calibrated sensor was solved with another sensor type.
      */
     var calibration: CalibrationResult? = null
-        @Throws(IllegalArgumentException::class)
+        @Throws(IllegalStateException::class, IllegalArgumentException::class)
         set(value) {
+            check(!running) { "calibration cannot be changed while the estimator is running" }
             value?.requireSensorTypes(
                 accelerometerSensorType = if (useAccelerometer) accelerometerSensorType else null,
                 magnetometerSensorType = magnetometerSensorType

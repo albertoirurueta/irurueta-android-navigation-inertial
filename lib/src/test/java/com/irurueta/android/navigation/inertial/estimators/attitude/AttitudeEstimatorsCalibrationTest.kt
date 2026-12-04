@@ -30,6 +30,7 @@ import com.irurueta.android.navigation.inertial.processors.attitude.KalmanAbsolu
 import com.irurueta.android.navigation.inertial.processors.attitude.RelativeGyroscopeAttitudeProcessor
 import com.irurueta.android.navigation.inertial.processors.correction.MeasurementCorrector
 import com.irurueta.android.testutils.getPrivateProperty
+import com.irurueta.android.testutils.setPrivateProperty
 import com.irurueta.navigation.inertial.calibration.AccelerationTriad
 import com.irurueta.units.AccelerationUnit
 import io.mockk.impl.annotations.MockK
@@ -235,6 +236,27 @@ class AttitudeEstimatorsCalibrationTest {
             accelerometer = AccelerometerCalibration(biasX = BIAS)
         )
         assertBiasCorrected(complementary.processor.measurementCorrector)
+    }
+
+    @Test
+    fun calibration_whenRunning_isRejected() {
+        val complementary = ComplementaryAttitudeEstimator(context)
+        complementary.setPrivateProperty("running", true)
+        assertThrows(IllegalStateException::class.java) {
+            complementary.calibration = calibration()
+        }
+        assertNull(complementary.calibration)
+        assertNull(complementary.processor.measurementCorrector)
+
+        val kalman = KalmanAbsoluteAttitudeEstimator(context)
+        kalman.setPrivateProperty("running", true)
+        assertThrows(IllegalStateException::class.java) { kalman.calibration = calibration() }
+        assertNull(kalman.calibration)
+
+        val geomagnetic = GeomagneticAttitudeEstimator(context)
+        geomagnetic.setPrivateProperty("running", true)
+        assertThrows(IllegalStateException::class.java) { geomagnetic.calibration = calibration() }
+        assertNull(geomagnetic.calibration)
     }
 
     private fun calibration(noise: SensorNoiseProfile? = null) = CalibrationResult(

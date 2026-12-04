@@ -60,7 +60,11 @@ import kotlin.math.abs
  * once in closed form (adjugate over determinant) when set; correcting a sample does not allocate
  * and the input and result triads may be the same instance.
  *
- * The instance is not thread safe.
+ * The instance is not thread safe: the setters and resets change the parameters in place. Set
+ * the parameters before giving the corrector to a processor and do not change them afterwards
+ * while that processor receives samples, or a sample could be corrected with parameters that are
+ * only partly updated. To change a calibration, build a new corrector and set it on the processor
+ * (its `measurementCorrector` property is volatile), which is what the estimators do.
  */
 class MeasurementCorrector {
 
