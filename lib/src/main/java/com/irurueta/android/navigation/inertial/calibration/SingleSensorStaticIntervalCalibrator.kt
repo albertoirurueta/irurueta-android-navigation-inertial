@@ -939,8 +939,14 @@ abstract class SingleSensorStaticIntervalCalibrator<
      * The default solve executor is released when idle.
      */
     fun stop() {
-        // a solve in progress is discarded: its result is never notified
-        solveDispatcher.cancel()
+        // a solve in progress is discarded: its result is never notified nor exposed
+        synchronized(solveLock) {
+            val discarded = isSolving
+            solveDispatcher.cancel()
+            if (discarded) {
+                discardSolveResults()
+            }
+        }
         internalStop(false)
         solveDispatcher.shutdownIfIdle()
     }
@@ -1083,6 +1089,13 @@ abstract class SingleSensorStaticIntervalCalibrator<
         }
         notifyOnCallbackThread { stoppedListener?.onStopped(calibrator) }
     }
+
+    /**
+     * Drops the internal calibrators of a solve that has been discarded by [stop], so that
+     * estimated values of a discarded solve are never exposed. Collected measurements are kept,
+     * so calibration can be solved again with [calibrate].
+     */
+    protected abstract fun discardSolveResults()
 
     /**
      * Builds the internal calibrators using collected measurements and current settings.

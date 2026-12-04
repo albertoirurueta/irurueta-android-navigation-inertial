@@ -2411,6 +2411,14 @@ class StaticIntervalGyroscopeCalibrator private constructor(
         )
 
     /**
+     * Drops the internal calibrators of a solve that has been discarded, so that its estimated
+     * values are never exposed.
+     */
+    override fun discardSolveResults() {
+        gyroscopeInternalCalibrator = null
+    }
+
+    /**
      * Builds the internal calibrators using collected measurements and current settings.
      * This is executed on the thread starting the solve.
      *

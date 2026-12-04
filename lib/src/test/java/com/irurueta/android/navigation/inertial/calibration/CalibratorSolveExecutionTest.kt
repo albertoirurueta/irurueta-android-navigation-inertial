@@ -42,6 +42,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -274,6 +275,64 @@ class CalibratorSolveExecutionTest {
         assertFalse(calibrator.isSolving)
 
         calibrator.stop()
+    }
+
+    @Test
+    fun stop_whenSolveInFlight_dropsInternalCalibratorSoDiscardedResultIsNotExposed() {
+        val solveEntered = CountDownLatch(1)
+        val releaseSolve = CountDownLatch(1)
+        val solveThread = AtomicReference<Thread>()
+        val calibrator = readyCalibrator()
+        val internalCalibrator = mockk<AccelerometerNonLinearCalibrator>()
+        every { internalCalibrator.calibrate() }.answers {
+            solveEntered.countDown()
+            releaseSolve.await(TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)
+        }
+        useInternalCalibrator(internalCalibrator)
+        calibrator.solveExecutor = Executor { work ->
+            Thread(work).also { solveThread.set(it) }.start()
+        }
+
+        assertTrue(calibrator.calibrate())
+        assertTrue(solveEntered.await(TIMEOUT_MILLIS, TimeUnit.MILLISECONDS))
+        assertSame(
+            internalCalibrator,
+            calibrator.getPrivateProperty("accelerometerInternalCalibrator")
+        )
+
+        calibrator.stop()
+
+        // the internal calibrator of the discarded solve is dropped at once
+        assertNull(calibrator.getPrivateProperty("accelerometerInternalCalibrator"))
+
+        releaseSolve.countDown()
+        solveThread.get().join(TIMEOUT_MILLIS)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        // and it stays dropped once the discarded solve finishes, while measurements are kept
+        assertNull(calibrator.getPrivateProperty("accelerometerInternalCalibrator"))
+        assertNull(calibrator.estimatedAccelerometerBiasX)
+        assertTrue(calibrator.isReadyToSolveCalibration)
+    }
+
+    @Test
+    fun stop_whenSolveCompleted_keepsInternalCalibrator() {
+        val calibrator = readyCalibrator()
+        val internalCalibrator = mockk<AccelerometerNonLinearCalibrator>()
+        justRun { internalCalibrator.calibrate() }
+        useInternalCalibrator(internalCalibrator)
+        calibrator.solveExecutor = Executor { it.run() }
+
+        assertTrue(calibrator.calibrate())
+        assertFalse(calibrator.isSolving)
+
+        calibrator.stop()
+
+        // results of a completed solve remain available after stopping
+        assertSame(
+            internalCalibrator,
+            calibrator.getPrivateProperty("accelerometerInternalCalibrator")
+        )
     }
 
     @Test
