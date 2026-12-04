@@ -444,5 +444,8 @@ for example `Agent({description: "Run StationarityDetectorTest", subagent_type: 
     entries for #17; four older unreleased lines that quoted `zuptScore` or the ZUPT statistics adjusted. `CLAUDE.md`:
     only the 6DoF bullet of "Known state" rewritten.
 - [ ] Task 12. Measure drift on a real device (manual, owner)
+  - Archived with this task open (2026-12-04): it needs a device and is done by the owner outside this plan. The
+    figures go in the marked slot of `docs/modules/ROOT/pages/stationarity-zero-updates.adoc`; issue #17 stays open
+    until they are recorded.
   - [ ] Task 12.1. Record rest for 60 s and move-0.5-m-and-stop for 30 s with the sample app and add the figures
     to the documentation. Not automatable here.
