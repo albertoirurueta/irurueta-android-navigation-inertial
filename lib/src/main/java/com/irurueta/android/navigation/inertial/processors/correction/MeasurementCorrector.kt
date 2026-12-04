@@ -16,6 +16,9 @@
 
 package com.irurueta.android.navigation.inertial.processors.correction
 
+import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorMeasurement
+import com.irurueta.android.navigation.inertial.collectors.measurements.GyroscopeSensorMeasurement
+import com.irurueta.android.navigation.inertial.collectors.measurements.MagnetometerSensorMeasurement
 import com.irurueta.navigation.inertial.calibration.AccelerationTriad
 import com.irurueta.navigation.inertial.calibration.AngularSpeedTriad
 import com.irurueta.navigation.inertial.calibration.MagneticFluxDensityTriad
@@ -75,6 +78,36 @@ class MeasurementCorrector {
 
     private val magnetometerInverse = identity()
 
+    private val zeroSpecificForce = AccelerationTriad()
+
+    /**
+     * Whether accelerometer parameters were set ([setAccelerometer]) and not reset. When `false`
+     * the measurement-level [correct] leaves the accelerometer as Android reports it.
+     */
+    var hasAccelerometer = false
+        private set
+
+    /**
+     * Whether gyroscope parameters were set ([setGyroscope]) and not reset. When `false` the
+     * measurement-level [correct] leaves the gyroscope as Android reports it.
+     */
+    var hasGyroscope = false
+        private set
+
+    /**
+     * Whether magnetometer parameters were set ([setMagnetometer]) and not reset. When `false`
+     * the measurement-level [correct] leaves the magnetometer as Android reports it.
+     */
+    var hasMagnetometer = false
+        private set
+
+    /**
+     * Whether the gyroscope g-dependent cross-bias matrix `Gg` has any non-zero value, in which
+     * case the gyroscope can only be corrected together with a specific force.
+     */
+    var hasGDependentCrossBias = false
+        private set
+
     /**
      * Sets the accelerometer parameters.
      *
@@ -94,6 +127,7 @@ class MeasurementCorrector {
         accelerometerBias[1] = biasY
         accelerometerBias[2] = biasZ
         inverse.copyInto(accelerometerInverse)
+        hasAccelerometer = true
     }
 
     /**
@@ -124,6 +158,8 @@ class MeasurementCorrector {
         gyroscopeBias[2] = biasZ
         inverse.copyInto(gyroscopeInverse)
         gg.copyInto(gyroscopeGg)
+        hasGDependentCrossBias = gg.any { it != 0.0 }
+        hasGyroscope = true
     }
 
     /**
@@ -145,6 +181,7 @@ class MeasurementCorrector {
         hardIron[1] = hardIronY
         hardIron[2] = hardIronZ
         inverse.copyInto(magnetometerInverse)
+        hasMagnetometer = true
     }
 
     /**
@@ -153,6 +190,7 @@ class MeasurementCorrector {
     fun resetAccelerometer() {
         accelerometerBias.fill(0.0)
         setIdentity(accelerometerInverse)
+        hasAccelerometer = false
     }
 
     /**
@@ -162,6 +200,8 @@ class MeasurementCorrector {
         gyroscopeBias.fill(0.0)
         gyroscopeGg.fill(0.0)
         setIdentity(gyroscopeInverse)
+        hasGDependentCrossBias = false
+        hasGyroscope = false
     }
 
     /**
@@ -170,6 +210,7 @@ class MeasurementCorrector {
     fun resetMagnetometer() {
         hardIron.fill(0.0)
         setIdentity(magnetometerInverse)
+        hasMagnetometer = false
     }
 
     /**
@@ -245,6 +286,81 @@ class MeasurementCorrector {
             fromTesla(m[3] * x + m[4] * y + m[5] * z, resultUnit),
             fromTesla(m[6] * x + m[7] * y + m[8] * z, resultUnit)
         )
+    }
+
+    /**
+     * Converts an accelerometer measurement into a triad, corrected with the accelerometer
+     * parameters when they were set ([hasAccelerometer]): the raw reading is used and the
+     * calibration bias replaces the one Android reports. Otherwise the measurement is converted as
+     * without a corrector, subtracting the bias Android reports, so that a calibration that does
+     * not cover this sensor never removes Android's own compensation.
+     *
+     * @param measurement accelerometer measurement, in the frame the parameters refer to (NED).
+     * @param result instance where the triad is stored.
+     * @return `true` if the calibration was applied, `false` if Android's compensation was kept.
+     */
+    fun correct(measurement: AccelerometerSensorMeasurement, result: AccelerationTriad): Boolean {
+        if (!hasAccelerometer) {
+            measurement.toTriad(result)
+            return false
+        }
+        measurement.toRawTriad(result)
+        correctAcceleration(result, result)
+        return true
+    }
+
+    /**
+     * Converts a gyroscope measurement into a triad, corrected with the gyroscope parameters when
+     * they were set ([hasGyroscope]). Otherwise the measurement is converted as without a
+     * corrector, subtracting the bias Android reports.
+     *
+     * The calibrated bias is solved together with `Gg`, so it is only valid when the g-dependent
+     * term `Gg·f` is removed too. When [specificForce] is `null` (no accelerometer sample goes with
+     * the gyroscope one) and `Gg` is not zero ([hasGDependentCrossBias]), the calibration is not
+     * applied and Android's compensation is kept, because Android's bias already absorbs the
+     * g-dependent term of a device at rest while the calibrated one does not.
+     *
+     * @param measurement gyroscope measurement, in the frame the parameters refer to (NED).
+     * @param specificForce specific force of the same sample (corrected when the accelerometer is
+     * calibrated), or `null` when there is none.
+     * @param result instance where the triad is stored.
+     * @return `true` if the calibration was applied, `false` if Android's compensation was kept.
+     */
+    fun correct(
+        measurement: GyroscopeSensorMeasurement,
+        specificForce: AccelerationTriad?,
+        result: AngularSpeedTriad
+    ): Boolean {
+        if (!hasGyroscope || (specificForce == null && hasGDependentCrossBias)) {
+            measurement.toTriad(result)
+            return false
+        }
+        measurement.toRawTriad(result)
+        correctAngularSpeed(result, specificForce ?: zeroSpecificForce, result)
+        return true
+    }
+
+    /**
+     * Converts a magnetometer measurement into a triad, corrected with the magnetometer parameters
+     * when they were set ([hasMagnetometer]). Otherwise the measurement is converted as without a
+     * corrector, subtracting the hard iron Android reports. The unit of the measurement
+     * (microtesla) is kept.
+     *
+     * @param measurement magnetometer measurement, in the frame the parameters refer to (NED).
+     * @param result instance where the triad is stored.
+     * @return `true` if the calibration was applied, `false` if Android's compensation was kept.
+     */
+    fun correct(
+        measurement: MagnetometerSensorMeasurement,
+        result: MagneticFluxDensityTriad
+    ): Boolean {
+        if (!hasMagnetometer) {
+            measurement.toTriad(result)
+            return false
+        }
+        measurement.toRawTriad(result)
+        correctMagneticFlux(result, result)
+        return true
     }
 
     private fun toSiAcceleration(value: Double, unit: AccelerationUnit) =

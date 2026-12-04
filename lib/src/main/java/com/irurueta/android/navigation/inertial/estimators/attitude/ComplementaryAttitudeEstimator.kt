@@ -246,9 +246,21 @@ class ComplementaryAttitudeEstimator(
      *
      * The corrector is published to the processor through a volatile property, so the value can
      * be changed at any time, including while running, and takes effect on the next sample.
+     *
+     * Each sensor is corrected only when the result has a block for it; the others keep the
+     * compensation Android reports. The result must have been solved with the sensor types this
+     * estimator uses (see [CalibrationResult.requireSensorTypes]).
+     *
+     * @throws IllegalArgumentException if a calibrated sensor was solved with another sensor type.
      */
     var calibration: CalibrationResult? = null
+        @Throws(IllegalArgumentException::class)
         set(value) {
+            value?.requireSensorTypes(
+                if (useAccelerometer) accelerometerSensorType else null,
+                gyroscopeSensorType,
+                magnetometerSensorType
+            )
             field = value
             val corrector = value?.toMeasurementCorrector()
             processor.measurementCorrector = corrector

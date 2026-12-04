@@ -21,6 +21,7 @@ import android.location.Location
 import android.os.SystemClock
 import com.irurueta.android.navigation.inertial.calibration.AccelerometerCalibration
 import com.irurueta.android.navigation.inertial.calibration.CalibrationResult
+import com.irurueta.android.navigation.inertial.calibration.MagnetometerCalibration
 import com.irurueta.android.navigation.inertial.calibration.noise.SensorNoiseProfile
 import com.irurueta.android.navigation.inertial.collectors.AccelerometerGyroscopeAndMagnetometerSyncedSensorCollector
 import com.irurueta.android.navigation.inertial.collectors.AttitudeAccelerometerAndGyroscopeSyncedSensorCollector
@@ -1223,6 +1224,27 @@ class LocalPoseEstimatorTest {
             assertEquals(initialLatitude, restarted.latitude, MIN_ANGLE_DRIFT)
             assertEquals(initialLongitude, restarted.longitude, MIN_ANGLE_DRIFT)
         }
+    }
+
+    @Test
+    fun calibration_whenSolvedWithAnotherSensorType_throwsIllegalArgumentException() {
+        val estimator = LocalPoseEstimator(
+            context,
+            accelerometerSensorType = AccelerometerSensorType.ACCELEROMETER
+        )
+
+        assertThrows(IllegalArgumentException::class.java) {
+            estimator.calibration = CalibrationResult(accelerometer = AccelerometerCalibration())
+        }
+        assertNull(estimator.calibration)
+
+        // the magnetometer is not used with the rotation vector, so its type is not checked
+        estimator.calibration = CalibrationResult(
+            magnetometer = MagnetometerCalibration(
+                sensorType = MagnetometerSensorType.MAGNETOMETER
+            )
+        )
+        assertNotNull(estimator.calibration)
     }
 
     @Test

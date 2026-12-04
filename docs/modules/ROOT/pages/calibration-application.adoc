@@ -73,9 +73,28 @@ of the calibrators), and the zero matrix for `Gg`.
 == Replacing Android's bias
 
 Android defines `uncalibrated = calibrated + bias`, and the library normally compensates `uncalibrated - bias` with the
-bias reported by Android (see xref:sensor-collectors.adoc[Sensor collectors]). With a corrector set that bias is *not*
-subtracted any more: the calibration bias replaces it, because the calibrator already used the Android bias only as its
-initial guess. Without a corrector (`calibration = null`) the behaviour is unchanged.
+bias reported by Android (see xref:sensor-collectors.adoc[Sensor collectors]). For a sensor the calibration covers, that
+bias is *not* subtracted any more: the calibration bias replaces it, because the calibrator already used the Android
+bias only as its initial guess. Without a corrector (`calibration = null`) the behaviour is unchanged.
+
+The replacement is decided per sensor (`MeasurementCorrector.correct`):
+
+* A sensor *without* a block in the `CalibrationResult` keeps the compensation Android reports. An accelerometer-only
+  result therefore leaves the gyroscope bias and the magnetometer hard iron of Android in place.
+* The calibrated gyroscope bias is solved together with `Gg`, so it is only valid when the g-dependent term
+  stem:[G_g f] is removed too. When no specific force goes with the gyroscope sample (gyroscope-only estimators, or a
+  gravity sensor instead of the accelerometer) and `Gg` is not zero, the gyroscope calibration is not applied and
+  Android's bias is kept: that bias already absorbs the g-dependent term of a device at rest, the calibrated one does
+  not. With a zero `Gg` the gyroscope is corrected without a specific force.
+
+== Sensor types
+
+A bias solved from an uncalibrated sensor type includes the bias Android removes in the calibrated type. Applying it to
+measurements of the calibrated type would subtract that bias twice. Each block of a `CalibrationResult` therefore
+records the sensor type it was solved with (`sensorType`, saved with the result), and the estimators reject, with
+`IllegalArgumentException`, a result whose calibrated sensors do not match the sensor types they use
+(`CalibrationResult.requireSensorTypes`). Sensors the estimator does not use, or the result does not calibrate, are not
+checked.
 
 In `LocalPoseProcessor` the stationarity detector and the error-state filter see the corrected data. The filter keeps
 estimating an accelerometer bias; with a calibration that state is the residual after the correction.
@@ -116,7 +135,7 @@ xref:ui/screens/CalibrationExperimentScreen.adoc[Calibration experiment screen])
 |Name |Default |Effect
 
 |`calibration` |`null` |Result applied by the estimator; `null` restores the Android-bias-only path.
-|`CalibrationResult.accelerometer` / `gyroscope` / `magnetometer` |`null` |Blocks to correct; a missing block leaves that sensor uncorrected.
+|`CalibrationResult.accelerometer` / `gyroscope` / `magnetometer` |`null` |Blocks to correct; a missing block leaves that sensor with the compensation Android reports. Each block carries the `sensorType` it was solved with.
 |`timestampMillis`, `temperatureCelsius` |0, `null` |Metadata only; not used by the correction.
 |`noise` |`null` |Noise profile used to derive filter settings.
 |===
@@ -131,8 +150,8 @@ xref:ui/screens/CalibrationExperimentScreen.adoc[Calibration experiment screen])
   reported covariance is oversized.
 * The gyroscope-only calibrator needs the accelerometer bias and `Ma`, and the simulator injects no gyroscope
   g-dependent term, so `Gg` is not validated.
-* A calibration is valid for the sensor, rate and device it was measured on; there is no check that it matches the
-  estimator it is given to.
+* A calibration is valid for the sensor, rate and device it was measured on. Only the sensor type (calibrated or
+  uncalibrated) is checked against the estimator it is given to.
 * Everything measured so far is simulation; see xref:calibration-experiment.adoc[Calibration experiment].
 
 == References

@@ -122,8 +122,7 @@ class AccelerometerGravityProcessor(
         measurement.toNed(nedMeasurement)
         val corrector = measurementCorrector
         if (corrector != null) {
-            nedMeasurement.toRawTriad(filterInput)
-            corrector.correctAcceleration(filterInput, filterInput)
+            corrector.correct(nedMeasurement, filterInput)
         } else {
             nedMeasurement.toTriad(filterInput)
         }

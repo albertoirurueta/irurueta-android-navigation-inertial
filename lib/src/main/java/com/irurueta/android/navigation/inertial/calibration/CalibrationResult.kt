@@ -17,6 +17,9 @@ package com.irurueta.android.navigation.inertial.calibration
 
 import com.irurueta.algebra.Matrix
 import com.irurueta.android.navigation.inertial.calibration.noise.SensorNoiseProfile
+import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorType
+import com.irurueta.android.navigation.inertial.collectors.measurements.GyroscopeSensorType
+import com.irurueta.android.navigation.inertial.collectors.measurements.MagnetometerSensorType
 import com.irurueta.android.navigation.inertial.processors.correction.MeasurementCorrector
 import java.io.InputStream
 import java.io.OutputStream
@@ -45,13 +48,17 @@ private val IDENTITY: List<Double> = listOf(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0
  * @property biasZ bias along the z axis in m/s². Must be finite.
  * @property ma scale factor and cross coupling matrix (dimensionless), 9 finite values in row-major
  * order (xx, xy, xz, yx, yy, yz, zx, zy, zz). Defaults to the identity.
+ * @property sensorType sensor type the parameters were solved with. A bias solved from the
+ * uncalibrated type includes the bias Android removes in the calibrated type, so the parameters are
+ * only valid for measurements of this same type (see [CalibrationResult.requireSensorTypes]).
  * @throws IllegalArgumentException if any value is not finite or `ma` does not have 9 values.
  */
 data class AccelerometerCalibration(
     val biasX: Double = 0.0,
     val biasY: Double = 0.0,
     val biasZ: Double = 0.0,
-    val ma: List<Double> = IDENTITY
+    val ma: List<Double> = IDENTITY,
+    val sensorType: AccelerometerSensorType = AccelerometerSensorType.ACCELEROMETER_UNCALIBRATED
 ) {
     init {
         requireFinite(biasX, "biasX")
@@ -71,6 +78,9 @@ data class AccelerometerCalibration(
  * order. Defaults to the identity.
  * @property gg g-sensitivity matrix in (rad/s)/(m/s²), 9 finite values in row-major order. Defaults
  * to zero.
+ * @property sensorType sensor type the parameters were solved with. A bias solved from the
+ * uncalibrated type includes the bias Android removes in the calibrated type, so the parameters are
+ * only valid for measurements of this same type (see [CalibrationResult.requireSensorTypes]).
  * @throws IllegalArgumentException if any value is not finite or a matrix does not have 9 values.
  */
 data class GyroscopeCalibration(
@@ -78,7 +88,8 @@ data class GyroscopeCalibration(
     val biasY: Double = 0.0,
     val biasZ: Double = 0.0,
     val mg: List<Double> = IDENTITY,
-    val gg: List<Double> = List(MATRIX_SIZE) { 0.0 }
+    val gg: List<Double> = List(MATRIX_SIZE) { 0.0 },
+    val sensorType: GyroscopeSensorType = GyroscopeSensorType.GYROSCOPE_UNCALIBRATED
 ) {
     init {
         requireFinite(biasX, "biasX")
@@ -97,13 +108,17 @@ data class GyroscopeCalibration(
  * @property hardIronZ hard iron along the z axis in tesla. Must be finite.
  * @property mm soft iron matrix (dimensionless), 9 finite values in row-major order. Defaults to the
  * identity.
+ * @property sensorType sensor type the parameters were solved with. A bias solved from the
+ * uncalibrated type includes the bias Android removes in the calibrated type, so the parameters are
+ * only valid for measurements of this same type (see [CalibrationResult.requireSensorTypes]).
  * @throws IllegalArgumentException if any value is not finite or `mm` does not have 9 values.
  */
 data class MagnetometerCalibration(
     val hardIronX: Double = 0.0,
     val hardIronY: Double = 0.0,
     val hardIronZ: Double = 0.0,
-    val mm: List<Double> = IDENTITY
+    val mm: List<Double> = IDENTITY,
+    val sensorType: MagnetometerSensorType = MagnetometerSensorType.MAGNETOMETER_UNCALIBRATED
 ) {
     init {
         requireFinite(hardIronX, "hardIronX")
@@ -157,15 +172,18 @@ data class CalibrationResult(
         accelerometer?.let {
             putVector(p, "accelerometer.bias", it.biasX, it.biasY, it.biasZ)
             putMatrix(p, "accelerometer.ma", it.ma)
+            p.setProperty(KEY_ACCELEROMETER_TYPE, it.sensorType.name)
         }
         gyroscope?.let {
             putVector(p, "gyroscope.bias", it.biasX, it.biasY, it.biasZ)
             putMatrix(p, "gyroscope.mg", it.mg)
             putMatrix(p, "gyroscope.gg", it.gg)
+            p.setProperty(KEY_GYROSCOPE_TYPE, it.sensorType.name)
         }
         magnetometer?.let {
             putVector(p, "magnetometer.hardIron", it.hardIronX, it.hardIronY, it.hardIronZ)
             putMatrix(p, "magnetometer.mm", it.mm)
+            p.setProperty(KEY_MAGNETOMETER_TYPE, it.sensorType.name)
         }
         noise?.let {
             putOptional(p, "noise.accelerometerStandardDeviation", it.accelerometerStandardDeviation)
@@ -188,10 +206,48 @@ data class CalibrationResult(
     }
 
     /**
+     * Checks that every calibrated sensor of this result was solved with the sensor type it is going
+     * to be applied to.
+     *
+     * Android defines `uncalibrated = calibrated + bias`. A bias solved from the uncalibrated type
+     * therefore includes the bias Android removes in the calibrated type, and applying it to
+     * calibrated measurements would subtract that bias twice (and the other way round it would
+     * not be subtracted at all). Estimators call this when a calibration is set.
+     *
+     * @param accelerometerSensorType accelerometer type the result will be applied to, or `null`
+     * when no accelerometer is used.
+     * @param gyroscopeSensorType gyroscope type the result will be applied to, or `null` when no
+     * gyroscope is used.
+     * @param magnetometerSensorType magnetometer type the result will be applied to, or `null` when
+     * no magnetometer is used.
+     * @throws IllegalArgumentException if a sensor that is both calibrated and used has a
+     * different type.
+     */
+    @Throws(IllegalArgumentException::class)
+    fun requireSensorTypes(
+        accelerometerSensorType: AccelerometerSensorType? = null,
+        gyroscopeSensorType: GyroscopeSensorType? = null,
+        magnetometerSensorType: MagnetometerSensorType? = null
+    ) {
+        val a = accelerometer?.sensorType
+        require(a == null || accelerometerSensorType == null || a == accelerometerSensorType) {
+            "accelerometer calibration was solved with $a, not $accelerometerSensorType"
+        }
+        val g = gyroscope?.sensorType
+        require(g == null || gyroscopeSensorType == null || g == gyroscopeSensorType) {
+            "gyroscope calibration was solved with $g, not $gyroscopeSensorType"
+        }
+        val m = magnetometer?.sensorType
+        require(m == null || magnetometerSensorType == null || m == magnetometerSensorType) {
+            "magnetometer calibration was solved with $m, not $magnetometerSensorType"
+        }
+    }
+
+    /**
      * Builds a [MeasurementCorrector] applying this calibration.
      *
-     * Sensors without a calibration block keep the neutral (identity / zero) parameters of the
-     * corrector. Values are in NED and SI units (m/s², rad/s, tesla), as expected by the corrector.
+     * Sensors without a calibration block are not set in the corrector, so its measurement-level
+     * `correct` methods keep for them the compensation Android reports. Values are in NED and SI units (m/s², rad/s, tesla), as expected by the corrector.
      *
      * @return a new corrector.
      * @throws IllegalArgumentException if any scale factor and cross coupling matrix is singular.
@@ -221,6 +277,9 @@ data class CalibrationResult(
         private const val KEY_VERSION = "version"
         private const val KEY_TIMESTAMP = "timestampMillis"
         private const val KEY_TEMPERATURE = "temperatureCelsius"
+        private const val KEY_ACCELEROMETER_TYPE = "accelerometer.sensorType"
+        private const val KEY_GYROSCOPE_TYPE = "gyroscope.sensorType"
+        private const val KEY_MAGNETOMETER_TYPE = "magnetometer.sensorType"
 
         /**
          * Restores a result from flat properties.
@@ -240,19 +299,32 @@ data class CalibrationResult(
                 }.toLong()
                 val accelerometer = if (properties.containsKey("accelerometer.biasX")) {
                     val b = getVector(properties, "accelerometer.bias")
-                    AccelerometerCalibration(b[0], b[1], b[2], getMatrix(properties, "accelerometer.ma"))
+                    AccelerometerCalibration(
+                        b[0], b[1], b[2],
+                        getMatrix(properties, "accelerometer.ma"),
+                        enumValueOf<AccelerometerSensorType>(
+                            getString(properties, KEY_ACCELEROMETER_TYPE)
+                        )
+                    )
                 } else null
                 val gyroscope = if (properties.containsKey("gyroscope.biasX")) {
                     val b = getVector(properties, "gyroscope.bias")
                     GyroscopeCalibration(
                         b[0], b[1], b[2],
                         getMatrix(properties, "gyroscope.mg"),
-                        getMatrix(properties, "gyroscope.gg")
+                        getMatrix(properties, "gyroscope.gg"),
+                        enumValueOf<GyroscopeSensorType>(getString(properties, KEY_GYROSCOPE_TYPE))
                     )
                 } else null
                 val magnetometer = if (properties.containsKey("magnetometer.hardIronX")) {
                     val b = getVector(properties, "magnetometer.hardIron")
-                    MagnetometerCalibration(b[0], b[1], b[2], getMatrix(properties, "magnetometer.mm"))
+                    MagnetometerCalibration(
+                        b[0], b[1], b[2],
+                        getMatrix(properties, "magnetometer.mm"),
+                        enumValueOf<MagnetometerSensorType>(
+                            getString(properties, KEY_MAGNETOMETER_TYPE)
+                        )
+                    )
                 } else null
                 val noiseKeys = properties.stringPropertyNames().any { it.startsWith("noise.") }
                 val noise = if (noiseKeys) {
@@ -316,7 +388,8 @@ data class CalibrationResult(
                 calibrator.estimatedAccelerometerBiasX,
                 calibrator.estimatedAccelerometerBiasY,
                 calibrator.estimatedAccelerometerBiasZ,
-                calibrator.estimatedAccelerometerMa
+                calibrator.estimatedAccelerometerMa,
+                calibrator.accelerometerSensorType
             ) ?: return null
             return CalibrationResult(
                 accelerometer = accelerometer,
@@ -351,7 +424,8 @@ data class CalibrationResult(
                 calibrator.estimatedGyroscopeBiasY,
                 calibrator.estimatedGyroscopeBiasZ,
                 calibrator.estimatedGyroscopeMg,
-                calibrator.estimatedGyroscopeGg
+                calibrator.estimatedGyroscopeGg,
+                calibrator.gyroscopeSensorType
             ) ?: return null
             return CalibrationResult(
                 gyroscope = gyroscope,
@@ -385,7 +459,8 @@ data class CalibrationResult(
                 calibrator.estimatedMagnetometerHardIronX,
                 calibrator.estimatedMagnetometerHardIronY,
                 calibrator.estimatedMagnetometerHardIronZ,
-                calibrator.estimatedMagnetometerMm
+                calibrator.estimatedMagnetometerMm,
+                calibrator.magnetometerSensorType
             ) ?: return null
             return CalibrationResult(
                 magnetometer = magnetometer,
@@ -418,14 +493,16 @@ data class CalibrationResult(
                 calibrator.estimatedAccelerometerBiasX,
                 calibrator.estimatedAccelerometerBiasY,
                 calibrator.estimatedAccelerometerBiasZ,
-                calibrator.estimatedAccelerometerMa
+                calibrator.estimatedAccelerometerMa,
+                calibrator.accelerometerSensorType
             ) ?: return null
             val gyroscope = gyroscopeOf(
                 calibrator.estimatedGyroscopeBiasX,
                 calibrator.estimatedGyroscopeBiasY,
                 calibrator.estimatedGyroscopeBiasZ,
                 calibrator.estimatedGyroscopeMg,
-                calibrator.estimatedGyroscopeGg
+                calibrator.estimatedGyroscopeGg,
+                calibrator.gyroscopeSensorType
             ) ?: return null
             return CalibrationResult(
                 accelerometer = accelerometer,
@@ -460,20 +537,23 @@ data class CalibrationResult(
                 calibrator.estimatedAccelerometerBiasX,
                 calibrator.estimatedAccelerometerBiasY,
                 calibrator.estimatedAccelerometerBiasZ,
-                calibrator.estimatedAccelerometerMa
+                calibrator.estimatedAccelerometerMa,
+                calibrator.accelerometerSensorType
             ) ?: return null
             val gyroscope = gyroscopeOf(
                 calibrator.estimatedGyroscopeBiasX,
                 calibrator.estimatedGyroscopeBiasY,
                 calibrator.estimatedGyroscopeBiasZ,
                 calibrator.estimatedGyroscopeMg,
-                calibrator.estimatedGyroscopeGg
+                calibrator.estimatedGyroscopeGg,
+                calibrator.gyroscopeSensorType
             ) ?: return null
             val magnetometer = magnetometerOf(
                 calibrator.estimatedMagnetometerHardIronX,
                 calibrator.estimatedMagnetometerHardIronY,
                 calibrator.estimatedMagnetometerHardIronZ,
-                calibrator.estimatedMagnetometerMm
+                calibrator.estimatedMagnetometerMm,
+                calibrator.magnetometerSensorType
             ) ?: return null
             return CalibrationResult(
                 accelerometer = accelerometer,
@@ -489,13 +569,14 @@ data class CalibrationResult(
             biasX: Double?,
             biasY: Double?,
             biasZ: Double?,
-            ma: Matrix?
+            ma: Matrix?,
+            sensorType: AccelerometerSensorType
         ): AccelerometerCalibration? {
             val m = identityPlus(ma)
             if (biasX == null || biasY == null || biasZ == null || m == null) {
                 return null
             }
-            return finiteOrNull { AccelerometerCalibration(biasX, biasY, biasZ, m) }
+            return finiteOrNull { AccelerometerCalibration(biasX, biasY, biasZ, m, sensorType) }
         }
 
         private fun gyroscopeOf(
@@ -503,27 +584,30 @@ data class CalibrationResult(
             biasY: Double?,
             biasZ: Double?,
             mg: Matrix?,
-            gg: Matrix?
+            gg: Matrix?,
+            sensorType: GyroscopeSensorType
         ): GyroscopeCalibration? {
             val m = identityPlus(mg)
             if (biasX == null || biasY == null || biasZ == null || m == null) {
                 return null
             }
             val g = rowMajor(gg) ?: List(MATRIX_SIZE) { 0.0 }
-            return finiteOrNull { GyroscopeCalibration(biasX, biasY, biasZ, m, g) }
+            return finiteOrNull { GyroscopeCalibration(biasX, biasY, biasZ, m, g, sensorType) }
         }
 
         private fun magnetometerOf(
             hardIronX: Double?,
             hardIronY: Double?,
             hardIronZ: Double?,
-            mm: Matrix?
+            mm: Matrix?,
+            sensorType: MagnetometerSensorType
         ): MagnetometerCalibration? {
             val m = identityPlus(mm)
             if (hardIronX == null || hardIronY == null || hardIronZ == null || m == null) {
                 return null
             }
-            return finiteOrNull { MagnetometerCalibration(hardIronX, hardIronY, hardIronZ, m) }
+            return finiteOrNull { MagnetometerCalibration(hardIronX, hardIronY, hardIronZ, m, sensorType)
+            }
         }
 
         private fun <T> finiteOrNull(block: () -> T): T? =
@@ -556,6 +640,9 @@ data class CalibrationResult(
         private fun putOptional(p: Properties, key: String, value: Double?) {
             value?.let { p.setProperty(key, it.toString()) }
         }
+
+        private fun getString(p: Properties, key: String): String =
+            requireNotNull(p.getProperty(key)) { "Missing $key" }
 
         private fun getRequired(p: Properties, key: String): Double {
             val v = requireNotNull(p.getProperty(key)) { "Missing $key" }

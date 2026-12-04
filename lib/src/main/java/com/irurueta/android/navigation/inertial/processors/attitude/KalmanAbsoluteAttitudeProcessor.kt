@@ -1790,8 +1790,7 @@ class KalmanAbsoluteAttitudeProcessor(
         ) {
             measurement.toNed(nedMeasurement)
             if (corrector != null) {
-                nedMeasurement.toRawTriad(result)
-                corrector.correctAcceleration(result, result)
+                corrector.correct(nedMeasurement, result)
             } else {
                 nedMeasurement.toTriad(result)
             }
@@ -1817,8 +1816,7 @@ class KalmanAbsoluteAttitudeProcessor(
         ) {
             measurement.toNed(nedMeasurement)
             if (corrector != null) {
-                nedMeasurement.toRawTriad(result)
-                corrector.correctAngularSpeed(result, specificForce, result)
+                corrector.correct(nedMeasurement, specificForce, result)
             } else {
                 nedMeasurement.toTriad(result)
             }
@@ -1842,8 +1840,7 @@ class KalmanAbsoluteAttitudeProcessor(
         ) {
             measurement.toNed(nedMeasurement)
             if (corrector != null) {
-                nedMeasurement.toRawTriad(result)
-                corrector.correctMagneticFlux(result, result)
+                corrector.correct(nedMeasurement, result)
             } else {
                 nedMeasurement.toTriad(result)
             }

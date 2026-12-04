@@ -174,8 +174,9 @@ import kotlin.math.sqrt
  * reports is not subtracted again, the corrector replaces it). The same corrected specific force
  * feeds the mechanisation, the covariance propagation and the stationarity detector. The detector
  * also receives the corrected angular speed `ω = Mg⁻¹ (ω_raw − b_g − Gg f)`, computed with the
- * corrected specific force of the same sample. Without a corrector nothing changes: the
- * measurements are compensated by the bias Android reports only.
+ * corrected specific force of the same sample. A sensor the corrector has no parameters for keeps
+ * the bias Android reports. Without a corrector nothing changes: the measurements are compensated
+ * by the bias Android reports only.
  *
  * **Interaction with the filter.** The accelerometer-bias state of the Kalman filter (see
  * [getAccelerometerBias]) is estimated on top of the corrected specific force, so with a
@@ -1085,8 +1086,7 @@ class LocalPoseProcessor(
         accelerometerMeasurement.toNed(nedMeasurement)
         val corrector = measurementCorrector
         if (corrector != null) {
-            nedMeasurement.toRawTriad(specificForce)
-            corrector.correctAcceleration(specificForce, specificForce)
+            corrector.correct(nedMeasurement, specificForce)
         } else {
             nedMeasurement.toTriad(specificForce)
         }
@@ -1366,8 +1366,7 @@ class LocalPoseProcessor(
         stationarityConfidence = if (corrector != null) {
             // specificForce is the corrected force of this same sample (see readSample)
             gyroscopeMeasurement.toNed(nedGyroscope)
-            nedGyroscope.toRawTriad(angularSpeed)
-            corrector.correctAngularSpeed(angularSpeed, specificForce, angularSpeed)
+            corrector.correct(nedGyroscope, specificForce, angularSpeed)
             detector.process(
                 specificForce.valueX,
                 specificForce.valueY,

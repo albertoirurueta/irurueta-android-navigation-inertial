@@ -22,6 +22,8 @@ import com.irurueta.android.navigation.inertial.calibration.CalibrationResult
 import com.irurueta.android.navigation.inertial.calibration.GyroscopeCalibration
 import com.irurueta.android.navigation.inertial.calibration.MagnetometerCalibration
 import com.irurueta.android.navigation.inertial.calibration.noise.SensorNoiseProfile
+import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorType
+import com.irurueta.android.navigation.inertial.collectors.measurements.GyroscopeSensorType
 import com.irurueta.android.navigation.inertial.processors.attitude.AccelerometerGravityProcessor
 import com.irurueta.android.navigation.inertial.processors.attitude.ComplementaryAttitudeProcessor
 import com.irurueta.android.navigation.inertial.processors.attitude.KalmanAbsoluteAttitudeProcessor
@@ -36,6 +38,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
 import org.junit.Rule
 import org.junit.Test
 
@@ -206,6 +209,32 @@ class AttitudeEstimatorsCalibrationTest {
             estimator.magnetometerNoiseStandardDeviation,
             0.0
         )
+    }
+
+    @Test
+    fun calibration_whenSolvedWithAnotherSensorType_isRejected() {
+        val kalman = KalmanAbsoluteAttitudeEstimator(
+            context,
+            accelerometerSensorType = AccelerometerSensorType.ACCELEROMETER
+        )
+        assertThrows(IllegalArgumentException::class.java) { kalman.calibration = calibration() }
+        assertNull(kalman.calibration)
+
+        val complementary = ComplementaryAttitudeEstimator(
+            context,
+            gyroscopeSensorType = GyroscopeSensorType.GYROSCOPE
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            complementary.calibration = calibration()
+        }
+        assertNull(complementary.calibration)
+        assertNull(complementary.processor.measurementCorrector)
+
+        // a sensor the result does not calibrate is not checked
+        complementary.calibration = CalibrationResult(
+            accelerometer = AccelerometerCalibration(biasX = BIAS)
+        )
+        assertBiasCorrected(complementary.processor.measurementCorrector)
     }
 
     private fun calibration(noise: SensorNoiseProfile? = null) = CalibrationResult(

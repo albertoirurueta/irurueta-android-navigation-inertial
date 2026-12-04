@@ -428,8 +428,7 @@ abstract class BaseGeomagneticAttitudeProcessor<M : SensorMeasurement<M>, S: Syn
         // convert to triad preserving original measurement unit (micro teslas)
         val corrector = measurementCorrector
         if (corrector != null) {
-            nedMagnetometerMeasurement.toRawTriad(triad)
-            corrector.correctMagneticFlux(triad, triad)
+            corrector.correct(nedMagnetometerMeasurement, triad)
         } else {
             nedMagnetometerMeasurement.toTriad(triad)
         }

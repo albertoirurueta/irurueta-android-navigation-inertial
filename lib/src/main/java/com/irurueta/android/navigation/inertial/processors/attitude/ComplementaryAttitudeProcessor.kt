@@ -233,11 +233,14 @@ class ComplementaryAttitudeProcessor(
     /**
      * Optional corrector removing systematic accelerometer, gyroscope and magnetometer errors (see
      * [MeasurementCorrector]) from each sample.
-     * When set, raw samples (without the Android-reported bias compensation) are corrected with
-     * the corrector parameters; when null (default) samples are compensated with the
-     * Android-reported bias only. The gyroscope g-dependent bias is evaluated with the corrected
-     * accelerometer sample of the same synced measurement, or with zero specific force when the
-     * input is a gravity sensor sample. Gravity sensor samples are never corrected.
+     * When set, the raw samples (without the Android-reported bias compensation) of the sensors
+     * the corrector has parameters for are corrected with them; the other sensors, and every
+     * sensor when null (default), are compensated with the Android-reported bias only. The
+     * gyroscope g-dependent bias is evaluated with the corrected accelerometer sample of the same
+     * synced measurement. When the input is a gravity sensor sample there is no specific force:
+     * the gyroscope is then corrected only if its `Gg` is zero, and keeps the Android-reported
+     * bias otherwise (see [MeasurementCorrector.correct]). Gravity sensor samples are never
+     * corrected.
      */
     @Volatile
     var measurementCorrector: MeasurementCorrector? = null
@@ -293,7 +296,6 @@ class ComplementaryAttitudeProcessor(
     private val accelerationTriad = AccelerationTriad()
     private val angularSpeedTriad = AngularSpeedTriad()
     private val magneticTriad = MagneticFluxDensityTriad()
-    private val zeroSpecificForce = AccelerationTriad()
     private var specificForceAvailable = false
     private val workQuaternion = Quaternion()
     private val incrementQuaternion = Quaternion()
@@ -420,8 +422,7 @@ class ComplementaryAttitudeProcessor(
     private fun convertAccelerometer() {
         val corrector = measurementCorrector
         if (corrector != null) {
-            nedAccelerometer.toRawTriad(accelerationTriad)
-            corrector.correctAcceleration(accelerationTriad, accelerationTriad)
+            corrector.correct(nedAccelerometer, accelerationTriad)
         } else {
             nedAccelerometer.toTriad(accelerationTriad)
         }
@@ -450,10 +451,9 @@ class ComplementaryAttitudeProcessor(
         gyroscope.toNed(nedGyroscope)
         val corrector = measurementCorrector
         if (corrector != null) {
-            nedGyroscope.toRawTriad(angularSpeedTriad)
-            corrector.correctAngularSpeed(
-                angularSpeedTriad,
-                if (specificForceAvailable) accelerationTriad else zeroSpecificForce,
+            corrector.correct(
+                nedGyroscope,
+                if (specificForceAvailable) accelerationTriad else null,
                 angularSpeedTriad
             )
         } else {
@@ -474,8 +474,7 @@ class ComplementaryAttitudeProcessor(
         if (useMagnetometer && magnetometer != null) {
             magnetometer.toNed(nedMagnetometer)
             if (corrector != null) {
-                nedMagnetometer.toRawTriad(magneticTriad)
-                corrector.correctMagneticFlux(magneticTriad, magneticTriad)
+                corrector.correct(nedMagnetometer, magneticTriad)
             } else {
                 nedMagnetometer.toTriad(magneticTriad)
             }

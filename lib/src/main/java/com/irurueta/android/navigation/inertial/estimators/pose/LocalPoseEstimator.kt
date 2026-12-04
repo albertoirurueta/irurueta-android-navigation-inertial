@@ -376,7 +376,7 @@ class LocalPoseEstimator(
 
     /**
      * Calibration applied to the measurements, or `null` (default) to use them as reported by
-     * Android. Setting it corrects the accelerometer of the pose processor and of the attitude
+     * Android. Setting it corrects the measurements of the pose processor and of the attitude
      * processors with [CalibrationResult.toMeasurementCorrector] and, when the result carries a
      * noise profile, derives the drift filter and stationarity detector settings from it unless
      * they were given explicitly at construction (settings equal to the defaults are considered
@@ -385,12 +385,23 @@ class LocalPoseEstimator(
      * The pose processor is rebuilt, so the pose estimated so far is discarded; it is reset by
      * [start] anyway.
      *
+     * Each sensor is corrected only when the result has a block for it; the others keep the
+     * compensation Android reports. The result must have been solved with the sensor types this
+     * estimator uses (see [CalibrationResult.requireSensorTypes]); the magnetometer is not checked
+     * with [AttitudeSource.ROTATION_VECTOR], which does not use it.
+     *
      * @throws IllegalStateException if set while the estimator is [running].
+     * @throws IllegalArgumentException if a calibrated sensor was solved with another sensor type.
      */
     var calibration: CalibrationResult? = null
-        @Throws(IllegalStateException::class)
+        @Throws(IllegalStateException::class, IllegalArgumentException::class)
         set(value) {
             check(!running) { "calibration cannot be changed while the estimator is running" }
+            value?.requireSensorTypes(
+                accelerometerSensorType,
+                gyroscopeSensorType,
+                if (attitudeSource == AttitudeSource.ROTATION_VECTOR) null else magnetometerSensorType
+            )
             synchronized(lock) {
                 field = value
                 applyCalibration(value)

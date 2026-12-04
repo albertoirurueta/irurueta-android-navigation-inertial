@@ -16,6 +16,9 @@
 package com.irurueta.android.navigation.inertial.calibration
 
 import com.irurueta.android.navigation.inertial.calibration.noise.SensorNoiseProfile
+import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorType
+import com.irurueta.android.navigation.inertial.collectors.measurements.GyroscopeSensorType
+import com.irurueta.android.navigation.inertial.collectors.measurements.MagnetometerSensorType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -139,6 +142,69 @@ class CalibrationResultTest {
     fun toProperties_containsVersion() {
         assertEquals("1", CalibrationResult().toProperties().getProperty("version"))
         assertTrue(CalibrationResult.VERSION == 1)
+    }
+
+    @Test
+    fun roundTrip_keepsSensorTypes() {
+        val result = CalibrationResult(
+            accelerometer = AccelerometerCalibration(
+                sensorType = AccelerometerSensorType.ACCELEROMETER
+            ),
+            gyroscope = GyroscopeCalibration(sensorType = GyroscopeSensorType.GYROSCOPE),
+            magnetometer = MagnetometerCalibration(
+                sensorType = MagnetometerSensorType.MAGNETOMETER
+            )
+        )
+
+        val restored = CalibrationResult.fromProperties(result.toProperties())
+
+        assertEquals(AccelerometerSensorType.ACCELEROMETER, restored.accelerometer?.sensorType)
+        assertEquals(GyroscopeSensorType.GYROSCOPE, restored.gyroscope?.sensorType)
+        assertEquals(MagnetometerSensorType.MAGNETOMETER, restored.magnetometer?.sensorType)
+        assertEquals(
+            AccelerometerSensorType.ACCELEROMETER_UNCALIBRATED,
+            AccelerometerCalibration().sensorType
+        )
+    }
+
+    @Test
+    fun fromProperties_whenSensorTypeMissingOrUnknown_throws() {
+        val missing = full().toProperties()
+        missing.remove("gyroscope.sensorType")
+        assertThrows { CalibrationResult.fromProperties(missing) }
+
+        val unknown = full().toProperties()
+        unknown.setProperty("accelerometer.sensorType", "OTHER")
+        assertThrows { CalibrationResult.fromProperties(unknown) }
+    }
+
+    @Test
+    fun requireSensorTypes_whenCalibratedSensorHasAnotherType_throws() {
+        val result = full()
+
+        // same types, and sensors that are not used
+        result.requireSensorTypes(
+            AccelerometerSensorType.ACCELEROMETER_UNCALIBRATED,
+            GyroscopeSensorType.GYROSCOPE_UNCALIBRATED,
+            MagnetometerSensorType.MAGNETOMETER_UNCALIBRATED
+        )
+        result.requireSensorTypes()
+
+        assertThrows {
+            result.requireSensorTypes(accelerometerSensorType = AccelerometerSensorType.ACCELEROMETER)
+        }
+        assertThrows {
+            result.requireSensorTypes(gyroscopeSensorType = GyroscopeSensorType.GYROSCOPE)
+        }
+        assertThrows {
+            result.requireSensorTypes(magnetometerSensorType = MagnetometerSensorType.MAGNETOMETER)
+        }
+
+        // a sensor without a block is never rejected
+        CalibrationResult(gyroscope = GyroscopeCalibration()).requireSensorTypes(
+            accelerometerSensorType = AccelerometerSensorType.ACCELEROMETER,
+            magnetometerSensorType = MagnetometerSensorType.MAGNETOMETER
+        )
     }
 
     private fun full() = CalibrationResult(
