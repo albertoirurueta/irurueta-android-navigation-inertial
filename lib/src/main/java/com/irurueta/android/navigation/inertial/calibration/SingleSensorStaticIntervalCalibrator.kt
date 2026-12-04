@@ -929,22 +929,30 @@ abstract class SingleSensorStaticIntervalCalibrator<
     }
 
     /**
-     * Starts estimators that run along with measurement collection (for instance gravity norm
-     * estimation). Called by [start] before measurements are collected. Does nothing by default.
+     * Stops calibrator.
+     * When this is called, no more sensor measurements are collected.
      *
-     * @throws IllegalStateException if a required sensor is missing.
+     * After this call [running] is always false, since it only means "collecting measurements".
+     *
+     * @param automatic true when stop occurs internally during measurement collection because
+     * enough measurements were collected (calibrator is then stopped and ready to solve), false
+     * when calling public [stop] method.
      */
-    @Throws(IllegalStateException::class)
-    protected open fun startAuxiliaryEstimators() {
-        // no auxiliary estimators by default
-    }
+    protected open fun internalStop(automatic: Boolean) {
+        stopAuxiliaryEstimators()
+        intervalDetector.stop()
+        running = false
 
-    /**
-     * Stops estimators started by [startAuxiliaryEstimators] that are still running. Called when
-     * calibrator stops or fails to start. Does nothing by default.
-     */
-    protected open fun stopAuxiliaryEstimators() {
-        // no auxiliary estimators by default
+        @Suppress("UNCHECKED_CAST")
+        val calibrator = this as C
+        if (automatic) {
+            // notified once collection has stopped, so that calibrate() can be called from the
+            // listener
+            notifyOnCallbackThread {
+                readyToSolveCalibrationListener?.onReadyToSolveCalibration(calibrator)
+            }
+        }
+        notifyOnCallbackThread { stoppedListener?.onStopped(calibrator) }
     }
 
     /**
@@ -971,33 +979,6 @@ abstract class SingleSensorStaticIntervalCalibrator<
                 CalibratorErrorReason.NUMERICAL_INSTABILITY_DURING_CALIBRATION
             )
         }
-    }
-
-    /**
-     * Stops calibrator.
-     * When this is called, no more sensor measurements are collected.
-     *
-     * After this call [running] is always false, since it only means "collecting measurements".
-     *
-     * @param automatic true when stop occurs internally during measurement collection because
-     * enough measurements were collected (calibrator is then stopped and ready to solve), false
-     * when calling public [stop] method.
-     */
-    protected open fun internalStop(automatic: Boolean) {
-        stopAuxiliaryEstimators()
-        intervalDetector.stop()
-        running = false
-
-        @Suppress("UNCHECKED_CAST")
-        val calibrator = this as C
-        if (automatic) {
-            // notified once collection has stopped, so that calibrate() can be called from the
-            // listener
-            notifyOnCallbackThread {
-                readyToSolveCalibrationListener?.onReadyToSolveCalibration(calibrator)
-            }
-        }
-        notifyOnCallbackThread { stoppedListener?.onStopped(calibrator) }
     }
 
     /**

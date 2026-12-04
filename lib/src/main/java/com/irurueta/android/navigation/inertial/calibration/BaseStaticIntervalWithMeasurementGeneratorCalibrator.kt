@@ -492,25 +492,6 @@ abstract class BaseStaticIntervalWithMeasurementGeneratorCalibrator<
     }
 
     /**
-     * Starts estimators that run along with measurement collection (for instance gravity norm
-     * estimation). Called by [start] before measurements are collected. Does nothing by default.
-     *
-     * @throws IllegalStateException if a required sensor is missing.
-     */
-    @Throws(IllegalStateException::class)
-    protected open fun startAuxiliaryEstimators() {
-        // no auxiliary estimators by default
-    }
-
-    /**
-     * Stops estimators started by [startAuxiliaryEstimators] that are still running. Called when
-     * calibrator stops or fails to start. Does nothing by default.
-     */
-    protected open fun stopAuxiliaryEstimators() {
-        // no auxiliary estimators by default
-    }
-
-    /**
      * Notifies that solving has started.
      */
     override fun notifySolvingStarted() {
