@@ -18,6 +18,7 @@ package com.irurueta.android.navigation.inertial.estimators.attitude
 
 import android.content.Context
 import android.os.SystemClock
+import com.irurueta.android.navigation.inertial.calibration.CalibrationResult
 import com.irurueta.android.navigation.inertial.collectors.AccelerometerSensorCollector
 import com.irurueta.android.navigation.inertial.collectors.GravitySensorCollector
 import com.irurueta.android.navigation.inertial.collectors.SensorDelay
@@ -63,9 +64,11 @@ import com.irurueta.units.AccelerationUnit
  * @property levelingAvailableListener listener to notify when a new leveling measurement is
  * available.
  * @property accuracyChangedListener listener to notify changes in accuracy.
- * @property adjustGravityNorm indicates whether gravity norm must be adjusted to either Earth
+ * @param adjustGravityNorm indicates whether gravity norm must be adjusted to either Earth
  * standard norm, or norm at provided location. If no location is provided, this should only be
  * enabled when device is close to sea level.
+ *
+ * @param T type of the concrete estimator.
  */
 abstract class BaseLevelingEstimator<T : BaseLevelingEstimator<T>>(
     val context: Context,
@@ -174,6 +177,36 @@ abstract class BaseLevelingEstimator<T : BaseLevelingEstimator<T>>(
         }
 
     /**
+     * Gets or sets the calibration result used to correct raw sensor samples (bias, scale
+     * factors and cross-couplings, see [CalibrationResult.toMeasurementCorrector]) before they
+     * reach the internal processor. Null (default) restores the behaviour without any
+     * calibration. Only the accelerometer is corrected; the system gravity sensor is already
+     * processed by Android.
+     *
+     * It cannot be changed while the estimator is running: the processor keeps its state, and
+     * switching the compensation of the measurements in the middle of a run would show as a
+     * transient in the estimated attitude.
+     *
+     * Each sensor is corrected only when the result has a block for it; the others keep the
+     * compensation Android reports. The result must have been solved with the sensor types this
+     * estimator uses (see [CalibrationResult.requireSensorTypes]).
+     *
+     * @throws IllegalStateException if set while the estimator is running.
+     * @throws IllegalArgumentException if a calibrated sensor was solved with another sensor type.
+     */
+    var calibration: CalibrationResult? = null
+        @Throws(IllegalStateException::class, IllegalArgumentException::class)
+        set(value) {
+            check(!running) { "calibration cannot be changed while the estimator is running" }
+            value?.requireSensorTypes(
+                accelerometerSensorType = if (useAccelerometer) accelerometerSensorType else null
+            )
+            field = value
+            val corrector = value?.toMeasurementCorrector()
+            accelerometerGravityProcessor.measurementCorrector = corrector
+        }
+
+    /**
      * Starts this estimator.
      *
      * @param startTimestamp monotonically increasing timestamp when collector starts. If not
@@ -249,6 +282,8 @@ abstract class BaseLevelingEstimator<T : BaseLevelingEstimator<T>>(
 
     /**
      * Notifies accuracy change.
+     *
+     * @param accuracy new accuracy.
      */
     private fun notifyAccuracyChanged(accuracy: SensorAccuracy?) {
         val sensorType = if (useAccelerometer) {
@@ -261,6 +296,11 @@ abstract class BaseLevelingEstimator<T : BaseLevelingEstimator<T>>(
         accuracyChangedListener?.onAccuracyChanged(this as T, sensorType, accuracy)
     }
 
+    /**
+     * Interface to notify when a new leveling measurement is available.
+     *
+     * @param T type of estimator.
+     */
     fun interface OnLevelingAvailableListener<T : BaseLevelingEstimator<T>> {
         /**
          * Called when a new leveling measurement is available.
@@ -290,7 +330,7 @@ abstract class BaseLevelingEstimator<T : BaseLevelingEstimator<T>>(
     /**
      * Interface to notify when sensor (either accelerometer or gravity) accuracy changes.
      *
-     * @property T type of estimator.
+     * @param T type of estimator.
      */
     fun interface OnAccuracyChangedListener<T : BaseLevelingEstimator<T>> {
         /**

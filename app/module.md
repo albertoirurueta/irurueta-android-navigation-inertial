@@ -15,3 +15,13 @@ estimator from `lib` and displays its output as text and, for orientation and po
 rendered with `irurueta-android-gl-cube`. `LocalPoseEstimatorActivity` restarts its estimator
 whenever the attitude source changes or a location becomes available. `SensorRecorderActivity`
 writes raw sensor samples through `SensorRecordingWriter`, with file names built by `SensorRecordingFiles`.
+
+The calibration experiment is also in this package. `CalibrationExperimentActivity` hosts
+`CalibrationExperimentScreen`, whose logic is in `CalibrationExperimentViewModel`. The view model runs
+a `CalibrationRunner` (`AndroidCalibrationRunner`, an accelerometer calibrator from `lib`) and stores
+its `CalibrationResult` through `CalibrationResultStore`. It also runs every `ExperimentVariant` at the
+same time through an `ExperimentEngine` (`AndroidExperimentEngine`, one pose estimator per variant)
+and computes the `ExperimentMetrics` of each one: attitude drift, error after a rotation and position
+error. `ExperimentReport` formats those metrics as text or JSON, with the device information read by
+`DeviceInfoReader`, and `VariantMetricsRow` renders one variant. The metrics are measured on the
+device, so they are the evidence for whether a calibration improves 3DoF and 6DoF results.

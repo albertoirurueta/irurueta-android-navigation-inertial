@@ -20,6 +20,7 @@ import android.location.Location
 import com.irurueta.android.navigation.inertial.ENUtoNEDConverter
 import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.GyroscopeSensorMeasurement
+import com.irurueta.android.navigation.inertial.processors.correction.MeasurementCorrector
 import com.irurueta.android.navigation.inertial.processors.pose.zupt.StationarityDetector
 import com.irurueta.android.navigation.inertial.processors.pose.zupt.StationarityDetectorSettings
 import com.irurueta.android.navigation.inertial.toNEDPosition
@@ -34,6 +35,7 @@ import com.irurueta.navigation.frames.NEDVelocity
 import com.irurueta.navigation.frames.converters.ECEFtoNEDFrameConverter
 import com.irurueta.navigation.frames.converters.NEDtoECEFPositionVelocityConverter
 import com.irurueta.navigation.inertial.calibration.AccelerationTriad
+import com.irurueta.navigation.inertial.calibration.AngularSpeedTriad
 import com.irurueta.navigation.inertial.estimators.NEDGravityEstimator
 import kotlin.math.ceil
 import kotlin.math.sqrt
@@ -165,6 +167,23 @@ import kotlin.math.sqrt
  * filter, Android rotation vector) the tilt does not drift, and the estimate stays near zero on
  * the observable axes.
  *
+ * ## Sensor calibration
+ *
+ * When [measurementCorrector] is set, the accelerometer is corrected with it instead of with the
+ * bias Android reports: `f = Ma⁻¹ (f_raw − b_a)`, applied to the raw NED sample (the bias Android
+ * reports is not subtracted again, the corrector replaces it). The same corrected specific force
+ * feeds the mechanisation, the covariance propagation and the stationarity detector. The detector
+ * also receives the corrected angular speed `ω = Mg⁻¹ (ω_raw − b_g − Gg f)`, computed with the
+ * corrected specific force of the same sample. A sensor the corrector has no parameters for keeps
+ * the bias Android reports. Without a corrector nothing changes: the measurements are compensated
+ * by the bias Android reports only.
+ *
+ * **Interaction with the filter.** The accelerometer-bias state of the Kalman filter (see
+ * [getAccelerometerBias]) is estimated on top of the corrected specific force, so with a
+ * calibration it is the *residual* bias left after it (the bias that changed since the
+ * calibration, plus its error), expected to be smaller than without one. The corrector is not
+ * thread safe: do not change its parameters while samples are being processed.
+ *
  * ## Assumptions and limits
  *
  * - **Flat earth.** The navigation frame is a tangent plane fixed at the start: Earth rotation
@@ -241,6 +260,15 @@ class LocalPoseProcessor(
     val filterSettings: PoseFilterSettings? = null,
     stationarityDetectorSettings: StationarityDetectorSettings = StationarityDetectorSettings()
 ) {
+    /**
+     * Corrector of the systematic errors of the accelerometer and the gyroscope, or `null` (the
+     * default) to compensate only the bias Android reports. See *Sensor calibration* in the
+     * class documentation. It takes effect from the next processed sample; set it before the
+     * first sample, or call [reset] afterwards, so that a run does not mix both compensations.
+     */
+    @Volatile
+    var measurementCorrector: MeasurementCorrector? = null
+
     /**
      * Copy of the location given at construction, or `null` when none was given.
      * It is never written after construction: the estimated position is not stored into it.
@@ -374,9 +402,27 @@ class LocalPoseProcessor(
     private val nedMeasurement = AccelerometerSensorMeasurement()
 
     /**
-     * Bias-compensated specific force in the body frame, reused between samples.
+     * Bias-compensated (or corrected, see [measurementCorrector]) specific force in the body
+     * frame, reused between samples.
      */
     private val specificForce = AccelerationTriad()
+
+    /**
+     * Corrector used for the sample being processed. [measurementCorrector] is read once per
+     * sample and kept here, because it can be changed from another thread between the steps of
+     * one sample.
+     */
+    private var sampleCorrector: MeasurementCorrector? = null
+
+    /**
+     * Gyroscope measurement converted to NED, reused between samples.
+     */
+    private val nedGyroscope = GyroscopeSensorMeasurement()
+
+    /**
+     * Corrected angular speed in the body frame, reused between samples.
+     */
+    private val angularSpeed = AngularSpeedTriad()
 
     /**
      * Scratch array used for point conversions between NED and ENU.
@@ -1042,9 +1088,16 @@ class LocalPoseProcessor(
         }
         val norm = sqrt(squaredNorm)
 
-        // specific force in the body frame (NED-style axes), bias of the measurement compensated
+        // specific force in the body frame (NED-style axes), bias of the measurement compensated,
+        // or corrected when there is a corrector
         accelerometerMeasurement.toNed(nedMeasurement)
-        nedMeasurement.toTriad(specificForce)
+        val corrector = measurementCorrector
+        sampleCorrector = corrector
+        if (corrector != null) {
+            corrector.correct(nedMeasurement, specificForce)
+        } else {
+            nedMeasurement.toTriad(specificForce)
+        }
         val fx = specificForce.valueX
         val fy = specificForce.valueY
         val fz = specificForce.valueZ
@@ -1281,7 +1334,8 @@ class LocalPoseProcessor(
     /**
      * Feeds one sample to the stationarity detector and stores its verdict into [isStationary]
      * and [stationarityConfidence]. The measurements are given as they are (the detector
-     * subtracts the bias they report): the estimated biases are not removed, so that a bias
+     * subtracts the bias they report) or, when there is a [measurementCorrector], corrected by it:
+     * the estimated biases are not removed, so that a bias
      * correction does not look like motion inside the detector window.
      *
      * A sample without a gyroscope measurement is not fed to the detector. The previous verdict
@@ -1316,8 +1370,25 @@ class LocalPoseProcessor(
         hasDetectorSample = true
         lastDetectorTimestamp = timestamp
 
-        stationarityConfidence =
+        // the corrector readSample used for this sample, so that the specific force and the
+        // angular speed given to the detector are compensated in the same way
+        val corrector = sampleCorrector
+        stationarityConfidence = if (corrector != null) {
+            // specificForce is the corrected force of this same sample (see readSample)
+            gyroscopeMeasurement.toNed(nedGyroscope)
+            corrector.correct(nedGyroscope, specificForce, angularSpeed)
+            detector.process(
+                specificForce.valueX,
+                specificForce.valueY,
+                specificForce.valueZ,
+                angularSpeed.valueX,
+                angularSpeed.valueY,
+                angularSpeed.valueZ,
+                timestamp
+            )
+        } else {
             detector.process(accelerometerMeasurement, gyroscopeMeasurement, timestamp)
+        }
         isStationary = detector.isStationary
     }
 

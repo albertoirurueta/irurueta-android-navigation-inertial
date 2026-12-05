@@ -19,6 +19,7 @@ package com.irurueta.android.navigation.inertial.estimators.attitude
 import android.content.Context
 import android.location.Location
 import android.os.SystemClock
+import com.irurueta.android.navigation.inertial.calibration.CalibrationResult
 import com.irurueta.android.navigation.inertial.collectors.AccelerometerAndMagnetometerSyncedSensorCollector
 import com.irurueta.android.navigation.inertial.collectors.GravityAndMagnetometerSyncedSensorCollector
 import com.irurueta.android.navigation.inertial.collectors.SensorDelay
@@ -76,7 +77,7 @@ import java.util.Date
  * @property attitudeAvailableListener listener to notify when a new attitude measurement is
  * available.
  * @property accuracyChangedListener listener to notify changes in accuracy.
- * @property adjustGravityNorm indicates whether gravity norm must be adjusted to either Earth
+ * @param adjustGravityNorm indicates whether gravity norm must be adjusted to either Earth
  * standard norm, or norm at provided location. If no location is provided, this should only be
  * enabled when device is close to sea level.
  */
@@ -195,6 +196,37 @@ class GeomagneticAttitudeEstimator(
             field = value
             gravityProcessor.adjustGravityNorm = value
             accelerometerProcessor.adjustGravityNorm = value
+        }
+
+    /**
+     * Gets or sets the calibration result used to correct raw sensor samples (bias, scale
+     * factors and cross-couplings, see [CalibrationResult.toMeasurementCorrector]) before they
+     * reach the internal processor. Null (default) restores the behaviour without any
+     * calibration.
+     *
+     * It cannot be changed while the estimator is running: the processor keeps its state, and
+     * switching the compensation of the measurements in the middle of a run would show as a
+     * transient in the estimated attitude.
+     *
+     * Each sensor is corrected only when the result has a block for it; the others keep the
+     * compensation Android reports. The result must have been solved with the sensor types this
+     * estimator uses (see [CalibrationResult.requireSensorTypes]).
+     *
+     * @throws IllegalStateException if set while the estimator is running.
+     * @throws IllegalArgumentException if a calibrated sensor was solved with another sensor type.
+     */
+    var calibration: CalibrationResult? = null
+        @Throws(IllegalStateException::class, IllegalArgumentException::class)
+        set(value) {
+            check(!running) { "calibration cannot be changed while the estimator is running" }
+            value?.requireSensorTypes(
+                accelerometerSensorType = if (useAccelerometer) accelerometerSensorType else null,
+                magnetometerSensorType = magnetometerSensorType
+            )
+            field = value
+            val corrector = value?.toMeasurementCorrector()
+            accelerometerProcessor.measurementCorrector = corrector
+            gravityProcessor.measurementCorrector = corrector
         }
 
     /**

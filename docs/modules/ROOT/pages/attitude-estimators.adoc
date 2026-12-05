@@ -58,6 +58,11 @@ leveled attitude with arbitrary yaw with `AttitudeSensorType.RELATIVE_ATTITUDE` 
 sensor for leveling.
 `accelerometerSensorType`, `gyroscopeSensorType`, `magnetometerSensorType`:: calibrated or uncalibrated variants;
 the uncalibrated ones are the default.
+
+`calibration`:: optional `CalibrationResult` (`null` by default) applied to the raw sensor values of the estimator,
+replacing the Android bias. The attitude estimators apply it immediately, and `KalmanAbsoluteAttitudeEstimator` takes the
+measured noise through the `fromCalibration(...)` factory. In simulation it reduces the attitude error at rest from about
+5.9 to 0.7 degrees; device results are _not measured_. See xref:calibration-application.adoc[Applying a calibration].
 `accelerometerAveragingFilter`:: filter used to obtain gravity from accelerometer samples when `useAccelerometer` is
 `true`: `LowPassAveragingFilter` (default, first-order IIR), `MeanAveragingFilter` (FIR mean) or
 `MedianAveragingFilter`.

@@ -4,6 +4,8 @@
 * Features
 ** xref:sensor-collectors.adoc[Sensor collectors]
 ** xref:calibration.adoc[Calibration]
+** xref:calibration-application.adoc[Applying a calibration]
+** xref:calibration-experiment.adoc[Calibration experiment]
 ** xref:attitude-estimators.adoc[Attitude estimators]
 ** xref:complementary-attitude.adoc[Complementary attitude filter]
 ** xref:kalman-attitude.adoc[Kalman attitude filter]
@@ -15,6 +17,9 @@
 * xref:ui/index.adoc[User interface]
 ** xref:ui/navigation.adoc[Navigation flows]
 ** Screens
+*** xref:ui/screens/CalibrationExperimentScreen.adoc[Calibration experiment]
 *** xref:ui/screens/LocalPoseEstimatorActivity.adoc[Pose estimator]
 *** xref:ui/screens/SensorRecorderScreen.adoc[Sensor recorder]
+** Components
+*** xref:ui/components/VariantMetricsRow.adoc[Variant metrics row]
 * xref:reference.adoc[Reference]

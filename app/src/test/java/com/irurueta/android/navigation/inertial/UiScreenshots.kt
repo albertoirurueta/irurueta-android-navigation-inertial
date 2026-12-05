@@ -43,6 +43,7 @@ object UiScreenshots {
      * @param state kebab-case visual state.
      * @param direction `ltr` or `rtl`.
      * @param theme `light` or `dark`.
+     * @param extra optional kebab-case suffix segments appended after the theme.
      * @return written file.
      */
     fun capture(
@@ -51,10 +52,12 @@ object UiScreenshots {
         id: String,
         state: String,
         direction: String,
-        theme: String
+        theme: String,
+        vararg extra: String
     ): File {
         val dir = File(root(), "$kind/$id").apply { mkdirs() }
-        val file = File(dir, "$state--$direction--$theme.png")
+        val name = (listOf(state, direction, theme) + extra).joinToString("--")
+        val file = File(dir, "$name.png")
         // Robolectric native graphics: draw the view hierarchy into a bitmap
         val width = view.width.coerceAtLeast(1)
         val height = view.height.coerceAtLeast(1)

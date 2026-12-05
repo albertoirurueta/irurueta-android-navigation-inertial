@@ -498,6 +498,16 @@ threshold of 4e-6. Raising `gyroscopeNoiseStandardDeviation` instead would also 
 stop detecting steady rotations of 3 °/s.
 |===
 
+[#calibration]
+== Calibration and noise profile
+
+With a `CalibrationResult` set on `LocalPoseEstimator` the detector sees the corrected specific force and angular speed,
+so a residual accelerometer bias no longer shifts the gravity-norm test. A noise profile in the result derives the
+`StationarityDetectorSettings` (through `SensorNoiseProfile.toStationarityDetectorSettings`) only when the settings were
+left at their defaults. In simulation the calibrated pose at rest drifts at most 0.4 cm against 1.1 cm without it; the
+effect on detection thresholds on a device is _not measured_. See
+xref:calibration-application.adoc[Applying a calibration].
+
 [#device]
 == Device figures
 

@@ -73,3 +73,8 @@ xref:ui/index.adoc[User interface].
 
 The Sensor Recorder (`SensorRecorderActivity`) records the data needed by the
 xref:complementary-attitude.adoc#device-validation[device validation procedure], including the Android rotation vector.
+
+The Calibration Experiment (`CalibrationExperimentActivity`) runs a static interval calibrator and compares, on the same
+motion, Android calibrated sensors, Android bias and the library calibration; see
+xref:ui/screens/CalibrationExperimentScreen.adoc[Calibration experiment screen] and
+xref:calibration-experiment.adoc[Calibration experiment].

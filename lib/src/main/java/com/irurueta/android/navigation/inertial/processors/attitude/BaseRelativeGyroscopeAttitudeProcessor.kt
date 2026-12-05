@@ -18,6 +18,7 @@ package com.irurueta.android.navigation.inertial.processors.attitude
 
 import com.irurueta.android.navigation.inertial.collectors.measurements.GyroscopeSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.SensorAccuracy
+import com.irurueta.android.navigation.inertial.processors.correction.MeasurementCorrector
 import com.irurueta.geometry.Quaternion
 import com.irurueta.navigation.inertial.calibration.AngularSpeedTriad
 import com.irurueta.units.TimeConverter
@@ -55,6 +56,20 @@ abstract class BaseRelativeGyroscopeAttitudeProcessor(var processorListener: OnP
      */
     var timeIntervalSeconds = 0.0
         private set
+
+    /**
+     * Optional corrector removing systematic gyroscope errors (bias, scale factor/cross-coupling,
+     * see [MeasurementCorrector]) from each sample before integrating it.
+     * When set and it has gyroscope parameters, the raw sample (without the Android-reported bias
+     * compensation) is corrected with them; otherwise the sample is compensated with the
+     * Android-reported bias only.
+     * This processor does not receive accelerometer samples, so the g-dependent term `Gg·f` cannot
+     * be removed. The calibrated bias is solved together with `Gg`, so when `Gg` is not zero the
+     * calibration is not applied and the Android-reported bias is kept (see
+     * [MeasurementCorrector.correct]).
+     */
+    @Volatile
+    var measurementCorrector: MeasurementCorrector? = null
 
     /**
      * Instance to be reused which contains integrated attitude of all gyroscope samples using NED
@@ -97,7 +112,12 @@ abstract class BaseRelativeGyroscopeAttitudeProcessor(var processorListener: OnP
      */
     protected fun updateTriad(measurement: GyroscopeSensorMeasurement) {
         measurement.toNed(nedMeasurement)
-        nedMeasurement.toTriad(triad)
+        val corrector = measurementCorrector
+        if (corrector != null) {
+            corrector.correct(nedMeasurement, null, triad)
+        } else {
+            nedMeasurement.toTriad(triad)
+        }
     }
 
     /**

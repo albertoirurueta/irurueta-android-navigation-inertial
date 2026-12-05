@@ -21,6 +21,7 @@ import com.irurueta.android.navigation.inertial.collectors.measurements.Magnetom
 import com.irurueta.android.navigation.inertial.collectors.measurements.SensorAccuracy
 import com.irurueta.android.navigation.inertial.collectors.measurements.SensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.SyncedSensorMeasurement
+import com.irurueta.android.navigation.inertial.processors.correction.MeasurementCorrector
 import com.irurueta.android.navigation.inertial.toNEDPosition
 import com.irurueta.geometry.Quaternion
 import com.irurueta.navigation.frames.NEDPosition
@@ -251,6 +252,22 @@ abstract class BaseGeomagneticAttitudeProcessor<M : SensorMeasurement<M>, S: Syn
         }
 
     /**
+     * Optional corrector removing systematic magnetometer errors (hard iron and soft iron, see
+     * [MeasurementCorrector]) from each magnetometer sample before conditioning it.
+     * When set, the raw sample (without the Android-reported hard iron compensation) is corrected
+     * with the corrector parameters; when null (default) the sample is compensated with the
+     * Android-reported hard iron only.
+     * Setting it also propagates it to the internal gravity processor when that one is an
+     * [AccelerometerGravityProcessor], so accelerometer errors are corrected too.
+     */
+    @Volatile
+    var measurementCorrector: MeasurementCorrector? = null
+        set(value) {
+            field = value
+            (gravityProcessor as? AccelerometerGravityProcessor)?.measurementCorrector = value
+        }
+
+    /**
      * Indicates whether gravity norm must be adjusted to either Earth
      * standard norm, or norm at provided location. If no location is provided, this should only be
      * enabled when device is close to sea level.
@@ -409,7 +426,12 @@ abstract class BaseGeomagneticAttitudeProcessor<M : SensorMeasurement<M>, S: Syn
         measurement.toNed(nedMagnetometerMeasurement)
 
         // convert to triad preserving original measurement unit (micro teslas)
-        nedMagnetometerMeasurement.toTriad(triad)
+        val corrector = measurementCorrector
+        if (corrector != null) {
+            corrector.correct(nedMagnetometerMeasurement, triad)
+        } else {
+            nedMagnetometerMeasurement.toTriad(triad)
+        }
 
         val x = triad.valueX
         val y = triad.valueY

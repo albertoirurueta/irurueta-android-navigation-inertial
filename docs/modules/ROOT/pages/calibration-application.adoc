@@ -1,0 +1,162 @@
+= Applying a calibration
+
+NOTE: This documentation was generated with the assistance of AI. Please report any inaccuracies.
+
+A calibrator (see xref:calibration.adoc[Calibration]) only estimates parameters. This page describes how those
+parameters reach the estimators: `CalibrationResult` stores them, `MeasurementCorrector` applies them to every sample
+and `SensorNoiseProfile` carries the measured noise levels. Whether this helps on phone hardware is decided by the
+experiment in xref:calibration-experiment.adoc[Calibration experiment]; only simulation figures exist so far.
+
+== Data flow
+
+[mermaid]
+....
+flowchart LR
+    CAL["Static interval calibrators"] --> RES["CalibrationResult\nbias, Ma, Mg, Gg, hard iron, Mm\n(NED, SI units)"]
+    NOI["Noise estimators"] --> PRO["SensorNoiseProfile"]
+    PRO --> RES
+    RES --> STORE["save / load\n(Properties text)"]
+    RES --> COR["MeasurementCorrector"]
+    RES --> SET["PoseFilterSettings\nStationarityDetectorSettings\nKalman noise"]
+    RAW["Raw triads (NED)"] --> COR --> PROC["Attitude and pose processors"]
+    SET --> PROC
+....
+
+. A calibrator solves and `CalibrationResult.fromAccelerometerCalibrator(...)`, `fromGyroscopeCalibrator(...)`,
+  `fromMagnetometerCalibrator(...)`, `fromAccelerometerAndGyroscopeCalibrator(...)` or
+  `fromAccelerometerGyroscopeAndMagnetometerCalibrator(...)` builds the result (they return `null` while the calibrator
+  has not solved).
+. `estimator.calibration = result` builds a `MeasurementCorrector` with `result.toMeasurementCorrector()` and gives it
+  to the processors of the estimator. It exists on `ComplementaryAttitudeEstimator`, `KalmanAbsoluteAttitudeEstimator`,
+  `GeomagneticAttitudeEstimator`, the leveling estimators, `RelativeGyroscopeAttitudeEstimator` and
+  `LocalPoseEstimator`. The attitude estimators apply it immediately; `LocalPoseEstimator` rejects the change while it
+  is running (it rebuilds its pose processor).
+. Each processor reads the raw NED triad of the sample (`toRawTriad()`), corrects it into a reusable triad and goes on
+  as before. No object is allocated per sample.
+
+== Model
+
+For each sensor the specific force, angular speed or magnetic flux density measured by the sensor is modelled as
+(Groves §4.4):
+
+[stem]
+++++
+\tilde{f} = b_a + (I + M_a)\, f, \qquad
+\tilde{\omega} = b_g + (I + M_g)\, \omega + G_g\, f, \qquad
+\tilde{m} = h + (I + M_m)\, m
+++++
+
+where stem:[b_a, b_g] are biases, stem:[M_a, M_g, M_m] the scale-factor and cross-coupling matrices (their diagonal
+is the scale error, the rest the axis misalignment), stem:[G_g] the gyroscope sensitivity to specific force and
+stem:[h] the magnetometer hard iron. The corrector inverts the model:
+
+[stem]
+++++
+f = M_a^{-1}\,(\tilde{f} - b_a), \qquad
+\omega = M_g^{-1}\,(\tilde{\omega} - b_g - G_g\, f), \qquad
+m = M_m^{-1}\,(\tilde{m} - h)
+++++
+
+The corrected specific force stem:[f] of the same sample is the one used in the gyroscope term. The matrix inverses
+are computed once, in closed form, when the parameters are set; a singular matrix is rejected. `Ma`, `Mg` and `Mm`
+here are the full matrices handed over by the calibrators, the identity when nothing was estimated (`I + M` convention
+of the calibrators), and the zero matrix for `Gg`.
+
+== Frames and units
+
+* Calibrators report NED values, and the processors already hold NED measurements, so the corrector acts on the NED raw
+  triad and needs no frame conversion.
+* `CalibrationResult` stores SI units: bias in m/s^2^ and rad/s, hard iron in tesla. Android magnetometer values are in
+  microtesla; the corrector converts once from the unit of the input triad, so the hard iron is subtracted in the right
+  unit.
+
+== Replacing Android's bias
+
+Android defines `uncalibrated = calibrated + bias`, and the library normally compensates `uncalibrated - bias` with the
+bias reported by Android (see xref:sensor-collectors.adoc[Sensor collectors]). For a sensor the calibration covers, that
+bias is *not* subtracted any more: the calibration bias replaces it, because the calibrator already used the Android
+bias only as its initial guess. Without a corrector (`calibration = null`) the behaviour is unchanged.
+
+The replacement is decided per sensor (`MeasurementCorrector.correct`):
+
+* A sensor *without* a block in the `CalibrationResult` keeps the compensation Android reports. An accelerometer-only
+  result therefore leaves the gyroscope bias and the magnetometer hard iron of Android in place.
+* The calibrated gyroscope bias is solved together with `Gg`, so it is only valid when the g-dependent term
+  stem:[G_g f] is removed too. When no specific force goes with the gyroscope sample (gyroscope-only estimators, or a
+  gravity sensor instead of the accelerometer) and `Gg` is not zero, the gyroscope calibration is not applied and
+  Android's bias is kept: that bias already absorbs the g-dependent term of a device at rest, the calibrated one does
+  not. With a zero `Gg` the gyroscope is corrected without a specific force.
+
+== Sensor types
+
+A bias solved from an uncalibrated sensor type includes the bias Android removes in the calibrated type. Applying it to
+measurements of the calibrated type would subtract that bias twice. Each block of a `CalibrationResult` therefore
+records the sensor type it was solved with (`sensorType`, saved with the result), and the estimators reject, with
+`IllegalArgumentException`, a result whose calibrated sensors do not match the sensor types they use
+(`CalibrationResult.requireSensorTypes`). Sensors the estimator does not use, or the result does not calibrate, are not
+checked.
+
+In `LocalPoseProcessor` the stationarity detector and the error-state filter see the corrected data. The filter keeps
+estimating an accelerometer bias; with a calibration that state is the residual after the correction.
+
+== Noise profile
+
+`SensorNoiseProfile` holds per-sample standard deviations and PSDs for the accelerometer, gyroscope and magnetometer, all
+optional. `SensorNoiseProfile.fromEstimators(...)` reads them from finished noise estimators and ignores those that did
+not finish. Conversions reuse the existing factories:
+
+[cols="2,3",options="header"]
+|===
+|Method |Result
+
+|`toPoseFilterSettings(base)` |`PoseFilterSettings` with the white-noise PSDs `S = σ² τ` of the profile.
+|`toStationarityDetectorSettings(base)` |Per-sample noise of the stationarity thresholds.
+|`toKalmanNoiseParameters()` |`gyroscopeNoisePsd`, `accelerometerNoiseStandardDeviation` and
+`magnetometerNoiseStandardDeviation`, the processor defaults for the missing values.
+|===
+
+When a `CalibrationResult` carrying a noise profile is set on a `LocalPoseEstimator`, the filter and detector settings
+are derived from it only if they were not given at construction: settings passed explicitly win, even when they equal
+the defaults. `KalmanAbsoluteAttitudeEstimator`
+takes its noise values from constructor arguments, so it offers a companion factory `fromCalibration(context,
+calibration, ...)` instead of a setter.
+
+== Persistence
+
+`CalibrationResult.toProperties()` / `fromProperties()` and `save(OutputStream)` / `load(InputStream)` use the flat
+`java.util.Properties` text format with a `version` key, so they need no Android classes. Doubles are written with
+`toString` and restore losslessly; a missing block restores as `null`; a version mismatch or non-finite value is
+rejected. The sample app stores the file in its private storage (see
+xref:ui/screens/CalibrationExperimentScreen.adoc[Calibration experiment screen]).
+
+== Parameters
+
+[cols="2,2,4",options="header"]
+|===
+|Name |Default |Effect
+
+|`calibration` |`null` |Result applied by the estimator; `null` restores the Android-bias-only path. It cannot be changed while the estimator is running (`IllegalStateException`).
+|`CalibrationResult.accelerometer` / `gyroscope` / `magnetometer` |`null` |Blocks to correct; a missing block leaves that sensor with the compensation Android reports. Each block carries the `sensorType` it was solved with.
+|`timestampMillis`, `temperatureCelsius` |0, `null` |Metadata only; not used by the correction.
+|`noise` |`null` |Noise profile used to derive filter settings.
+|===
+
+== Assumptions and limits
+
+* The parameters are constant. Temperature drift is *not* modelled: Android exposes no IMU temperature, so a result
+  measured on a cold device is applied unchanged to a warm one.
+* The antisymmetric part of the cross-coupling (a rotation of the sensor axes) is unobservable from static intervals
+  and is not recovered.
+* Magnetometer soft iron is recovered only up to a global scale (true field norm divided by the reference norm); the
+  reported covariance is oversized.
+* The gyroscope-only calibrator needs the accelerometer bias and `Ma`, and the simulator injects no gyroscope
+  g-dependent term, so `Gg` is not validated.
+* A calibration is valid for the sensor, rate and device it was measured on. Only the sensor type (calibrated or
+  uncalibrated) is checked against the estimator it is given to.
+* Everything measured so far is simulation; see xref:calibration-experiment.adoc[Calibration experiment].
+
+== References
+
+* P. D. Groves, _Principles of GNSS, Inertial, and Multisensor Integrated Navigation Systems_, 2nd ed., §4.4 (sensor
+  errors) and §5.6 (leveling and alignment).
+* Android `SensorEvent` documentation for the `*_UNCALIBRATED` sensor types and their bias.

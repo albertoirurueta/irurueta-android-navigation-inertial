@@ -181,7 +181,10 @@ Measured on the JVM with the ground-truth fixture (see xref:simulation-tests.ado
   the simulator gravity (9.80665) differs from the `defaultLocation` gravity and adds about 7e-4 to the accelerometer
   scale in the accelerometer-only test; the antisymmetric part of the `TYPICAL_PHONE` cross-coupling is unobservable.
 
-Whether calibration improves 3DoF or 6DoF results is still unmeasured.
+Whether calibration improves 3DoF or 6DoF results is measured in simulation only: with the result applied (see
+xref:calibration-application.adoc[Applying a calibration]) the attitude error falls from about 5.9 to 0.7 degrees and
+the 6DoF drift at rest to about a third (xref:calibration-experiment.adoc[Calibration experiment]). Device results are
+_not measured_.
 
 == Interval detectors
 
@@ -223,5 +226,7 @@ Run the estimation with the device at rest and at the sensor delay later used fo
 sample depends on the rate. Both settings have consumer-grade defaults, and whether measured noise improves the pose
 on a device has not been measured: the drift figures in the documentation use the defaults, in simulation.
 
-The static interval calibrators above are not used by the pose pipeline, which subtracts only the bias Android reports
-for uncalibrated sensors and the residual bias its own filter estimates.
+The results of the calibrators are not used unless they are given to an estimator: by default the estimators subtract
+only the bias Android reports for uncalibrated sensors (and the pose filter its own residual bias estimate). Build a
+`CalibrationResult` from a solved calibrator, optionally with a `SensorNoiseProfile` from these estimators, and set it
+as `estimator.calibration`; see xref:calibration-application.adoc[Applying a calibration].

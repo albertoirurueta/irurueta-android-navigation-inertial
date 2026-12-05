@@ -14,4 +14,5 @@ flowchart LR
     M --> ABS["Absolute attitude\nGeomagnetic / Complementary\nAttitudeEstimator / Kalman\n(magnetometer switch)"]
     M --> POSE["Pose\nLocalPoseEstimatorActivity\n(attitude-source selector)"]
     M --> REC["Sensor recorder\nSensorRecorderActivity"]
+    M --> CAL["Calibration experiment\nCalibrationExperimentActivity"]
 ....

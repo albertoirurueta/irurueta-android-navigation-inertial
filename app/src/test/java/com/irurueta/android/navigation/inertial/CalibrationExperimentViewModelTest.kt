@@ -1,0 +1,417 @@
+/*
+ * Copyright (C) 2026 Alberto Irurueta Carro (alberto@irurueta.com)
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *         http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.irurueta.android.navigation.inertial
+
+import com.irurueta.android.navigation.inertial.calibration.AccelerometerCalibration
+import com.irurueta.android.navigation.inertial.calibration.CalibrationResult
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import kotlin.math.cos
+import kotlin.math.sin
+
+/**
+ * Tests of [CalibrationExperimentViewModel] with a fake calibrator and a fake engine.
+ */
+class CalibrationExperimentViewModelTest {
+
+    @get:Rule
+    val folder = TemporaryFolder()
+
+    private class FakeRunner(var canStart: Boolean = true, var throwOnStart: Boolean = false) :
+        CalibrationRunner {
+        var listener: CalibrationRunner.Listener? = null
+        var stops = 0
+
+        override fun start(listener: CalibrationRunner.Listener): Boolean {
+            if (throwOnStart) throw IllegalStateException("busy")
+            this.listener = listener
+            return canStart
+        }
+
+        override fun stop() {
+            stops++
+        }
+    }
+
+    private class FakeEngine(var failures: Map<ExperimentVariant, String> = emptyMap()) :
+        ExperimentEngine {
+        var listener: ExperimentEngine.Listener? = null
+        var started: Set<ExperimentVariant>? = null
+        var calibration: CalibrationResult? = null
+        var stops = 0
+
+        override fun start(
+            variants: Set<ExperimentVariant>,
+            calibration: CalibrationResult?,
+            listener: ExperimentEngine.Listener
+        ): Map<ExperimentVariant, String> {
+            started = variants
+            this.calibration = calibration
+            this.listener = listener
+            return failures
+        }
+
+        override fun stop() {
+            stops++
+        }
+    }
+
+    private val result = CalibrationResult(
+        accelerometer = AccelerometerCalibration(0.01, 0.02, 0.03), timestampMillis = 5L
+    )
+
+    private val messages = ExperimentMessages("no sensor", "no calibration", "no saved", { "storage: $it" })
+
+    private lateinit var runner: FakeRunner
+    private lateinit var engine: FakeEngine
+    private lateinit var store: CalibrationResultStore
+    private lateinit var viewModel: CalibrationExperimentViewModel
+
+    @Before
+    fun setUp() {
+        runner = FakeRunner()
+        engine = FakeEngine()
+        store = CalibrationResultStore(File(folder.root, "result.properties"))
+        viewModel = newViewModel()
+    }
+
+    @Test
+    fun initialState_hasOneEmptyRowPerVariant() {
+        val state = viewModel.state
+
+        assertEquals(CalibratorPhase.IDLE, state.calibratorPhase)
+        assertFalse(state.running)
+        assertFalse(state.hasSavedResult)
+        assertEquals(ExperimentVariant.entries.map { it.name }, state.variants.map { it.id })
+        assertTrue(state.variants.all { it.status == VariantStatus.EMPTY })
+        assertFalse(state.canExport)
+        assertNull(viewModel.buildReport())
+    }
+
+    @Test
+    fun initialState_withSavedResult_enablesRestore() {
+        store.save(result)
+
+        assertTrue(newViewModel().state.hasSavedResult)
+    }
+
+    @Test
+    fun calibration_completes_andResultIsAvailable() {
+        viewModel.startCalibration()
+        assertEquals(CalibratorPhase.RUNNING, viewModel.state.calibratorPhase)
+
+        runner.listener?.onCompleted(result)
+
+        assertEquals(CalibratorPhase.DONE, viewModel.state.calibratorPhase)
+        assertTrue(viewModel.state.hasResult)
+        assertEquals(result, viewModel.result)
+    }
+
+    @Test
+    fun calibration_whenSensorMissing_reportsError() {
+        runner.canStart = false
+
+        viewModel.startCalibration()
+
+        assertEquals(CalibratorPhase.ERROR, viewModel.state.calibratorPhase)
+        assertEquals("no sensor", viewModel.state.calibratorError)
+    }
+
+    @Test
+    fun calibration_whenStartThrows_reportsItsMessage() {
+        runner.throwOnStart = true
+
+        viewModel.startCalibration()
+
+        assertEquals("busy", viewModel.state.calibratorError)
+    }
+
+    @Test
+    fun calibration_errorFromCalibrator_isShown() {
+        viewModel.startCalibration()
+
+        runner.listener?.onError("UNRELIABLE_SENSOR")
+
+        assertEquals(CalibratorPhase.ERROR, viewModel.state.calibratorPhase)
+        assertEquals("UNRELIABLE_SENSOR", viewModel.state.calibratorError)
+    }
+
+    @Test
+    fun stopCalibration_withoutResult_returnsToIdle_andWithResultToDone() {
+        viewModel.stopCalibration()
+        assertEquals(0, runner.stops)
+
+        viewModel.startCalibration()
+        viewModel.stopCalibration()
+        assertEquals(1, runner.stops)
+        assertEquals(CalibratorPhase.IDLE, viewModel.state.calibratorPhase)
+
+        viewModel.startCalibration()
+        runner.listener?.onCompleted(result)
+        viewModel.startCalibration() // solved: running is false, restart allowed
+        viewModel.stopCalibration()
+        assertEquals(CalibratorPhase.DONE, viewModel.state.calibratorPhase)
+    }
+
+    @Test
+    fun startCalibration_whileRunning_isIgnored() {
+        viewModel.startCalibration()
+        val first = runner.listener
+
+        viewModel.startCalibration()
+
+        assertTrue(first === runner.listener)
+    }
+
+    @Test
+    fun saveAndRestore_roundTripsTheResult() {
+        viewModel.startCalibration()
+        runner.listener?.onCompleted(result)
+
+        viewModel.saveResult()
+        assertTrue(viewModel.state.hasSavedResult)
+
+        val other = newViewModel()
+        other.restoreResult()
+        assertEquals(result, other.result)
+        assertTrue(other.state.hasResult)
+        assertNull(other.state.storageError)
+    }
+
+    @Test
+    fun saveResult_withoutResult_doesNothing() {
+        viewModel.saveResult()
+
+        assertFalse(viewModel.state.hasSavedResult)
+        assertFalse(store.exists)
+    }
+
+    @Test
+    fun saveResult_whenStorageFails_reportsError() {
+        val blocker = folder.newFile("blocker")
+        val failing = newViewModel(CalibrationResultStore(File(blocker, "r.properties")))
+        failing.startCalibration()
+        runner.listener?.onCompleted(result)
+
+        failing.saveResult()
+
+        assertNotNull(failing.state.storageError)
+        assertTrue(failing.state.storageError!!.startsWith("storage:"))
+        assertFalse(failing.state.hasSavedResult)
+    }
+
+    @Test
+    fun restoreResult_withNothingSaved_reportsNoSavedResult() {
+        viewModel.restoreResult()
+
+        assertEquals("no saved", viewModel.state.storageError)
+        assertFalse(viewModel.state.hasResult)
+    }
+
+    @Test
+    fun restoreResult_withCorruptFile_reportsStorageError() {
+        File(folder.root, "result.properties").writeText("version=999\n")
+
+        viewModel.restoreResult()
+
+        assertTrue(viewModel.state.storageError!!.startsWith("storage:"))
+    }
+
+    @Test
+    fun startExperiment_withoutCalibration_failsOnlyTheLibraryVariant() {
+        viewModel.startExperiment()
+
+        assertTrue(viewModel.state.running)
+        assertEquals(
+            setOf(ExperimentVariant.ANDROID_CALIBRATED, ExperimentVariant.ANDROID_UNCALIBRATED),
+            engine.started
+        )
+        val library = viewModel.state.variants.first { it.id == ExperimentVariant.LIBRARY_CALIBRATION.name }
+        assertEquals(VariantStatus.ERROR, library.status)
+        assertEquals("no calibration", library.error)
+        assertEquals(VariantStatus.RUNNING, viewModel.state.variants.first().status)
+    }
+
+    @Test
+    fun startExperiment_withCalibration_runsAllVariantsWithIt() {
+        viewModel.startCalibration()
+        runner.listener?.onCompleted(result)
+
+        viewModel.startExperiment()
+
+        assertEquals(ExperimentVariant.entries.toSet(), engine.started)
+        assertEquals(result, engine.calibration)
+        assertTrue(viewModel.state.variants.all { it.status == VariantStatus.RUNNING })
+    }
+
+    @Test
+    fun startExperiment_whenEngineFailsAllVariants_doesNotRun() {
+        engine.failures = ExperimentVariant.entries.associateWith { "sensor unavailable" }
+
+        viewModel.startExperiment()
+
+        assertFalse(viewModel.state.running)
+        assertTrue(viewModel.state.variants.all { it.status == VariantStatus.ERROR })
+    }
+
+    @Test
+    fun startExperiment_whileCalibrating_isIgnored() {
+        viewModel.startCalibration()
+
+        viewModel.startExperiment()
+
+        assertFalse(viewModel.state.running)
+        assertNull(engine.started)
+    }
+
+    @Test
+    fun samples_publishRunningRows_thenStopGivesDefaultRows() {
+        viewModel.startCalibration()
+        runner.listener?.onCompleted(result)
+        viewModel.selectProtocol(ExperimentProtocol.MOVE)
+        viewModel.startExperiment()
+
+        sample(ExperimentVariant.ANDROID_CALIBRATED, 0L, 0.0, 0.0)
+        sample(ExperimentVariant.ANDROID_CALIBRATED, 1_000_000_000L, 2.0, 0.54)
+
+        val running = viewModel.state.variants.first { it.id == ExperimentVariant.ANDROID_CALIBRATED.name }
+        assertEquals(VariantStatus.RUNNING, running.status)
+        assertEquals(2.0, running.attitudeDriftDegrees!!, 1e-9)
+        assertEquals(0.04, running.positionErrorMeters!!, 1e-9)
+        assertEquals(1, viewModel.state.elapsedSeconds)
+
+        viewModel.stopExperiment()
+
+        assertEquals(1, engine.stops)
+        assertFalse(viewModel.state.running)
+        val done = viewModel.state.variants
+        assertEquals(VariantStatus.DEFAULT, done.first { it.id == ExperimentVariant.ANDROID_CALIBRATED.name }.status)
+        assertEquals(VariantStatus.EMPTY, done.first { it.id == ExperimentVariant.ANDROID_UNCALIBRATED.name }.status)
+        assertTrue(viewModel.state.canExport)
+    }
+
+    @Test
+    fun samples_areThrottledToThePublishPeriod() {
+        viewModel.startExperiment()
+
+        sample(ExperimentVariant.ANDROID_CALIBRATED, 0L, 0.0, 0.0)
+        sample(ExperimentVariant.ANDROID_CALIBRATED, 100_000_000L, 5.0, 0.0)
+
+        // the second sample is within 500 ms of the first publication
+        assertEquals(0.0, viewModel.state.variants.first().attitudeDriftDegrees ?: 0.0, 0.0)
+        sample(ExperimentVariant.ANDROID_CALIBRATED, 600_000_000L, 6.0, 0.0)
+        assertEquals(6.0, viewModel.state.variants.first().attitudeDriftDegrees!!, 1e-9)
+    }
+
+    @Test
+    fun experiment_stopsAutomaticallyAfterTheProtocolDuration() {
+        viewModel.selectProtocol(ExperimentProtocol.REST_POSE)
+        viewModel.startExperiment()
+
+        sample(ExperimentVariant.ANDROID_CALIBRATED, 10L, 0.0, 0.0)
+        sample(ExperimentVariant.ANDROID_CALIBRATED, 10L + 60_000_000_000L, 1.0, 0.0)
+
+        assertFalse(viewModel.state.running)
+        assertEquals(1, engine.stops)
+        assertEquals(VariantStatus.DEFAULT, viewModel.state.variants.first().status)
+    }
+
+    @Test
+    fun invalidSample_marksTheVariantAsFailed() {
+        viewModel.startExperiment()
+
+        viewModel.onSample(
+            ExperimentVariant.ANDROID_CALIBRATED, 0L,
+            doubleArrayOf(Double.NaN, 0.0, 0.0, 0.0), DoubleArray(3)
+        )
+        sample(ExperimentVariant.ANDROID_UNCALIBRATED, 1L, 0.0, 0.0)
+        viewModel.stopExperiment()
+
+        assertEquals(VariantStatus.ERROR, viewModel.state.variants.first().status)
+    }
+
+    @Test
+    fun samplesAfterStop_orOfVariantsNotRunning_areIgnored() {
+        sample(ExperimentVariant.ANDROID_CALIBRATED, 0L, 0.0, 0.0)
+        viewModel.startExperiment()
+        sample(ExperimentVariant.LIBRARY_CALIBRATION, 0L, 0.0, 0.0)
+        viewModel.stopExperiment()
+        sample(ExperimentVariant.ANDROID_CALIBRATED, 1L, 0.0, 0.0)
+        viewModel.stopExperiment()
+
+        assertEquals(1, engine.stops)
+        assertTrue(viewModel.state.variants.none { it.status == VariantStatus.DEFAULT })
+    }
+
+    @Test
+    fun selectProtocol_whileRunning_isIgnored() {
+        viewModel.selectProtocol(ExperimentProtocol.REST_ATTITUDE)
+        assertEquals(ExperimentProtocol.REST_ATTITUDE, viewModel.state.protocol)
+        viewModel.startExperiment()
+
+        viewModel.selectProtocol(ExperimentProtocol.MOVE)
+
+        assertEquals(ExperimentProtocol.REST_ATTITUDE, viewModel.state.protocol)
+    }
+
+    @Test
+    fun buildReport_afterRun_containsDeviceProtocolAndRows() {
+        viewModel.selectProtocol(ExperimentProtocol.MOVE)
+        viewModel.startExperiment()
+        sample(ExperimentVariant.ANDROID_CALIBRATED, 0L, 0.0, 0.0)
+        viewModel.stopExperiment()
+
+        val report = viewModel.buildReport()
+
+        assertNotNull(report)
+        assertEquals(DEVICE, report!!.device)
+        assertEquals(ExperimentProtocol.MOVE, report.protocol)
+        assertEquals(3, report.variants.size)
+        assertNull(report.calibrationTimestampMillis)
+    }
+
+    private fun newViewModel(
+        resultStore: CalibrationResultStore = store
+    ) = CalibrationExperimentViewModel(
+        calibrationRunner = runner,
+        experimentEngine = engine,
+        store = resultStore,
+        messages = messages,
+        variantName = { it.name.lowercase() },
+        deviceInfo = { DEVICE }
+    )
+
+    private fun sample(variant: ExperimentVariant, timestamp: Long, yawDegrees: Double, y: Double) {
+        val half = Math.toRadians(yawDegrees) / 2.0
+        viewModel.onSample(
+            variant, timestamp,
+            doubleArrayOf(cos(half), 0.0, 0.0, sin(half)), doubleArrayOf(0.0, y, 0.0)
+        )
+    }
+
+    private companion object {
+        val DEVICE = DeviceInfo("model", "15 (API 35)", 1L, 30.0)
+    }
+}

@@ -483,8 +483,11 @@ the start frame.
 |===
 +
 The pure mechanisation has no way to observe these errors. The filter observes them only while the device is at rest
-(see <<drift-bounding>>). No calibration is applied beyond the bias Android reports for the uncalibrated sensor types
-and the residual bias the filter estimates.
+(see <<drift-bounding>>). By default no calibration is applied beyond the bias Android reports for the uncalibrated sensor types and the residual
+bias the filter estimates. Setting `calibration` to a `CalibrationResult` (see
+xref:calibration-application.adoc[Applying a calibration]) replaces the Android bias with the calibrated bias, scale
+and cross-coupling; in simulation it lowers the unfiltered drift and the error after a move and stop (see
+xref:calibration-experiment.adoc[Calibration experiment]), and on a device that is _not measured_.
 * *Heading.* The start frame depends on the heading of the first sample only; a later heading error of the attitude
   source rotates the measured acceleration and therefore the trajectory. When `useWorldMagneticModel` is `false`, or
   there is no initial location, the north of the attitude is magnetic north; the declination is evaluated once, so it is

@@ -19,6 +19,10 @@ package com.irurueta.android.navigation.inertial.estimators.pose
 import android.content.Context
 import android.location.Location
 import android.os.SystemClock
+import com.irurueta.android.navigation.inertial.calibration.AccelerometerCalibration
+import com.irurueta.android.navigation.inertial.calibration.CalibrationResult
+import com.irurueta.android.navigation.inertial.calibration.MagnetometerCalibration
+import com.irurueta.android.navigation.inertial.calibration.noise.SensorNoiseProfile
 import com.irurueta.android.navigation.inertial.collectors.AccelerometerGyroscopeAndMagnetometerSyncedSensorCollector
 import com.irurueta.android.navigation.inertial.collectors.AttitudeAccelerometerAndGyroscopeSyncedSensorCollector
 import com.irurueta.android.navigation.inertial.collectors.SensorDelay
@@ -1222,6 +1226,232 @@ class LocalPoseEstimatorTest {
         }
     }
 
+    @Test
+    fun calibration_whenSolvedWithAnotherSensorType_throwsIllegalArgumentException() {
+        val estimator = LocalPoseEstimator(
+            context,
+            accelerometerSensorType = AccelerometerSensorType.ACCELEROMETER
+        )
+
+        assertThrows(IllegalArgumentException::class.java) {
+            estimator.calibration = CalibrationResult(accelerometer = AccelerometerCalibration())
+        }
+        assertNull(estimator.calibration)
+
+        // the magnetometer is not used with the rotation vector, so its type is not checked
+        estimator.calibration = CalibrationResult(
+            magnetometer = MagnetometerCalibration(
+                sensorType = MagnetometerSensorType.MAGNETOMETER
+            )
+        )
+        assertNotNull(estimator.calibration)
+    }
+
+    @Test
+    fun calibration_whenDefault_isNull() {
+        val estimator = LocalPoseEstimator(context)
+
+        assertNull(estimator.calibration)
+    }
+
+    @Test
+    fun calibration_whenRunning_throwsIllegalStateException() {
+        val estimator = LocalPoseEstimator(context)
+        spyCollector(estimator, true)
+        assertTrue(estimator.start(START_TIMESTAMP))
+
+        assertThrows(IllegalStateException::class.java) {
+            estimator.calibration = CalibrationResult()
+        }
+        assertNull(estimator.calibration)
+    }
+
+    @Test
+    fun calibration_whenSet_correctsMeasurementsOfPoseProcessor() {
+        val calibration = CalibrationResult(
+            accelerometer = AccelerometerCalibration(biasX = 0.2, biasY = -0.1, biasZ = 0.05)
+        )
+        val poses = ArrayList<Pose>()
+        val estimator = LocalPoseEstimator(
+            context,
+            poseAvailableListener = { _, timestamp, transformation ->
+                poses.add(Pose(timestamp, transformation))
+            }
+        )
+        estimator.calibration = calibration
+        assertSame(calibration, estimator.calibration)
+        assertNotNull(estimator.poseProcessor().measurementCorrector)
+
+        val measurements = (0 until SAMPLES).map {
+            rotationVectorMeasurement(timestamp(it), FLAT_ATTITUDE, flatForce(ACCELERATION))
+        }
+        feedRotationVector(estimator, measurements)
+
+        val attitudeProcessor = AttitudeProcessor()
+        val reference = LocalPoseProcessor(filterSettings = PoseFilterSettings())
+        reference.measurementCorrector = calibration.toMeasurementCorrector()
+        val expected = ArrayList<Pose>()
+        for (measurement in measurements) {
+            val attitude =
+                attitudeProcessor.process(requireNotNull(measurement.attitudeMeasurement))
+            if (reference.process(
+                    attitude,
+                    requireNotNull(measurement.accelerometerMeasurement),
+                    requireNotNull(measurement.gyroscopeMeasurement),
+                    measurement.timestamp
+                )
+            ) {
+                expected.add(Pose(measurement.timestamp, reference.poseTransformation))
+            }
+        }
+
+        assertTrue(poses.isNotEmpty())
+        assertPosesEqual(expected, poses)
+
+        // and it is not the same as without calibration
+        val uncalibratedPoses = ArrayList<Pose>()
+        val uncalibrated = LocalPoseEstimator(
+            context,
+            poseAvailableListener = { _, timestamp, transformation ->
+                uncalibratedPoses.add(Pose(timestamp, transformation))
+            }
+        )
+        feedRotationVector(uncalibrated, measurements)
+        assertTrue(
+            norm(
+                doubleArrayOf(
+                    uncalibratedPoses.last().translation[0] - poses.last().translation[0],
+                    uncalibratedPoses.last().translation[1] - poses.last().translation[1],
+                    uncalibratedPoses.last().translation[2] - poses.last().translation[2]
+                )
+            ) > MIN_CALIBRATION_EFFECT
+        )
+    }
+
+    @Test
+    fun calibration_whenSet_setsCorrectorOfFusedAttitudeProcessors() {
+        val calibration = CalibrationResult(accelerometer = AccelerometerCalibration(biasX = 0.1))
+        val complementary = LocalPoseEstimator(context, attitudeSource = AttitudeSource.COMPLEMENTARY)
+        val kalman = LocalPoseEstimator(context, attitudeSource = AttitudeSource.KALMAN)
+
+        complementary.calibration = calibration
+        kalman.calibration = calibration
+
+        assertNotNull(requireNotNull(complementary.complementaryProcessor()).measurementCorrector)
+        assertNotNull(requireNotNull(kalman.kalmanProcessor()).measurementCorrector)
+
+        complementary.calibration = null
+        kalman.calibration = null
+
+        assertNull(requireNotNull(complementary.complementaryProcessor()).measurementCorrector)
+        assertNull(requireNotNull(kalman.kalmanProcessor()).measurementCorrector)
+    }
+
+    @Test
+    fun calibration_whenNull_restoresUncorrectedProcessorAndGivenSettings() {
+        val location = createLocation()
+        val estimator = LocalPoseEstimator(context, location)
+        val settings = estimator.stationarityDetectorSettings
+        estimator.calibration = CalibrationResult(noise = NOISE)
+        assertNotNull(estimator.poseProcessor().measurementCorrector)
+
+        estimator.calibration = null
+
+        assertNull(estimator.poseProcessor().measurementCorrector)
+        assertEquals(PoseFilterSettings(), estimator.poseFilterSettings)
+        assertEquals(settings, estimator.stationarityDetectorSettings)
+        assertAbout(location, estimator.initialLocation)
+    }
+
+    @Test
+    fun calibration_whenNoiseProfileAndDefaultSettings_derivesSettingsFromIt() {
+        val estimator = LocalPoseEstimator(context)
+
+        estimator.calibration = CalibrationResult(noise = NOISE)
+
+        assertEquals(NOISE.toPoseFilterSettings(), estimator.poseFilterSettings)
+        assertEquals(
+            NOISE.toStationarityDetectorSettings()
+                .copy(gravityNorm = estimator.poseProcessor().gravityNorm),
+            estimator.stationarityDetectorSettings
+        )
+        assertTrue(estimator.isFilterEnabled)
+    }
+
+    @Test
+    fun calibration_whenNoiseProfileAndExplicitDefaultValuedSettings_keepsThem() {
+        // settings the caller passes are kept even when they equal the defaults
+        val estimator = LocalPoseEstimator(
+            context,
+            poseFilterSettings = PoseFilterSettings(),
+            stationarityDetectorSettings = StationarityDetectorSettings()
+        )
+
+        estimator.calibration = CalibrationResult(noise = NOISE)
+
+        assertEquals(PoseFilterSettings(), estimator.poseFilterSettings)
+        assertEquals(
+            StationarityDetectorSettings()
+                .copy(gravityNorm = estimator.poseProcessor().gravityNorm),
+            estimator.stationarityDetectorSettings
+        )
+    }
+
+    @Test
+    fun calibration_whenNoiseProfileAndLocation_keepsDetectorLocation() {
+        val estimator = LocalPoseEstimator(context, createLocation())
+
+        estimator.calibration = CalibrationResult(noise = NOISE)
+
+        assertEquals(NOISE.toPoseFilterSettings(), estimator.poseFilterSettings)
+        val detector = estimator.stationarityDetectorSettings
+        assertEquals(NOISE.toStationarityDetectorSettings().copy(location = detector.location), detector)
+        assertAbout(createLocation(), requireNotNull(detector.location))
+        assertAbout(createLocation(), estimator.initialLocation)
+    }
+
+    @Test
+    fun calibration_whenNoiseProfileAndExplicitSettings_keepsExplicitSettings() {
+        val filterSettings = PoseFilterSettings(accelerometerNoisePsd = 2e-5)
+        val detectorSettings = StationarityDetectorSettings(
+            gravityNorm = 9.81,
+            windowNanoseconds = 400_000_000L
+        )
+        val estimator = LocalPoseEstimator(
+            context,
+            poseFilterSettings = filterSettings,
+            stationarityDetectorSettings = detectorSettings
+        )
+
+        estimator.calibration = CalibrationResult(noise = NOISE)
+
+        assertEquals(filterSettings, estimator.poseFilterSettings)
+        assertEquals(detectorSettings, estimator.stationarityDetectorSettings)
+        assertNotNull(estimator.poseProcessor().measurementCorrector)
+    }
+
+    @Test
+    fun calibration_whenNoNoiseProfile_keepsDefaultSettings() {
+        val estimator = LocalPoseEstimator(context)
+        val detectorSettings = estimator.stationarityDetectorSettings
+
+        estimator.calibration = CalibrationResult(accelerometer = AccelerometerCalibration())
+
+        assertEquals(PoseFilterSettings(), estimator.poseFilterSettings)
+        assertEquals(detectorSettings, estimator.stationarityDetectorSettings)
+    }
+
+    @Test
+    fun calibration_whenFilterDisabled_keepsPlainMechanisation() {
+        val estimator = LocalPoseEstimator(context, poseFilterSettings = null)
+
+        estimator.calibration = CalibrationResult(noise = NOISE)
+
+        assertFalse(estimator.isFilterEnabled)
+        assertNull(estimator.poseFilterSettings)
+        assertNotNull(estimator.poseProcessor().measurementCorrector)
+    }
+
     private fun LocalPoseEstimator.poseProcessor(): LocalPoseProcessor =
         requireNotNull(getPrivateProperty("poseProcessor"))
 
@@ -1464,6 +1694,12 @@ class LocalPoseEstimatorTest {
         altitude = HEIGHT
     }
 
+    private fun assertAbout(expected: Location, actual: Location?) {
+        assertEquals(expected.latitude, requireNotNull(actual).latitude, 0.0)
+        assertEquals(expected.longitude, actual.longitude, 0.0)
+        assertEquals(expected.altitude, actual.altitude, 0.0)
+    }
+
     private fun assertLocation(location: Location) {
         assertEquals(LATITUDE_DEGREES, location.latitude, 0.0)
         assertEquals(LONGITUDE_DEGREES, location.longitude, 0.0)
@@ -1522,6 +1758,9 @@ class LocalPoseEstimatorTest {
 
         const val ACCELERATION = 1.0
 
+        /** Minimum position change (m) produced by the accelerometer bias of the calibration. */
+        const val MIN_CALIBRATION_EFFECT = 1e-3
+
         const val TILT = Math.PI / 6.0
 
         const val ABSOLUTE_ERROR = 1e-12
@@ -1550,6 +1789,16 @@ class LocalPoseEstimatorTest {
 
         /** Largest translation (m) accepted for the first pose after a restart. */
         const val MAX_RESTART_TRANSLATION = 1e-3
+
+        /** Measured noise of every sensor, different from the defaults. */
+        val NOISE = SensorNoiseProfile(
+            accelerometerStandardDeviation = 0.05,
+            gyroscopeStandardDeviation = 0.002,
+            magnetometerStandardDeviation = null,
+            accelerometerPsd = 3e-5,
+            gyroscopePsd = 4e-7,
+            magnetometerPsd = null
+        )
 
         /** Attitude of a flat device (screen up, top to the north) in ENU. */
         val FLAT_ATTITUDE = Quaternion(1.0, 0.0, 0.0, 0.0)

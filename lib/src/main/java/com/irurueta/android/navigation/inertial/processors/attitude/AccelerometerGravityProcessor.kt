@@ -18,6 +18,7 @@ package com.irurueta.android.navigation.inertial.processors.attitude
 
 import android.location.Location
 import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorMeasurement
+import com.irurueta.android.navigation.inertial.processors.correction.MeasurementCorrector
 import com.irurueta.android.navigation.inertial.processors.filters.AveragingFilter
 import com.irurueta.android.navigation.inertial.processors.filters.LowPassAveragingFilter
 import com.irurueta.navigation.inertial.calibration.AccelerationTriad
@@ -74,6 +75,16 @@ class AccelerometerGravityProcessor(
         }
 
     /**
+     * Optional corrector removing systematic accelerometer errors (bias and scale
+     * factor/cross-coupling, see [MeasurementCorrector]) from each sample before filtering.
+     * When set, the raw sample (without the Android-reported bias compensation) is corrected
+     * with the corrector parameters; when null (default) the sample is compensated with the
+     * Android-reported bias only.
+     */
+    @Volatile
+    var measurementCorrector: MeasurementCorrector? = null
+
+    /**
      * Indicates whether the low-pass state has been initialised with a first sample.
      */
     private var lowPassInitialized = false
@@ -109,7 +120,12 @@ class AccelerometerGravityProcessor(
         timestamp: Long
     ): Boolean {
         measurement.toNed(nedMeasurement)
-        nedMeasurement.toTriad(filterInput)
+        val corrector = measurementCorrector
+        if (corrector != null) {
+            corrector.correct(nedMeasurement, filterInput)
+        } else {
+            nedMeasurement.toTriad(filterInput)
+        }
 
         val norm = sqrt(
             filterInput.valueX * filterInput.valueX + filterInput.valueY * filterInput.valueY +

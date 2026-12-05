@@ -43,6 +43,11 @@ height. See xref:ui/screens/LocalPoseEstimatorActivity.adoc[Pose estimator scree
 |`SensorRecorderActivity` (`SensorRecorderScreen`, Compose)
 |Records raw sensor streams to CSV for the test fixture. See xref:ui/screens/SensorRecorderScreen.adoc[Sensor recorder screen].
 |`MainActivity` "Sensor Recorder" button
+
+|`CalibrationExperimentActivity` (`CalibrationExperimentScreen`, Compose)
+|Runs a calibrator, saves and restores its result and compares Android calibrated sensors, Android bias and the library
+calibration on the same motion. See xref:ui/screens/CalibrationExperimentScreen.adoc[Calibration experiment screen].
+|`MainActivity` "Calibration Experiment" button
 |===
 
 == Components
@@ -57,6 +62,11 @@ height. See xref:ui/screens/LocalPoseEstimatorActivity.adoc[Pose estimator scree
 |Renders a 3D cube oriented with the estimated attitude. In the pose screen its camera follows the estimated pose, so
 the cube stays fixed in the virtual scene.
 |Every estimator activity
+
+|`VariantMetricsRow` (Compose)
+|Name and attitude drift and position error of one experiment variant. See
+xref:ui/components/VariantMetricsRow.adoc[Variant metrics row].
+|`CalibrationExperimentScreen`
 |===
 
 == Accessibility
