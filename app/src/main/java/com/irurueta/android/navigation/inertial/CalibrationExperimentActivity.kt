@@ -22,7 +22,6 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.platform.ComposeView
 import com.irurueta.android.navigation.inertial.app.R
-import java.io.File
 
 /**
  * Hosts [CalibrationExperimentScreen]: a device experiment that runs one calibrator, saves and
@@ -56,7 +55,7 @@ class CalibrationExperimentActivity : AppCompatActivity() {
                 deviceInfoReader.batteryTemperatureCelsius()
             },
             experimentEngine = AndroidExperimentEngine(this),
-            store = CalibrationResultStore(File(File(filesDir, "calibration"), "accelerometer.properties")),
+            store = CalibrationResultStore(CalibrationResultStore.defaultFile(filesDir)),
             messages = ExperimentMessages(
                 sensorUnavailable = getString(R.string.experiment_sensor_unavailable),
                 noCalibration = getString(R.string.experiment_no_calibration),

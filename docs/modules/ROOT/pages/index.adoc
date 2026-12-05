@@ -66,5 +66,5 @@ angles respect to NED.
 
 * xref:installation.adoc[Getting started] -- add the Gradle dependency and the required permissions.
 * xref:architecture.adoc[Architecture] -- package layout.
-* xref:sample-app.adoc[Sample app] -- try every estimator on a device.
+* xref:sample-app.adoc[Sample app] -- see the 3DoF attitude and the 6DoF pose on a device.
 * xref:reference.adoc[Reference] -- API documentation and quality reports.

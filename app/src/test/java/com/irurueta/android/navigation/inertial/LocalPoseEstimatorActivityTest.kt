@@ -23,16 +23,25 @@ import android.view.ViewGroup
 import android.widget.RadioButton
 import android.widget.RadioGroup
 import android.widget.TextView
+import androidx.appcompat.widget.SwitchCompat
+import com.irurueta.android.gl.cube.CubeTextureView
+import com.irurueta.android.glutils.CameraToOpenGlHelper
 import com.irurueta.android.navigation.inertial.app.R
+import com.irurueta.android.navigation.inertial.calibration.AccelerometerCalibration
+import com.irurueta.android.navigation.inertial.calibration.CalibrationResult
 import com.irurueta.android.navigation.inertial.estimators.pose.LocalPoseEstimator
 import com.irurueta.android.navigation.inertial.estimators.pose.LocalPoseEstimator.AttitudeSource
 import com.irurueta.geometry.EuclideanTransformation3D
+import com.irurueta.geometry.InhomogeneousPoint3D
 import com.irurueta.geometry.Quaternion
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -42,14 +51,20 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.GraphicsMode
+import kotlin.math.hypot
 
 /**
  * Behaviour, screenshot and accessibility tests of [LocalPoseEstimatorActivity].
  *
  * Visual states: `relative` (no location: attitude and relative position only), `absolute`
- * (a location is available: latitude, longitude and height are also shown) and `stationary`
- * (the device is detected at rest; in the other two it is not). Each state is captured in LTR/RTL and light/dark as
- * `.ui-screenshots/screen/LocalPoseEstimatorActivity/<state>--<direction>--<theme>.png`.
+ * (a location is available: latitude, longitude and height are also shown), `stationary`
+ * (the device is detected at rest; in the others it is not), `cube-mode` (the single-cube
+ * renderer is selected instead of the scene) and `calibration-available` (a calibration result
+ * is stored, so the calibration switch is visible). Each state is captured in LTR/RTL and
+ * light/dark as
+ * `.ui-screenshots/screen/LocalPoseEstimatorActivity/<state>--<direction>--<theme>.png`. The two
+ * OpenGL views have no surface under Robolectric, so the captures show the text and the controls
+ * over an empty scene region.
  *
  * Accessibility level is `report` (see `.ui-quality.yml`): findings are printed as `A11Y|...`
  * lines and never fail the test.
@@ -57,6 +72,12 @@ import org.robolectric.annotation.GraphicsMode
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class LocalPoseEstimatorActivityTest {
+
+    @After
+    fun tearDown() {
+        // the stored calibration must not leak into the next test
+        calibrationStore().clear()
+    }
 
     @Test
     fun launch_withoutLocation_showsRelativePoseOnlyAndStartsEstimator() {
@@ -121,7 +142,7 @@ class LocalPoseEstimatorActivityTest {
         val estimator = checkNotNull(activity.poseEstimator)
         val pose = EuclideanTransformation3D(Quaternion(), doubleArrayOf(1.0, -2.5, 0.25))
 
-        activity.onPoseAvailable(estimator, pose)
+        activity.onPoseAvailable(estimator, START_NANOS, pose)
         // the notified instance is reused by the estimator: later changes must not be shown
         pose.translation = doubleArrayOf(9.0, 9.0, 9.0)
         shadowOf(Looper.getMainLooper()).idle()
@@ -141,7 +162,7 @@ class LocalPoseEstimatorActivityTest {
         val estimator = checkNotNull(activity.poseEstimator)
         val pose = EuclideanTransformation3D(Quaternion(), doubleArrayOf(1.0, 2.0, 3.0))
 
-        activity.onPoseAvailable(estimator, pose)
+        activity.onPoseAvailable(estimator, START_NANOS, pose)
         shadowOf(Looper.getMainLooper()).idle()
 
         // no sample has been processed: the detector window is empty and the filter still has
@@ -202,7 +223,7 @@ class LocalPoseEstimatorActivityTest {
         val stale = LocalPoseEstimator(activity)
         val pose = EuclideanTransformation3D(Quaternion(), doubleArrayOf(1.0, 2.0, 3.0))
 
-        activity.onPoseAvailable(stale, pose)
+        activity.onPoseAvailable(stale, START_NANOS, pose)
         shadowOf(Looper.getMainLooper()).idle()
 
         assertEquals("X: 0.00 m", text(activity, R.id.x_pos))
@@ -233,7 +254,7 @@ class LocalPoseEstimatorActivityTest {
         val estimator = checkNotNull(activity.poseEstimator)
         val pose = EuclideanTransformation3D(Quaternion(), doubleArrayOf(1.0, 2.0, 3.0))
 
-        activity.onPoseAvailable(estimator, pose)
+        activity.onPoseAvailable(estimator, START_NANOS, pose)
         shadowOf(Looper.getMainLooper()).idle()
 
         // no sample has been processed, so the NED frame is at the initial location
@@ -275,6 +296,458 @@ class LocalPoseEstimatorActivityTest {
     }
 
     @Test
+    fun launch_showsSceneByDefaultAndHidesCubeView() {
+        val activity = launch().get()
+
+        val group = activity.findViewById<RadioGroup>(R.id.render_mode)
+        val options = (0 until group.childCount).map { (group.getChildAt(it) as RadioButton).text }
+        assertEquals(listOf("Scene", "Cube"), options)
+        assertEquals(R.id.render_mode_scene, group.checkedRadioButtonId)
+        assertEquals(LocalPoseEstimatorActivity.RenderMode.SCENE, activity.selectedRenderMode())
+        assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.scene).visibility)
+        assertEquals(View.GONE, activity.findViewById<View>(R.id.cube).visibility)
+        val label = activity.findViewById<TextView>(R.id.render_mode_label)
+        assertEquals(R.id.render_mode, label.labelFor)
+        // nothing to draw until the first pose
+        assertNull(activity.firstPose)
+        assertNull(activity.sceneState)
+        assertNull(activity.cubeCamera)
+        // diagnostics before the first pose
+        assertEquals("Velocity: 0.00, 0.00, 0.00 m/s (speed 0.00 m/s)", text(activity, R.id.velocity))
+        assertEquals("Sample rate: measuring", text(activity, R.id.sample_rate))
+        assertEquals("Time since reset: 0.0 s", text(activity, R.id.time_since_reset))
+    }
+
+    @Test
+    fun renderMode_whenSwitched_swapsVisibleViewAndKeepsEstimator() {
+        val activity = launch().get()
+        val group = activity.findViewById<RadioGroup>(R.id.render_mode)
+        val estimator = checkNotNull(activity.poseEstimator)
+        val pose = EuclideanTransformation3D(Quaternion(), doubleArrayOf(0.1, 0.2, 0.3))
+        activity.onPoseAvailable(estimator, START_NANOS, pose)
+        shadowOf(Looper.getMainLooper()).idle()
+        val firstPose = checkNotNull(activity.firstPose)
+
+        group.check(R.id.render_mode_cube)
+
+        assertEquals(LocalPoseEstimatorActivity.RenderMode.CUBE, activity.selectedRenderMode())
+        assertEquals(View.GONE, activity.findViewById<View>(R.id.scene).visibility)
+        assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.cube).visibility)
+        assertSame(estimator, activity.poseEstimator)
+        assertSame(firstPose, activity.firstPose)
+        assertNull(activity.sceneState)
+
+        group.check(R.id.render_mode_scene)
+
+        assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.scene).visibility)
+        assertEquals(View.GONE, activity.findViewById<View>(R.id.cube).visibility)
+        assertSame(estimator, activity.poseEstimator)
+        assertSame(firstPose, activity.firstPose)
+        // the last pose is drawn again by the newly selected renderer, without a new pose
+        val state = checkNotNull(activity.sceneState)
+        assertArrayEquals(viewMatrix(activity, pose), state.viewMatrix, FLOAT_TOLERANCE)
+        assertNull(activity.cubeCamera)
+    }
+
+    @Test
+    fun onPoseAvailable_firstPoseFixesAnchors_andLaterPoseDoesNotMoveThem() {
+        val activity = launch().get()
+        val estimator = checkNotNull(activity.poseEstimator)
+        val first = EuclideanTransformation3D(Quaternion(), doubleArrayOf(0.1, 0.2, 0.3))
+
+        activity.onPoseAvailable(estimator, START_NANOS, first)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val firstPose = checkNotNull(activity.firstPose)
+        assertArrayEquals(first.translation, firstPose.translation, 0.0)
+        val firstState = checkNotNull(activity.sceneState)
+        assertEquals(LocalPoseEstimatorActivity.CUBE_COUNT, firstState.cubeCount)
+        // identity attitude: the back of the device looks along -z of the start frame
+        val d = SceneGeometry.CUBE_DISTANCE.toFloat()
+        assertEquals(0.1f, firstState.cubeCenters[0], FLOAT_TOLERANCE)
+        assertEquals(0.2f, firstState.cubeCenters[1], FLOAT_TOLERANCE)
+        assertEquals(0.3f - d, firstState.cubeCenters[2], FLOAT_TOLERANCE)
+        assertEquals((0.3 - SceneGeometry.FLOOR_DROP).toFloat(), firstState.floorZ, FLOAT_TOLERANCE)
+        // seen from the first pose, the main cube is at the centre of the view, d meters ahead
+        assertArrayEquals(
+            floatArrayOf(0.0f, 0.0f, -d),
+            transform(firstState.viewMatrix, firstState.cubeCenters, 0),
+            EYE_TOLERANCE
+        )
+
+        val later = EuclideanTransformation3D(
+            Quaternion(0.2, -0.3, 0.9),
+            doubleArrayOf(1.5, -0.7, 0.4)
+        )
+        activity.onPoseAvailable(estimator, START_NANOS + PERIOD_500_HZ_NANOS, later)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertSame(firstPose, activity.firstPose)
+        val laterState = checkNotNull(activity.sceneState)
+        assertNotSame(firstState, laterState)
+        assertArrayEquals(firstState.cubeCenters, laterState.cubeCenters, 0.0f)
+        assertEquals(firstState.floorZ, laterState.floorZ, 0.0f)
+        // the snapshot handed to the renderer earlier has not been modified
+        assertArrayEquals(viewMatrix(activity, first), firstState.viewMatrix, FLOAT_TOLERANCE)
+    }
+
+    @Test
+    fun onPoseAvailable_replayedRotationThenTranslation_keepsMainCubeFixedWithExpectedViewMatrices() {
+        val activity = launch().get()
+        val estimator = checkNotNull(activity.poseEstimator)
+        val poses = replayedPoses()
+        val expectedCube = DoubleArray(PoseViewTransform.POINT_SIZE)
+        PoseViewTransform.pointInFront(poses[0], SceneGeometry.CUBE_DISTANCE, expectedCube)
+
+        var previous: PoseSceneState? = null
+        for ((index, pose) in poses.withIndex()) {
+            activity.onPoseAvailable(estimator, START_NANOS + index * PERIOD_500_HZ_NANOS, pose)
+            shadowOf(Looper.getMainLooper()).idle()
+
+            val state = checkNotNull(activity.sceneState)
+            // one new snapshot per update, never the previous one modified in place
+            assertNotSame(previous, state)
+            assertArrayEquals(viewMatrix(activity, pose), state.viewMatrix, FLOAT_TOLERANCE)
+            // the main cube stays at the same world position
+            for (i in 0 until PoseViewTransform.POINT_SIZE) {
+                assertEquals(expectedCube[i].toFloat(), state.cubeCenters[i], FLOAT_TOLERANCE)
+            }
+            // and it is drawn where the inverse of the pose puts that world point
+            val relative = EuclideanTransformation3D()
+            PoseViewTransform.relativePose(pose, poses[0], relative)
+            val eye = relative.transformAndReturnNew(
+                InhomogeneousPoint3D(0.0, 0.0, -SceneGeometry.CUBE_DISTANCE)
+            )
+            if (activity.displayRotationRadians == 0.0) {
+                assertArrayEquals(
+                    floatArrayOf(eye.inhomX.toFloat(), eye.inhomY.toFloat(), eye.inhomZ.toFloat()),
+                    transform(state.viewMatrix, state.cubeCenters, 0),
+                    EYE_TOLERANCE
+                )
+            }
+            previous = state
+        }
+    }
+
+    @Test
+    fun onPoseAvailable_inCubeMode_buildsCameraEquivalentToViewMatrixAndPlacesCubeAtMainAnchor() {
+        val activity = launch().get()
+        val estimator = checkNotNull(activity.poseEstimator)
+        activity.findViewById<RadioGroup>(R.id.render_mode).check(R.id.render_mode_cube)
+        layoutNow(activity)
+        val cubeView = activity.findViewById<CubeTextureView>(R.id.cube)
+        assertTrue(cubeView.width > 0 && cubeView.height > 0)
+        val poses = replayedPoses()
+        val anchor = DoubleArray(PoseViewTransform.POINT_SIZE)
+        PoseViewTransform.pointInFront(poses[0], SceneGeometry.CUBE_DISTANCE, anchor)
+
+        var previous: Any? = null
+        for ((index, pose) in poses.withIndex()) {
+            activity.onPoseAvailable(estimator, START_NANOS + index * PERIOD_500_HZ_NANOS, pose)
+            shadowOf(Looper.getMainLooper()).idle()
+
+            val camera = checkNotNull(activity.cubeCamera)
+            // one new camera per update
+            assertNotSame(previous, camera)
+            assertArrayEquals(
+                viewMatrix(activity, pose),
+                CameraToOpenGlHelper.computeModelViewMatrixAndReturnNew(camera),
+                FLOAT_TOLERANCE
+            )
+            // the cube renderer translates by minus the cube position: it stays at the anchor
+            assertEquals(SceneGeometry.CUBE_SIZE, cubeView.cubeSize, 0.0f)
+            assertEquals(-anchor[0], cubeView.cubePosition.inhomX, DOUBLE_TOLERANCE)
+            assertEquals(-anchor[1], cubeView.cubePosition.inhomY, DOUBLE_TOLERANCE)
+            assertEquals(-anchor[2], cubeView.cubePosition.inhomZ, DOUBLE_TOLERANCE)
+            // the scene renderer receives nothing while the cube is selected
+            assertNull(activity.sceneState)
+            previous = camera
+        }
+    }
+
+    @Test
+    fun computeCubeCenters_placesSideCubesOneMeterToEachSideAtTheSameHeight() {
+        // device upright, back pointing to +y of the start frame: rotation of 90º about x
+        val pose = EuclideanTransformation3D(
+            Quaternion(Math.PI / 2.0, 0.0, 0.0),
+            doubleArrayOf(1.0, 2.0, 3.0)
+        )
+        val main = DoubleArray(PoseViewTransform.POINT_SIZE)
+        PoseViewTransform.pointInFront(pose, SceneGeometry.CUBE_DISTANCE, main)
+
+        val centers = LocalPoseEstimatorActivity.computeCubeCenters(pose, 0.0)
+
+        assertEquals(LocalPoseEstimatorActivity.CUBE_COUNT * PoseViewTransform.POINT_SIZE, centers.size)
+        val offset = LocalPoseEstimatorActivity.SIDE_CUBE_OFFSET.toFloat()
+        for (i in 0 until PoseViewTransform.POINT_SIZE) {
+            assertEquals(main[i].toFloat(), centers[i], FLOAT_TOLERANCE)
+        }
+        // same height for the three cubes
+        assertEquals(centers[2], centers[5], 0.0f)
+        assertEquals(centers[2], centers[8], 0.0f)
+        // left and right are symmetric about the main cube, each at the offset distance
+        val leftX = centers[3] - centers[0]
+        val leftY = centers[4] - centers[1]
+        val rightX = centers[6] - centers[0]
+        val rightY = centers[7] - centers[1]
+        assertEquals(offset, hypot(leftX, leftY), FLOAT_TOLERANCE)
+        assertEquals(offset, hypot(rightX, rightY), FLOAT_TOLERANCE)
+        assertEquals(-leftX, rightX, FLOAT_TOLERANCE)
+        assertEquals(-leftY, rightY, FLOAT_TOLERANCE)
+        // perpendicular to the viewing direction
+        val forwardX = (main[0] - 1.0).toFloat()
+        val forwardY = (main[1] - 2.0).toFloat()
+        assertEquals(0.0f, rightX * forwardX + rightY * forwardY, FLOAT_TOLERANCE)
+        // and on screen the right cube is to the right (+x of the eye frame) of the main one
+        val view = FloatArray(PoseViewTransform.MATRIX_SIZE)
+        PoseViewTransform.viewMatrix(pose, 0.0, view)
+        assertTrue(transform(view, centers, 2)[0] > 0.0f)
+        assertTrue(transform(view, centers, 1)[0] < 0.0f)
+    }
+
+    @Test
+    fun computeCubeCenters_whenLookingStraightDown_usesTheRightAxisOfTheScreen() {
+        // identity attitude: the device lies flat and its back looks down, along -z
+        val pose = EuclideanTransformation3D(Quaternion(), doubleArrayOf(0.0, 0.0, 0.0))
+
+        val centers = LocalPoseEstimatorActivity.computeCubeCenters(pose, 0.0)
+
+        val d = SceneGeometry.CUBE_DISTANCE.toFloat()
+        val offset = LocalPoseEstimatorActivity.SIDE_CUBE_OFFSET.toFloat()
+        assertArrayEquals(
+            floatArrayOf(0.0f, 0.0f, -d, -offset, 0.0f, -d, offset, 0.0f, -d),
+            centers,
+            FLOAT_TOLERANCE
+        )
+    }
+
+    @Test
+    fun reset_createsNewEstimatorAndClearsAnchorsAndTimeSinceReset() {
+        val activity = launch().get()
+        val first = checkNotNull(activity.poseEstimator)
+        activity.onPoseAvailable(
+            first, START_NANOS,
+            EuclideanTransformation3D(Quaternion(), doubleArrayOf(0.0, 0.0, 0.0))
+        )
+        shadowOf(Looper.getMainLooper()).idle()
+        activity.onPoseAvailable(
+            first, START_NANOS + 5 * RateLimiter.TEXT_INTERVAL_NANOS,
+            EuclideanTransformation3D(Quaternion(), doubleArrayOf(1.0, 2.0, 3.0))
+        )
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("Time since reset: 0.5 s", text(activity, R.id.time_since_reset))
+        assertEquals("X: 1.00 m", text(activity, R.id.x_pos))
+        assertNotNull(activity.firstPose)
+        assertNotNull(activity.sceneState)
+        val reset = activity.findViewById<View>(R.id.reset)
+        assertEquals("Reset pose", (reset as TextView).text.toString())
+
+        assertTrue(reset.performClick())
+
+        val second = checkNotNull(activity.poseEstimator)
+        assertNotSame(first, second)
+        assertFalse(first.running)
+        assertNull(activity.firstPose)
+        assertNull(activity.sceneState)
+        assertEquals("Time since reset: 0.0 s", text(activity, R.id.time_since_reset))
+        assertEquals("X: 0.00 m", text(activity, R.id.x_pos))
+        assertEquals("Sample rate: measuring", text(activity, R.id.sample_rate))
+
+        // a pose of the replaced estimator is ignored
+        activity.onPoseAvailable(
+            first, START_NANOS + SECOND_NANOS,
+            EuclideanTransformation3D(Quaternion(), doubleArrayOf(9.0, 9.0, 9.0))
+        )
+        shadowOf(Looper.getMainLooper()).idle()
+        assertNull(activity.firstPose)
+
+        // the new estimator starts afresh: new anchors and the time counts from its first pose
+        val restart = EuclideanTransformation3D(Quaternion(), doubleArrayOf(4.0, 5.0, 6.0))
+        activity.onPoseAvailable(second, START_NANOS + 2 * SECOND_NANOS, restart)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertArrayEquals(restart.translation, checkNotNull(activity.firstPose).translation, 0.0)
+        assertEquals(4.0f, checkNotNull(activity.sceneState).cubeCenters[0], FLOAT_TOLERANCE)
+        assertEquals("Time since reset: 0.0 s", text(activity, R.id.time_since_reset))
+        assertEquals("X: 4.00 m", text(activity, R.id.x_pos))
+    }
+
+    @Test
+    fun onPoseAvailable_burstAt500Hz_refreshesTextEvery100msAndSceneOnEveryUpdate() {
+        val activity = launch().get()
+        val estimator = checkNotNull(activity.poseEstimator)
+        // 1.1 s at 500 Hz; x grows 1 m per sample, so every sample would change the x text
+        val samples = 551
+        val samplesPerText = (RateLimiter.TEXT_INTERVAL_NANOS / PERIOD_500_HZ_NANOS).toInt()
+
+        var textChanges = 0
+        var lastText = text(activity, R.id.x_pos)
+        var previous: PoseSceneState? = null
+        for (i in 0 until samples) {
+            val pose = EuclideanTransformation3D(Quaternion(), doubleArrayOf(1.0 + i, 0.0, 0.0))
+            activity.onPoseAvailable(estimator, START_NANOS + i * PERIOD_500_HZ_NANOS, pose)
+            shadowOf(Looper.getMainLooper()).idle()
+
+            // every coalesced update reaches the scene
+            val state = checkNotNull(activity.sceneState)
+            assertNotSame(previous, state)
+            assertArrayEquals(viewMatrix(activity, pose), state.viewMatrix, FLOAT_TOLERANCE)
+            previous = state
+
+            // the text only changes on the samples the limiter grants: one every 100 ms
+            val current = text(activity, R.id.x_pos)
+            if (current != lastText) {
+                textChanges++
+                lastText = current
+                assertEquals(0, i % samplesPerText)
+            }
+            val granted = i - i % samplesPerText
+            assertEquals(
+                activity.getString(R.string.x_pos_meters, 1.0 + granted),
+                current
+            )
+        }
+
+        assertEquals(50, samplesPerText)
+        assertEquals((samples - 1) / samplesPerText + 1, textChanges)
+        // the last refresh was at 1.1 s, after the first complete window of the meter
+        assertEquals("Time since reset: 1.1 s", text(activity, R.id.time_since_reset))
+        assertEquals("Sample rate: 500.0 Hz", text(activity, R.id.sample_rate))
+    }
+
+    @Test
+    fun onPoseAvailable_whenUpdatesAreCoalesced_keepsGrantedTextAndDrawsLatestPose() {
+        val activity = launch().get()
+        val estimator = checkNotNull(activity.poseEstimator)
+        val first = EuclideanTransformation3D(Quaternion(), doubleArrayOf(1.0, 0.0, 0.0))
+        val second = EuclideanTransformation3D(Quaternion(), doubleArrayOf(2.0, 0.0, 0.0))
+
+        // both arrive before the main thread runs: only one update is executed
+        activity.onPoseAvailable(estimator, START_NANOS, first)
+        activity.onPoseAvailable(estimator, START_NANOS + PERIOD_500_HZ_NANOS, second)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        // the text granted for the first pose is not lost, and the scene shows the latest pose
+        assertEquals("X: 1.00 m", text(activity, R.id.x_pos))
+        assertArrayEquals(
+            viewMatrix(activity, second),
+            checkNotNull(activity.sceneState).viewMatrix,
+            FLOAT_TOLERANCE
+        )
+        assertArrayEquals(first.translation, checkNotNull(activity.firstPose).translation, 0.0)
+    }
+
+    @Test
+    fun render_showsVelocitySpeedSampleRateAndTimeSinceReset() {
+        val activity = launch().get()
+
+        activity.render(
+            LocalPoseEstimatorActivity.PoseUiState(
+                sampleRateHz = 199.96,
+                velocityX = 0.3,
+                velocityY = -0.4,
+                velocityZ = 1.2,
+                speed = 1.3,
+                secondsSinceReset = 12.34
+            )
+        )
+
+        assertEquals(
+            "Velocity: 0.30, -0.40, 1.20 m/s (speed 1.30 m/s)",
+            text(activity, R.id.velocity)
+        )
+        assertEquals("Sample rate: 200.0 Hz", text(activity, R.id.sample_rate))
+        assertEquals("Time since reset: 12.3 s", text(activity, R.id.time_since_reset))
+
+        activity.render(LocalPoseEstimatorActivity.PoseUiState(sampleRateHz = null))
+
+        assertEquals("Sample rate: measuring", text(activity, R.id.sample_rate))
+    }
+
+    @Test
+    fun calibrationSwitch_withoutStoredResult_isHiddenAndEstimatorIsNotCalibrated() {
+        val activity = launch().get()
+
+        val switch = activity.findViewById<SwitchCompat>(R.id.use_calibration)
+        assertEquals(View.GONE, switch.visibility)
+        assertFalse(switch.isChecked)
+        assertNull(activity.storedCalibration)
+        assertNull(checkNotNull(activity.poseEstimator).calibration)
+    }
+
+    @Test
+    fun calibrationSwitch_withStoredResult_isVisibleAndSetsCalibrationOnNewEstimator() {
+        calibrationStore().save(calibrationResult())
+        val activity = launch().get()
+        val first = checkNotNull(activity.poseEstimator)
+
+        val switch = activity.findViewById<SwitchCompat>(R.id.use_calibration)
+        assertEquals(View.VISIBLE, switch.visibility)
+        assertEquals("Use stored calibration", switch.text.toString())
+        assertFalse(switch.isChecked)
+        val stored = checkNotNull(activity.storedCalibration)
+        // off by default: the estimator runs with the measurements as reported by Android
+        assertNull(first.calibration)
+
+        switch.isChecked = true
+
+        val second = checkNotNull(activity.poseEstimator)
+        assertNotSame(first, second)
+        assertFalse(first.running)
+        assertSame(stored, second.calibration)
+        assertEquals(0.01, checkNotNull(stored.accelerometer).biasX, 0.0)
+
+        switch.isChecked = false
+
+        val third = checkNotNull(activity.poseEstimator)
+        assertNotSame(second, third)
+        assertNull(third.calibration)
+    }
+
+    @Test
+    fun calibrationSwitch_whenResultIsRemovedWhilePaused_isHiddenAndUncheckedOnResume() {
+        calibrationStore().save(calibrationResult())
+        val controller = launch()
+        val activity = controller.get()
+        val switch = activity.findViewById<SwitchCompat>(R.id.use_calibration)
+        switch.isChecked = true
+        assertNotNull(checkNotNull(activity.poseEstimator).calibration)
+
+        controller.pause()
+        calibrationStore().clear()
+        controller.resume()
+
+        assertEquals(View.GONE, switch.visibility)
+        assertFalse(switch.isChecked)
+        assertNull(activity.storedCalibration)
+        assertNull(checkNotNull(activity.poseEstimator).calibration)
+    }
+
+    @Test
+    fun calibrationSwitch_withUnreadableStoredResult_isHidden() {
+        val file = calibrationStore().file
+        checkNotNull(file.parentFile).mkdirs()
+        file.writeText("not a calibration result")
+
+        val activity = launch().get()
+
+        assertEquals(View.GONE, activity.findViewById<View>(R.id.use_calibration).visibility)
+        assertNull(activity.storedCalibration)
+        assertNotNull(activity.poseEstimator)
+    }
+
+    @Test
+    fun onResume_readsDisplayRotationOfTheScreen() {
+        val activity = launch().get()
+
+        assertEquals(
+            DisplayRotation.radians(activity),
+            activity.displayRotationRadians,
+            0.0
+        )
+    }
+
+    @Test
     fun capture_everyStateDirectionAndTheme() {
         for (state in STATES) {
             for (rtl in listOf(false, true)) {
@@ -290,6 +763,9 @@ class LocalPoseEstimatorActivityTest {
                     val expectedDirection =
                         if (rtl) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
                     assertEquals(expectedDirection, activity.window.decorView.layoutDirection)
+                    assertStateIsShown(activity, state)
+                    // each launch starts from the stored state of its own visual state
+                    calibrationStore().clear()
                 }
             }
         }
@@ -317,10 +793,14 @@ class LocalPoseEstimatorActivityTest {
             }
             visit(activity.findViewById(android.R.id.content))
             val cubeNamed = !activity.findViewById<View>(R.id.cube).contentDescription.isNullOrBlank()
+            val sceneNamed =
+                !activity.findViewById<View>(R.id.scene).contentDescription.isNullOrBlank()
             println(
                 "A11Y|LocalPoseEstimatorActivity|$state|clickable views without name=$unnamed" +
-                        "|touch targets below 48dp=$small|cube without description=${!cubeNamed}"
+                        "|touch targets below 48dp=$small|cube without description=${!cubeNamed}" +
+                        "|scene without description=${!sceneNamed}"
             )
+            calibrationStore().clear()
         }
     }
 
@@ -345,7 +825,8 @@ class LocalPoseEstimatorActivityTest {
     /**
      * Launches the screen in one of its visual states, showing a typical pose.
      *
-     * @param state visual state: [RELATIVE], [ABSOLUTE] or [STATIONARY].
+     * @param state visual state: [RELATIVE], [ABSOLUTE], [STATIONARY], [CUBE_MODE] or
+     * [CALIBRATION_AVAILABLE].
      * @param rtl `true` for a right-to-left layout.
      * @param dark `true` for the dark theme.
      * @return launched activity.
@@ -355,12 +836,19 @@ class LocalPoseEstimatorActivityTest {
         rtl: Boolean = false,
         dark: Boolean = false
     ): LocalPoseEstimatorActivity {
+        if (state == CALIBRATION_AVAILABLE) {
+            // stored before the launch: the screen reads it when it is resumed
+            calibrationStore().save(calibrationResult())
+        }
         val activity = launch(rtl, dark).get()
         if (state == ABSOLUTE) {
             activity.onLocationAvailable(location())
         }
+        if (state == CUBE_MODE) {
+            activity.findViewById<RadioGroup>(R.id.render_mode).check(R.id.render_mode_cube)
+        }
         val pose = EuclideanTransformation3D(Quaternion(), doubleArrayOf(0.12, -0.34, 0.05))
-        activity.onPoseAvailable(checkNotNull(activity.poseEstimator), pose)
+        activity.onPoseAvailable(checkNotNull(activity.poseEstimator), START_NANOS, pose)
         shadowOf(Looper.getMainLooper()).idle()
         if (state == STATIONARY) {
             // the estimator has processed no sample, so the state at rest is rendered directly
@@ -379,6 +867,112 @@ class LocalPoseEstimatorActivityTest {
         return activity
     }
 
+    /**
+     * Checks that the controls that distinguish a visual state are in that state.
+     *
+     * @param activity launched activity.
+     * @param state visual state.
+     */
+    private fun assertStateIsShown(activity: LocalPoseEstimatorActivity, state: String) {
+        val cubeMode = state == CUBE_MODE
+        assertEquals(
+            if (cubeMode) View.GONE else View.VISIBLE,
+            activity.findViewById<View>(R.id.scene).visibility
+        )
+        assertEquals(
+            if (cubeMode) View.VISIBLE else View.GONE,
+            activity.findViewById<View>(R.id.cube).visibility
+        )
+        assertEquals(
+            if (state == CALIBRATION_AVAILABLE) View.VISIBLE else View.GONE,
+            activity.findViewById<View>(R.id.use_calibration).visibility
+        )
+    }
+
+    /**
+     * Measures and lays out the window content right away, so that a view that has just become
+     * visible has a size without waiting for a frame.
+     *
+     * @param activity launched activity.
+     */
+    private fun layoutNow(activity: LocalPoseEstimatorActivity) {
+        val decor = activity.window.decorView
+        val width = if (decor.width > 0) decor.width else FALLBACK_WIDTH
+        val height = if (decor.height > 0) decor.height else FALLBACK_HEIGHT
+        decor.measure(
+            View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY)
+        )
+        decor.layout(0, 0, width, height)
+    }
+
+    /**
+     * Expected view matrix of a pose, `D(ρ) · T⁻¹`, with the display rotation of the activity.
+     *
+     * @param activity launched activity.
+     * @param pose pose of the device, device to start frame.
+     * @return new column-major 4x4 matrix.
+     */
+    private fun viewMatrix(
+        activity: LocalPoseEstimatorActivity,
+        pose: EuclideanTransformation3D
+    ): FloatArray {
+        val result = FloatArray(PoseViewTransform.MATRIX_SIZE)
+        PoseViewTransform.viewMatrix(pose, activity.displayRotationRadians, result)
+        return result
+    }
+
+    /**
+     * Applies a column-major 4x4 rigid matrix to one of the points of an array of triplets.
+     *
+     * @param matrix column-major 4x4 matrix.
+     * @param points consecutive (x, y, z) triplets.
+     * @param index index of the point to transform.
+     * @return new array with the transformed x, y, z.
+     */
+    private fun transform(matrix: FloatArray, points: FloatArray, index: Int): FloatArray {
+        val x = points[3 * index]
+        val y = points[3 * index + 1]
+        val z = points[3 * index + 2]
+        return FloatArray(3) { row ->
+            matrix[row] * x + matrix[4 + row] * y + matrix[8 + row] * z + matrix[12 + row]
+        }
+    }
+
+    /**
+     * Sequence of poses replayed in the world-fixed tests: the start, then a rotation in place in
+     * three steps, then a translation in three steps keeping the last attitude.
+     *
+     * @return poses, device to start frame, in meters.
+     */
+    private fun replayedPoses(): List<EuclideanTransformation3D> {
+        val start = doubleArrayOf(0.1, -0.2, 0.3)
+        // device upright (rotated 90º about x), then turning about the vertical and tilting
+        val attitudes = listOf(
+            Quaternion(Math.PI / 2.0, 0.0, 0.0),
+            Quaternion(Math.PI / 2.0, 0.0, 0.3),
+            Quaternion(Math.PI / 2.0 + 0.2, 0.1, 0.6),
+            Quaternion(Math.PI / 2.0 - 0.3, -0.2, 1.0)
+        )
+        val translations = listOf(
+            doubleArrayOf(0.4, -0.2, 0.3),
+            doubleArrayOf(0.4, 0.5, 0.3),
+            doubleArrayOf(-0.6, 0.5, 0.9)
+        )
+        return attitudes.map { EuclideanTransformation3D(it, start.copyOf()) } +
+                translations.map { EuclideanTransformation3D(attitudes.last(), it) }
+    }
+
+    private fun calibrationStore(): CalibrationResultStore = CalibrationResultStore(
+        CalibrationResultStore.defaultFile(RuntimeEnvironment.getApplication().filesDir)
+    )
+
+    private fun calibrationResult(): CalibrationResult = CalibrationResult(
+        accelerometer = AccelerometerCalibration(0.01, -0.02, 0.03),
+        timestampMillis = 1234L,
+        temperatureCelsius = 30.5
+    )
+
     private fun text(activity: LocalPoseEstimatorActivity, id: Int): String =
         activity.findViewById<TextView>(id).text.toString()
 
@@ -392,7 +986,17 @@ class LocalPoseEstimatorActivityTest {
         const val RELATIVE = "relative"
         const val ABSOLUTE = "absolute"
         const val STATIONARY = "stationary"
-        val STATES = listOf(RELATIVE, ABSOLUTE, STATIONARY)
+        const val CUBE_MODE = "cube-mode"
+        const val CALIBRATION_AVAILABLE = "calibration-available"
+        val STATES = listOf(RELATIVE, ABSOLUTE, STATIONARY, CUBE_MODE, CALIBRATION_AVAILABLE)
         const val MIN_TOUCH_TARGET_DP = 48
+        const val START_NANOS = 1_000_000_000L
+        const val SECOND_NANOS = 1_000_000_000L
+        const val PERIOD_500_HZ_NANOS = 2_000_000L
+        const val FLOAT_TOLERANCE = 1e-5f
+        const val EYE_TOLERANCE = 1e-4f
+        const val DOUBLE_TOLERANCE = 1e-6
+        const val FALLBACK_WIDTH = 1080
+        const val FALLBACK_HEIGHT = 1920
     }
 }

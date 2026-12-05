@@ -306,8 +306,8 @@ negative, so round-off cannot make stem:[P] lose symmetry or positive semi-defin
 `OnProcessedListener` of the processor and `OnAttitudeAvailableListener` of the estimator carry, besides the attitude and
 (optionally) the Euler angles, the *covariances* (quaternion and Euler angles, on request) and the estimated
 *gyroscope bias* (rad/s) and *accelerometer bias* (m/s^2^) as 3x1 matrices. The estimator owns those matrices: copy them to
-keep them. Listeners are called on the collector thread, not on the main thread. The sample app shows them (see
-xref:sample-app.adoc[Sample app]). Without magnetometer the yaw variance is not meaningful (see <<relative-restriction>>).
+keep them. Listeners are called on the collector thread, not on the main thread. The sample app shows only the attitude
+of this estimator (see xref:sample-app.adoc[Sample app]); it no longer shows the biases or the covariance. Without magnetometer the yaw variance is not meaningful (see <<relative-restriction>>).
 The absolute attitude is referred to true north when a location is provided and to magnetic north otherwise.
 
 == Parameters
