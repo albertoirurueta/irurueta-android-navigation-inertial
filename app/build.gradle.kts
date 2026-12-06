@@ -80,13 +80,16 @@ sonar {
         property("sonar.organization", "albertoirurueta-github")
         property("sonar.host.url", "https://sonarcloud.io")
 
-        property("sonar.tests", listOf("src/test/java", "src/androidTest/java"))
+        // Absolute paths: the Sonar plugin appends the Android source directories as absolute paths and
+        // de-duplicates by resolving each path against the working directory (the root project), so
+        // relative paths here would be indexed twice ("can't be indexed twice").
+        property("sonar.tests", listOf(file("src/test/java"), file("src/androidTest/java")))
         property("sonar.test.inclusions",
             listOf("**/*Test*/**", "src/androidTest/**", "src/test/**"))
         property("sonar.test.exclusions",
             listOf("**/*Test*/**", "src/androidTest/**", "src/test/**"))
         property("sonar.sourceEncoding", "UTF-8")
-        property("sonar.sources", "src/main/java")
+        property("sonar.sources", file("src/main/java"))
         property("sonar.exclusions", "**/*Test*/**,*.json,'**/*test*/**,**/.gradle/**,**/R.class")
 
         val libraries = androidComponents.sdkComponents.sdkDirectory.get().asFile.path + "/platforms/android-$androidSdkLevel.$androidSdkMinorLevel/android.jar"
