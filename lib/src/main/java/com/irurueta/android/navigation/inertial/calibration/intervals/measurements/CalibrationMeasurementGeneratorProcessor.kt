@@ -38,8 +38,8 @@ import com.irurueta.units.TimeConverter
  * tangent plane NED coordinates.
  *
  * @param I type of input data to be processed.
- * @see "Antora page 'Static interval detection' (static-interval-detection.adoc),
- * section 'From intervals to calibration measurements'"
+ * @see "Static interval detection" page (static-interval-detection.adoc, section "From intervals to
+ * calibration measurements") of the documentation site.
  */
 abstract class CalibrationMeasurementGeneratorProcessor<I> {
     /**

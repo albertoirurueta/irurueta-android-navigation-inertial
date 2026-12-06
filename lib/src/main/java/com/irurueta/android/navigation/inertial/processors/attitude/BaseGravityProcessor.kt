@@ -65,8 +65,8 @@ import kotlin.math.sqrt
  * use standard gravity.
  * @see GravityProcessor
  * @see AccelerometerGravityProcessor
- * @see "Leveling and geomagnetic attitude" documentation page (`leveling.adoc`),
- * section "Validation, reliability and norm"
+ * @see "Leveling and geomagnetic attitude" page (leveling.adoc, section "Validation, reliability
+ * and norm") of the documentation site.
  */
 abstract class BaseGravityProcessor<T : SensorMeasurement<T>>(
     location: Location?,

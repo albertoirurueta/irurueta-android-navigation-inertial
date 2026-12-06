@@ -22,8 +22,8 @@ package com.irurueta.android.navigation.inertial.processors.attitude
  * interval between samples in seconds.
  *
  * @see KalmanAbsoluteAttitudeProcessor
- * @see "Kalman attitude filter" documentation page (`kalman-attitude.adoc`),
- * section "1. Prediction"
+ * @see "Kalman attitude filter" page (kalman-attitude.adoc, section "1. Prediction") of the
+ * documentation site.
  */
 enum class PhiMatrixMethod {
     /**

@@ -110,7 +110,7 @@ import com.irurueta.numerical.robust.RobustEstimatorMethod
  * @property qualityScoreMapper mapper to convert collected gyroscope measurements into quality
  * scores, based on the amount of standard deviation (the larger the variability, the worse the
  * score will be).
- * @see "Antora page 'Calibrators' (calibrators.adoc), section 'Builders'"
+ * @see "Calibrators" page (calibrators.adoc, section "Builders") of the documentation site.
  */
 class InternalGyroscopeCalibratorBuilder private constructor(
     var measurements: List<BodyKinematicsSequence<StandardDeviationTimedBodyKinematics>>,

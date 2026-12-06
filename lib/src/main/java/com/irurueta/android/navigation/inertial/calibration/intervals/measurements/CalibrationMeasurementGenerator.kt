@@ -43,8 +43,8 @@ import com.irurueta.units.Time
  * @property accelerometerSensorDelay Delay of sensor between samples.
  * @param I type of input data to be processed.
  * @param P type of internal processor.
- * @see "Antora page 'Static interval detection' (static-interval-detection.adoc),
- * section 'From intervals to calibration measurements'"
+ * @see "Static interval detection" page (static-interval-detection.adoc, section "From intervals to
+ * calibration measurements") of the documentation site.
  */
 abstract class CalibrationMeasurementGenerator<I, P : CalibrationMeasurementGeneratorProcessor<I>>(
     val context: Context,

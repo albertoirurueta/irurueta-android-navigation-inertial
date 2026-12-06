@@ -87,9 +87,9 @@ import com.irurueta.units.AccelerationUnit
  * @property accelerometerQualityScoreMapper mapper to convert collected accelerometer measurements
  * into quality scores, based on the amount of standard deviation (the larger the variability, the
  * worse the score will be).
- * @see "Antora page 'Calibrators' (calibrators.adoc),
- * section 'StaticIntervalAccelerometerCalibrator'"
- * @see "Antora page 'Calibration' (calibration.adoc)"
+ * @see "Calibrators" page (calibrators.adoc, section "StaticIntervalAccelerometerCalibrator") of
+ * the documentation site.
+ * @see "Calibration" page (calibration.adoc) of the documentation site.
  */
 class StaticIntervalAccelerometerCalibrator private constructor(
     context: Context,
@@ -1163,8 +1163,10 @@ class StaticIntervalAccelerometerCalibrator private constructor(
     /**
      * Factor to be used respect estimated accelerometer base noise level to consider a measurement
      * an outlier when using robust calibration methods.
-     * By default this is 3.0 times [accelerometerBaseNoiseLevel], which considering the noise level
-     * as the standard deviation of a Gaussian distribution, should account for 99% of the cases.
+     * By default the threshold is 3.0 times [accelerometerBaseNoiseLevel]. That level is the norm
+     * of the per-axis variances measured during initialization, in (m/s^2)^2, and it is compared
+     * with the squared gravity-norm residual of each measurement, so this is not a three standard
+     * deviation rule.
      * Any measurement having an error greater than that in the estimated solution, will be
      * considered an outlier and be discarded.
      *
@@ -1760,9 +1762,10 @@ class StaticIntervalAccelerometerCalibrator private constructor(
         /**
          * Default factor to be used respect estimated base noise level to consider a measurement
          * an outlier when using robust calibration methods.
-         * By default this is 3.0 times [accelerometerBaseNoiseLevel], which considering the noise
-         * level as the standard deviation of a Gaussian distribution, should account for 99% of
-         * the cases.
+         * By default the threshold is 3.0 times [accelerometerBaseNoiseLevel]. That level is the
+         * norm of the per-axis variances measured during initialization, in (m/s^2)^2, and it is
+         * compared with the squared gravity-norm residual of each measurement, so this is not a
+         * three standard deviation rule.
          * Any measurement having an error greater than that in the estimated solution, will be
          * considered an outlier and be discarded.
          */

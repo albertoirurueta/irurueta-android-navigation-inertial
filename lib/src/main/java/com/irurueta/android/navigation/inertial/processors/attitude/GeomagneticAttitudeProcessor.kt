@@ -31,7 +31,7 @@ import com.irurueta.android.navigation.inertial.collectors.measurements.GravityS
  * @param processorListener listener notified, on the calling thread, of each new absolute
  * attitude, or `null` for none.
  * @see AccelerometerGeomagneticAttitudeProcessor
- * @see "Leveling and geomagnetic attitude" documentation page (`leveling.adoc`)
+ * @see "Leveling and geomagnetic attitude" page (leveling.adoc) of the documentation site.
  */
 class GeomagneticAttitudeProcessor(
     processorListener: OnProcessedListener<GravitySensorMeasurement, GravityAndMagnetometerSyncedSensorMeasurement>? = null

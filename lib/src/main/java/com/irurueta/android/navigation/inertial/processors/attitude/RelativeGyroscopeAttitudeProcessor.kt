@@ -43,7 +43,7 @@ import com.irurueta.navigation.inertial.calibration.gyroscope.QuaternionStepInte
  * @param processorListener listener notified, on the calling thread, of each new relative
  * attitude, or `null` for none.
  * @param stepType integration scheme used on each step. Defaults to [StepType.RUNGE_KUTTA].
- * @see "Gyroscope integration" documentation page (`gyroscope-integration.adoc`)
+ * @see "Gyroscope integration" page (gyroscope-integration.adoc) of the documentation site.
  */
 class RelativeGyroscopeAttitudeProcessor(
     processorListener: OnProcessedListener? = null,

@@ -72,8 +72,8 @@ import com.irurueta.units.MagneticFluxDensityUnit
  * @property generatedMagnetometerMeasurementListener listener to notify when a new magnetometer
  * calibration measurement is generated.
  * @property resetListener listener to notify when generator is restarted.
- * @see "Antora page 'Static interval detection' (static-interval-detection.adoc),
- * section 'From intervals to calibration measurements'"
+ * @see "Static interval detection" page (static-interval-detection.adoc, section "From intervals to
+ * calibration measurements") of the documentation site.
  */
 class AccelerometerGyroscopeAndMagnetometerMeasurementGeneratorProcessor(
     var initializationStartedListener: OnInitializationStartedListener? = null,

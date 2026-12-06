@@ -43,7 +43,9 @@ xref:conventions.adoc[Conventions] has the frames, signs and units of the whole 
 
 |Magnetometer (`useMagnetometer` only)
 |Android device frame, µT; converted to the body frame and to tesla.
-|May be missing on a sample (no magnetometer correction then), but is required to initialise the attitude.
+|`null` is accepted only by the `process` overload that takes the three measurements separately (prediction and
+accelerometer correction only on that sample). A synced measurement without it is skipped (`process` returns `false`)
+while `useMagnetometer` is `true`; the estimator uses that overload. It is required to initialise the attitude.
 
 |Timestamp
 |Nanoseconds; the one of the synced measurement, or of the gyroscope sample by default.
@@ -522,6 +524,8 @@ initialisation and its gate, the reset on timestamp gaps) is an engineering addi
 * Y. S. Suh, "Orientation estimation using a quaternion-based indirect Kalman filter with adaptive estimation of external
   acceleration", IEEE Trans. Instrumentation and Measurement 59(12), 2010 (not consulted, see above).
 * Dang and Suh, Sensors 21(10), 2021, PMC8156317.
+* A. M. Sabatini, "Quaternion-based extended Kalman filter for determining orientation by inertial and magnetic
+  sensing", IEEE Trans. Biomed. Eng., 2006 (the norm test of `SabatiniExternalAccelerationCovarianceMatrixEstimator`).
 * P. D. Groves, _Principles of GNSS, Inertial, and Multisensor Integrated Navigation Systems_, 2nd ed.: eq. 5.7 (attitude
   update), eq. 5.100 (specific force), chapter 14 (error-state Kalman filter), section 5.6 (leveling and alignment).
 * C. F. Van Loan, "Computing integrals involving the matrix exponential", IEEE Trans. Automatic Control 23(3), 1978.

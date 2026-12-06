@@ -41,8 +41,8 @@ import kotlin.math.abs
  *
  * @param accelerometerNoiseStandardDeviation standard deviation of the accelerometer noise of
  * one sample, in m/s^2. Defaults to 0.015 m/s^2.
- * @see "Kalman attitude filter" documentation page (`kalman-attitude.adoc`),
- * section "2. Accelerometer correction"
+ * @see "Kalman attitude filter" page (kalman-attitude.adoc, section "2. Accelerometer correction")
+ * of the documentation site.
  */
 class SabatiniExternalAccelerationCovarianceMatrixEstimator(
     accelerometerNoiseStandardDeviation: Double = DEFAULT_ACCELEROMETER_NOISE_STANDARD_DEVIATION

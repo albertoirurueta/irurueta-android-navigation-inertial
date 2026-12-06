@@ -33,8 +33,8 @@ import com.irurueta.numerical.ExponentialMatrixEstimator
  * `[q_e; b_g; b_a]`, or `null` to set it later through the property. The instance is kept, not
  * copied, so the owner can update it in place before each call.
  * @throws IllegalArgumentException if provided matrix is not 9x9.
- * @see "Kalman attitude filter" documentation page (`kalman-attitude.adoc`),
- * section "1. Prediction"
+ * @see "Kalman attitude filter" page (kalman-attitude.adoc, section "1. Prediction") of the
+ * documentation site.
  */
 class PrecisePhiMatrixEstimator(a: Matrix? = null) : PhiMatrixEstimator(a) {
     /**

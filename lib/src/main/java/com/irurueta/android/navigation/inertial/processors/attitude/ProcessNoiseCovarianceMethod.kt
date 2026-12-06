@@ -23,8 +23,8 @@ package com.irurueta.android.navigation.inertial.processors.attitude
  * over `Δt`, so the prediction behaves the same at any sample rate.
  *
  * @see KalmanAbsoluteAttitudeProcessor
- * @see "Kalman attitude filter" documentation page (`kalman-attitude.adoc`),
- * section "Process noise discretisation"
+ * @see "Kalman attitude filter" page (kalman-attitude.adoc, section "Process noise discretisation")
+ * of the documentation site.
  */
 enum class ProcessNoiseCovarianceMethod {
     /**

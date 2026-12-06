@@ -23,7 +23,8 @@ package com.irurueta.android.navigation.inertial.calibration.noise
  * (time elapsed between the first and the current sample), not with a clock, so an estimation
  * whose sensor stops delivering samples never completes on its own and must be stopped.
  *
- * @see "Antora page 'Noise estimation' (noise-estimation.adoc), section 'Stopping: StopMode'"
+ * @see "Noise estimation" page (noise-estimation.adoc, section "Stopping: StopMode") of the
+ * documentation site.
  */
 enum class StopMode {
     /**

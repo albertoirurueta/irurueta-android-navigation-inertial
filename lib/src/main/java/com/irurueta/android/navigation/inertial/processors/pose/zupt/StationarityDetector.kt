@@ -128,8 +128,8 @@ import kotlin.math.sqrt
  * @param settings detector settings: window length, thresholds, hysteresis and the gravity
  * reference. Defaults to the consumer-grade defaults of [StationarityDetectorSettings].
  * @see StationarityDetectorSettings
- * @see "Stationarity detection and zero updates" documentation page
- * (`stationarity-zero-updates.adoc`), section "Stationarity detector"
+ * @see "Stationarity detection and zero updates" page (stationarity-zero-updates.adoc, section
+ * "Stationarity detector") of the documentation site.
  */
 class StationarityDetector(
     settings: StationarityDetectorSettings = StationarityDetectorSettings()

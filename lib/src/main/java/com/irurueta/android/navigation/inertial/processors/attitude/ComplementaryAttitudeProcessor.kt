@@ -125,7 +125,8 @@ import kotlin.math.sqrt
  * [Mode.TILT_AND_HEADING] (plus magnetometer).
  * @property processorListener listener notified, on the thread that calls `process`, of each new
  * attitude, or `null` (default) for none.
- * @see "Complementary attitude filter" documentation page (`complementary-attitude.adoc`)
+ * @see "Complementary attitude filter" page (complementary-attitude.adoc) of the documentation
+ * site.
  */
 class ComplementaryAttitudeProcessor(
     mode: Mode = Mode.TILT_AND_HEADING,

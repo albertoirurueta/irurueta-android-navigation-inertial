@@ -429,7 +429,7 @@ No method of the filter allocates. The class is not thread-safe.
   only right if the device has been at rest in different attitudes.
 * *Corrections happen only at rest.* Between rests the error grows as in the plain integration, and the covariance says
   by how much. The filter cannot recover position lost while moving: with the complementary attitude source, which
-  takes linear acceleration for tilt, the error after a simulated 0.5 m move is 0.27 to 0.30 m.
+  takes linear acceleration for tilt, the error after a simulated 0.5 m move is 0.27 to 0.29 m.
 * *The gyroscope-bias state is the drift of the injected attitude*, not the bias of the gyroscope, with fused attitude
   sources (see <<gyro-bias>>).
 * *Linear model.* The attitude error must stay within a few degrees.

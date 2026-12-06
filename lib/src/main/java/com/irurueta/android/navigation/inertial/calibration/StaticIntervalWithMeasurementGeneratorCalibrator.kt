@@ -30,8 +30,8 @@ import com.irurueta.units.Time
  *
  * @param C an implementation of [StaticIntervalWithMeasurementGeneratorCalibrator].
  * @param I type of input data to be processed.
- * @see "Antora page 'Calibrators' (calibrators.adoc)"
- * @see "Antora page 'Calibration' (calibration.adoc), section 'Lifecycle'"
+ * @see "Calibrators" page (calibrators.adoc) of the documentation site.
+ * @see "Calibration" page (calibration.adoc, section "Lifecycle") of the documentation site.
  */
 interface StaticIntervalWithMeasurementGeneratorCalibrator<C : StaticIntervalWithMeasurementGeneratorCalibrator<C, I>, I> {
     /**

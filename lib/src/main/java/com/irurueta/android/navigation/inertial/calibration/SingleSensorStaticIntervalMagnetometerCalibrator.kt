@@ -73,8 +73,8 @@ import kotlin.math.sqrt
  * based on the amount ot standard deviation (the larger the variability, the worse the score
  * will be).
  * @see StaticIntervalMagnetometerCalibrator
- * @see "Antora page 'Calibrators' (calibrators.adoc)"
- * @see "Antora page 'Calibration' (calibration.adoc)"
+ * @see "Calibrators" page (calibrators.adoc) of the documentation site.
+ * @see "Calibration" page (calibration.adoc) of the documentation site.
  */
 class SingleSensorStaticIntervalMagnetometerCalibrator private constructor(
     context: Context,

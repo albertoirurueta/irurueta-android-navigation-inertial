@@ -27,8 +27,8 @@ import com.irurueta.android.navigation.inertial.collectors.measurements.Gyroscop
  * The accuracy, sensor type and coordinate system of the result are taken from the first
  * measurement, and its timestamp is the target timestamp.
  *
- * @see "Sensor collectors" page (sensor-collectors.adoc, section "Interpolation of each sensor")
- * of the documentation site.
+ * @see "Sensor collectors" page (sensor-collectors.adoc, section "Interpolation of each sensor") of
+ * the documentation site.
  */
 class GyroscopeSensorMeasurementInterpolator() :
     SensorMeasurementInterpolator<GyroscopeSensorMeasurement>() {

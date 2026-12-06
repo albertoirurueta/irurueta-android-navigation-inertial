@@ -76,8 +76,8 @@ import com.irurueta.navigation.inertial.calibration.gyroscope.YuanQuaternionStep
  * (m/s^2)^2/s. Defaults to [DEFAULT_ACCELEROMETER_BIAS_NOISE_PSD].
  * @throws IllegalArgumentException if the gyroscope or accelerometer bias PSD is negative or not
  * finite.
- * @see "Kalman attitude filter" documentation page (`kalman-attitude.adoc`),
- * section "1. Prediction"
+ * @see "Kalman attitude filter" page (kalman-attitude.adoc, section "1. Prediction") of the
+ * documentation site.
  */
 class KalmanGyroscopePredictor(
     phiMatrixMethod: PhiMatrixMethod = PhiMatrixMethod.PRECISE,

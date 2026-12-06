@@ -40,8 +40,8 @@ import kotlin.math.abs
  *
  * @param T type of sensor measurement being interpolated.
  *
- * @see "Sensor collectors" page (sensor-collectors.adoc, section "Interpolation of each sensor")
- * of the documentation site.
+ * @see "Sensor collectors" page (sensor-collectors.adoc, section "Interpolation of each sensor") of
+ * the documentation site.
  */
 abstract class SensorMeasurementInterpolator<T : SensorMeasurement<T>> {
 

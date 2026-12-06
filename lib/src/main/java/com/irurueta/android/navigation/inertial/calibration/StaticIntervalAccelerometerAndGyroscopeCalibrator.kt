@@ -99,9 +99,9 @@ import kotlin.math.max
  * @property gyroscopeQualityScoreMapper mapper to convert collected gyroscope measurements
  * into quality scores, based on the amount of standard deviation (the larger the variability, the
  * worse the score will be).
- * @see "Antora page 'Calibrators' (calibrators.adoc),
- * section 'StaticIntervalAccelerometerAndGyroscopeCalibrator'"
- * @see "Antora page 'Calibration' (calibration.adoc)"
+ * @see "Calibrators" page (calibrators.adoc, section
+ * "StaticIntervalAccelerometerAndGyroscopeCalibrator") of the documentation site.
+ * @see "Calibration" page (calibration.adoc) of the documentation site.
  */
 class StaticIntervalAccelerometerAndGyroscopeCalibrator private constructor(
     context: Context,

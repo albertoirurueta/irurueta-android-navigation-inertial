@@ -58,8 +58,8 @@ import com.irurueta.units.Time
  * @param U type of unit.
  * @param M a type of measurement.
  * @param T a triad type.
- * @see "Antora page 'Calibrators' (calibrators.adoc)"
- * @see "Antora page 'Calibration' (calibration.adoc), section 'Lifecycle'"
+ * @see "Calibrators" page (calibrators.adoc) of the documentation site.
+ * @see "Calibration" page (calibration.adoc, section "Lifecycle") of the documentation site.
  */
 abstract class SingleSensorStaticIntervalCalibrator<
         C : SingleSensorStaticIntervalCalibrator<C, R, I, U, M, T>,

@@ -48,7 +48,7 @@ import androidx.core.content.ContextCompat
  * request.
  *
  * @see LocationService
- * @see "Getting started" page (installation.adoc, permissions) of the documentation site.
+ * @see "Getting started" page (installation.adoc, section "Permissions") of the documentation site.
  */
 class LocationPermissionService private constructor(
     val context: Context,

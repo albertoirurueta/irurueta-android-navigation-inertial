@@ -80,8 +80,9 @@ import com.irurueta.units.AngularSpeedUnit
  * @property gyroscopeQualityScoreMapper mapper to convert collected gyroscope measurements
  * into quality scores, based on the amount of standard deviation (the larger the variability, the
  * worse the score will be).
- * @see "Antora page 'Calibrators' (calibrators.adoc), section 'StaticIntervalGyroscopeCalibrator'"
- * @see "Antora page 'Calibration' (calibration.adoc)"
+ * @see "Calibrators" page (calibrators.adoc, section "StaticIntervalGyroscopeCalibrator") of the
+ * documentation site.
+ * @see "Calibration" page (calibration.adoc) of the documentation site.
  */
 class StaticIntervalGyroscopeCalibrator private constructor(
     context: Context,

@@ -305,16 +305,16 @@ Higher: movement during initialization is tolerated and inflates the base noise 
 |same
 
 |`minStaticSamples`
-|Shortest static interval that produces a measurement. At least 2.
+|Shortest static interval that produces a measurement. At least 3.
 |202 (`MeasurementsGenerator.DEFAULT_MIN_STATIC_SAMPLES`, twice the default window)
 |Higher: fewer but better averaged measurements.
-|generators, calibrators
+|generators only (the calibrators do not expose it and always use the upstream default)
 
 |`maxDynamicSamples`
-|Longest dynamic interval that is kept. At least 2.
+|Longest dynamic interval that is kept. At least 3.
 |3030 (`MeasurementsGenerator.DEFAULT_MAX_DYNAMIC_SAMPLES`, thirty times the default window)
 |Lower: long movements are discarded, which limits the gyroscope integration time and its drift.
-|generators, calibrators
+|generators only (the calibrators do not expose it and always use the upstream default)
 
 |`sensorType`, `sensorDelay`
 |Android sensor variant and sampling delay.

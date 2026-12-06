@@ -104,8 +104,9 @@ property. See xref:calibration-application.adoc[Applying a calibration].
 `accelerometerAveragingFilter`:: filter used by the leveling and geomagnetic estimators to obtain gravity from
 accelerometer samples when `useAccelerometer` is `true`: `LowPassAveragingFilter` (default), `MeanAveragingFilter` or
 `MedianAveragingFilter`; their equations are in xref:leveling.adoc[Leveling and geomagnetic attitude].
-`location`:: optional device location. When provided, gravity is computed for that location (`GravityHelper`);
-otherwise the standard gravity is used.
+`location`:: optional device location. When provided, the leveling, geomagnetic and Kalman estimators use the gravity
+norm at that location (upstream `NEDGravityEstimator`); otherwise the standard gravity is used. The complementary
+estimator always gates on the standard gravity and uses the location only for the World Magnetic Model.
 `adjustGravityNorm`:: (leveling and geomagnetic estimators) adjusts the gravity norm to the standard one, or to the
 norm at the provided location. Without a location it should only be enabled close to sea level.
 `useWorldMagneticModel`, `worldMagneticModel`, `timestamp`:: for the geomagnetic and complementary estimators, refer

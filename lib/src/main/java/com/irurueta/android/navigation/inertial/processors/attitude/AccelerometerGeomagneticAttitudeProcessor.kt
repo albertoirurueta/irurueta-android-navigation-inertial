@@ -41,7 +41,7 @@ import com.irurueta.units.AccelerationUnit
  * constant of 0.1 s, which selects the exponential filter of [AccelerometerGravityProcessor]
  * with that time constant.
  * @see GeomagneticAttitudeProcessor
- * @see "Leveling and geomagnetic attitude" documentation page (`leveling.adoc`)
+ * @see "Leveling and geomagnetic attitude" page (leveling.adoc) of the documentation site.
  */
 class AccelerometerGeomagneticAttitudeProcessor(
     processorListener: OnProcessedListener<AccelerometerSensorMeasurement, AccelerometerAndMagnetometerSyncedSensorMeasurement>? = null,

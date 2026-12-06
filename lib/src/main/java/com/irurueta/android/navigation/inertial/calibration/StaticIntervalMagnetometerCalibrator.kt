@@ -75,9 +75,9 @@ import java.util.Date
  * @property magnetometerQualityScoreMapper mapper to convert collected magnetometer measurements
  * into quality scores, based on the amount of standard deviation (the larger the variability, the
  * worse the score will be).
- * @see "Antora page 'Calibrators' (calibrators.adoc),
- * section 'StaticIntervalMagnetometerCalibrator'"
- * @see "Antora page 'Calibration' (calibration.adoc)"
+ * @see "Calibrators" page (calibrators.adoc, section "StaticIntervalMagnetometerCalibrator") of the
+ * documentation site.
+ * @see "Calibration" page (calibration.adoc) of the documentation site.
  */
 class StaticIntervalMagnetometerCalibrator private constructor(
     context: Context,

@@ -63,8 +63,8 @@ import kotlin.math.pow
  * References: Y. S. Suh, "Orientation estimation using a quaternion-based indirect Kalman filter
  * with adaptive estimation of external acceleration", IEEE Trans. Instrum. Meas., 2010 (not consulted).
  *
- * @see "Kalman attitude filter" documentation page (`kalman-attitude.adoc`),
- * section "3. Magnetometer correction (`useMagnetometer` only)"
+ * @see "Kalman attitude filter" page (kalman-attitude.adoc, section "3. Magnetometer correction
+ * (`useMagnetometer` only)") of the documentation site.
  */
 class KalmanMagnetometerCorrector {
     /**

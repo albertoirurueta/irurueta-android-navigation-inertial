@@ -37,8 +37,8 @@ import com.irurueta.units.AccelerationUnit
  * @property processorListener listener notified, on the calling thread, of each new leveled
  * attitude, or `null` for none.
  * @see LevelingProcessor
- * @see "Leveling and geomagnetic attitude" documentation page (`leveling.adoc`),
- * section "Roll and pitch"
+ * @see "Leveling and geomagnetic attitude" page (leveling.adoc, section "Roll and pitch") of the
+ * documentation site.
  */
 abstract class BaseLevelingProcessor(var processorListener: OnProcessedListener?) {
 

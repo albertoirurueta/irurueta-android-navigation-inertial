@@ -49,7 +49,7 @@ import java.util.concurrent.Executors
  * @property context context where this service is instantiated from.
  *
  * @see "Architecture" page (architecture.adoc) of the documentation site.
- * @see "Getting started" page (installation.adoc, permissions) of the documentation site.
+ * @see "Getting started" page (installation.adoc, section "Permissions") of the documentation site.
  */
 class LocationService(val context: Context) {
 

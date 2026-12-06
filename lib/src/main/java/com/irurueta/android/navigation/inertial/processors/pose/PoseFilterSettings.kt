@@ -152,10 +152,10 @@ import kotlin.math.sqrt
  * [maxZeroVelocityNoiseStandardDeviation].
  * @see PoseErrorStateKalmanFilter
  * @see LocalPoseProcessor
- * @see "Pose error-state Kalman filter" documentation page (`pose-error-state-filter.adoc`),
- * section "Parameters and their effect"
- * @see "Stationarity detection and zero updates" documentation page
- * (`stationarity-zero-updates.adoc`), section "Zero updates"
+ * @see "Pose error-state Kalman filter" page (pose-error-state-filter.adoc, section "Parameters and
+ * their effect") of the documentation site.
+ * @see "Stationarity detection and zero updates" page (stationarity-zero-updates.adoc, section
+ * "Zero updates") of the documentation site.
  */
 data class PoseFilterSettings(
     val gyroscopeNoisePsd: Double = DEFAULT_GYROSCOPE_NOISE_PSD,

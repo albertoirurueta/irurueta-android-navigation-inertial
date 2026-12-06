@@ -40,7 +40,7 @@ import com.irurueta.units.TimeConverter
  * @property processorListener listener notified, on the calling thread, of each new relative
  * attitude, or `null` for none.
  * @see RelativeGyroscopeAttitudeProcessor
- * @see "Gyroscope integration" documentation page (`gyroscope-integration.adoc`)
+ * @see "Gyroscope integration" page (gyroscope-integration.adoc) of the documentation site.
  */
 abstract class BaseRelativeGyroscopeAttitudeProcessor(var processorListener: OnProcessedListener?) {
 

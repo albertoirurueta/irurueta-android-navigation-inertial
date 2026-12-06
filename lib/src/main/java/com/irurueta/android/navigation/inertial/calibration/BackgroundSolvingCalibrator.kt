@@ -39,7 +39,8 @@ import java.util.concurrent.Executor
  * [resetForNewRun]). A discarded solve that has not begun is skipped; one that is already
  * executing cannot be interrupted and finishes silently.
  *
- * @see "Antora page 'Calibration' (calibration.adoc), section 'Solve thread and listener dispatch'"
+ * @see "Calibration" page (calibration.adoc, section "Solve thread and listener dispatch") of the
+ * documentation site.
  */
 abstract class BackgroundSolvingCalibrator {
 

@@ -388,7 +388,7 @@ estimated position 10 s before the end: it says whether the position has settled
 the share of samples detected at rest.
 
 The position settles with every source (largest change 1.9 mm, bound 5 mm). The error at 30 s is under 4 cm with every
-source except `complementary`, which ends 0.27 to 0.30 m away: that filter takes the linear acceleration of the move
+source except `complementary`, which ends 0.27 to 0.29 m away: that filter takes the linear acceleration of the move
 for tilt, and the zero-velocity updates after the stop cannot recover position lost during the move. The assertion of
 10 cm for that source is kept as an `@Ignore`d test.
 
@@ -464,7 +464,7 @@ keeps the Kalman attitude sources under 2 cm after the move.
 Before fixing the defaults, several updates and constraints were compared on the same streams. Every cell is the worst
 of the three rates. "Final" is the error at the end of the run, as the range over the six attitude sources; "max" and
 "settle" (the change over the last 10 s) are the largest over the sources. In the two move columns the ranges leave out
-`complementary`, whose final error is 0.27 to 0.30 m with every variant. Millimetres.
+`complementary`, whose final error is 0.27 to 0.29 m with every variant. Millimetres.
 
 .Variants compared: final / max / settle, in millimetres
 [cols="3,2,2,2",options="header"]
@@ -605,7 +605,7 @@ asserted on a device recording, because none has been measured.
   after up to 0.23 s instead of one sample.
 * *Bias and gravity errors* add directly to stem:[e_f] and stem:[m_\omega]: they lower the confidence and, beyond the
   tolerances, prevent detection.
-* *Attitude source.* With the complementary attitude source the error after a 0.5 m move is 0.27 to 0.30 m (`@Ignore`d
+* *Attitude source.* With the complementary attitude source the error after a 0.5 m move is 0.27 to 0.29 m (`@Ignore`d
   test `PoseDriftScenariosTest.moveAndStop_complementary_errorAtThirtySecondsStaysBelowTenCentimetres`).
 * *Heading* is not corrected by zero-velocity updates, and what the filter itself cannot observe is listed in
   xref:pose-error-state-filter.adoc#limits[its limits].

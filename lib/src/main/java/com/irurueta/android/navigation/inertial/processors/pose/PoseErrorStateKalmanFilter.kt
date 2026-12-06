@@ -179,9 +179,10 @@ import kotlin.math.sqrt
  * @throws IllegalArgumentException if any value is negative or not finite.
  * @see PoseFilterSettings
  * @see LocalPoseProcessor
- * @see "Pose error-state Kalman filter" documentation page (`pose-error-state-filter.adoc`)
- * @see "Stationarity detection and zero updates" documentation page
- * (`stationarity-zero-updates.adoc`), section "Zero updates"
+ * @see "Pose error-state Kalman filter" page (pose-error-state-filter.adoc) of the documentation
+ * site.
+ * @see "Stationarity detection and zero updates" page (stationarity-zero-updates.adoc, section
+ * "Zero updates") of the documentation site.
  */
 class PoseErrorStateKalmanFilter(
     gyroscopeNoisePsd: Double = PoseFilterSettings.DEFAULT_GYROSCOPE_NOISE_PSD,

@@ -306,8 +306,10 @@ first sample, or call `reset()` afterwards, so that a run does not mix both comp
 |`gyroscopeMeasurement`
 |Argument of the four-argument `process`.
 |None in the three-argument overload
-|Only used by the stationarity detector. Without it the filtered mode still propagates the covariance, but the sample
-counts as not stationary and no zero update is applied.
+|Only used by the stationarity detector. Without it the filtered mode still propagates the covariance and the sample
+is not fed to the detector: the previous verdict is kept (so zero updates continue) while the last sample the detector
+saw is no older than its window (0.5 s by default); after that the detector restarts and the sample is not stationary.
+A processor that never receives a gyroscope measurement never applies a zero update.
 |Per call.
 |===
 

@@ -38,7 +38,8 @@ import java.util.concurrent.TimeUnit
  * so that a new solve can be started right away. A cancelled solve that has not begun is skipped;
  * one that is already executing cannot be interrupted and finishes silently.
  *
- * @see "Antora page 'Calibration' (calibration.adoc), section 'Solve thread and listener dispatch'"
+ * @see "Calibration" page (calibration.adoc, section "Solve thread and listener dispatch") of the
+ * documentation site.
  */
 internal class CalibrationSolveDispatcher {
 

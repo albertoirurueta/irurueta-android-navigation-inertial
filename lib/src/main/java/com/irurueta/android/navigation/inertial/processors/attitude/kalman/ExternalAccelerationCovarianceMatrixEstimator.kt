@@ -39,8 +39,8 @@ import kotlin.math.pow
  * residual covariance. It is fixed at construction.
  * @see SuhExternalAccelerationCovarianceMatrixEstimator
  * @see SabatiniExternalAccelerationCovarianceMatrixEstimator
- * @see "Kalman attitude filter" documentation page (`kalman-attitude.adoc`),
- * section "2. Accelerometer correction"
+ * @see "Kalman attitude filter" page (kalman-attitude.adoc, section "2. Accelerometer correction")
+ * of the documentation site.
  */
 abstract class ExternalAccelerationCovarianceMatrixEstimator(
     val accelerometerNoiseStandardDeviation: Double

@@ -149,7 +149,7 @@ complete list.
   rotation vector are not measured on a device.
 - **6DoF pose.** Position from an IMU alone drifts within seconds. With the drift filter (on by default), a phone at
   rest for 60 s drifts at most 1.1 cm (51 to 2499 m without it), and after a 0.5 m move and stop the position settles
-  with an error of 0.3 to 3.3 cm at 30 s (0.27 to 0.30 m with the complementary attitude source). The drift is only
+  with an error of 0.3 to 3.2 cm at 30 s (0.27 to 0.29 m with the complementary attitude source). The drift is only
   corrected while the device is detected at rest; constant velocity cannot be detected with an IMU, slow moves can be
   taken for rest, heading is not observable from zero-velocity updates, and every default is an unvalidated order of
   magnitude.

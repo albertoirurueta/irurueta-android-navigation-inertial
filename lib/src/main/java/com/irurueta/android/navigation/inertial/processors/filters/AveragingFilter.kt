@@ -41,8 +41,8 @@ import com.irurueta.units.TimeConverter
  * @see LowPassAveragingFilter
  * @see MeanAveragingFilter
  * @see MedianAveragingFilter
- * @see "Leveling and geomagnetic attitude" documentation page (`leveling.adoc`),
- * section "Averaging filters"
+ * @see "Leveling and geomagnetic attitude" page (leveling.adoc, section "Averaging filters") of the
+ * documentation site.
  */
 abstract class AveragingFilter<U : Enum<*>, M : Measurement<U>, T : Triad<U, M, T>>
 private constructor() {

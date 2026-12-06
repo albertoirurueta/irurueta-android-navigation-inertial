@@ -33,8 +33,7 @@ import android.view.WindowManager
  * The functions read the rotation of the display associated to the provided context each time
  * they are called (nothing is cached), so they follow configuration changes.
  *
- * @see "Conventions" page (conventions.adoc, section "Display rotation") of the documentation
- * site.
+ * @see "Conventions" page (conventions.adoc, section "Display rotation") of the documentation site.
  */
 object DisplayOrientationHelper {
 

@@ -252,10 +252,11 @@ import kotlin.math.sqrt
  * @property filterSettings tuning of the error-state Kalman filter and of its zero updates, or
  * `null` (the default) to run the pure mechanisation with no filter, no stationarity detection
  * and no corrections.
- * @see "Pose mechanisation" documentation page (`pose-mechanisation.adoc`)
- * @see "Pose error-state Kalman filter" documentation page (`pose-error-state-filter.adoc`)
- * @see "Stationarity detection and zero updates" documentation page
- * (`stationarity-zero-updates.adoc`)
+ * @see "Pose mechanisation" page (pose-mechanisation.adoc) of the documentation site.
+ * @see "Pose error-state Kalman filter" page (pose-error-state-filter.adoc) of the documentation
+ * site.
+ * @see "Stationarity detection and zero updates" page (stationarity-zero-updates.adoc) of the
+ * documentation site.
  */
 class LocalPoseProcessor(
     initialLocation: Location? = null,

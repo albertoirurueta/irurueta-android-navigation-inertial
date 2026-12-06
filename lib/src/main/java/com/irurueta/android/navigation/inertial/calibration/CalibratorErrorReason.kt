@@ -27,10 +27,10 @@ import com.irurueta.android.navigation.inertial.calibration.intervals.ErrorReaso
  * solve fails. In every case the calibrator stops, notifies its error listener with the reason and
  * must be started again to retry, which repeats the initialization.
  *
- * @see "Antora page 'Calibrators' (calibrators.adoc),
- * section 'Assumptions, failure modes and limits'"
- * @see "Antora page 'Static interval detection' (static-interval-detection.adoc),
- * section 'Assumptions, failure modes and limits'"
+ * @see "Calibrators" page (calibrators.adoc, section "Assumptions, failure modes and limits") of
+ * the documentation site.
+ * @see "Static interval detection" page (static-interval-detection.adoc, section "Assumptions,
+ * failure modes and limits") of the documentation site.
  */
 enum class CalibratorErrorReason {
     /**

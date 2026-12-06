@@ -16,7 +16,7 @@ Frames, signs and units are those of xref:conventions.adoc[Conventions]; this pa
 At rest the accelerometer measures only the reaction to gravity, a vector whose direction in the body frame depends on
 roll and pitch and not on yaw. Two of the three attitude angles can therefore be read from one accelerometer sample
 (Groves section 5.6.2). The third needs another reference direction: the horizontal component of the Earth magnetic
-field (Groves section 5.6.3).
+field (Groves section 6.1.1).
 
 The pipeline has three steps, each one a class without Android sensor access:
 
@@ -102,9 +102,10 @@ processor only converts it to NED.
 
 Both processors finish in the same way (`BaseGravityProcessor`):
 
-. A sample whose norm is not finite, or a filtered vector with norm below stem:[10^{-3}] m/s² (free fall), cannot
-define a direction. It is discarded: the previous gravity is kept, `process` returns `false` and the listener is not
-called.
+. A vector with a NaN component or with norm below stem:[10^{-3}] m/s² (free fall) cannot define a direction. It is
+discarded: the previous gravity is kept, `process` returns `false` and the listener is not called.
+`AccelerometerGravityProcessor` also discards, before filtering, a sample whose norm is not finite; `GravityProcessor`
+has no such check, so an infinite component of the gravity sensor is not rejected.
 . The reliability flag compares the norm of the *unfiltered* sample with the expected gravity norm stem:[g_e]:
 +
 [stem]
@@ -449,7 +450,8 @@ measured for these estimators, in simulation or on a device.
 
 * P. D. Groves, _Principles of GNSS, Inertial, and Multisensor Integrated Navigation Systems_, 2nd ed.: section 5.6
 (initialisation and alignment), 5.6.2 (leveling, eq. 5.100 for the specific force at rest and eq. 5.101 for roll and
-pitch) and 5.6.3 (heading from the magnetic field); eq. 2.134 (Somigliana surface gravity model) for the expected gravity norm.
+pitch); section 6.1.1 (magnetic heading, eq. 6.6 for the tilt-compensated heading and eq. 6.7 for the declination);
+eq. 2.134 (Somigliana surface gravity model) for the expected gravity norm.
 * R. Mahony, T. Hamel, J.-M. Pflimlin, "Nonlinear Complementary Filters on the Special Orthogonal Group", IEEE
 Transactions on Automatic Control 53(5), 2008, for the fusion of these observations with the gyroscope.
 * irurueta-navigation-inertial: `LevelingEstimator` (roll and pitch), `AttitudeEstimator` (tilt-compensated heading)

@@ -60,7 +60,7 @@ import com.irurueta.units.Time
  * @property dynamicIntervalDetectedListener listener to notify when a new dynamic interval is
  * detected.
  * @property resetListener listener to notify when a reset occurs.
- * @see "Antora page 'Static interval detection' (static-interval-detection.adoc)"
+ * @see "Static interval detection" page (static-interval-detection.adoc) of the documentation site.
  */
 abstract class IntervalDetector<I : IntervalDetector<I, S, U, M, T, D, L>,
         S : SensorCollector<*, S>,

@@ -195,7 +195,7 @@ import kotlin.math.sqrt
  * attitude, or `null` for none.
  * @throws IllegalArgumentException if the gyroscope or accelerometer bias PSD is negative or not
  * finite, or a noise standard deviation is negative.
- * @see "Kalman attitude filter" documentation page (`kalman-attitude.adoc`)
+ * @see "Kalman attitude filter" page (kalman-attitude.adoc) of the documentation site.
  */
 class KalmanAbsoluteAttitudeProcessor(
     location: Location? = null,

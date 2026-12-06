@@ -112,7 +112,7 @@ import com.irurueta.numerical.robust.RobustEstimatorMethod
  * @property qualityScoreMapper mapper to convert collected accelerometer measurements
  * into quality scores, based on the amount of standard deviation (the larger the variability, the
  * worse the score will be).
- * @see "Antora page 'Calibrators' (calibrators.adoc), section 'Builders'"
+ * @see "Calibrators" page (calibrators.adoc, section "Builders") of the documentation site.
  */
 class InternalAccelerometerCalibratorBuilder private constructor(
     var measurements: List<StandardDeviationBodyKinematics>,

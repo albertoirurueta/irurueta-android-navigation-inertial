@@ -59,8 +59,9 @@ Shared helpers used across the library. `ENUtoNEDConverter` changes triads, rota
 transformations between the Android ENU convention (device and world frame) and the NED convention
 of the navigation algorithms (swap x and y, negate z). `GravityHelper` computes the gravity vector
 and its norm at a location, `QuaternionHelper` computes the normalized dot product, squared norm
-and norm of quaternions, and `DisplayOrientationHelper` converts an attitude from the device frame
-to the frame of the display as currently rotated. `LocationService` and
+and norm of quaternions, and `DisplayOrientationHelper` returns the rotation of the display (0, 90,
+180 or 270 degrees) for applications that draw a result; the library itself never applies it.
+`LocationService` and
 `LocationPermissionService` obtain the device location and its permission, the `LocationExtensions`
 convert an Android `Location` into the position types of the navigation libraries, and
 `SensorAvailabilityService` reports which sensors the device has.

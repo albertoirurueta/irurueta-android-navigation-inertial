@@ -25,8 +25,8 @@ import com.irurueta.geometry.Quaternion
  * of the library.
  *
  * Android reports the attitude of the device with respect to an ENU (east, north, up) world frame
- * (`TYPE_ROTATION_VECTOR`, `TYPE_GEOMAGNETIC_ROTATION_VECTOR`) or to an arbitrary frame whose
- * z axis points up (`TYPE_GAME_ROTATION_VECTOR`). This processor changes both the world and the
+ * (`TYPE_ROTATION_VECTOR`) or to an arbitrary frame whose z axis points up
+ * (`TYPE_GAME_ROTATION_VECTOR`). This processor changes both the world and the
  * body axes to NED (north, east, down) with `AttitudeSensorMeasurement.toNed`, so that the result
  * is a body-to-navigation (Hamilton) quaternion as used by the rest of the library. A measurement
  * that is already expressed in NED is copied unchanged.
@@ -37,7 +37,7 @@ import com.irurueta.geometry.Quaternion
  *
  * @property processorListener listener notified, on the calling thread, of each converted
  * attitude, or `null` for none.
- * @see "Conventions" documentation page (`conventions.adoc`), section "Attitude"
+ * @see "Conventions" page (conventions.adoc, section "Attitude") of the documentation site.
  */
 class AttitudeProcessor(var processorListener: OnProcessedListener? = null) {
 

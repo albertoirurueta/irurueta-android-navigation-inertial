@@ -25,7 +25,7 @@ import com.irurueta.units.TimeUnit
  * Base class containing common logic for all processors that accumulate measurements.
  *
  * @property stopMode Determines when this processor will consider its estimation completed.
- * @see "Antora page 'Noise estimation' (noise-estimation.adoc)"
+ * @see "Noise estimation" page (noise-estimation.adoc) of the documentation site.
  */
 abstract class BaseAccumulatedProcessor private constructor(
     val stopMode: StopMode = StopMode.MAX_SAMPLES_OR_DURATION

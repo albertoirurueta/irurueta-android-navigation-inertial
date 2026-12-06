@@ -42,8 +42,8 @@ import com.irurueta.numerical.ExponentialMatrixEstimator
  * @param a continuous-time system matrix `A` (9x9, units per second), or `null` to set it later
  * through the property. The instance is kept, not copied.
  * @throws IllegalArgumentException if provided q and a matrices are not 9x9.
- * @see "Kalman attitude filter" documentation page (`kalman-attitude.adoc`),
- * section "Process noise discretisation"
+ * @see "Kalman attitude filter" page (kalman-attitude.adoc, section "Process noise discretisation")
+ * of the documentation site.
  */
 class PreciseProcessNoiseCovarianceIntegrator(
     q: Matrix? = null,

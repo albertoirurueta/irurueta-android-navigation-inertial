@@ -186,7 +186,7 @@ calibrators
 |The packages of the same name without the `old` prefix; several features were intentionally not ported (the
 changelog lists them). Synchronisation of several sensors is done by the synced collectors and their `SyncPolicy`
 (see xref:sensor-collectors.adoc[Sensor collectors]). The `old` packages were never part of the supported API.
-|--
+|#10
 
 |`SyncedSensorCollector.createSensorMeasurement`
 |`newSensorMeasurement` and `updateSensorMeasurement` (authors of custom collectors only).
@@ -194,7 +194,7 @@ changelog lists them). Synchronisation of several sensors is done by the synced 
 
 |`BatteryTemperatureService` and `QuaternionCoordinateSystemConverter`
 |No replacement in the library. `ENUtoNEDConverter` converts quaternions between ENU and NED.
-|--
+|#10
 
 |Numerical utilities: factorial, matrix exponential and Pade approximant estimators, the Suh, Trawny and Yuan
 quaternion step integrators, the quadrature integrators and the interpolators

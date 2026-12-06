@@ -26,8 +26,8 @@ import com.irurueta.navigation.inertial.calibration.intervals.TriadStaticInterva
  * detector stops itself, its status becomes [Status.FAILED] and it must be started again, which
  * repeats the initialization.
  *
- * @see "Antora page 'Static interval detection' (static-interval-detection.adoc),
- * section 'Assumptions, failure modes and limits'"
+ * @see "Static interval detection" page (static-interval-detection.adoc, section "Assumptions,
+ * failure modes and limits") of the documentation site.
  */
 enum class ErrorReason {
     /**

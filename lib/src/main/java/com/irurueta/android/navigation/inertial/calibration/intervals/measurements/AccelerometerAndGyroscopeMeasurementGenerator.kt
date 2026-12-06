@@ -60,8 +60,8 @@ import com.irurueta.units.AngularSpeed
  * @property generatedGyroscopeMeasurementListener listener to notify when a new gyroscope
  * calibration measurement is generated.
  * @property resetListener listener to notify when generator is restarted.
- * @see "Antora page 'Static interval detection' (static-interval-detection.adoc),
- * section 'From intervals to calibration measurements'"
+ * @see "Static interval detection" page (static-interval-detection.adoc, section "From intervals to
+ * calibration measurements") of the documentation site.
  */
 class AccelerometerAndGyroscopeMeasurementGenerator(
     context: Context,

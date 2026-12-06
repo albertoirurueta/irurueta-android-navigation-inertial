@@ -213,8 +213,10 @@ accelerometer, so its errors must be removed first. This calibrator does not est
 from the bias Android reports, zero for the calibrated sensor type) and `accelerometerMa` (or `accelerometerSx`, ...,
 `accelerometerMzy`; zero by default). `estimatedAccelerometerBiasX` and its siblings are simply that input. Without
 them the accelerometer errors leak into the gyroscope estimate: in simulation the gyroscope bias error is
-4.8e-3 rad/s without them, 1e-4 to 1.6e-4 rad/s with the true accelerometer bias and stem:[M_a], and 3.5e-4 to
-4.9e-4 rad/s with only the bias Android reports.
+4.8e-3 rad/s without them (xref:simulation-tests.adoc[Simulation tests], section "Gyroscope and accelerometer
+pairing"). `StaticIntervalGyroscopeCalibratorSimulationTest` asserts a bias error below 5e-4 rad/s with the true
+accelerometer bias and stem:[M_a], and below 1e-3 rad/s with only the bias Android reports (bounds asserted by the
+test, not measured values).
 
 *Unknowns.*
 
@@ -289,7 +291,7 @@ iron (`isMagnetometerGroundTruthInitialHardIron`) 9 (10) or 6 (7).
 *Observability.*
 
 * The hard iron is observable: it is the centre of the ellipsoid that the measurements describe. In simulation it is
-recovered to about 3e-9 T.
+recovered to about 1e-8 T (`StaticIntervalMagnetometerCalibratorSimulationTest`).
 * The soft iron is observable only up to a *global scale*. If the reference norm is stem:[B] and the true local norm
 is stem:[B_{true}], the solver returns stem:[I + M_m] multiplied by stem:[k = B_{true} / B]. Indoors the field differs
 from the model, and a measured norm includes the hard iron, so in practice stem:[k \neq 1]. This is inherent to a norm
@@ -310,8 +312,11 @@ One session, two solves in sequence on the same static and dynamic intervals:
 This removes the precondition of the gyroscope-only calibrator: the accelerometer errors are estimated from the same
 data instead of being supplied. `minimumRequiredMeasurements` is the larger of
 `minimumRequiredAccelerometerMeasurements` and `minimumRequiredGyroscopeMeasurements` (13 by default). In simulation
-with `TYPICAL_PHONE` errors at 50, 200 and 500 Hz it recovers the accelerometer bias to about 4.5e-4 to 9e-4 m/s^2^,
-the scale to about 1e-3 to 1.6e-3 and the gyroscope bias to 1e-4 to 1.8e-4 rad/s.
+with `TYPICAL_PHONE` errors at 50, 200 and 500 Hz, `StaticIntervalAccelerometerAndGyroscopeCalibratorSimulationTest`
+asserts these bounds on the recovered parameters (bounds, not measured values): accelerometer bias error below
+2e-3 m/s^2^, gyroscope bias error below 5e-4 rad/s, and error of the symmetric part of each scale and cross-coupling
+matrix below 4e-4. The accelerometer-only calibrator (`StaticIntervalAccelerometerCalibratorSimulationTest`) measures
+a bias error of 4.5e-4 to 9e-4 m/s^2^ and a scale and cross-coupling error of 1e-3 to 1.6e-3.
 
 [#accelerometer-gyroscope-and-magnetometer]
 == StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator
@@ -542,7 +547,10 @@ initialization.
 |`accelerometerRobustThresholdFactor`
 |Factor on the base noise level
 |3.0 (`DEFAULT_ROBUST_THRESHOLD_FACTOR`)
-|Three standard deviations of the noise.
+|Not the same rule for every sensor. Accelerometer: 3 times the base noise level of the interval detector, which is
+the norm of the per-axis *variances* of the initialization, in (m/s^2^)^2^, compared with the *squared* gravity-norm
+residual of each measurement; it is not a three standard deviation rule. Gyroscope and magnetometer: 3 times the norm
+of the per-axis standard deviations of the initialization (rad/s, T).
 
 |`accelerometerRobustStopThresholdFactor`
 |Extra factor for LMedS and PROMedS
@@ -594,8 +602,10 @@ unexcited axes.
 * *The device is kept static during initialization*, otherwise the calibrator fails with a `CalibratorErrorReason`
 (see xref:calibration.adoc[Calibration]).
 * *The reference is right.* An error in the gravity norm scales stem:[I + M_a] by the ratio of norms, exactly as the
-magnetic norm does with the soft iron; in the accelerometer-only simulation the difference between the simulator
-gravity and the gravity of the test location adds about 7e-4 to the scale.
+magnetic norm does with the soft iron. `StaticIntervalAccelerometerCalibratorSimulationTest` runs at a location whose
+gravity is not the one of the simulator and accepts a scale and cross-coupling error of up to 3e-3
+(`ABSOLUTE_SCALE_TOLERANCE`), while the combined test, which uses a location with the gravity of the simulator,
+asserts 4e-4 on the symmetric part.
 * *The magnetic field is uniform and constant during the session.* Indoors, moving the phone near metal changes the
 field itself and no ellipsoid fits.
 * *The errors are constant.* The model has no temperature dependence and no bias drift; a calibration describes the
@@ -613,7 +623,7 @@ xref:calibration-experiment.adoc[Calibration experiment]) is not measured on a d
 * P. D. Groves, _Principles of GNSS, Inertial, and Multisensor Integrated Navigation Systems_, 2nd ed., section 4.4
 (sensor error model: bias, scale factor and cross-coupling, g-dependent gyroscope bias).
 * D. Tedaldi, A. Pretto, E. Menegatti, "A Robust and Easy to Implement Method for IMU Calibration without External
-Equipments", ICRA 2014 (static intervals, accelerometer norm equation, gyroscope calibration from gravity directions).
+Equipments", IEEE International Conference on Robotics and Automation (ICRA), 2014, pp. 3042-3049 (static intervals, accelerometer norm equation, gyroscope calibration from gravity directions).
 * `irurueta-navigation-inertial`, packages `calibration.accelerometer`, `calibration.gyroscope` and
 `calibration.magnetometer` (the solvers named in <<builders>>).
 * xref:calibration.adoc[Calibration] (lifecycle and usage), xref:calibration-application.adoc[Applying a calibration],

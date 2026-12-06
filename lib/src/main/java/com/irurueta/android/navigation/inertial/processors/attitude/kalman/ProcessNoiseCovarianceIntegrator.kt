@@ -42,8 +42,8 @@ import com.irurueta.android.navigation.inertial.processors.attitude.ProcessNoise
  * @throws IllegalArgumentException if provided q and a matrices are not 9x9.
  * @see PreciseProcessNoiseCovarianceIntegrator
  * @see BetterProcessNoiseCovarianceIntegrator
- * @see "Kalman attitude filter" documentation page (`kalman-attitude.adoc`),
- * section "Process noise discretisation"
+ * @see "Kalman attitude filter" page (kalman-attitude.adoc, section "Process noise discretisation")
+ * of the documentation site.
  */
 abstract class ProcessNoiseCovarianceIntegrator(q: Matrix?, a: Matrix?) {
     /**

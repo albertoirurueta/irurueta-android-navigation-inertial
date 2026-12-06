@@ -62,8 +62,8 @@ import com.irurueta.units.Time
  * @param C an implementation of [StaticIntervalWithMeasurementGeneratorCalibrator].
  * @param I type of input data to be processed by internal generator.
  * @param P type of processor to be used by internal generator.
- * @see "Antora page 'Calibrators' (calibrators.adoc)"
- * @see "Antora page 'Calibration' (calibration.adoc), section 'Lifecycle'"
+ * @see "Calibrators" page (calibrators.adoc) of the documentation site.
+ * @see "Calibration" page (calibration.adoc, section "Lifecycle") of the documentation site.
  */
 abstract class BaseStaticIntervalWithMeasurementGeneratorCalibrator<
         C : StaticIntervalWithMeasurementGeneratorCalibrator<C, I>,

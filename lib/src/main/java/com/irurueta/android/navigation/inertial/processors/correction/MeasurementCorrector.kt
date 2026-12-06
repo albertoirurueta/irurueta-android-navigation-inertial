@@ -67,8 +67,9 @@ import kotlin.math.abs
  * only partly updated. To change a calibration, build a new corrector and set it on the processor
  * (its `measurementCorrector` property is volatile), which is what the estimators do.
  *
- * @see "Applying a calibration" documentation page (`calibration-application.adoc`)
- * @see "Conventions" documentation page (`conventions.adoc`), section "Bias compensation"
+ * @see "Applying a calibration" page (calibration-application.adoc) of the documentation site.
+ * @see "Conventions" page (conventions.adoc, section "Bias compensation") of the documentation
+ * site.
  */
 class MeasurementCorrector {
 

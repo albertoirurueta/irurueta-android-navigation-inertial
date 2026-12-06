@@ -47,7 +47,7 @@ import com.irurueta.units.Measurement
  * @param M Type of measurement.
  * @param T Type of triad.
  * @param SM Type of sensor measurement.
- * @see "Antora page 'Noise estimation' (noise-estimation.adoc)"
+ * @see "Noise estimation" page (noise-estimation.adoc) of the documentation site.
  */
 abstract class AccumulatedTriadProcessor<P, N, U, M, T, SM>(
     maxSamples: Int = DEFAULT_MAX_SAMPLES,

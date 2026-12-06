@@ -50,7 +50,7 @@ import kotlin.Enum
  * @param M Type of measurement.
  * @param T Type of triad.
  * @param SM Type of sensor measurement.
- * @see "Antora page 'Noise estimation' (noise-estimation.adoc)"
+ * @see "Noise estimation" page (noise-estimation.adoc) of the documentation site.
  */
 abstract class AccumulatedTriadEstimator<E, P, C, U, M, T, SM>(
     val context: Context,

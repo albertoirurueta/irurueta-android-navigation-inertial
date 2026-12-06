@@ -66,8 +66,8 @@ import kotlin.math.sqrt
  * @property externalAccelerationCovarianceMatrixEstimationMethod method used to estimate the
  * external acceleration covariance `Qab` (Suh by default, Sabatini, or none). It is fixed at
  * construction.
- * @see "Kalman attitude filter" documentation page (`kalman-attitude.adoc`),
- * section "2. Accelerometer correction"
+ * @see "Kalman attitude filter" page (kalman-attitude.adoc, section "2. Accelerometer correction")
+ * of the documentation site.
  */
 class KalmanAccelerometerCorrector(
     val externalAccelerationCovarianceMatrixEstimationMethod: ExternalAccelerationCovarianceMatrixEstimationMethod = DEFAULT_EXTERNAL_ACCELERATION_COVARIANCE_MATRIX_ESTIMATION_METHOD

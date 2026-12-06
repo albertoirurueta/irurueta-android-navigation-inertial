@@ -44,8 +44,8 @@ import com.irurueta.navigation.inertial.estimators.LevelingEstimator
  * @param processorListener listener notified, on the calling thread, of each new leveled
  * attitude, or `null` for none.
  * @see BaseGravityProcessor
- * @see "Leveling and geomagnetic attitude" documentation page (`leveling.adoc`),
- * section "Roll and pitch"
+ * @see "Leveling and geomagnetic attitude" page (leveling.adoc, section "Roll and pitch") of the
+ * documentation site.
  */
 class LevelingProcessor(processorListener: OnProcessedListener? = null) :
     BaseLevelingProcessor(processorListener) {

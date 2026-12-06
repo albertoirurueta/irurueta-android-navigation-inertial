@@ -73,7 +73,7 @@ import kotlin.math.sqrt
  * and cached otherwise.
  *
  * Roll and pitch are the leveling of the gravity direction and yaw is the tilt-compensated
- * magnetic heading plus declination (Groves, sections 5.6.2 and 5.6.3, attitude from leveling and
+ * magnetic heading plus declination (Groves, sections 5.6.2 and 6.1.1, attitude from leveling and
  * magnetic heading). This class does not use the gyroscope, so its output is noisy and lags no
  * motion, which is why [ComplementaryAttitudeProcessor] combines it with the gyroscope (Mahony et
  * al. 2008, Madgwick 2010).
@@ -86,8 +86,8 @@ import kotlin.math.sqrt
  * attitude, or `null` for none.
  * @see GeomagneticAttitudeProcessor
  * @see AccelerometerGeomagneticAttitudeProcessor
- * @see "Leveling and geomagnetic attitude" documentation page (`leveling.adoc`),
- * section "Heading from the magnetometer"
+ * @see "Leveling and geomagnetic attitude" page (leveling.adoc, section "Heading from the
+ * magnetometer") of the documentation site.
  */
 abstract class BaseGeomagneticAttitudeProcessor<M : SensorMeasurement<M>, S: SyncedSensorMeasurement<S>>(
     var processorListener: OnProcessedListener<M, S>?

@@ -38,8 +38,8 @@ import kotlin.math.sqrt
  * @param processorListener listener notified, on the calling thread, of each new gravity
  * estimate, or `null` for none.
  * @see AccelerometerGravityProcessor
- * @see "Leveling and geomagnetic attitude" documentation page (`leveling.adoc`),
- * section "Validation, reliability and norm"
+ * @see "Leveling and geomagnetic attitude" page (leveling.adoc, section "Validation, reliability
+ * and norm") of the documentation site.
  */
 class GravityProcessor(
     location: Location? = null,

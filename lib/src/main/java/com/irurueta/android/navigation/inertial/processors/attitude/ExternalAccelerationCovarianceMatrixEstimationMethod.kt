@@ -24,8 +24,8 @@ package com.irurueta.android.navigation.inertial.processors.attitude
  * rely on the gyroscope while the device accelerates and on gravity while it does not.
  *
  * @see KalmanAbsoluteAttitudeProcessor
- * @see "Kalman attitude filter" documentation page (`kalman-attitude.adoc`),
- * section "2. Accelerometer correction"
+ * @see "Kalman attitude filter" page (kalman-attitude.adoc, section "2. Accelerometer correction")
+ * of the documentation site.
  */
 enum class ExternalAccelerationCovarianceMatrixEstimationMethod {
     /**

@@ -27,7 +27,8 @@ import com.irurueta.navigation.inertial.calibration.intervals.TriadStaticInterva
  * window falls below or reaches the threshold. [FAILED] is terminal until the detector is started
  * again.
  *
- * @see "Antora page 'Static interval detection' (static-interval-detection.adoc), section 'Status'"
+ * @see "Static interval detection" page (static-interval-detection.adoc, section "Status") of the
+ * documentation site.
  */
 enum class Status {
     /**

@@ -42,8 +42,8 @@ import kotlin.math.ceil
  * [AveragingFilter.DEFAULT_TIME_CONSTANT] (0.1 s).
  * @throws IllegalArgumentException if provided time constant is zero, negative or NaN.
  * @see AveragingFilter
- * @see "Leveling and geomagnetic attitude" documentation page (`leveling.adoc`),
- * section "Averaging filters"
+ * @see "Leveling and geomagnetic attitude" page (leveling.adoc, section "Averaging filters") of the
+ * documentation site.
  */
 class MeanAveragingFilter<U : Enum<*>, M : Measurement<U>, T : Triad<U, M, T>>(
     timeConstant: Double = DEFAULT_TIME_CONSTANT

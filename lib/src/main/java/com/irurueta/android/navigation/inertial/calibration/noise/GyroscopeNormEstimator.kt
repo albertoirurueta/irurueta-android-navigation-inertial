@@ -46,7 +46,7 @@ import com.irurueta.units.AngularSpeed
  * @param stopMode Determines when this estimator will consider its estimation completed.
  * @param completedListener listener to notify when estimation completes.
  * @param unreliableListener listener to notify when measurements become unreliable.
- * @see "Antora page 'Noise estimation' (noise-estimation.adoc)"
+ * @see "Noise estimation" page (noise-estimation.adoc) of the documentation site.
  */
 class GyroscopeNormEstimator(
     context: Context,

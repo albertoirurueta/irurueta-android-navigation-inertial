@@ -63,8 +63,8 @@ import kotlin.math.sqrt
  * estimate, or `null` for none.
  * @see GravityProcessor
  * @see MeasurementCorrector
- * @see "Leveling and geomagnetic attitude" documentation page (`leveling.adoc`),
- * section "Gravity from the accelerometer"
+ * @see "Leveling and geomagnetic attitude" page (leveling.adoc, section "Gravity from the
+ * accelerometer") of the documentation site.
  */
 class AccelerometerGravityProcessor(
     val averagingFilter: AveragingFilter<AccelerationUnit, Acceleration, AccelerationTriad> =

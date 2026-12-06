@@ -141,8 +141,8 @@ problem: with the true attitude and ideal sensors the position error after 10 s 
 
 |Move 0.5 m and stop, 30 s, steady attitude or hand tremor of 0.2° at 5 Hz
 |5 to 373 m
-|The position settles: it changes at most 1.9 mm over the last 10 s. Error at 30 s: 0.3 to 3.3 cm, except with the
-complementary attitude source, 0.27 to 0.30 m.
+|The position settles: it changes at most 1.9 mm over the last 10 s. Error at 30 s: 0.3 to 3.2 cm, except with the
+complementary attitude source, 0.27 to 0.29 m.
 
 |Device, either scenario
 |_not measured on a device_
@@ -183,7 +183,7 @@ complementary source, 1.28 to 1.29 m with the Kalman source, against 0.008 mm fo
 
 |Complementary attitude source
 |The attitude filter reads the linear acceleration of a move as tilt; the position lost during the move is not
-recovered by zero-velocity updates after the stop. Error after a 0.5 m move: 0.27 to 0.30 m.
+recovered by zero-velocity updates after the stop. Error after a 0.5 m move: 0.27 to 0.29 m.
 |`@Ignore`d test `PoseDriftScenariosTest.moveAndStop_complementary_errorAtThirtySecondsStaysBelowTenCentimetres`
 (asserts 10 cm); xref:stationarity-zero-updates.adoc#drift[Measured drift].
 
@@ -202,8 +202,8 @@ stationary and the zero-velocity update applied then is wrong.
 |`@Ignore`d test `StationarityDetectorTest.process_whenVerySlowMotionBetweenRests_isStationaryOnlyAtRest`.
 
 |Constant acceleration at a fixed attitude
-|A noise-free acceleration of 1 m/s^2^ stays under the gravity tolerance of 0.5 m/s^2^ and has no variance: it is
-detected as rest.
+|A noise-free acceleration of 1 m/s^2^ changes the specific force magnitude by 0.05 m/s^2^, under the tolerance of
+0.5 m/s^2^, and has no variance: it is detected as rest.
 |`@Ignore`d test `LocalPoseEstimatorTest.measurement_whenConstantAcceleration_isNotStationary`.
 
 |Hand tremor

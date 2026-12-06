@@ -77,7 +77,7 @@ attitude integration of sections 5.2 to 5.4):
 q_k^- = q_{k-1} \otimes \delta q_{body}(\omega, \Delta t)
 ++++
 
-`stepType` selects how stem:[\delta q_{body}] is computed: `EULER` uses the angular speed of the current sample and
+`stepType` selects how stem:[\delta q_{body}] is computed: `EULER` uses the angular speed of the previous sample (the rate at the start of the interval) and
 `RUNGE_KUTTA` (default) is a fourth order Runge-Kutta step that uses the previous and the current angular speeds, much more
 accurate under tremor (see <<Tuning evidence>>).
 
