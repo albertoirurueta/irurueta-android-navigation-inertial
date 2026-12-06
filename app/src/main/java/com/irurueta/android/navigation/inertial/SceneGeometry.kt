@@ -34,7 +34,9 @@ import kotlin.math.tan
  * ```
  *
  * where `M` places a model (for example the cube of [cubeTriangles]) in the scene and `P` is the
- * projection of [perspective]. Since the scene is fixed in the start frame and only `T` changes,
+ * perspective projection of a pinhole camera with the vertical field of view [FOV_Y_DEGREES] and
+ * the clipping planes [NEAR] and [FAR] (built by `CameraConverter` of irurueta-android-glutils from
+ * the camera of [PoseCamera]; [focalLengthPixels] gives its focal length). Since the scene is fixed in the start frame and only `T` changes,
  * the cube and the floor stay world-fixed while the device moves.
  *
  * **Matrices** are 4x4 homogeneous and stored column-major in arrays of 16 floats, as OpenGL
@@ -43,8 +45,7 @@ import kotlin.math.tan
  * **Units** are meters for lengths and degrees for the angles received by this object.
  *
  * All functions are pure: they have no state and no Android dependency. The vertex builders
- * allocate their result and are meant to be called once at set-up time; [perspective] writes into
- * an array provided by the caller so it can be called on every surface change without allocating.
+ * allocate their result and are meant to be called once at set-up time.
  */
 internal object SceneGeometry {
 
@@ -226,70 +227,6 @@ internal object SceneGeometry {
             offset = putVertex(result, offset, signs[0] * half, signs[1] * half, signs[2] * half)
         }
         return result
-    }
-
-    /**
-     * Computes the OpenGL perspective projection matrix of a symmetric viewing frustum.
-     *
-     * In eye coordinates the camera is at the origin, looks along `-z`, with x to the right and y
-     * up. With `f = 1 / tan(fovY / 2)`, `n = near` and `f' = far`, the matrix is
-     *
-     * ```
-     *     | f / aspect   0        0                  0          |
-     * P = |     0        f        0                  0          |
-     *     |     0        0   (f' + n) / (n - f')  2·f'·n / (n - f') |
-     *     |     0        0       -1                  0          |
-     * ```
-     *
-     * A point `(x, y, z, 1)` maps to clip coordinates with `w_clip = -z`, and after the division
-     * by `w_clip` to normalized device coordinates in `[-1, 1]`: a point at the centre of the near
-     * plane, `(0, 0, -n)`, has NDC z = -1 and one on the far plane, `(0, 0, -f')`, has NDC z = +1.
-     * The top edge of the view, at angle `fovY / 2` above the axis, has NDC y = +1, and the right
-     * edge, `aspect` times farther from the axis, NDC x = +1.
-     *
-     * The matrix is written column-major into the first [MATRIX_SIZE] elements of [result]; no
-     * memory is allocated.
-     *
-     * @param fovYDegrees vertical field of view, in degrees. Must be in the open interval
-     * (0, 180).
-     * @param aspect width of the viewport divided by its height. Must be finite and positive.
-     * @param near distance to the near clipping plane, in meters. Must be finite and positive.
-     * @param far distance to the far clipping plane, in meters. Must be finite and greater than
-     * [near].
-     * @param result array of at least [MATRIX_SIZE] elements where the matrix is stored.
-     * @throws IllegalArgumentException if any argument is outside the range stated above or
-     * [result] has fewer than [MATRIX_SIZE] elements.
-     */
-    fun perspective(
-        fovYDegrees: Float,
-        aspect: Float,
-        near: Float,
-        far: Float,
-        result: FloatArray
-    ) {
-        require(fovYDegrees > 0f && fovYDegrees < HALF_CIRCLE_DEGREES) {
-            "fovYDegrees must be in (0, 180), but was $fovYDegrees"
-        }
-        require(aspect.isFinite() && aspect > 0f) {
-            "aspect must be finite and positive, but was $aspect"
-        }
-        require(near.isFinite() && near > 0f) { "near must be finite and positive, but was $near" }
-        require(far.isFinite() && far > near) {
-            "far must be finite and greater than near, but was $far"
-        }
-        require(result.size >= MATRIX_SIZE) {
-            "result must have at least $MATRIX_SIZE elements, but had ${result.size}"
-        }
-
-        val f = (1.0 / tan(Math.toRadians(fovYDegrees.toDouble()) / 2.0)).toFloat()
-        val depth = near - far
-
-        result.fill(0f, 0, MATRIX_SIZE)
-        result[0] = f / aspect
-        result[5] = f
-        result[10] = (far + near) / depth
-        result[11] = -1f
-        result[14] = 2f * far * near / depth
     }
 
     /**

@@ -26,8 +26,9 @@ packages) should be removed rather than maintained.
   - `calibration`: noise estimation, static-interval detection, sensor calibrators.
 - `app`: sample app with four screens behind `MainActivity`: `AttitudeActivity` (3DoF as a rotating
   cube; source rotation vector, complementary or Kalman), `LocalPoseEstimatorActivity` (6DoF as a
-  world-fixed scene: an app-local OpenGL floor grid with cubes, or the single cube of
-  `irurueta-android-gl-cube`), the sensor recorder and the calibration experiment. The pose to
+  world-fixed scene: a floor grid with cubes drawn on a `GLTextureView` of
+  `irurueta-android-glutils`, or the single cube of `irurueta-android-gl-cube`; both take the
+  same pinhole camera), the sensor recorder and the calibration experiment. The pose to
   view conversion is `PoseViewTransform` (`V = D(displayRotation)·T⁻¹`); see
   `docs/modules/ROOT/pages/sample-app.adoc`.
 - `docs`: Antora documentation site.
@@ -39,6 +40,16 @@ packages) should be removed rather than maintained.
 `irurueta-android-test-utils`. Sources are on GitHub under `albertoirurueta`; several are
 checked out next to this repository (`~/repositories/android`, `~/repositories/common`).
 When an upstream default or API changes, tests here that assert default values break.
+
+**Read the irurueta sources before coding against them.** A code change that touches, or could
+reuse, one of these dependencies must take its actual source into account: what the class does,
+its conventions (frames, signs, units, matrix layout), its threading and what it already offers,
+so that the change builds on the library and does not re-implement or contradict it. Read the
+source of the version this project depends on (`gradle/libs.versions.toml`): the public GitHub
+repository at that tag, the sources jar on Maven Central, or the local checkout at that tag
+(`git show <tag>:<path>`; a checkout may be ahead of the released version). Do not rely on
+memory or on the API surface alone, and prefer an irurueta class (for example `GLTextureView`
+and `CameraConverter` for OpenGL views) over a platform or hand-written equivalent.
 
 ## Commands
 

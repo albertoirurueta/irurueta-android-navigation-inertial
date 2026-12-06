@@ -74,7 +74,7 @@ import kotlin.math.sqrt
  * ([PoseViewTransform.viewMatrix]), where `ρ` is the rotation of the display, read once when the
  * screen is resumed (the screen is locked to the orientation it was opened in). Both renderers are
  * driven by that same matrix: the scene receives it directly and the cube view receives the
- * camera of [PoseCubeCamera.createCamera], which yields the same matrix.
+ * camera of [PoseCamera.createCamera], which yields the same matrix.
  *
  * ## Threading
  *
@@ -603,11 +603,12 @@ class LocalPoseEstimatorActivity : AppCompatActivity() {
     /**
      * Draws the scene as seen from a pose with the selected renderer. Main thread only.
      *
-     * - Scene: a new [PoseSceneState] with the view matrix `V = D(ρ) · T⁻¹` of the pose and the
-     *   anchors of the run is handed to the scene view.
-     * - Cube: a new camera from [PoseCubeCamera.createCamera] (equivalent to the same `V`) is
-     *   handed to the cube view, once it has a size and a surface. The cube size and position
-     *   (the main anchor) are set once per run.
+     * - Scene: a new [PoseSceneState] with a new camera from [PoseCamera.createCamera] (the camera
+     *   of the view matrix `V = D(ρ) · T⁻¹` of the pose) and the anchors of the run is handed to
+     *   the scene view, once it has a size.
+     * - Cube: a new camera from the same [PoseCamera.createCamera] is handed to the cube view,
+     *   once it has a size and a surface. The cube size and position (the main anchor) are set
+     *   once per run.
      *
      * In both cases the renderer receives a single new reference, never an object that is
      * modified afterwards.
@@ -619,11 +620,21 @@ class LocalPoseEstimatorActivity : AppCompatActivity() {
         val anchors = session.anchors ?: return
         when (selectedRenderMode()) {
             RenderMode.SCENE -> {
-                val viewMatrix = FloatArray(PoseViewTransform.MATRIX_SIZE)
-                PoseViewTransform.viewMatrix(pose, displayRotationRadians, viewMatrix)
-                val state = PoseSceneState(viewMatrix, anchors.cubeCenters, anchors.floorZ)
+                val view = sceneView ?: return
+                if (view.width <= 0 || view.height <= 0) {
+                    // not laid out yet: the next pose draws it
+                    return
+                }
+                // a new camera per update: once published it belongs to the GL thread
+                val camera = PoseCamera.createCamera(
+                    pose,
+                    displayRotationRadians,
+                    view.width,
+                    view.height
+                )
+                val state = PoseSceneState(camera, anchors.cubeCenters, anchors.floorZ)
                 sceneState = state
-                sceneView?.setState(state)
+                view.setState(state)
             }
 
             RenderMode.CUBE -> {
@@ -632,14 +643,14 @@ class LocalPoseEstimatorActivity : AppCompatActivity() {
                     // the cube of gl-cube spans -1..1 before it is scaled by cubeSize, so its
                     // edge is twice cubeSize
                     view.cubeSize = SceneGeometry.CUBE_SIZE / 2f
-                    view.cubePosition = PoseCubeCamera.cubePosition(anchors.mainCube())
+                    view.cubePosition = PoseCamera.cubePosition(anchors.mainCube())
                     session.cubeConfigured = true
                 }
                 if (view.width <= 0 || view.height <= 0) {
                     // not laid out yet: the next pose or the surface notification draws it
                     return
                 }
-                val camera = PoseCubeCamera.createCamera(
+                val camera = PoseCamera.createCamera(
                     pose,
                     displayRotationRadians,
                     view.width,

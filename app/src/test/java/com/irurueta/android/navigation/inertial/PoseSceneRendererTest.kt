@@ -20,6 +20,7 @@ import com.irurueta.geometry.EuclideanTransformation3D
 import com.irurueta.geometry.InhomogeneousPoint3D
 import com.irurueta.geometry.Quaternion
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
@@ -35,7 +36,7 @@ import kotlin.random.Random
 
 /**
  * Tests of [PoseSceneRenderer] that need no OpenGL context: the `MVP = P · V · M` composition,
- * checked against the expected normalized device coordinates of a world-fixed cube seen from known
+ * with `P · V` obtained from the real `CameraConverter` of irurueta-android-glutils, checked against the expected normalized device coordinates of a world-fixed cube seen from known
  * poses, and the atomic hand-over of [PoseSceneState] snapshots between threads.
  *
  * No `GLES20` function is called: the surface callbacks of the renderer are not exercised here.
@@ -44,26 +45,23 @@ import kotlin.random.Random
 class PoseSceneRendererTest {
 
     @Test
-    fun state_validArrays_keepsReferencesAndCountsCubes() {
-        val view = FloatArray(16)
+    fun state_validArguments_keepsReferencesAndCountsCubes() {
+        val camera = cameraOf(EuclideanTransformation3D())
         val centers = floatArrayOf(1f, 2f, 3f, 4f, 5f, 6f)
 
-        val state = PoseSceneState(view, centers, -1.2f)
+        val state = PoseSceneState(camera, centers, -1.2f)
 
-        assertSame(view, state.viewMatrix)
+        assertSame(camera, state.camera)
         assertSame(centers, state.cubeCenters)
         assertEquals(-1.2f, state.floorZ, 0f)
         assertEquals(2, state.cubeCount)
-        assertEquals(0, PoseSceneState(view, FloatArray(0), 0f).cubeCount)
+        assertEquals(0, PoseSceneState(camera, FloatArray(0), 0f).cubeCount)
     }
 
     @Test
-    fun state_invalidArrays_throws() {
+    fun state_invalidCubeCenters_throws() {
         assertThrows(IllegalArgumentException::class.java) {
-            PoseSceneState(FloatArray(15), FloatArray(3), 0f)
-        }
-        assertThrows(IllegalArgumentException::class.java) {
-            PoseSceneState(FloatArray(16), FloatArray(4), 0f)
+            PoseSceneState(cameraOf(EuclideanTransformation3D()), FloatArray(4), 0f)
         }
     }
 
@@ -71,15 +69,13 @@ class PoseSceneRendererTest {
     fun computeMvp_cubeInFrontOfStartPose_projectsToNdcCentreInsideDepthRange() {
         val random = Random(SEED)
         val renderer = PoseSceneRenderer()
-        renderer.updateProjection(WIDTH, HEIGHT)
-        val view = FloatArray(16)
+        renderer.updateViewport(WIDTH, HEIGHT)
         val mvp = FloatArray(16)
         repeat(TIMES) {
             val start = randomPose(random)
             val cube = cubeInFrontOf(start)
 
-            PoseViewTransform.viewMatrix(start, 0.0, view)
-            renderer.computeMvp(view, cube[0], cube[1], cube[2], mvp)
+            assertTrue(renderer.computeMvp(stateOf(start), cube[0], cube[1], cube[2], mvp))
 
             val ndc = ndcOfModelOrigin(mvp)
             assertEquals(0.0, ndc[0], NDC_TOLERANCE)
@@ -149,40 +145,42 @@ class PoseSceneRendererTest {
     }
 
     @Test
-    fun computeMvp_randomMatricesAndVertices_matchesProjectionOfViewOfTranslatedVertex() {
+    fun computeMvp_randomPosesAndVertices_matchesProjectionOfViewOfTranslatedVertex() {
         val random = Random(SEED)
-        val projection = FloatArray(16)
+        val renderer = PoseSceneRenderer()
+        renderer.updateViewport(WIDTH, HEIGHT)
         val view = FloatArray(16)
         val mvp = FloatArray(16)
         repeat(TIMES) {
-            SceneGeometry.perspective(
-                random.nextDouble(30.0, 90.0).toFloat(),
-                random.nextDouble(0.5, 2.0).toFloat(),
-                SceneGeometry.NEAR,
-                SceneGeometry.FAR,
-                projection
-            )
-            PoseViewTransform.viewMatrix(randomPose(random), 0.0, view)
+            val pose = randomPose(random)
+            val displayRotation = random.nextInt(4) * Math.PI / 2.0
             val center = randomVector(random)
             val vertex = randomVector(random)
-
-            PoseSceneRenderer.computeMvp(
-                projection,
-                view,
-                center[0].toFloat(),
-                center[1].toFloat(),
-                center[2].toFloat(),
-                mvp
+            val state = PoseSceneState(
+                PoseCamera.createCamera(pose, displayRotation, WIDTH, HEIGHT),
+                FloatArray(0),
+                0f
             )
 
-            // P·(V·(M·p)), one step at a time
+            assertTrue(
+                renderer.computeMvp(
+                    state,
+                    center[0].toFloat(),
+                    center[1].toFloat(),
+                    center[2].toFloat(),
+                    mvp
+                )
+            )
+
+            // P·(V·(M·p)), one step at a time, with V computed independently of the camera
+            PoseViewTransform.viewMatrix(pose, displayRotation, view)
             val world = doubleArrayOf(
                 vertex[0] + center[0],
                 vertex[1] + center[1],
                 vertex[2] + center[2],
                 1.0
             )
-            val expected = multiply(projection, multiply(view, world))
+            val expected = multiply(sceneProjection(), multiply(view, world))
             val clip = multiply(mvp, doubleArrayOf(vertex[0], vertex[1], vertex[2], 1.0))
             for (i in 0 until 4) {
                 assertEquals(expected[i], clip[i], CLIP_TOLERANCE)
@@ -191,58 +189,54 @@ class PoseSceneRendererTest {
     }
 
     @Test
-    fun computeMvp_beforeAnySurfaceSize_usesIdentityProjection() {
+    fun computeMvp_beforeAnySurfaceSize_computesNothing() {
         val renderer = PoseSceneRenderer()
-        val view = FloatArray(16)
-        PoseViewTransform.viewMatrix(EuclideanTransformation3D(), 0.0, view)
-        val mvp = FloatArray(16)
+        val state = stateOf(EuclideanTransformation3D())
+        val mvp = FloatArray(16) { 7f }
 
-        renderer.computeMvp(view, 1f, 2f, 3f, mvp)
+        assertNull(renderer.viewProjection(state))
+        assertFalse(renderer.computeMvp(state, 1f, 2f, 3f, mvp))
 
-        val expected = floatArrayOf(
-            1f, 0f, 0f, 0f,
-            0f, 1f, 0f, 0f,
-            0f, 0f, 1f, 0f,
-            1f, 2f, 3f, 1f
-        )
-        for (i in 0 until 16) {
-            assertEquals(expected[i], mvp[i], 0f)
+        for (value in mvp) {
+            assertEquals(7f, value, 0f)
         }
     }
 
     @Test
-    fun updateProjection_nonPositiveSize_keepsPreviousProjection() {
+    fun updateViewport_nonPositiveSize_keepsPreviousViewport() {
         val renderer = PoseSceneRenderer()
-        renderer.updateProjection(WIDTH, HEIGHT)
-        val view = FloatArray(16)
-        PoseViewTransform.viewMatrix(EuclideanTransformation3D(), 0.0, view)
+        renderer.updateViewport(WIDTH, HEIGHT)
         val expected = FloatArray(16)
-        renderer.computeMvp(view, 0f, 0f, -2f, expected)
+        assertTrue(renderer.computeMvp(stateOf(EuclideanTransformation3D()), 0f, 0f, -2f, expected))
 
-        renderer.updateProjection(0, HEIGHT)
-        renderer.updateProjection(WIDTH, 0)
-        renderer.updateProjection(-1, -1)
+        renderer.updateViewport(0, HEIGHT)
+        renderer.updateViewport(WIDTH, 0)
+        renderer.updateViewport(-1, -1)
 
         val mvp = FloatArray(16)
-        renderer.computeMvp(view, 0f, 0f, -2f, mvp)
+        assertTrue(renderer.computeMvp(stateOf(EuclideanTransformation3D()), 0f, 0f, -2f, mvp))
         for (i in 0 until 16) {
             assertEquals(expected[i], mvp[i], 0f)
         }
     }
 
     @Test
-    fun updateProjection_newAspect_changesHorizontalScaleOnly() {
+    fun updateViewport_newAspect_changesHorizontalScaleOnly() {
         val renderer = PoseSceneRenderer()
-        val view = FloatArray(16)
-        PoseViewTransform.viewMatrix(EuclideanTransformation3D(), 0.0, view)
+        val pose = EuclideanTransformation3D()
         val portrait = FloatArray(16)
         val landscape = FloatArray(16)
 
-        renderer.updateProjection(WIDTH, HEIGHT)
-        renderer.computeMvp(view, 0f, 0f, 0f, portrait)
-        renderer.updateProjection(HEIGHT, WIDTH)
-        renderer.computeMvp(view, 0f, 0f, 0f, landscape)
+        renderer.updateViewport(WIDTH, HEIGHT)
+        val portraitState =
+            PoseSceneState(PoseCamera.createCamera(pose, 0.0, WIDTH, HEIGHT), FloatArray(0), 0f)
+        assertTrue(renderer.computeMvp(portraitState, 0f, 0f, 0f, portrait))
+        renderer.updateViewport(HEIGHT, WIDTH)
+        val landscapeState =
+            PoseSceneState(PoseCamera.createCamera(pose, 0.0, HEIGHT, WIDTH), FloatArray(0), 0f)
+        assertTrue(renderer.computeMvp(landscapeState, 0f, 0f, 0f, landscape))
 
+        // the vertical field of view is kept, so the vertical scale is the same in both
         assertEquals(FOCAL / ASPECT, portrait[0].toDouble(), NDC_TOLERANCE)
         assertEquals(FOCAL * ASPECT, landscape[0].toDouble(), NDC_TOLERANCE)
         assertEquals(FOCAL, portrait[5].toDouble(), NDC_TOLERANCE)
@@ -250,28 +244,42 @@ class PoseSceneRendererTest {
     }
 
     @Test
-    fun computeMvp_shortOrAliasedArrays_throws() {
-        val projection = FloatArray(16)
-        val view = FloatArray(16)
+    fun viewProjection_sameSnapshot_isConvertedOnce_andNewSnapshotReplacesIt() {
+        val renderer = PoseSceneRenderer()
+        renderer.updateViewport(WIDTH, HEIGHT)
+        val first = stateOf(EuclideanTransformation3D())
+        val moved = EuclideanTransformation3D(Quaternion(), doubleArrayOf(SHIFT_X, 0.0, 0.0))
+        val second = stateOf(moved)
+
+        val firstMatrix = checkNotNull(renderer.viewProjection(first)).copyOf()
+        val again = checkNotNull(renderer.viewProjection(first)).copyOf()
+        val secondMatrix = checkNotNull(renderer.viewProjection(second)).copyOf()
+
+        for (i in 0 until 16) {
+            assertEquals(firstMatrix[i], again[i], 0f)
+        }
+        // the device moved to the right: the translation column changes
+        assertTrue(Math.abs(firstMatrix[12] - secondMatrix[12]) > NDC_TOLERANCE)
+    }
+
+    @Test
+    fun computeMvp_shortArrays_throws_andResultMayAliasInput() {
+        val viewProjection = FloatArray(16)
         val result = FloatArray(16)
 
         assertThrows(IllegalArgumentException::class.java) {
-            PoseSceneRenderer.computeMvp(FloatArray(15), view, 0f, 0f, 0f, result)
+            PoseSceneRenderer.computeMvp(FloatArray(15), 0f, 0f, 0f, result)
         }
         assertThrows(IllegalArgumentException::class.java) {
-            PoseSceneRenderer.computeMvp(projection, FloatArray(15), 0f, 0f, 0f, result)
+            PoseSceneRenderer.computeMvp(viewProjection, 0f, 0f, 0f, FloatArray(15))
         }
-        assertThrows(IllegalArgumentException::class.java) {
-            PoseSceneRenderer.computeMvp(projection, view, 0f, 0f, 0f, FloatArray(15))
-        }
-        assertThrows(IllegalArgumentException::class.java) {
-            PoseSceneRenderer.computeMvp(projection, view, 0f, 0f, 0f, projection)
-        }
-        assertThrows(IllegalArgumentException::class.java) {
-            PoseSceneRenderer.computeMvp(projection, view, 0f, 0f, 0f, view)
-        }
-        assertThrows(IllegalArgumentException::class.java) {
-            PoseSceneRenderer().computeMvp(view, 0f, 0f, 0f, view)
+
+        val matrix = FloatArray(16) { it.toFloat() }
+        val expected = FloatArray(16)
+        PoseSceneRenderer.computeMvp(matrix, 1f, 2f, 3f, expected)
+        PoseSceneRenderer.computeMvp(matrix, 1f, 2f, 3f, matrix)
+        for (i in 0 until 16) {
+            assertEquals(expected[i], matrix[i], 0f)
         }
     }
 
@@ -297,6 +305,8 @@ class PoseSceneRendererTest {
         val renderer = PoseSceneRenderer()
         val first = stateFilledWith(1f)
         val second = stateFilledWith(2f)
+        val firstCamera = first.camera
+        val secondCamera = second.camera
         renderer.setState(first)
 
         val started = CountDownLatch(1)
@@ -322,9 +332,7 @@ class PoseSceneRendererTest {
                 val expected = if (snapshot === first) 1f else 2f
                 if (snapshot === first) seenFirst++ else seenSecond++
                 // every element belongs to the same snapshot: never a mix of both
-                for (value in snapshot.viewMatrix) {
-                    assertEquals(expected, value, 0f)
-                }
+                assertSame(if (snapshot === first) firstCamera else secondCamera, snapshot.camera)
                 for (value in snapshot.cubeCenters) {
                     assertEquals(expected, value, 0f)
                 }
@@ -344,15 +352,13 @@ class PoseSceneRendererTest {
      */
     private fun ndcOfCubeAfterMoving(delta: EuclideanTransformation3D): DoubleArray {
         val renderer = PoseSceneRenderer()
-        renderer.updateProjection(WIDTH, HEIGHT)
+        renderer.updateViewport(WIDTH, HEIGHT)
         val start = randomPose(Random(SEED))
         val cube = cubeInFrontOf(start)
         val pose = compose(start, delta)
-        val view = FloatArray(16)
         val mvp = FloatArray(16)
 
-        PoseViewTransform.viewMatrix(pose, 0.0, view)
-        renderer.computeMvp(view, cube[0], cube[1], cube[2], mvp)
+        assertTrue(renderer.computeMvp(stateOf(pose), cube[0], cube[1], cube[2], mvp))
 
         // the cube did not move in the world: it is still in front of the start pose
         val again = cubeInFrontOf(start)
@@ -423,7 +429,32 @@ class PoseSceneRendererTest {
     }
 
     private fun stateFilledWith(value: Float) =
-        PoseSceneState(FloatArray(16) { value }, FloatArray(6) { value }, value)
+        PoseSceneState(cameraOf(EuclideanTransformation3D()), FloatArray(6) { value }, value)
+
+    /**
+     * Camera of a pose for the surface of these tests, without display rotation.
+     */
+    private fun cameraOf(pose: EuclideanTransformation3D) =
+        PoseCamera.createCamera(pose, 0.0, WIDTH, HEIGHT)
+
+    private fun stateOf(pose: EuclideanTransformation3D) =
+        PoseSceneState(cameraOf(pose), FloatArray(0), 0f)
+
+    /**
+     * Projection of the scene constants for the surface of these tests, from the equations of a
+     * symmetric frustum, independent of irurueta-android-glutils.
+     */
+    private fun sceneProjection(): FloatArray {
+        val near = SceneGeometry.NEAR
+        val far = SceneGeometry.FAR
+        val matrix = FloatArray(16)
+        matrix[0] = (FOCAL / ASPECT).toFloat()
+        matrix[5] = FOCAL.toFloat()
+        matrix[10] = (far + near) / (near - far)
+        matrix[11] = -1f
+        matrix[14] = 2f * far * near / (near - far)
+        return matrix
+    }
 
     private fun randomPose(random: Random): EuclideanTransformation3D {
         val axis = randomVector(random)

@@ -16,6 +16,8 @@
 
 package com.irurueta.android.navigation.inertial
 
+import com.irurueta.android.glutils.CameraToOpenGlHelper
+import com.irurueta.geometry.PinholeCameraIntrinsicParameters
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -242,7 +244,7 @@ class SceneGeometryTest {
     }
 
     @Test
-    fun perspective_mapsNearPlaneCentreToMinusOne() {
+    fun glutilsProjection_mapsNearPlaneCentreToMinusOne() {
         val matrix = sceneProjection(ASPECT)
 
         val ndc = project(matrix, 0.0, 0.0, -SceneGeometry.NEAR.toDouble())
@@ -253,7 +255,7 @@ class SceneGeometryTest {
     }
 
     @Test
-    fun perspective_mapsFarPlaneCentreToPlusOne() {
+    fun glutilsProjection_mapsFarPlaneCentreToPlusOne() {
         val matrix = sceneProjection(ASPECT)
 
         val ndc = project(matrix, 0.0, 0.0, -SceneGeometry.FAR.toDouble())
@@ -264,7 +266,7 @@ class SceneGeometryTest {
     }
 
     @Test
-    fun perspective_mapsEdgesOfFieldOfViewToUnitNdc() {
+    fun glutilsProjection_mapsEdgesOfFieldOfViewToUnitNdc() {
         val matrix = sceneProjection(ASPECT)
         val depth = 3.0
         val top = depth * tan(Math.toRadians(SceneGeometry.FOV_Y_DEGREES.toDouble()) / 2.0)
@@ -277,61 +279,6 @@ class SceneGeometryTest {
         val opposite = project(matrix, -right, -top, -depth)
         assertEquals(-1.0, opposite[0], NDC_TOLERANCE)
         assertEquals(-1.0, opposite[1], NDC_TOLERANCE)
-    }
-
-    @Test
-    fun perspective_isColumnMajorAndOverwritesResult() {
-        val matrix = FloatArray(16) { 7f }
-        SceneGeometry.perspective(90f, 2f, 1f, 3f, matrix)
-
-        // f = 1 / tan(45 degrees) = 1
-        val expected = floatArrayOf(
-            0.5f, 0f, 0f, 0f,
-            0f, 1f, 0f, 0f,
-            0f, 0f, -2f, -1f,
-            0f, 0f, -3f, 0f
-        )
-        for (i in expected.indices) {
-            assertEquals("element $i", expected[i], matrix[i], TOLERANCE)
-        }
-    }
-
-    @Test
-    fun perspective_writesOnlyFirst16Elements() {
-        val matrix = FloatArray(20) { 7f }
-        SceneGeometry.perspective(60f, 1f, 0.1f, 10f, matrix)
-
-        for (i in 16 until 20) {
-            assertEquals(7f, matrix[i], 0f)
-        }
-    }
-
-    @Test
-    fun perspective_withInvalidArguments_throws() {
-        val matrix = FloatArray(16)
-        for (fov in floatArrayOf(0f, -10f, 180f, 200f, Float.NaN)) {
-            assertThrows(IllegalArgumentException::class.java) {
-                SceneGeometry.perspective(fov, 1f, 0.1f, 10f, matrix)
-            }
-        }
-        for (aspect in floatArrayOf(0f, -1f, Float.NaN, Float.POSITIVE_INFINITY)) {
-            assertThrows(IllegalArgumentException::class.java) {
-                SceneGeometry.perspective(60f, aspect, 0.1f, 10f, matrix)
-            }
-        }
-        for (near in floatArrayOf(0f, -1f, Float.NaN, Float.POSITIVE_INFINITY)) {
-            assertThrows(IllegalArgumentException::class.java) {
-                SceneGeometry.perspective(60f, 1f, near, 10f, matrix)
-            }
-        }
-        for (far in floatArrayOf(0.1f, 0.05f, Float.NaN, Float.POSITIVE_INFINITY)) {
-            assertThrows(IllegalArgumentException::class.java) {
-                SceneGeometry.perspective(60f, 1f, 0.1f, far, matrix)
-            }
-        }
-        assertThrows(IllegalArgumentException::class.java) {
-            SceneGeometry.perspective(60f, 1f, 0.1f, 10f, FloatArray(15))
-        }
     }
 
     @Test
@@ -355,9 +302,9 @@ class SceneGeometryTest {
     }
 
     @Test
-    fun focalLengthPixels_matchesPerspectiveMatrix() {
+    fun focalLengthPixels_matchesGlutilsProjectionMatrix() {
         // the projection scales y by f / (height / 2), with f in pixels
-        val height = 1920
+        val height = HEIGHT
         val matrix = sceneProjection(ASPECT)
 
         val focalLength =
@@ -381,18 +328,28 @@ class SceneGeometryTest {
     }
 
     /**
-     * Builds the projection of the scene constants for a given aspect ratio.
+     * Builds the projection that irurueta-android-glutils derives from a pinhole camera with the
+     * scene constants (field of view, clipping planes) for a surface of a given aspect ratio: the
+     * one the scene is drawn with.
      */
     private fun sceneProjection(aspect: Float): FloatArray {
-        val matrix = FloatArray(16)
-        SceneGeometry.perspective(
-            SceneGeometry.FOV_Y_DEGREES,
-            aspect,
-            SceneGeometry.NEAR,
-            SceneGeometry.FAR,
-            matrix
+        val width = (aspect * HEIGHT).toInt()
+        val focalLength =
+            SceneGeometry.focalLengthPixels(SceneGeometry.FOV_Y_DEGREES.toDouble(), HEIGHT)
+        val intrinsics = PinholeCameraIntrinsicParameters(
+            focalLength,
+            focalLength,
+            width / 2.0,
+            HEIGHT / 2.0,
+            0.0
         )
-        return matrix
+        return CameraToOpenGlHelper.computeProjectionMatrixAndReturnNew(
+            intrinsics,
+            width,
+            HEIGHT,
+            SceneGeometry.NEAR,
+            SceneGeometry.FAR
+        )
     }
 
     /**
@@ -415,5 +372,6 @@ class SceneGeometryTest {
         const val TOLERANCE = 1e-6f
         const val NDC_TOLERANCE = 1e-4
         const val ASPECT = 0.5f
+        const val HEIGHT = 1920
     }
 }

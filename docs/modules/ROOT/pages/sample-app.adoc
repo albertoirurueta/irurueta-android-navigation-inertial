@@ -142,10 +142,16 @@ the relative pose stem:[T_0^{-1} T] (`PoseViewTransform.relativePose`).
 
 The scene region has two renderers, chosen on the screen, both driven by the same stem:[V]:
 
-* *Scene* (default): `PoseSceneView` with `PoseSceneRenderer`, an app-local OpenGL ES 2.0 renderer that draws the floor
-  grid and the three cubes with stem:[MVP = P \, V \, M]. It receives stem:[V] directly.
-* *Cube*: `CubeTextureView` from `irurueta-android-gl-cube`, which draws only the main cube. It takes a pinhole camera
-  and a cube position, in the conventions of two libraries (`PoseCubeCamera`):
+* *Scene* (default): `PoseSceneView` with `PoseSceneRenderer`, which draw the floor grid and the three cubes with
+  stem:[MVP = P \, V \, M] in OpenGL ES 2.0. The view is a `GLTextureView` of `irurueta-android-glutils` (the base
+  class of `CubeTextureView`), so it is composed in the view hierarchy like any other view: views can be placed above
+  or below it and it can be made translucent, which a `GLSurfaceView` (a separate window layer) does not allow
+  together. The renderer takes the pinhole camera of `PoseCamera` and lets the `CameraConverter` of
+  `irurueta-android-glutils` derive stem:[P \, V] from it, on the GL thread.
+* *Cube*: `CubeTextureView` from `irurueta-android-gl-cube`, which draws only the main cube. It takes the same pinhole
+  camera and a cube position.
+
+Both renderers therefore share one camera path, in the conventions of the two libraries (`PoseCamera`):
 
 ** `CameraToOpenGlHelper.computeModelViewMatrix` (`irurueta-android-glutils` 1.2.0), for a camera with rotation
    stem:[R_c] and centre stem:[C], returns the camera-to-world pose, not the world-to-camera matrix:
@@ -162,16 +168,16 @@ This is a convention, not a bug: any view matrix can be reached. Making stem:[M 
 R_c = R \, R_z(\rho), \qquad C = -R_c^T \, t
 ++++
 +
-which is what `PoseCubeCamera.createCamera` passes. Neither value is the physical rotation or centre of the device; they
+which is what `PoseCamera.createCamera` passes. Neither value is the physical rotation or centre of the device; they
 are the ones that make the helper return stem:[V]. The intrinsic parameters have square pixels, the principal point at
 the centre of the view and the focal length stem:[f = (h/2) / \tan(fov_y / 2)] in pixels for a view stem:[h] pixels
 high, so both renderers have the same field of view.
 ** `CubeRenderer` builds its model matrix by translating by *minus* `cubePosition`, so the cube is drawn at
-   stem:[V \, (-cubePosition)]. To draw it at an anchor stem:[a], `PoseCubeCamera.cubePosition` returns stem:[-a].
+   stem:[V \, (-cubePosition)]. To draw it at an anchor stem:[a], `PoseCamera.cubePosition` returns stem:[-a].
 
 Unit tests check both paths against known poses: a point placed with `pointInFront` maps to stem:[(0, 0, -d)] in eye
 coordinates, moving the device to its right moves a fixed point to the left of the picture, and the matrix returned by
-the helper for the camera of `PoseCubeCamera` equals `PoseViewTransform.viewMatrix` for random poses and the four
+the helper for the camera of `PoseCamera` equals `PoseViewTransform.viewMatrix` for random poses and the four
 display rotations.
 
 === Orientation lock
@@ -190,8 +196,9 @@ own thread. Data crosses each boundary as an object that nobody modifies afterwa
 . The copy goes to the main thread through `UiThreadCoalescer`, which keeps only the latest update because sensors run
   faster than the display.
 . On the main thread each update builds a new object for the renderer and hands it over with a single reference
-  assignment: a `PoseSceneState` (view matrix, cube centres and floor height, never modified after construction) that
-  `PoseSceneRenderer` keeps in an `AtomicReference` and reads once per frame; a new `PinholeCamera` for the cube
+  assignment: a `PoseSceneState` (a new pinhole camera, cube centres and floor height, not touched by its creator
+  after construction) that `PoseSceneRenderer` keeps in an `AtomicReference` and reads once per frame, converting its
+  camera inside the frame that draws it; a new `PinholeCamera` for the cube
   renderer; or, in the attitude screen, a new `Quaternion` assigned to `CubeTextureView.cubeRotation` as the last step.
 
 So a frame is drawn with the old object or with the new one, never with a partially updated rotation. The former
@@ -276,7 +283,7 @@ coarse location (optional; only the pose screen uses a location, to show the abs
 
 == Tests
 
-The helpers (`PoseViewTransform`, `SceneGeometry`, `PoseCubeCamera`, `RateLimiter`, `SampleRateMeter`,
+The helpers (`PoseViewTransform`, `SceneGeometry`, `PoseCamera`, `RateLimiter`, `SampleRateMeter`,
 `AttitudeDiagnostics`) are pure and have JVM unit tests; the screens have Robolectric tests that feed poses and
 attitudes without sensors. `app/src/androidTest` has one instrumented smoke test per screen (`ScreensSmokeTest`: launch,
 check a key view, resume, close), run with a device or emulator connected:

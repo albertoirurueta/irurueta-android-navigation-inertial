@@ -25,12 +25,14 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * Converts a 6DoF pose into the camera and cube position that `CubeTextureView` / `CubeRenderer`
- * (irurueta-android-gl-cube) need to draw a cube that stays fixed in the world.
+ * Converts a 6DoF pose into the pinhole camera that both renderers of the 6DoF screen draw with,
+ * and into the cube position that `CubeTextureView` / `CubeRenderer` (irurueta-android-gl-cube)
+ * need to draw a cube that stays fixed in the world.
  *
  * The frames (world, device, eye) and the target view matrix `V = D(ρ) · T⁻¹` are the ones defined
- * in [PoseViewTransform]. This object only expresses that same matrix in the conventions of the
- * two libraries the cube view is built on.
+ * in [PoseViewTransform]. This object only expresses that same matrix in the conventions of
+ * irurueta-android-glutils, whose `CameraConverter` turns the camera into OpenGL matrices for the
+ * scene ([PoseSceneRenderer]) and for the cube view alike.
  *
  * ## Convention of `CameraToOpenGlHelper.computeModelViewMatrix` (irurueta-android-glutils 1.2.0)
  *
@@ -73,7 +75,7 @@ import kotlin.math.sin
  * and then writing `cubeRotation` into the 3x3 block, so the cube centre is drawn at
  * `V · (-cubePosition)`. To draw the cube at a world anchor `a`, `cubePosition` must be `-a`.
  */
-internal object PoseCubeCamera {
+internal object PoseCamera {
 
     /**
      * Number of coordinates of a 3D point stored in an array.

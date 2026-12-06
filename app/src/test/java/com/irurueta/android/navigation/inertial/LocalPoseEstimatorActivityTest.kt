@@ -345,7 +345,7 @@ class LocalPoseEstimatorActivityTest {
         assertSame(firstPose, activity.firstPose)
         // the last pose is drawn again by the newly selected renderer, without a new pose
         val state = checkNotNull(activity.sceneState)
-        assertArrayEquals(viewMatrix(activity, pose), state.viewMatrix, FLOAT_TOLERANCE)
+        assertArrayEquals(viewMatrix(activity, pose), sceneViewMatrix(state), FLOAT_TOLERANCE)
         assertNull(activity.cubeCamera)
     }
 
@@ -371,7 +371,7 @@ class LocalPoseEstimatorActivityTest {
         // seen from the first pose, the main cube is at the centre of the view, d meters ahead
         assertArrayEquals(
             floatArrayOf(0.0f, 0.0f, -d),
-            transform(firstState.viewMatrix, firstState.cubeCenters, 0),
+            transform(sceneViewMatrix(firstState), firstState.cubeCenters, 0),
             EYE_TOLERANCE
         )
 
@@ -388,7 +388,7 @@ class LocalPoseEstimatorActivityTest {
         assertArrayEquals(firstState.cubeCenters, laterState.cubeCenters, 0.0f)
         assertEquals(firstState.floorZ, laterState.floorZ, 0.0f)
         // the snapshot handed to the renderer earlier has not been modified
-        assertArrayEquals(viewMatrix(activity, first), firstState.viewMatrix, FLOAT_TOLERANCE)
+        assertArrayEquals(viewMatrix(activity, first), sceneViewMatrix(firstState), FLOAT_TOLERANCE)
     }
 
     @Test
@@ -407,7 +407,7 @@ class LocalPoseEstimatorActivityTest {
             val state = checkNotNull(activity.sceneState)
             // one new snapshot per update, never the previous one modified in place
             assertNotSame(previous, state)
-            assertArrayEquals(viewMatrix(activity, pose), state.viewMatrix, FLOAT_TOLERANCE)
+            assertArrayEquals(viewMatrix(activity, pose), sceneViewMatrix(state), FLOAT_TOLERANCE)
             // the main cube stays at the same world position
             for (i in 0 until PoseViewTransform.POINT_SIZE) {
                 assertEquals(expectedCube[i].toFloat(), state.cubeCenters[i], FLOAT_TOLERANCE)
@@ -421,7 +421,7 @@ class LocalPoseEstimatorActivityTest {
             if (activity.displayRotationRadians == 0.0) {
                 assertArrayEquals(
                     floatArrayOf(eye.inhomX.toFloat(), eye.inhomY.toFloat(), eye.inhomZ.toFloat()),
-                    transform(state.viewMatrix, state.cubeCenters, 0),
+                    transform(sceneViewMatrix(state), state.cubeCenters, 0),
                     EYE_TOLERANCE
                 )
             }
@@ -591,7 +591,7 @@ class LocalPoseEstimatorActivityTest {
             // every coalesced update reaches the scene
             val state = checkNotNull(activity.sceneState)
             assertNotSame(previous, state)
-            assertArrayEquals(viewMatrix(activity, pose), state.viewMatrix, FLOAT_TOLERANCE)
+            assertArrayEquals(viewMatrix(activity, pose), sceneViewMatrix(state), FLOAT_TOLERANCE)
             previous = state
 
             // the text only changes on the samples the limiter grants: one every 100 ms
@@ -631,7 +631,7 @@ class LocalPoseEstimatorActivityTest {
         assertEquals("X: 1.00 m", text(activity, R.id.x_pos))
         assertArrayEquals(
             viewMatrix(activity, second),
-            checkNotNull(activity.sceneState).viewMatrix,
+            sceneViewMatrix(checkNotNull(activity.sceneState)),
             FLOAT_TOLERANCE
         )
         assertArrayEquals(first.translation, checkNotNull(activity.firstPose).translation, 0.0)
@@ -905,6 +905,16 @@ class LocalPoseEstimatorActivityTest {
         )
         decor.layout(0, 0, width, height)
     }
+
+    /**
+     * View matrix that irurueta-android-glutils derives from the camera of a scene snapshot: the
+     * one the scene renderer draws with.
+     *
+     * @param state snapshot handed to the scene view.
+     * @return new column-major 4x4 matrix.
+     */
+    private fun sceneViewMatrix(state: PoseSceneState): FloatArray =
+        CameraToOpenGlHelper.computeModelViewMatrixAndReturnNew(state.camera)
 
     /**
      * Expected view matrix of a pose, `D(ρ) · T⁻¹`, with the display rotation of the activity.

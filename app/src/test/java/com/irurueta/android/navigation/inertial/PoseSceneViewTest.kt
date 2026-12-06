@@ -16,9 +16,10 @@
 
 package com.irurueta.android.navigation.inertial
 
-import android.opengl.GLSurfaceView
 import android.view.View
+import com.irurueta.android.glutils.GLTextureView
 import com.irurueta.android.navigation.inertial.app.R
+import com.irurueta.geometry.EuclideanTransformation3D
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -39,7 +40,7 @@ class PoseSceneViewTest {
 
         val view = PoseSceneView(context)
 
-        assertEquals(GLSurfaceView.RENDERMODE_CONTINUOUSLY, view.renderMode)
+        assertEquals(GLTextureView.RENDER_MODE_CONTINUOUSLY, view.renderMode)
         assertEquals(
             context.getString(R.string.pose_scene_description),
             view.contentDescription
@@ -51,9 +52,10 @@ class PoseSceneViewTest {
     fun setState_stateAndNull_isAccepted() {
         val view = PoseSceneView(RuntimeEnvironment.getApplication(), null)
 
-        view.setState(PoseSceneState(FloatArray(16), FloatArray(3), -1.2f))
+        val camera = PoseCamera.createCamera(EuclideanTransformation3D(), 0.0, 1080, 1920)
+        view.setState(PoseSceneState(camera, FloatArray(3), -1.2f))
         view.setState(null)
 
-        assertEquals(GLSurfaceView.RENDERMODE_CONTINUOUSLY, view.renderMode)
+        assertEquals(GLTextureView.RENDER_MODE_CONTINUOUSLY, view.renderMode)
     }
 }

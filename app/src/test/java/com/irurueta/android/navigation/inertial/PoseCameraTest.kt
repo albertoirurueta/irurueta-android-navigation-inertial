@@ -33,7 +33,7 @@ import kotlin.math.tan
 import kotlin.random.Random
 
 /**
- * Tests of [PoseCubeCamera] against the real `CameraToOpenGlHelper` of irurueta-android-glutils:
+ * Tests of [PoseCamera] against the real `CameraToOpenGlHelper` of irurueta-android-glutils:
  * the camera it creates must make the helper return the view matrix of [PoseViewTransform], and
  * the cube position must place the cube at the anchor given the way `CubeRenderer` builds its
  * model matrix.
@@ -41,11 +41,11 @@ import kotlin.random.Random
  * Robolectric is needed because the helper uses `android.opengl.Matrix`.
  */
 @RunWith(RobolectricTestRunner::class)
-class PoseCubeCameraTest {
+class PoseCameraTest {
 
     @Test
     fun createCamera_identityPose_helperReturnsIdentityModelView() {
-        val camera = PoseCubeCamera.createCamera(EuclideanTransformation3D(), 0.0, WIDTH, HEIGHT)
+        val camera = PoseCamera.createCamera(EuclideanTransformation3D(), 0.0, WIDTH, HEIGHT)
 
         val modelView = CameraToOpenGlHelper.computeModelViewMatrixAndReturnNew(camera)
 
@@ -60,7 +60,7 @@ class PoseCubeCameraTest {
         for (displayRotation in DISPLAY_ROTATIONS) {
             val pose = EuclideanTransformation3D()
 
-            val camera = PoseCubeCamera.createCamera(pose, displayRotation, WIDTH, HEIGHT)
+            val camera = PoseCamera.createCamera(pose, displayRotation, WIDTH, HEIGHT)
 
             assertHelperMatchesViewMatrix(pose, displayRotation, camera)
         }
@@ -70,7 +70,7 @@ class PoseCubeCameraTest {
     fun createCamera_translatedPose_helperReturnsViewMatrix() {
         val pose = EuclideanTransformation3D(Quaternion(), doubleArrayOf(1.0, -2.0, 0.5))
 
-        val camera = PoseCubeCamera.createCamera(pose, 0.0, WIDTH, HEIGHT)
+        val camera = PoseCamera.createCamera(pose, 0.0, WIDTH, HEIGHT)
 
         assertHelperMatchesViewMatrix(pose, 0.0, camera)
         // the device moved by t, so the world origin is seen at -t
@@ -88,7 +88,7 @@ class PoseCubeCameraTest {
         repeat(TIMES) {
             val pose = EuclideanTransformation3D(randomQuaternion(random), randomVector(random))
             for (displayRotation in DISPLAY_ROTATIONS) {
-                val camera = PoseCubeCamera.createCamera(pose, displayRotation, WIDTH, HEIGHT)
+                val camera = PoseCamera.createCamera(pose, displayRotation, WIDTH, HEIGHT)
 
                 assertHelperMatchesViewMatrix(pose, displayRotation, camera)
             }
@@ -108,7 +108,7 @@ class PoseCubeCameraTest {
         val translation = randomVector(random)
         val pose = EuclideanTransformation3D(rotation, translation)
 
-        val camera = PoseCubeCamera.createCamera(
+        val camera = PoseCamera.createCamera(
             EuclideanTransformation3D(scaled, translation),
             DISPLAY_ROTATIONS[1],
             WIDTH,
@@ -120,7 +120,7 @@ class PoseCubeCameraTest {
 
     @Test
     fun createCamera_anySize_hasSquarePixelsAndCentredPrincipalPoint() {
-        val camera = PoseCubeCamera.createCamera(EuclideanTransformation3D(), 0.0, WIDTH, HEIGHT)
+        val camera = PoseCamera.createCamera(EuclideanTransformation3D(), 0.0, WIDTH, HEIGHT)
 
         val intrinsics = camera.intrinsicParameters
         val focalLength =
@@ -141,8 +141,8 @@ class PoseCubeCameraTest {
     fun createCamera_calledTwice_returnsNewCameraEachTime() {
         val pose = EuclideanTransformation3D()
 
-        val first = PoseCubeCamera.createCamera(pose, 0.0, WIDTH, HEIGHT)
-        val second = PoseCubeCamera.createCamera(pose, 0.0, WIDTH, HEIGHT)
+        val first = PoseCamera.createCamera(pose, 0.0, WIDTH, HEIGHT)
+        val second = PoseCamera.createCamera(pose, 0.0, WIDTH, HEIGHT)
 
         assertNotSame(first, second)
     }
@@ -154,7 +154,7 @@ class PoseCubeCameraTest {
         val translation = randomVector(random)
         val pose = EuclideanTransformation3D(Quaternion(rotation), translation.copyOf())
 
-        PoseCubeCamera.createCamera(pose, DISPLAY_ROTATIONS[1], WIDTH, HEIGHT)
+        PoseCamera.createCamera(pose, DISPLAY_ROTATIONS[1], WIDTH, HEIGHT)
 
         val after = pose.rotation.toQuaternion()
         assertArrayEquals(
@@ -170,10 +170,10 @@ class PoseCubeCameraTest {
         val pose = EuclideanTransformation3D()
 
         assertThrows(IllegalArgumentException::class.java) {
-            PoseCubeCamera.createCamera(pose, 0.0, 0, HEIGHT)
+            PoseCamera.createCamera(pose, 0.0, 0, HEIGHT)
         }
         assertThrows(IllegalArgumentException::class.java) {
-            PoseCubeCamera.createCamera(pose, 0.0, -1, HEIGHT)
+            PoseCamera.createCamera(pose, 0.0, -1, HEIGHT)
         }
     }
 
@@ -182,10 +182,10 @@ class PoseCubeCameraTest {
         val pose = EuclideanTransformation3D()
 
         assertThrows(IllegalArgumentException::class.java) {
-            PoseCubeCamera.createCamera(pose, 0.0, WIDTH, 0)
+            PoseCamera.createCamera(pose, 0.0, WIDTH, 0)
         }
         assertThrows(IllegalArgumentException::class.java) {
-            PoseCubeCamera.createCamera(pose, 0.0, WIDTH, -1)
+            PoseCamera.createCamera(pose, 0.0, WIDTH, -1)
         }
     }
 
@@ -193,7 +193,7 @@ class PoseCubeCameraTest {
     fun cubePosition_anchor_returnsMinusAnchor() {
         val anchor = doubleArrayOf(1.0, -2.0, 3.0)
 
-        val position = PoseCubeCamera.cubePosition(anchor)
+        val position = PoseCamera.cubePosition(anchor)
 
         assertEquals(-1.0, position.inhomX, 0.0)
         assertEquals(2.0, position.inhomY, 0.0)
@@ -204,7 +204,7 @@ class PoseCubeCameraTest {
     @Test
     fun cubePosition_shortAnchor_throwsIllegalArgumentException() {
         assertThrows(IllegalArgumentException::class.java) {
-            PoseCubeCamera.cubePosition(DoubleArray(2))
+            PoseCamera.cubePosition(DoubleArray(2))
         }
     }
 
@@ -216,8 +216,8 @@ class PoseCubeCameraTest {
             val anchor = DoubleArray(PoseViewTransform.POINT_SIZE)
             PoseViewTransform.pointInFront(first, DISTANCE, anchor)
 
-            val position = PoseCubeCamera.cubePosition(anchor)
-            val camera = PoseCubeCamera.createCamera(first, 0.0, WIDTH, HEIGHT)
+            val position = PoseCamera.cubePosition(anchor)
+            val camera = PoseCamera.createCamera(first, 0.0, WIDTH, HEIGHT)
 
             // CubeRenderer draws the cube centre (model origin) at modelView * model * origin
             val modelView = CameraToOpenGlHelper.computeModelViewMatrixAndReturnNew(camera)
@@ -231,10 +231,10 @@ class PoseCubeCameraTest {
         val first = EuclideanTransformation3D()
         val anchor = DoubleArray(PoseViewTransform.POINT_SIZE)
         PoseViewTransform.pointInFront(first, DISTANCE, anchor)
-        val position = PoseCubeCamera.cubePosition(anchor)
+        val position = PoseCamera.cubePosition(anchor)
         val moved = EuclideanTransformation3D(Quaternion(), doubleArrayOf(0.5, 0.0, 0.0))
 
-        val camera = PoseCubeCamera.createCamera(moved, 0.0, WIDTH, HEIGHT)
+        val camera = PoseCamera.createCamera(moved, 0.0, WIDTH, HEIGHT)
 
         val modelView = CameraToOpenGlHelper.computeModelViewMatrixAndReturnNew(camera)
         val eye = apply(modelView, apply(cubeRendererModelMatrix(position), ORIGIN))
@@ -242,7 +242,7 @@ class PoseCubeCameraTest {
     }
 
     /**
-     * Documents the convention of the helper that [PoseCubeCamera] relies on: for a camera with
+     * Documents the convention of the helper that [PoseCamera] relies on: for a camera with
      * rotation `Rc` and centre `C` the model-view matrix is `[Rcᵀ | C]`, i.e. the inverse rotation
      * with the centre itself as translation, and not the world-to-camera matrix `[Rc | -Rc·C]`.
      */

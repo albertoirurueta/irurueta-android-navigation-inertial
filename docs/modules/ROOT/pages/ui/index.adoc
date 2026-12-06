@@ -56,9 +56,9 @@ calibration on the same motion. See xref:ui/screens/CalibrationExperimentScreen.
 camera follows the estimated pose, so the cube stays fixed in the virtual scene.
 |`AttitudeActivity`, `LocalPoseEstimatorActivity` (cube renderer)
 
-|`PoseSceneView` (OpenGL ES 2.0, app-local)
-|Renders a floor grid and three reference cubes seen from the estimated pose. It receives an immutable `PoseSceneState`
-(view matrix, cube centres, floor height) per update. It has no page of its own: the JVM UI tests cannot capture an
+|`PoseSceneView` (OpenGL ES 2.0, a `GLTextureView` of `irurueta-android-glutils`)
+|Renders a floor grid and three reference cubes seen from the estimated pose. It receives a new `PoseSceneState`
+(pinhole camera, cube centres, floor height) per update. It has no page of its own: the JVM UI tests cannot capture an
 OpenGL surface; see xref:ui/screens/LocalPoseEstimatorActivity.adoc[Pose estimator screen].
 |`LocalPoseEstimatorActivity` (scene renderer, default)
 

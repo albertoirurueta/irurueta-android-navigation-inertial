@@ -129,7 +129,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Sample app: the pose screen shows whether the device is detected at rest and the position standard deviation
   estimated by the filter.
 - Sample app (issue #20): the pose screen (`LocalPoseEstimatorActivity`) has a renderer selector between a new
-  world-fixed scene (floor grid and three reference cubes, `PoseSceneView`) and the single cube, a reset button, and
+  world-fixed scene (floor grid and three reference cubes, `PoseSceneView`, a `GLTextureView` of
+  `irurueta-android-glutils` that shares the pinhole camera of the cube view) and the single cube, a reset button, and
   shows the sample rate (Hz), the velocity and speed (m/s) and the time since reset (s).
 - Sample app (issue #20): `AttitudeActivity`, a single 3DoF screen with a source selector (Android rotation vector,
   complementary, Kalman) that shows the sample rate and, for the fused sources, the angle to the Android rotation vector.

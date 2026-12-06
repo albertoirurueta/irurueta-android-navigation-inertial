@@ -29,17 +29,18 @@ error. `ExperimentReport` formats those metrics as text or JSON, with the device
 device, so they are the evidence for whether a calibration improves 3DoF and 6DoF results.
 
 The 6DoF scene and the numbers on screen are built from pure helpers. `SceneGeometry` builds the
-vertices of the floor grid and of the cube and the OpenGL perspective projection, and `PoseViewTransform`
+vertices of the floor grid and of the cube and holds the constants of the virtual camera, and `PoseViewTransform`
 turns a pose into the view matrix of that world-fixed scene and into the point in front of the device.
 `RateLimiter` lets text refresh at most ten times per second from sensor timestamps, `SampleRateMeter`
 measures the sample rate actually delivered by the sensor, and `AttitudeDiagnostics` gives the angle
 between two attitudes, such as a fused attitude and the Android rotation vector.
 
-The rendering of the 6DoF scene is in the same package. `PoseSceneState` is an immutable snapshot of
-the view matrix, the cube centres and the floor height of one pose; the estimation thread publishes it
+The rendering of the 6DoF scene is in the same package. `PoseSceneState` is a snapshot of
+the pinhole camera, the cube centres and the floor height of one pose; the estimation thread publishes it
 with `PoseSceneView.setState`, which hands it over to `PoseSceneRenderer` through a single atomic reference
 swap so that a frame never mixes two poses. `PoseSceneRenderer` is the OpenGL ES 2.0 renderer that draws the
-floor grid and the cubes with `MVP = P · V · M`, and `PoseSceneView` is the `GLSurfaceView` that hosts it.
-`PoseCubeCamera` converts the same pose into the pinhole camera and cube position that
+floor grid and the cubes with `MVP = P · V · M`, taking `P · V` from the `CameraConverter` of
+irurueta-android-glutils, and `PoseSceneView` is the `GLTextureView` (same library) that hosts it.
+`PoseCamera` converts the same pose into the pinhole camera and cube position that
 `irurueta-android-gl-cube` needs to draw a cube fixed in the world, so the two rendering paths share one
 convention.

@@ -19,6 +19,8 @@ package com.irurueta.android.navigation.inertial
 import android.opengl.GLES20
 import android.opengl.GLSurfaceView
 import android.util.Log
+import com.irurueta.android.glutils.CameraConverter
+import com.irurueta.geometry.CameraException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
@@ -42,16 +44,22 @@ import javax.microedition.khronos.opengles.GL10
  * - `M` is the model matrix, here a pure translation: the cube of [SceneGeometry.cubeTriangles] is
  *   centred at its origin and is moved to each centre of [PoseSceneState.cubeCenters]; the grid of
  *   [SceneGeometry.gridLines] is built at height 0 and moved to `(0, 0, floorZ)`.
- * - `V` is the view matrix of the snapshot, `D(ρ) · T⁻¹` (start frame to eye frame; see
- *   [PoseViewTransform.viewMatrix]). It is the only term that changes with the device pose `T`.
- * - `P` is the perspective projection of [SceneGeometry.perspective] with a vertical field of view
- *   of [SceneGeometry.FOV_Y_DEGREES] and the aspect ratio of the surface.
+ * - `V` is the view matrix `D(ρ) · T⁻¹` (start frame to eye frame; see [PoseViewTransform]). It is
+ *   the only term that changes with the device pose `T`.
+ * - `P` is the perspective projection with a vertical field of view of
+ *   [SceneGeometry.FOV_Y_DEGREES] and the aspect ratio of the surface.
+ *
+ * `P · V` is not computed here: it is the model-view-projection matrix that `CameraConverter`
+ * (irurueta-android-glutils) derives from the pinhole camera of the snapshot
+ * ([PoseSceneState.camera], built by [PoseCamera.createCamera]), with the clipping planes
+ * [SceneGeometry.NEAR] and [SceneGeometry.FAR]. It is the same camera path `CubeTextureView` uses,
+ * so both render modes of the screen share one conversion from the pose to OpenGL.
  *
  * After the division by `w_clip`, the normalized device coordinates are in `[-1, 1]`: x to the
  * right of the surface, y to its top, and z from the near (-1) to the far (+1) plane. Since `M`
  * and the vertices are constant and only `V` follows the pose, the cubes and the floor appear
- * fixed in the world while the device rotates and translates. [computeMvp] holds this composition
- * and has no OpenGL dependency.
+ * fixed in the world while the device rotates and translates. [computeMvp] holds the product with
+ * `M` and has no OpenGL dependency.
  *
  * ## Drawing
  *
@@ -64,10 +72,13 @@ import javax.microedition.khronos.opengles.GL10
  * ## Threading
  *
  * `onSurfaceCreated`, `onSurfaceChanged` and `onDrawFrame` run on the GL thread of the
- * [GLSurfaceView]. [setState] is the only entry point for other threads: it atomically swaps the
+ * view (the renderer interface of [GLSurfaceView] is the one `GLTextureView` of
+ * irurueta-android-glutils takes). [setState] is the only entry point for other threads: it atomically swaps the
  * reference to an immutable [PoseSceneState]. [onDrawFrame] reads that reference exactly once per
  * frame, so a frame is drawn entirely from one snapshot and can never show a partially updated
- * rotation. All other fields are only touched on the GL thread.
+ * rotation. All other fields are only touched on the GL thread, including the `CameraConverter`:
+ * it updates its matrices in place when it is given a camera, so it is fed from the snapshot inside
+ * the frame that draws it and never from another thread.
  *
  * With no snapshot (before the first pose, or after `setState(null)`) a frame only clears the
  * surface. No memory is allocated per frame.
@@ -81,14 +92,16 @@ internal class PoseSceneRenderer : GLSurfaceView.Renderer {
     private val state = AtomicReference<PoseSceneState?>()
 
     /**
-     * Projection matrix `P`, column-major. Identity until the first call to [updateProjection].
+     * Converts the camera of a snapshot into `P · V`. Created for the size of the surface by
+     * [updateViewport]; `null` until then. Only used on the GL thread.
      */
-    private val projection = FloatArray(SceneGeometry.MATRIX_SIZE).also {
-        it[0] = 1f
-        it[5] = 1f
-        it[10] = 1f
-        it[15] = 1f
-    }
+    private var converter: CameraConverter? = null
+
+    /**
+     * Snapshot whose camera [converter] currently holds, so that a snapshot drawn on several
+     * frames is converted once.
+     */
+    private var convertedState: PoseSceneState? = null
 
     /**
      * Reusable `MVP` matrix of the model being drawn, column-major.
@@ -181,7 +194,7 @@ internal class PoseSceneRenderer : GLSurfaceView.Renderer {
     }
 
     /**
-     * Sets the viewport to the whole surface and rebuilds the projection for its aspect ratio.
+     * Sets the viewport to the whole surface and prepares the camera conversion for its size.
      * Called on the GL thread when the surface is created and whenever its size changes (for
      * example on a rotation of the display).
      *
@@ -191,7 +204,7 @@ internal class PoseSceneRenderer : GLSurfaceView.Renderer {
      */
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
         GLES20.glViewport(0, 0, width, height)
-        updateProjection(width, height)
+        updateViewport(width, height)
     }
 
     /**
@@ -199,7 +212,7 @@ internal class PoseSceneRenderer : GLSurfaceView.Renderer {
      * floor grid translated to its height and one cube per centre, each with
      * `MVP = P · V · M`.
      *
-     * The snapshot reference is read once at the start, so the whole frame uses one view matrix.
+     * The snapshot reference is read once at the start, so the whole frame uses one camera.
      *
      * @param gl unused OpenGL ES 1.x interface.
      */
@@ -211,11 +224,13 @@ internal class PoseSceneRenderer : GLSurfaceView.Renderer {
             return
         }
 
+        val viewProjection = viewProjection(snapshot) ?: return
+
         GLES20.glUseProgram(program)
         GLES20.glEnableVertexAttribArray(positionHandle)
 
-        drawGrid(snapshot)
-        drawCubes(snapshot)
+        drawGrid(snapshot, viewProjection)
+        drawCubes(snapshot, viewProjection)
 
         GLES20.glDisableVertexAttribArray(positionHandle)
     }
@@ -231,53 +246,84 @@ internal class PoseSceneRenderer : GLSurfaceView.Renderer {
     internal fun currentState(): PoseSceneState? = state.get()
 
     /**
-     * Rebuilds the projection matrix `P` for a surface size, with the vertical field of view
-     * [SceneGeometry.FOV_Y_DEGREES], the aspect ratio `width / height` and the clipping planes
-     * [SceneGeometry.NEAR] and [SceneGeometry.FAR]. It makes no OpenGL call.
+     * Prepares the conversion of cameras for a surface size: a new `CameraConverter` with that
+     * viewport and the clipping planes [SceneGeometry.NEAR] and [SceneGeometry.FAR]. It makes no
+     * OpenGL call.
      *
-     * A surface with a non-positive dimension has no aspect ratio; the previous projection is
+     * A surface with a non-positive dimension cannot be converted for; the previous converter is
      * then kept.
      *
      * @param width width of the surface, in pixels.
      * @param height height of the surface, in pixels.
      */
-    internal fun updateProjection(width: Int, height: Int) {
+    internal fun updateViewport(width: Int, height: Int) {
         if (width <= 0 || height <= 0) {
             return
         }
-        SceneGeometry.perspective(
-            fovYDegrees = SceneGeometry.FOV_Y_DEGREES,
-            aspect = width.toFloat() / height.toFloat(),
-            near = SceneGeometry.NEAR,
-            far = SceneGeometry.FAR,
-            result = projection
-        )
+        val converter = CameraConverter(width, height)
+        converter.isModelViewProjectionMatrixComputationEnabled = true
+        converter.setNearFarPlanes(SceneGeometry.NEAR, SceneGeometry.FAR)
+        this.converter = converter
+        convertedState = null
     }
 
     /**
-     * Computes `MVP = P · V · M` with the current projection of this renderer, for a model
+     * Gets `P · V` for a snapshot: the model-view-projection matrix that `CameraConverter`
+     * computes from the camera of the snapshot. The camera is converted the first time the
+     * snapshot is seen; this modifies the internal state of the camera (it is normalized and
+     * decomposed), which is why a published snapshot belongs to the GL thread.
+     *
+     * @param snapshot snapshot being drawn.
+     * @return column-major 4x4 matrix owned by the converter, valid until the next call, or
+     * `null` when the surface has no size yet or the camera is numerically degenerate.
+     */
+    internal fun viewProjection(snapshot: PoseSceneState): FloatArray? {
+        val converter = converter ?: return null
+        if (snapshot !== convertedState) {
+            try {
+                converter.camera = snapshot.camera
+            } catch (_: CameraException) {
+                return null
+            }
+            convertedState = snapshot
+        }
+        return converter.modelViewProjectionMatrix
+    }
+
+    /**
+     * Computes `MVP = P · V · M` for a snapshot, with the viewport of this renderer, for a model
      * translated to a point of the start frame. See the companion [computeMvp] for the equations.
      *
-     * @param view 4x4 view matrix `V` (start frame to eye frame), column-major.
+     * @param snapshot snapshot whose camera gives `P · V`.
      * @param x x coordinate of the model origin in the start frame, in meters.
      * @param y y coordinate of the model origin in the start frame, in meters.
      * @param z z coordinate of the model origin in the start frame, in meters.
      * @param result array of at least [SceneGeometry.MATRIX_SIZE] elements where `MVP` is stored,
-     * column-major. Must not be [view].
-     * @throws IllegalArgumentException if an array has fewer than [SceneGeometry.MATRIX_SIZE]
-     * elements or [result] is [view].
+     * column-major.
+     * @return `true` if the matrix was computed, `false` when [viewProjection] gives none.
+     * @throws IllegalArgumentException if [result] has fewer than [SceneGeometry.MATRIX_SIZE]
+     * elements.
      */
-    internal fun computeMvp(view: FloatArray, x: Float, y: Float, z: Float, result: FloatArray) {
-        computeMvp(projection, view, x, y, z, result)
+    internal fun computeMvp(
+        snapshot: PoseSceneState,
+        x: Float,
+        y: Float,
+        z: Float,
+        result: FloatArray
+    ): Boolean {
+        val viewProjection = viewProjection(snapshot) ?: return false
+        computeMvp(viewProjection, x, y, z, result)
+        return true
     }
 
     /**
      * Draws the floor grid of a snapshot, translated to `(0, 0, floorZ)`.
      *
      * @param snapshot snapshot being drawn.
+     * @param viewProjection `P · V` of the snapshot, column-major.
      */
-    private fun drawGrid(snapshot: PoseSceneState) {
-        computeMvp(snapshot.viewMatrix, 0f, 0f, snapshot.floorZ, mvp)
+    private fun drawGrid(snapshot: PoseSceneState, viewProjection: FloatArray) {
+        computeMvp(viewProjection, 0f, 0f, snapshot.floorZ, mvp)
         GLES20.glUniformMatrix4fv(mvpHandle, 1, false, mvp, 0)
         GLES20.glUniform4fv(colorHandle, 1, GRID_COLOR, 0)
         gridVertices.position(0)
@@ -296,8 +342,9 @@ internal class PoseSceneRenderer : GLSurfaceView.Renderer {
      * Draws one cube per centre of a snapshot, each face with its own colour.
      *
      * @param snapshot snapshot being drawn.
+     * @param viewProjection `P · V` of the snapshot, column-major.
      */
-    private fun drawCubes(snapshot: PoseSceneState) {
+    private fun drawCubes(snapshot: PoseSceneState, viewProjection: FloatArray) {
         cubeVertices.position(0)
         GLES20.glVertexAttribPointer(
             positionHandle,
@@ -311,7 +358,7 @@ internal class PoseSceneRenderer : GLSurfaceView.Renderer {
         for (i in 0 until snapshot.cubeCount) {
             val offset = i * SceneGeometry.COORDINATES_PER_VERTEX
             computeMvp(
-                snapshot.viewMatrix,
+                viewProjection,
                 centers[offset],
                 centers[offset + 1],
                 centers[offset + 2],
@@ -390,7 +437,8 @@ internal class PoseSceneRenderer : GLSurfaceView.Renderer {
     companion object {
 
         /**
-         * Computes the matrix `MVP = P · V · M` of a model translated to `(x, y, z)`.
+         * Computes the matrix `MVP = PV · M` of a model translated to `(x, y, z)`, from
+         * `PV = P · V`.
          *
          * `M` is the translation
          *
@@ -401,8 +449,7 @@ internal class PoseSceneRenderer : GLSurfaceView.Renderer {
          *     | 0 0 0 1 |
          * ```
          *
-         * so, with `PV = P · V` and `PVᵢ` its columns, the product needs no general third
-         * multiplication:
+         * so, with `PVᵢ` the columns of `PV`, the product needs no general multiplication:
          *
          * ```
          * MVP = [ PV₀   PV₁   PV₂   x·PV₀ + y·PV₁ + z·PV₂ + PV₃ ]
@@ -416,47 +463,31 @@ internal class PoseSceneRenderer : GLSurfaceView.Renderer {
          * (`m[4 * column + row]`). The function is pure Kotlin, allocates nothing and makes no
          * OpenGL call.
          *
-         * @param projection 4x4 projection matrix `P`.
-         * @param view 4x4 view matrix `V`.
+         * @param viewProjection 4x4 matrix `PV = P · V`.
          * @param x x coordinate of the model origin in the start frame, in meters.
          * @param y y coordinate of the model origin in the start frame, in meters.
          * @param z z coordinate of the model origin in the start frame, in meters.
          * @param result array of at least [SceneGeometry.MATRIX_SIZE] elements where `MVP` is
-         * stored. Must not be [projection] or [view], which are read while it is written.
+         * stored. It may be [viewProjection] itself.
          * @throws IllegalArgumentException if an array has fewer than
-         * [SceneGeometry.MATRIX_SIZE] elements, or [result] is [projection] or [view].
+         * [SceneGeometry.MATRIX_SIZE] elements.
          */
         internal fun computeMvp(
-            projection: FloatArray,
-            view: FloatArray,
+            viewProjection: FloatArray,
             x: Float,
             y: Float,
             z: Float,
             result: FloatArray
         ) {
-            require(projection.size >= SceneGeometry.MATRIX_SIZE) {
-                "projection must have at least ${SceneGeometry.MATRIX_SIZE} elements"
-            }
-            require(view.size >= SceneGeometry.MATRIX_SIZE) {
-                "view must have at least ${SceneGeometry.MATRIX_SIZE} elements"
+            require(viewProjection.size >= SceneGeometry.MATRIX_SIZE) {
+                "viewProjection must have at least ${SceneGeometry.MATRIX_SIZE} elements"
             }
             require(result.size >= SceneGeometry.MATRIX_SIZE) {
                 "result must have at least ${SceneGeometry.MATRIX_SIZE} elements"
             }
-            require(result !== projection && result !== view) {
-                "result must not be the projection or the view matrix"
-            }
 
-            // PV = P · V
-            for (column in 0 until MATRIX_DIMENSION) {
-                for (row in 0 until MATRIX_DIMENSION) {
-                    var sum = 0f
-                    for (k in 0 until MATRIX_DIMENSION) {
-                        sum += projection[MATRIX_DIMENSION * k + row] *
-                            view[MATRIX_DIMENSION * column + k]
-                    }
-                    result[MATRIX_DIMENSION * column + row] = sum
-                }
+            if (result !== viewProjection) {
+                viewProjection.copyInto(result, 0, 0, SceneGeometry.MATRIX_SIZE)
             }
             // last column of PV · M: x·PV₀ + y·PV₁ + z·PV₂ + PV₃
             val last = MATRIX_DIMENSION * (MATRIX_DIMENSION - 1)
