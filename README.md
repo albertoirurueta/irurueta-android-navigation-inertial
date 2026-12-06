@@ -37,7 +37,7 @@ attitude and pose estimators on the measurements in real time.
 | --- | --- |
 | Status | Experimental, under active development |
 | Language | Kotlin 2.5.0 (JVM target 17) |
-| Build tool | Gradle (Kotlin DSL), Android Gradle Plugin 9.0.1 |
+| Build tool | Gradle 9.9.3 (Kotlin DSL), Android Gradle Plugin 9.5.3 |
 | Current development version | `1.1.0-SNAPSHOT` |
 | Latest release | `none yet` |
 | Platform | Android (`minSdk` 26, `compileSdk` 37.1) |
