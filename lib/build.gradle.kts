@@ -2,9 +2,13 @@ import com.vanniktech.maven.publish.AndroidSingleVariantLibrary
 import org.gradle.testing.jacoco.plugins.JacocoTaskExtension
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
+// Android SDK level used for compileSdk, targetSdk and the Sonar android.jar path.
+val androidSdkLevel = 37
+// Minor API level of the compile SDK: Compose 1.13 (BOM 2026.12.00) requires android-37.1
+val androidSdkMinorLevel = 1
+
 plugins {
     alias(libs.plugins.android.library)
-    alias(libs.plugins.kotlin.android)
     alias(libs.plugins.dokka)
     alias(libs.plugins.sonarqube)
     alias(libs.plugins.publish)
@@ -14,11 +18,13 @@ val libraryVersion = "1.1.0-SNAPSHOT"
 
 android {
     namespace = "com.irurueta.android.navigation.inertial"
-    compileSdk = 36
+    compileSdk {
+        version = release(androidSdkLevel) { minorApiLevel = androidSdkMinorLevel }
+    }
 
     defaultConfig {
         minSdk = 26
-        testOptions.targetSdk = 36
+        testOptions.targetSdk = androidSdkLevel
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -66,10 +72,6 @@ android {
             excludes.add("META-INF/LICENSE.md")
         }
     }
-    lint {
-        // SARIF output is uploaded to GitHub code scanning by the CI workflows
-        sarifReport = true
-    }
 }
 kotlin {
     compilerOptions {
@@ -94,7 +96,7 @@ sonar {
         property("sonar.sources", "src/main/java")
         property("sonar.exclusions", "**/*Test*/**,*.json,'**/*test*/**,**/.gradle/**,**/R.class")
 
-        val libraries = project.android.sdkDirectory.path + "/platforms/android-36/android.jar"
+        val libraries = androidComponents.sdkComponents.sdkDirectory.get().asFile.path + "/platforms/android-$androidSdkLevel.$androidSdkMinorLevel/android.jar"
         property("sonar.libraries", libraries)
         property("sonar.java.libraries", libraries)
         property("sonar.java.test.libraries", libraries)
@@ -178,7 +180,8 @@ mavenPublishing {
 
 dokka {
     dokkaSourceSets {
-        named("main") {
+        // Built-in Kotlin (AGP 9) no longer registers a source set named "main"
+        configureEach {
             includes.from("module.md")
         }
     }

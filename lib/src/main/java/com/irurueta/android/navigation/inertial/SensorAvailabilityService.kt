@@ -18,7 +18,6 @@ package com.irurueta.android.navigation.inertial
 import android.content.Context
 import android.hardware.Sensor
 import android.hardware.SensorManager
-import android.os.Build
 import com.irurueta.android.navigation.inertial.collectors.measurements.SensorType
 
 /**
@@ -65,15 +64,11 @@ class SensorAvailabilityService(val context: Context) {
      * Indicates whether device has an uncalibrated accelerometer.
      * This is like the normal accelerometer without applying any bias correction (factory bias
      * compensation and temperature compensation are still applied).
-     * This accelerometer is only available for SDK 26 or later.
+     * This accelerometer requires SDK 26, which is the minimum SDK required by this library.
      * @see accelerometerAvailable
      */
     val uncalibratedAccelerometerAvailable: Boolean by lazy {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            hasSensor(Sensor.TYPE_ACCELEROMETER_UNCALIBRATED)
-        } else {
-            false
-        }
+        hasSensor(Sensor.TYPE_ACCELEROMETER_UNCALIBRATED)
     }
 
     /**

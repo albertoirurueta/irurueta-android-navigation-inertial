@@ -19,7 +19,7 @@ GitHub Pages by the CI workflow.
 |Code quality, coverage (from the JaCoCo unit-test report produced in CI), duplications and technical debt.
 
 |https://github.com/albertoirurueta/irurueta-android-navigation-inertial/actions[GitHub Actions]
-|CI build: unit tests, Android Lint, Dokka, JaCoCo coverage conversion and published unit-test results.
+|CI build: unit tests, Android Lint (`lintDebug` of both modules reports no issues, with no baseline), Dokka, JaCoCo coverage conversion and published unit-test results.
 |===
 
 == Packages and their documentation
