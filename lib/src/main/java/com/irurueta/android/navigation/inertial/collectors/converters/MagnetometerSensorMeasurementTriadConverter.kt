@@ -25,6 +25,12 @@ import com.irurueta.units.MagneticFluxDensityUnit
  * Conversion removes any available sensor bias (hard iron) data, and preserves coordinates system.
  * Android defines uncalibrated = calibrated + bias, hence the compensated value is
  * uncalibrated - bias.
+ * The triad is expressed in micro-Teslas (µT). `convertRaw` keeps the reading as
+ * reported by the sensor, without subtracting anything.
+ *
+ * @see "Sensor collectors" page (sensor-collectors.adoc, section "Measurements and converters") of
+ * the documentation site.
+ * @see "Conventions" page (conventions.adoc) of the documentation site.
  */
 object MagnetometerSensorMeasurementTriadConverter :
     SensorMeasurementTriadConverter<MagnetometerSensorMeasurement, MagneticFluxDensityTriad> {

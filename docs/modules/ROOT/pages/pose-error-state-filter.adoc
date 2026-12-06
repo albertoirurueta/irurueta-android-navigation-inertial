@@ -46,6 +46,45 @@ flowchart LR
   Corrections are therefore *subtracted* from the nominal state and *added* to the bias estimates (see <<feedback>>).
 * Units: rad, m/s, m, m/s^2^, rad/s; time intervals in seconds.
 
+xref:conventions.adoc[Conventions] has the frames, signs and units of the whole library in full.
+
+== Inputs
+
+The filter never reads a sensor. Its caller, `LocalPoseProcessor`, gives it what the mechanisation used for the same
+sample; the results are in <<Outputs>>.
+
+[cols="2,3,3",options="header"]
+|===
+|Argument
+|Frame and unit
+|Used by
+
+|`dt`
+|Seconds, between 0 and `MAX_PROPAGATION_INTERVAL_SECONDS`.
+|`predict`
+
+|`bodyToNav`
+|stem:[C_b^n] as 9 elements in row-major order, or a Hamilton quaternion; body and navigation frames with NED-style
+axes.
+|`predict`
+
+|`specificForceBody`
+|Bias-compensated specific force stem:[f_b], body frame, m/s^2^ (stem:[[0, 0, -g]] at rest and level).
+|`predict`
+
+|`velocityNed`
+|Velocity of the nominal state, NED, m/s.
+|`updateZeroVelocity`
+
+|`positionNed`, `heldPositionNed`
+|Position of the nominal state now and when the rest began, NED, m.
+|`updateZeroPositionDisplacement`
+
+|`noiseSd`
+|Standard deviation per axis of the measurement noise, m/s or m; strictly positive.
+|Both updates
+|===
+
 == State vector
 
 Groves' order (eq. 15.29), 15 elements. The companion object gives the first index of each block.
@@ -246,7 +285,10 @@ frame with NED-style axes: in Android device axes they are `(y, x, -z)` of the r
 == Parameters and their effect
 
 `PoseFilterSettings` is a data class that only holds numbers. `PoseErrorStateKalmanFilter` takes the first nine as
-constructor parameters with the same defaults; the measurement noise values are used by `LocalPoseProcessor`.
+constructor parameters with the same defaults (they are also properties that can be set later); the measurement noise
+values are used by `LocalPoseProcessor`. The settings are given at construction: `filterSettings` of
+`LocalPoseProcessor` (`null`, the default there, runs the plain mechanisation) and `poseFilterSettings` of
+`LocalPoseEstimator` (the defaults below unless `null` is passed).
 
 [cols="3,2,5",options="header"]
 |===
@@ -387,7 +429,7 @@ No method of the filter allocates. The class is not thread-safe.
   only right if the device has been at rest in different attitudes.
 * *Corrections happen only at rest.* Between rests the error grows as in the plain integration, and the covariance says
   by how much. The filter cannot recover position lost while moving: with the complementary attitude source, which
-  takes linear acceleration for tilt, the error after a simulated 0.5 m move is 0.27 to 0.30 m.
+  takes linear acceleration for tilt, the error after a simulated 0.5 m move is 0.27 to 0.29 m.
 * *The gyroscope-bias state is the drift of the injected attitude*, not the bias of the gyroscope, with fused attitude
   sources (see <<gyro-bias>>).
 * *Linear model.* The attitude error must stay within a few degrees.

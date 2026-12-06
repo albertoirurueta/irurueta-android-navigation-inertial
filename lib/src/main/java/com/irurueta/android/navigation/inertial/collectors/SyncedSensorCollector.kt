@@ -35,7 +35,7 @@ import java.util.Queue
 
 /**
  * Base class for synced sensor collectors.
- * This collectors temporarily buffers measurements from multiple sensors in order to perform
+ * This collector temporarily buffers measurements from multiple sensors in order to perform
  * synchronization.
  * Synchronized measurement values are by default interpolated.
  *
@@ -53,7 +53,10 @@ import java.util.Queue
  * the other sensors if no later one is available. With [SyncPolicy.DELAY_AND_INTERPOLATE] it is
  * delayed until every other sensor has a sample at or after the target timestamp, at most
  * [maxEmissionDelayNanoseconds] (measured with sensor timestamps), after which it is emitted
- * with held samples. A primary sample is never dropped.
+ * with held samples. Nothing is emitted until every sensor has delivered its first sample:
+ * primary samples received before that are dropped. From then on a primary sample is never
+ * dropped, except a late, out of order event that is older than the window and older than the
+ * newest sample held for its sensor (counted in [numberOfDiscardedMeasurements]).
  * - A sensor whose newest sample is older than [stalledSensorTimeoutNanoseconds] when any other
  * sensor delivers is reported through [stalledSensorListener] (transitions only). Because
  * detection is driven by the events of the other sensors, it cannot fire if every sensor stops.
@@ -74,6 +77,8 @@ import java.util.Queue
  *
  * @param M type of synchronized measurement.
  * @param C type of synchronized collector.
+ * @see "Sensor collectors" page (sensor-collectors.adoc, section "Synced collectors") of the
+ * documentation site.
  */
 abstract class SyncedSensorCollector<M : SyncedSensorMeasurement<M>, C : SyncedSensorCollector<M, C>>(
     val context: Context,
@@ -887,6 +892,8 @@ abstract class SyncedSensorCollector<M : SyncedSensorMeasurement<M>, C : SyncedS
      *
      * @param M type of measurement.
      * @param C type of collector.
+     * @see "Sensor collectors" page (sensor-collectors.adoc, section "Synced collectors") of the
+     * documentation site.
      */
     fun interface OnMeasurementListener<M : SyncedSensorMeasurement<M>, C : SyncedSensorCollector<M, C>> {
 
@@ -911,6 +918,8 @@ abstract class SyncedSensorCollector<M : SyncedSensorMeasurement<M>, C : SyncedS
      *
      * @param M type of measurement.
      * @param C type of collector.
+     * @see "Sensor collectors" page (sensor-collectors.adoc, section "Synced collectors") of the
+     * documentation site.
      */
     fun interface OnSensorStalledListener<M : SyncedSensorMeasurement<M>, C : SyncedSensorCollector<M, C>> {
         /**
@@ -932,6 +941,8 @@ abstract class SyncedSensorCollector<M : SyncedSensorMeasurement<M>, C : SyncedS
      *
      * @param M type of measurement.
      * @param C type of collector.
+     * @see "Sensor collectors" page (sensor-collectors.adoc, section "Synced collectors") of the
+     * documentation site.
      */
     fun interface OnAccuracyChangedListener<M : SyncedSensorMeasurement<M>, C : SyncedSensorCollector<M, C>> {
         /**

@@ -22,6 +22,12 @@ import com.irurueta.units.AccelerationUnit
 
 /**
  * Converts [com.irurueta.android.navigation.inertial.collectors.measurements.GravitySensorMeasurement] into [com.irurueta.navigation.inertial.calibration.AccelerationTriad].
+ * The triad is expressed in meters per squared second (m/s²) and keeps the coordinate system of
+ * the measurement. The gravity sensor has no bias fields, so nothing is compensated.
+ *
+ * @see "Sensor collectors" page (sensor-collectors.adoc, section "Measurements and converters") of
+ * the documentation site.
+ * @see "Conventions" page (conventions.adoc) of the documentation site.
  */
 object GravitySensorMeasurementTriadConverter :
     SensorMeasurementTriadConverter<GravitySensorMeasurement, AccelerationTriad> {

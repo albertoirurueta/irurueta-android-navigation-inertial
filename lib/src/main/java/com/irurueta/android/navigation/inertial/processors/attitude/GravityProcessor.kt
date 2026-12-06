@@ -21,14 +21,25 @@ import com.irurueta.android.navigation.inertial.collectors.measurements.GravityS
 import kotlin.math.sqrt
 
 /**
- * Collects gravity measurements based on android coordinates system (ENU), and converts them to
- * NED coordinates system.
+ * Obtains the gravity component of the specific force from the measurements of the Android
+ * gravity sensor (`Sensor.TYPE_GRAVITY`).
  *
- * @param location current device location.
- * @param adjustGravityNorm indicates whether gravity norm must be adjusted to either Earth
- * standard norm, or norm at provided location. If no location is provided, this should only be
- * enabled when device is close to sea level.
- * @param processorListener listener to notify new gravity measurements.
+ * The Android gravity sensor is already a fused and filtered estimate, so this processor does no
+ * filtering: it converts each measurement from the Android convention (ENU) to the body frame with
+ * NED axes and then applies the validation, reliability flag and norm adjustment of
+ * [BaseGravityProcessor]. The sensor reports the vector with the same sign as the accelerometer
+ * (`-g` on the NED down axis when the device lies flat), so no sign change is needed.
+ *
+ * @param location current device location, used to compute the expected gravity norm, or `null`
+ * to use standard gravity.
+ * @param adjustGravityNorm whether the estimated vector is rescaled to the expected gravity norm
+ * (that of [location], or standard gravity when there is none), keeping its direction. Without a
+ * location this should only be enabled when the device is close to sea level.
+ * @param processorListener listener notified, on the calling thread, of each new gravity
+ * estimate, or `null` for none.
+ * @see AccelerometerGravityProcessor
+ * @see "Leveling and geomagnetic attitude" page (leveling.adoc, section "Validation, reliability
+ * and norm") of the documentation site.
  */
 class GravityProcessor(
     location: Location? = null,
@@ -46,14 +57,15 @@ class GravityProcessor(
     private val nedMeasurement = GravitySensorMeasurement()
 
     /**
-     * Processes a gravity sensor measurement collected by a collector or a syncer.
-     * Notice that this processor will convert provided measurements to NED coordinates system if
-     * needed, and results will always be returned in NED coordinates system.
+     * Processes a gravity sensor measurement: converts it to NED if needed, validates it, updates
+     * `gx`, `gy`, `gz`, `isReliable`, `timestamp` and `accuracy`, and notifies the listener.
      *
-     * @param measurement measurement expressed in ENU or NED coordinates system to be processed.
-     * @param timestamp optional timestamp that can be provided to override timestamp associated to
-     * gravity measurement. If not set, the timestamp from measurement is used.
-     * @return true if a new gravity is estimated, false otherwise.
+     * @param measurement gravity measurement in meters per squared second (m/s^2), in ENU (as
+     * collected) or NED coordinates. It is not modified.
+     * @param timestamp time of the sample in nanoseconds. Defaults to the timestamp of the
+     * measurement; a synced collector may provide the common timestamp instead.
+     * @return `true` if gravity was updated and the listener notified; `false` if the norm of the
+     * sample is not a number or below 1e-3 m/s^2, in which case the previous gravity is kept.
      */
     override fun process(
         measurement: GravitySensorMeasurement,

@@ -26,6 +26,10 @@ import com.irurueta.android.navigation.inertial.collectors.measurements.Magnetom
  * Android defines an uncalibrated measurement as `calibrated + bias`, and calibrators work on
  * the raw uncalibrated values, so the bias reported by Android is the natural initial guess.
  * Calibrators seed it from the first measurement and let the caller override it.
+ *
+ * @see "Calibrators" page (calibrators.adoc, section "Initial bias seeding") of the documentation
+ * site.
+ * @see "Calibration" page (calibration.adoc, section "Initial bias") of the documentation site.
  */
 interface AccelerometerInitialBias {
 
@@ -94,6 +98,10 @@ interface AccelerometerInitialBias {
  * Android defines an uncalibrated measurement as `calibrated + bias`, and calibrators work on
  * the raw uncalibrated values, so the bias reported by Android is the natural initial guess.
  * Calibrators seed it from the first measurement and let the caller override it.
+ *
+ * @see "Calibrators" page (calibrators.adoc, section "Initial bias seeding") of the documentation
+ * site.
+ * @see "Calibration" page (calibration.adoc, section "Initial bias") of the documentation site.
  */
 interface GyroscopeInitialBias {
 
@@ -162,6 +170,10 @@ interface GyroscopeInitialBias {
  * Android defines an uncalibrated measurement as `calibrated + hard iron`, and calibrators work on
  * the raw uncalibrated values, so the hard iron reported by Android is the natural initial guess.
  * Calibrators seed it from the first measurement and let the caller override it.
+ *
+ * @see "Calibrators" page (calibrators.adoc, section "Initial bias seeding") of the documentation
+ * site.
+ * @see "Calibration" page (calibration.adoc, section "Initial bias") of the documentation site.
  */
 interface MagnetometerInitialHardIron {
 

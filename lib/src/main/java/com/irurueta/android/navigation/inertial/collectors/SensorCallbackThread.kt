@@ -26,6 +26,7 @@ import android.os.HandlerThread
  * The thread is created by [start] and terminated by [stop]. Both methods are idempotent.
  *
  * @property name base name of the thread. The thread is named "<name>-sensors".
+ * @see "Sensor collectors" page (sensor-collectors.adoc) of the documentation site.
  */
 internal class SensorCallbackThread(private val name: String) {
 

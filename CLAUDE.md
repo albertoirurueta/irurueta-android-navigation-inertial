@@ -148,9 +148,9 @@ before changing an area.
   while one `StationarityDetector` reports rest; the estimator enables it by default and the old
   `Zupt*` family is gone. In simulation with consumer-grade errors and default settings, rest for
   60 s drifts at most 1.1 cm (51 to 2499 m unfiltered) and a 0.5 m move and stop settles within
-  3 mm with an error of 0.3 to 3.3 cm at 30 s. Known limits, recorded as `@Ignore`d tests or in the
+  3 mm with an error of 0.3 to 3.2 cm at 30 s. Known limits, recorded as `@Ignore`d tests or in the
   docs:
-  - with the complementary attitude source the error after the move is 0.27 to 0.30 m, because
+  - with the complementary attitude source the error after the move is 0.27 to 0.29 m, because
     the attitude filter reads linear acceleration as tilt, and zero updates cannot recover it;
   - the drift is only corrected at rest; constant velocity is undetectable with an IMU, a slow
     3 to 4 s move is reported stationary mid-motion and a noise-free constant acceleration at a

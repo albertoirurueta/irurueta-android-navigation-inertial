@@ -54,7 +54,8 @@ import kotlin.math.sqrt
  *
  * 1. **Prediction.** The gyroscope increment is a rotation of the body frame, so it multiplies on
  * the right, `q <- q ⊗ dq_body(ω, Δt)` (Groves, eq. 5.7). The increment is computed with
- * [stepType] (Euler or Runge-Kutta, which uses the previous and the current angular speeds).
+ * [stepType] (Euler, which uses the angular speed of the previous sample, or Runge-Kutta, which
+ * uses the previous and the current angular speeds).
  * 2. **Tilt correction.** The specific force at rest is the reaction to gravity, so the predicted
  * direction of the accelerometer (or gravity sensor) in the body frame is
  * `f_pred = -Cᵀ [0, 0, 1]ᵀ`, where `C` is the rotation matrix of `q`, and `f_meas` is the measured
@@ -116,8 +117,16 @@ import kotlin.math.sqrt
  * with a lag of at most one sample, and a 63 to 150 deg disagreement between gyroscope and gravity is
  * corrected within 2 deg in 40 s.
  *
- * @param mode filter mode.
- * @property processorListener listener to notify new attitudes.
+ * Instances are not thread-safe: `process` and the setters must be called from one thread (the
+ * collector thread when an estimator owns the processor). Only [measurementCorrector] may be
+ * replaced from another thread.
+ *
+ * @param mode filter mode: [Mode.TILT_ONLY] (gyroscope and gravity direction) or
+ * [Mode.TILT_AND_HEADING] (plus magnetometer).
+ * @property processorListener listener notified, on the thread that calls `process`, of each new
+ * attitude, or `null` (default) for none.
+ * @see "Complementary attitude filter" page (complementary-attitude.adoc) of the documentation
+ * site.
  */
 class ComplementaryAttitudeProcessor(
     mode: Mode = Mode.TILT_AND_HEADING,
@@ -125,7 +134,9 @@ class ComplementaryAttitudeProcessor(
 ) {
 
     /**
-     * Filter mode. Changing it restarts the filter on the next sample.
+     * Filter mode: whether only the tilt is corrected ([Mode.TILT_ONLY]) or also the heading
+     * with the magnetometer ([Mode.TILT_AND_HEADING]). Changing it restarts the filter on the
+     * next sample.
      */
     var mode: Mode = mode
         set(value) {
@@ -134,7 +145,10 @@ class ComplementaryAttitudeProcessor(
         }
 
     /**
-     * Time constant of the tilt correction in seconds. Default value is [DEFAULT_TILT_TIME_CONSTANT].
+     * Time constant of the tilt correction in seconds: the gain applied on each sample is
+     * `1 - exp(-Δt / tiltTimeConstant)`. A larger value trusts the gyroscope longer, which
+     * rejects more linear acceleration and noise but corrects gyroscope drift and a wrong
+     * initial tilt more slowly. Default value is [DEFAULT_TILT_TIME_CONSTANT] (1 s).
      *
      * @throws IllegalArgumentException if value is not strictly positive and finite.
      */
@@ -146,8 +160,11 @@ class ComplementaryAttitudeProcessor(
         }
 
     /**
-     * Time constant of the heading correction in seconds. Default value is
-     * [DEFAULT_HEADING_TIME_CONSTANT].
+     * Time constant of the heading correction in seconds: the gain applied on each sample is
+     * `1 - exp(-Δt / headingTimeConstant)`. A larger value gives a steadier heading that is less
+     * affected by magnetic disturbances but corrects the gyroscope heading drift more slowly.
+     * Only used in [Mode.TILT_AND_HEADING]. Default value is [DEFAULT_HEADING_TIME_CONSTANT]
+     * (4 s).
      *
      * @throws IllegalArgumentException if value is not strictly positive and finite.
      */
@@ -159,7 +176,9 @@ class ComplementaryAttitudeProcessor(
         }
 
     /**
-     * Integration scheme used to propagate attitude with the gyroscope.
+     * Integration scheme used to propagate attitude with the gyroscope. Default value is
+     * [StepType.RUNGE_KUTTA], which is more accurate at low sample rates and under fast changing
+     * rotation. A change takes effect on the next sample.
      */
     var stepType: StepType = StepType.RUNGE_KUTTA
         set(value) {
@@ -169,8 +188,10 @@ class ComplementaryAttitudeProcessor(
 
     /**
      * Maximum difference in m/s² between the norm of the accelerometer (or gravity) sample and the
-     * standard gravity for the tilt correction to be applied. Default value is
-     * [DEFAULT_ACCELERATION_GATE].
+     * standard gravity ([GRAVITY_EARTH], whatever the location) for the tilt correction to be
+     * applied. A smaller gate rejects more linear acceleration but also skips more samples, during
+     * which the tilt is given by the gyroscope alone. Default value is
+     * [DEFAULT_ACCELERATION_GATE] (10 % of standard gravity, about 0.98 m/s²).
      *
      * @throws IllegalArgumentException if value is not strictly positive and finite.
      */
@@ -198,7 +219,12 @@ class ComplementaryAttitudeProcessor(
         }
 
     /**
-     * Device location, used by the World Magnetic Model.
+     * Device location (latitude, longitude and height are used), or `null` (default) when it is
+     * unknown. It is only used by the World Magnetic Model: without a location, or when
+     * [useWorldMagneticModel] is `false`, the magnetic declination is zero (the heading is
+     * relative to magnetic north) and the expected field norm is a running average of the
+     * accepted samples. Setting it invalidates the cached model values; a location modified in
+     * place must be set again.
      */
     var location: Location? = null
         set(value) {
@@ -208,7 +234,8 @@ class ComplementaryAttitudeProcessor(
 
     /**
      * Indicates whether the World Magnetic Model is used to obtain magnetic declination (so that
-     * the heading is relative to true north) and expected field norm.
+     * the heading is relative to true north) and expected field norm. It needs a [location] to
+     * have any effect. Default value is `false` (heading relative to magnetic north).
      */
     var useWorldMagneticModel: Boolean = false
         set(value) {
@@ -217,7 +244,9 @@ class ComplementaryAttitudeProcessor(
         }
 
     /**
-     * World Magnetic Model. If null, the default model is used when [useWorldMagneticModel] is true.
+     * World Magnetic Model. If `null` (default), the default model of the upstream
+     * `WMMEarthMagneticFluxDensityEstimator` is used when [useWorldMagneticModel] is true. It is
+     * ignored when [useWorldMagneticModel] is false.
      */
     var worldMagneticModel: WorldMagneticModel? = null
         set(value) {
@@ -226,7 +255,8 @@ class ComplementaryAttitudeProcessor(
         }
 
     /**
-     * Date used to evaluate the World Magnetic Model. If null, current time is used.
+     * Date used to evaluate the World Magnetic Model. If `null` (default), the current time of
+     * the system clock is used. It is ignored when the model is not used.
      */
     var currentDate: Date? = null
 
@@ -240,30 +270,39 @@ class ComplementaryAttitudeProcessor(
      * synced measurement. When the input is a gravity sensor sample there is no specific force:
      * the gyroscope is then corrected only if its `Gg` is zero, and keeps the Android-reported
      * bias otherwise (see [MeasurementCorrector.correct]). Gravity sensor samples are never
-     * corrected.
+     * corrected. The reference is volatile, so it can be replaced from another thread; a
+     * corrector must not be modified while it is in use.
      */
     @Volatile
     var measurementCorrector: MeasurementCorrector? = null
 
     /**
-     * Estimated body-to-NED attitude (Hamilton quaternion).
+     * Estimated attitude: body-to-navigation (NED) Hamilton quaternion. In [Mode.TILT_ONLY] its
+     * heading is arbitrary. It is the identity until the first sample is processed and after
+     * [reset]. The same instance is updated in place on every sample, so it must be copied to
+     * keep a value across samples.
      */
     val fusedAttitude = Quaternion()
 
     /**
-     * Indicates whether the filter has been initialised with a first sample.
+     * Indicates whether the filter has been initialised with a first sample. It is `false`
+     * after construction and after [reset].
      */
     var isInitialized: Boolean = false
         private set
 
     /**
-     * Indicates whether the last sample passed the acceleration gate (tilt was corrected).
+     * Indicates whether the last sample passed the acceleration gate, that is, the norm of its
+     * specific force was within [accelerationGate] of standard gravity, so the tilt was
+     * corrected with it. When `false` the last step relied on the gyroscope alone.
      */
     var isTiltReliable: Boolean = false
         private set
 
     /**
-     * Indicates whether the last sample corrected the heading.
+     * Indicates whether the last sample corrected the heading with the magnetometer. It is
+     * always `false` in [Mode.TILT_ONLY], and in [Mode.TILT_AND_HEADING] when the magnetometer
+     * sample was missing or rejected (norm gate, field almost parallel to gravity).
      */
     var isHeadingCorrected: Boolean = false
         private set
@@ -308,10 +347,15 @@ class ComplementaryAttitudeProcessor(
     private val incrementQuaternion = Quaternion()
 
     /**
-     * Processes accelerometer and gyroscope measurements (tilt only, no magnetometer is used).
+     * Processes accelerometer and gyroscope measurements (tilt only, no magnetometer is used),
+     * updating [fusedAttitude] and notifying [processorListener].
      *
-     * @param syncedMeasurement synced measurement to be processed.
-     * @return true if a new attitude is available, false otherwise.
+     * @param syncedMeasurement synced measurement to be processed, in ENU (as collected) or NED
+     * coordinates: accelerometer in m/s² and gyroscope in rad/s. Its timestamp (nanoseconds)
+     * gives the time step.
+     * @return true if a new attitude is available; false if a required sample is missing, the
+     * sample contains non finite values or a specific force with (almost) zero norm, or its
+     * timestamp does not advance.
      */
     fun process(syncedMeasurement: AccelerometerAndGyroscopeSyncedSensorMeasurement): Boolean {
         val accelerometer = syncedMeasurement.accelerometerMeasurement
@@ -327,10 +371,16 @@ class ComplementaryAttitudeProcessor(
     }
 
     /**
-     * Processes gravity and gyroscope measurements (tilt only, no magnetometer is used).
+     * Processes gravity sensor and gyroscope measurements (tilt only, no magnetometer is used),
+     * updating [fusedAttitude] and notifying [processorListener]. The gravity sample is used as
+     * the specific force direction and it is never corrected with [measurementCorrector].
      *
-     * @param syncedMeasurement synced measurement to be processed.
-     * @return true if a new attitude is available, false otherwise.
+     * @param syncedMeasurement synced measurement to be processed, in ENU (as collected) or NED
+     * coordinates: gravity in m/s² and gyroscope in rad/s. Its timestamp (nanoseconds) gives the
+     * time step.
+     * @return true if a new attitude is available; false if a required sample is missing, the
+     * sample contains non finite values or a specific force with (almost) zero norm, or its
+     * timestamp does not advance.
      */
     fun process(syncedMeasurement: GravityAndGyroscopeSyncedSensorMeasurement): Boolean {
         val gravity = syncedMeasurement.gravityMeasurement
@@ -345,11 +395,16 @@ class ComplementaryAttitudeProcessor(
     }
 
     /**
-     * Processes accelerometer, gyroscope and magnetometer measurements. The magnetometer is only
-     * used in [Mode.TILT_AND_HEADING].
+     * Processes accelerometer, gyroscope and magnetometer measurements, updating [fusedAttitude]
+     * and notifying [processorListener]. The magnetometer is only used in
+     * [Mode.TILT_AND_HEADING].
      *
-     * @param syncedMeasurement synced measurement to be processed.
-     * @return true if a new attitude is available, false otherwise.
+     * @param syncedMeasurement synced measurement to be processed, in ENU (as collected) or NED
+     * coordinates: accelerometer in m/s², gyroscope in rad/s and magnetometer in microtesla. Its
+     * timestamp (nanoseconds) gives the time step.
+     * @return true if a new attitude is available; false if a required sample is missing, the
+     * sample contains non finite values or a specific force with (almost) zero norm, or its
+     * timestamp does not advance.
      */
     fun process(
         syncedMeasurement: AccelerometerGyroscopeAndMagnetometerSyncedSensorMeasurement
@@ -372,11 +427,17 @@ class ComplementaryAttitudeProcessor(
     }
 
     /**
-     * Processes gravity, gyroscope and magnetometer measurements. The magnetometer is only used in
-     * [Mode.TILT_AND_HEADING].
+     * Processes gravity sensor, gyroscope and magnetometer measurements, updating [fusedAttitude]
+     * and notifying [processorListener]. The magnetometer is only used in
+     * [Mode.TILT_AND_HEADING]. The gravity sample is used as the specific force direction and it
+     * is never corrected with [measurementCorrector].
      *
-     * @param syncedMeasurement synced measurement to be processed.
-     * @return true if a new attitude is available, false otherwise.
+     * @param syncedMeasurement synced measurement to be processed, in ENU (as collected) or NED
+     * coordinates: gravity in m/s², gyroscope in rad/s and magnetometer in microtesla. Its
+     * timestamp (nanoseconds) gives the time step.
+     * @return true if a new attitude is available; false if a required sample is missing, the
+     * sample contains non finite values or a specific force with (almost) zero norm, or its
+     * timestamp does not advance.
      */
     fun process(
         syncedMeasurement: GravityGyroscopeAndMagnetometerSyncedSensorMeasurement
@@ -400,7 +461,10 @@ class ComplementaryAttitudeProcessor(
     }
 
     /**
-     * Resets this processor to its initial state. The next sample initialises the filter again.
+     * Resets this processor to its initial state: identity attitude, no previous sample, and
+     * the running average of the magnetic field norm and the cached World Magnetic Model values
+     * cleared. The settings and the listener are kept. The next sample initialises the filter
+     * again.
      */
     fun reset() {
         isInitialized = false
@@ -805,7 +869,7 @@ class ComplementaryAttitudeProcessor(
     }
 
     /**
-     * Filter mode.
+     * Filter mode: which references correct the attitude integrated from the gyroscope.
      */
     enum class Mode {
         /**
@@ -815,37 +879,48 @@ class ComplementaryAttitudeProcessor(
         TILT_ONLY,
 
         /**
-         * Gyroscope plus gravity direction plus magnetometer. Attitude is absolute.
+         * Gyroscope plus gravity direction plus magnetometer. Attitude is absolute: roll and
+         * pitch from gravity and heading from the magnetic field (true north with the World
+         * Magnetic Model and a location, magnetic north otherwise).
          */
         TILT_AND_HEADING
     }
 
     /**
-     * Integration scheme used to propagate attitude between gyroscope samples.
+     * Integration scheme used to propagate the attitude between two consecutive gyroscope
+     * samples.
      */
     enum class StepType {
         /**
-         * First order Euler integration using angular speed of the current sample.
+         * First order Euler integration. The upstream integrator
+         * (`QuaternionStepIntegratorType.EULER_METHOD` of irurueta-navigation-inertial) holds the
+         * angular speed measured at the start of the interval, that is, the one of the previous
+         * sample, and ignores the current one. Its error is proportional to the sampling period.
          */
         EULER,
 
         /**
-         * Fourth order Runge-Kutta integration using previous and current angular speeds.
+         * Fourth order Runge-Kutta integration (`QuaternionStepIntegratorType.RUNGE_KUTTA`) using
+         * the angular speeds of the previous and the current samples.
          */
         RUNGE_KUTTA
     }
 
     /**
-     * Interface to notify when a new attitude has been processed.
+     * Listener notified each time a new attitude has been estimated. It is called on the thread
+     * that calls `process`.
      */
     fun interface OnProcessedListener {
         /**
          * Called when a new attitude has been processed.
          *
          * @param processor the processor that processed the attitude.
-         * @param fusedAttitude body-to-NED attitude.
-         * @param accelerometerOrGravityAccuracy accuracy of the accelerometer or gravity sensor.
-         * @param magnetometerAccuracy accuracy of the magnetometer, if it was provided.
+         * @param fusedAttitude estimated body-to-navigation (NED) attitude. The instance is reused
+         * by the processor, so it must be copied to be kept after this call returns.
+         * @param accelerometerOrGravityAccuracy accuracy reported by Android for the accelerometer
+         * or gravity sensor, or `null` when it is unknown.
+         * @param magnetometerAccuracy accuracy reported by Android for the magnetometer, or `null`
+         * when it is unknown or no magnetometer sample was provided.
          */
         fun onProcessed(
             processor: ComplementaryAttitudeProcessor,
@@ -878,7 +953,8 @@ class ComplementaryAttitudeProcessor(
         const val DEFAULT_ACCELERATION_GATE = 0.1 * GRAVITY_EARTH
 
         /**
-         * Default relative tolerance of the magnetometer norm gate.
+         * Default relative tolerance of the magnetometer norm gate (0.3, that is 30 % of the
+         * expected field norm).
          */
         const val DEFAULT_MAGNETOMETER_NORM_TOLERANCE = 0.3
 

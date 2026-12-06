@@ -25,6 +25,12 @@ import com.irurueta.units.AngularSpeedUnit
  * Conversion keeps into account any available sensor bias data, and preserves coordinates system.
  * Android defines uncalibrated = calibrated + bias, so the compensated (calibrated) value is
  * obtained as compensated = uncalibrated - bias.
+ * The triad is expressed in radians per second (rad/s). `convertRaw` keeps the reading as
+ * reported by the sensor, without subtracting anything.
+ *
+ * @see "Sensor collectors" page (sensor-collectors.adoc, section "Measurements and converters") of
+ * the documentation site.
+ * @see "Conventions" page (conventions.adoc) of the documentation site.
  */
 object GyroscopeSensorMeasurementTriadConverter :
     SensorMeasurementTriadConverter<GyroscopeSensorMeasurement, AngularSpeedTriad> {

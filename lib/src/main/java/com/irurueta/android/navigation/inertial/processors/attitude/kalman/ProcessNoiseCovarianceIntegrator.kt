@@ -20,26 +20,41 @@ import com.irurueta.algebra.Matrix
 import com.irurueta.android.navigation.inertial.processors.attitude.ProcessNoiseCovarianceMethod
 
 /**
- * Integrates continuous time process noise covariance matrix.
+ * Discretises the continuous time process noise of the Kalman attitude filter over one sample
+ * interval.
  *
  * Computes the discrete process noise `Qd = integral(0..dt) e^(A*t) * Q * (e^(A*t))' dt` from the
  * continuous covariance `Q` (a power spectral density, never divided by `dt`) and the process
  * equation matrix `A`. For `A = 0`, `Qd = Q * dt`. Implementations: precise (exact, default) and
  * better (second order approximation).
  *
- * @property q Continuous time process noise covariance matrix.
- * @property a Process equation matrix relating previous and predicted state in a time continuous
- * space.
+ * The state is the 9 element error state `[q_e; b_g; b_a]`, so `Q` holds, per unit of time, the
+ * attitude error noise (a quarter of the gyroscope noise density, because `q_e` is half the angle
+ * error), the gyroscope bias random walk in (rad/s)^2/s and the accelerometer bias random walk in
+ * (m/s^2)^2/s. Integrating a density over the measured interval, instead of using a fixed
+ * covariance per sample, makes the prediction behave the same at any sample rate.
+ *
+ * @param q continuous time process noise covariance matrix `Q` (9x9, a power spectral density),
+ * or `null` to set it later through the property. The instance is kept, not copied.
+ * @param a continuous-time system matrix `A` (9x9, units per second), or `null` to set it later
+ * through the property. The instance is kept, not copied, so the owner can update it in place
+ * before each call.
  * @throws IllegalArgumentException if provided q and a matrices are not 9x9.
+ * @see PreciseProcessNoiseCovarianceIntegrator
+ * @see BetterProcessNoiseCovarianceIntegrator
+ * @see "Kalman attitude filter" page (kalman-attitude.adoc, section "Process noise discretisation")
+ * of the documentation site.
  */
 abstract class ProcessNoiseCovarianceIntegrator(q: Matrix?, a: Matrix?) {
     /**
-     * Gets method use to estimate process noise covariance.
+     * Method this integrator implements to discretise the process noise.
      */
     abstract val method: ProcessNoiseCovarianceMethod
 
     /**
-     * Gets or sets continuous time process noise covariance matrix.
+     * Continuous time process noise covariance matrix `Q` (9x9): a power spectral density, in
+     * squared state units per second. `null` until it is provided. The instance is kept, not
+     * copied.
      *
      * @throws IllegalArgumentException if provided matrix is not 9x9.
      */
@@ -55,8 +70,8 @@ abstract class ProcessNoiseCovarianceIntegrator(q: Matrix?, a: Matrix?) {
         }
 
     /**
-     * Gets or sets process equation matrix relating previous and predicted state in a time
-     * continuous space.
+     * Continuous-time system matrix `A` (9x9, units per second) such that `dx/dt = A·x` for the
+     * error state. `null` until it is provided. The instance is kept, not copied.
      *
      * @throws IllegalArgumentException if provided matrix is not 9x9.
      */
@@ -77,15 +92,22 @@ abstract class ProcessNoiseCovarianceIntegrator(q: Matrix?, a: Matrix?) {
     }
 
     /**
-     * Computes process noise covariance as the integration of [a] and [q] during provided time
-     * interval.
+     * Computes the discrete process noise covariance
+     * `Qd = integral(0..dt) e^(A*t) * Q * (e^(A*t))' dt` for the current [a] and [q].
      *
-     * @param timeIntervalSeconds time interval between current and last sample expressed in
-     * seconds.
-     * @param result instance where result of integration will be stored.
+     * @param timeIntervalSeconds time interval `dt` between the current and the previous sample,
+     * in seconds. Zero gives a zero matrix.
+     * @param result 9x9 instance where the discrete covariance is stored, in squared state units.
+     * @throws IllegalArgumentException if provided time interval is negative or result matrix is
+     * not 9x9.
+     * @throws IllegalStateException if [a] or [q] was not provided.
      */
     abstract fun integrate(timeIntervalSeconds: Double, result: Matrix)
 
+    /**
+     * Constants shared by the process noise covariance integrators: the size of the matrices to
+     * integrate and the method used when none is requested.
+     */
     companion object {
         /**
          * Number of rows of A (Process equation matrix) and Q (Continuous time process noise
@@ -100,18 +122,21 @@ abstract class ProcessNoiseCovarianceIntegrator(q: Matrix?, a: Matrix?) {
         const val N_COLUMNS = 9
 
         /**
-         * Default method used to instantiate integrators.
+         * Method used by [create] when none is requested:
+         * [ProcessNoiseCovarianceMethod.PRECISE].
          */
         val DEFAULT_METHOD = ProcessNoiseCovarianceMethod.PRECISE
 
         /**
-         * Creates a new instance of [ProcessNoiseCovarianceIntegrator] using provided method.
+         * Creates the integrator that implements the requested method.
          *
-         * @param q Continuous time process noise covariance matrix.
-         * @param a Process equation matrix relating previous and predicted state in a time
-         * continuous space.
+         * @param q continuous time process noise covariance matrix `Q` (9x9), or `null` to set
+         * it later. The instance is kept, not copied.
+         * @param a continuous-time system matrix `A` (9x9), or `null` to set it later. The
+         * instance is kept, not copied.
          * @param method method to be used (either better or precise).
-         * @return created instance.
+         * @return a new integrator.
+         * @throws IllegalArgumentException if a provided matrix is not 9x9.
          */
         fun create(
             q: Matrix? = null,

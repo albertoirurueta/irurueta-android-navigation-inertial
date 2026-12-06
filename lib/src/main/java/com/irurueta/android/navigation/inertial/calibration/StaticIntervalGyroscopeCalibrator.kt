@@ -80,6 +80,9 @@ import com.irurueta.units.AngularSpeedUnit
  * @property gyroscopeQualityScoreMapper mapper to convert collected gyroscope measurements
  * into quality scores, based on the amount of standard deviation (the larger the variability, the
  * worse the score will be).
+ * @see "Calibrators" page (calibrators.adoc, section "StaticIntervalGyroscopeCalibrator") of the
+ * documentation site.
+ * @see "Calibration" page (calibration.adoc) of the documentation site.
  */
 class StaticIntervalGyroscopeCalibrator private constructor(
     context: Context,
@@ -834,6 +837,12 @@ class StaticIntervalGyroscopeCalibrator private constructor(
      * [estimatedGyroscopeBiasAsTriad] will be equal to this value, otherwise
      * [estimatedGyroscopeBiasAsTriad] will be the estimated bias after solving calibration, which
      * will differ from [gyroscopeInitialBiasAsTriad].
+     *
+     * @param result instance where the initial gyroscope bias will be stored, in radians per second
+     * (rad/s).
+     * @return true if the three coordinates of the initial bias are available (set by the caller or
+     * seeded from the first measurement), in which case result is updated; false otherwise, leaving
+     * result unmodified.
      */
     fun getGyroscopeInitialBiasAsTriad(result: AngularSpeedTriad): Boolean {
         val initialBiasX = gyroscopeInitialBiasX
@@ -1651,6 +1660,8 @@ class StaticIntervalGyroscopeCalibrator private constructor(
      * This is only taken into account if G-dependent cross biases are used when
      * [isGDependentCrossBiasesEstimated] is true.
      *
+     * @param result 3x3 matrix where the accelerometer scaling factors and cross coupling errors
+     * will be stored.
      * @throws IllegalArgumentException if provided matrix is not 3x3.
      */
     @Throws(IllegalArgumentException::class)
@@ -1953,11 +1964,14 @@ class StaticIntervalGyroscopeCalibrator private constructor(
      * Gets estimated covariance matrix for estimated gyroscope parameters or null if not
      * available.
      * When bias is known, diagonal elements of the covariance matrix contains variance
-     * for the following parameters (following indicated order): sx, sy, sz, mxy, mxz, myz, mzx,
-     * mzy.
+     * for the following parameters (following indicated order): sx, sy, sz, mxy, mxz, myx,
+     * myz, mzx, mzy.
      * When bias is not known, diagonal elements of the covariance matrix contains
      * variance for the following parameters (following indicated order): bx, by, bz, sx, sy, sz,
      * mxy, mxz, myx, myz, mzx, mzy, where bx, by, bz corresponds to bias or hard iron coordinates.
+     * For the gyroscope, in both cases those parameters are followed by the
+     * g-dependent cross biases gg11, gg21, gg31, gg12, gg22, gg32, gg13, gg23, gg33 (the order
+     * documented by the upstream `EasyGyroscopeCalibrator` and `KnownBiasEasyGyroscopeCalibrator`).
      */
     val estimatedGyroscopeCovariance: Matrix?
         get() = gyroscopeInternalCalibrator?.estimatedCovariance
@@ -2350,6 +2364,10 @@ class StaticIntervalGyroscopeCalibrator private constructor(
      * This is called when calibration occurs automatically when enough measurements are collected.
      * When calling [calibrate] method, pre-requisites are checked before calling this method.
      * This is executed on the solve executor and does not notify listeners.
+     *
+     * @throws NavigationException if the internal calibrator fails to solve, for instance because
+     * of numerical instability. The caller reports it as
+     * [CalibratorErrorReason.NUMERICAL_INSTABILITY_DURING_CALIBRATION].
      */
     @Throws(NavigationException::class)
     override fun internalCalibrate() {

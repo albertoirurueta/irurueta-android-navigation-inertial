@@ -28,16 +28,22 @@ import com.irurueta.navigation.inertial.calibration.gyroscope.QuaternionStepInte
  * of the body frame, so each integration step is composed on the right:
  * `q_k = q_(k-1) ⊗ dq_body(ω, Δt)` (Groves, eq. 5.7), where `Δt` is the time between samples.
  *
- * Two integration schemes are available, see [StepType]. Runge-Kutta (default) uses the angular
- * speed of the previous and the current samples and is more accurate at the expense of some
- * additional cpu usage. On the first sample there is no previous angular speed, so the current one
- * is used as previous value of the following step.
+ * Two integration schemes of the upstream irurueta-navigation-inertial library are available, see
+ * [StepType]. Runge-Kutta (default) uses the angular speed of the previous and the current samples
+ * and is more accurate at the expense of some additional cpu usage; Euler uses the angular speed
+ * of the previous sample only. The first sample produces no attitude: there is no previous
+ * angular speed nor time interval yet, so it is only stored as the previous sample of the
+ * following step.
  *
  * Assumptions and limits: no bias or noise compensation is done (other than the bias provided by
- * the sensor measurement), so error grows with time, and heading is arbitrary.
+ * the sensor measurement or the `measurementCorrector`), so error grows with time, and heading is
+ * arbitrary. The time step is not validated, so a gap between samples is integrated as a single
+ * step with the angular speeds at its two ends.
  *
- * @param processorListener listener to notify new relative attitudes.
- * @param stepType integration scheme used on each step.
+ * @param processorListener listener notified, on the calling thread, of each new relative
+ * attitude, or `null` for none.
+ * @param stepType integration scheme used on each step. Defaults to [StepType.RUNGE_KUTTA].
+ * @see "Gyroscope integration" page (gyroscope-integration.adoc) of the documentation site.
  */
 class RelativeGyroscopeAttitudeProcessor(
     processorListener: OnProcessedListener? = null,
@@ -45,7 +51,8 @@ class RelativeGyroscopeAttitudeProcessor(
 ) : BaseRelativeGyroscopeAttitudeProcessor(processorListener) {
 
     /**
-     * Integration scheme used on each step. Changing it takes effect on the next sample.
+     * Integration scheme used on each step. Changing it replaces the integrator and takes effect
+     * on the next sample; the accumulated attitude is kept.
      */
     var stepType: StepType = stepType
         set(value) {
@@ -74,14 +81,19 @@ class RelativeGyroscopeAttitudeProcessor(
     private var quaternionStepIntegrator = createIntegrator(stepType)
 
     /**
-     * Processes a gyroscope sensor measurement to integrate angular speed values to obtain
-     * an accumulated attitude from an arbitrary attitude of origin.
+     * Integrates a gyroscope measurement into the accumulated `attitude` with the selected
+     * [stepType], over the time elapsed since the previous sample, and notifies the listener.
      *
-     * @param measurement gyroscope measurement expressed in ENU android coordinates system to be
-     * processed
-     * @param timestamp optional timestamp that can be provided to override timestamp associated to
-     * gyroscope measurement. If not set, the timestamp from gyroscope measurement is used.
-     * @return true if a new relative attitude is estimated, false otherwise.
+     * @param measurement gyroscope measurement in radians per second (rad/s), in ENU (as
+     * collected) or NED coordinates, with the bias reported by Android when the sensor is
+     * uncalibrated. It is not modified.
+     * @param timestamp time of the sample in nanoseconds, used to derive the integration step.
+     * Defaults to the timestamp of the measurement; a synced collector may provide the common
+     * timestamp instead.
+     * @return `true` if a new relative attitude was estimated and notified; `false` for the first
+     * sample, which only stores the timestamp and the angular speed.
+     * @throws com.irurueta.geometry.RotationException if the upstream integrator fails
+     * numerically.
      */
     override fun process(
         measurement: GyroscopeSensorMeasurement,
@@ -133,16 +145,24 @@ class RelativeGyroscopeAttitudeProcessor(
     }
 
     /**
-     * Integration scheme used to propagate attitude between gyroscope samples.
+     * Integration scheme used to propagate the attitude between two consecutive gyroscope
+     * samples. Both schemes integrate the quaternion kinematics `dq/dt = ½·q ⊗ [0, ω]` over the
+     * interval and normalise the result.
      */
     enum class StepType {
         /**
-         * First order Euler integration using angular speed of the current sample.
+         * First order Euler integration (`QuaternionStepIntegratorType.EULER_METHOD`). The
+         * upstream integrator holds the angular speed measured at the start of the interval, that
+         * is, the one of the previous sample, and ignores the current one. Its error is
+         * proportional to the sampling period.
          */
         EULER,
 
         /**
-         * Fourth order Runge-Kutta integration using previous and current angular speeds.
+         * Fourth order Runge-Kutta integration (`QuaternionStepIntegratorType.RUNGE_KUTTA`) using
+         * the angular speeds of the previous and the current samples, between which the rate is
+         * assumed to change linearly. More accurate than [EULER], most of all at low sample rates
+         * and under fast changing rotation.
          */
         RUNGE_KUTTA
     }

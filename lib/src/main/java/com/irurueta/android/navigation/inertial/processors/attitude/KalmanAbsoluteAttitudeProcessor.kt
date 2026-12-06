@@ -143,36 +143,59 @@ import kotlin.math.sqrt
  * - P. D. Groves, Principles of GNSS, Inertial, and Multisensor Integrated Navigation Systems,
  * 2nd ed. Eq. 5.7 (attitude update) and 5.100 (specific force).
  *
- * @param location current device location or null if location is not known. When location and
- * [currentDate] are provided, magnetic field dip and declination angles are estimated along with
- * current gravity norm.
- * @param currentDate current date. This is used to estimate magnetic field dip and declination
- * angles and provided location. If null, current date is assumed.
+ * Instances are not thread-safe: `process` and the setters must be called from one thread (the
+ * collector thread when an estimator owns the processor). Only [measurementCorrector] may be
+ * replaced from another thread.
+ *
+ * @param location current device location or null if location is not known. With a location the
+ * gravity norm and, when the World Magnetic Model is used, the magnetic reference (field,
+ * declination and dip) are those of the location; without it standard gravity and a reference
+ * derived from the first magnetometer sample are used.
+ * @param currentDate date at which the World Magnetic Model is evaluated at the provided
+ * location. If null, current date is assumed.
  * @param useMagnetometer true to use the magnetometer (absolute attitude), false to ignore it
  * (relative attitude).
- * @property computeExternalAcceleration true to compute external acceleration, false otherwise.
- * @property computeEulerAngles true to compute Euler angles of estimated attitude, false otherwise.
- * @property computeCovariances true to compute covariances, false otherwise.
- * @property computeEulerAnglesCovariance true to compute Euler angles covariance, false otherwise.
- * @param phiMatrixMethod method to compute the matrix exponential to integrate orientation.
- * @param processNoiseCovarianceMethod method to compute process noise covariance matrix.
+ * @property computeExternalAcceleration whether the estimated external acceleration is published
+ * ([nedExternalAcceleration], [bodyExternalAcceleration], [ecefExternalAcceleration]). It does
+ * not change the attitude. Can be changed at any time; it applies from the next sample.
+ * @property computeEulerAngles whether the Euler angles of the estimated attitude are published
+ * ([eulerAngles]). It does not change the attitude.
+ * @property computeCovariances whether the covariance of the attitude quaternion is published
+ * ([nedAttitudeCovariance]). It does not change the attitude.
+ * @property computeEulerAnglesCovariance whether the covariance of the Euler angles is published
+ * ([eulerAnglesCovariance]); it also requires [computeCovariances].
+ * @param phiMatrixMethod method to compute the state transition matrix `Phi = exp(A * dt)` that
+ * propagates the error state and its covariance.
+ * @param processNoiseCovarianceMethod method to discretise the continuous process noise into
+ * `Qd` (exact Van Loan integration by default, or a second order approximation).
  * @param quaternionStepIntegrator type of integrator to use to compute quaternions. The default
  * Runge-Kutta integrator is exact to the fourth order. `SUH` is not recommended: the library
  * implementation of its second order term fills the whole matrix instead of its diagonal, which
  * makes the attitude (and, without magnetometer, the heading) drift at low sample rates (174
  * degrees in 3 s of rotation at 50 Hz).
- * @property gyroscopeNoisePsd gyroscope noise PSD (Power Spectral Density) expressed in (rad^2/s)/Hz.
+ * @property gyroscopeNoisePsd gyroscope noise PSD (Power Spectral Density) expressed in
+ * (rad/s)^2/Hz, which is the same as rad^2/s. A larger value trusts the gyroscope less, so the
+ * attitude follows gravity and the magnetic field faster. Defaults to
+ * [DEFAULT_GYROSCOPE_NOISE_PSD] (1e-7).
  * @property accelerometerNoiseStandardDeviation accelerometer noise standard deviation expressed in
- * meters per squared second (m/s^2).
+ * meters per squared second (m/s^2), for one sample at 50 Hz (the measurement covariance is
+ * scaled with the sample rate). A smaller value gives a larger accelerometer gain. Defaults to
+ * [DEFAULT_ACCELEROMETER_NOISE_STANDARD_DEVIATION] (0.015 m/s^2).
  * @property magnetometerNoiseStandardDeviation magnetometer noise standard deviation expressed in
- * Teslas (T).
+ * Teslas (T), per sample. A smaller value gives a larger heading gain. Defaults to
+ * [DEFAULT_MAGNETOMETER_NOISE_STANDARD_DEVIATION] (0.5e-6 T).
  * @property gyroscopeBiasNoisePsd PSD of the gyroscope bias random walk expressed in (rad/s)^2/s:
  * the standard deviation of the bias change after `t` seconds is `sqrt(psd * t)`.
  * @property accelerometerBiasNoisePsd PSD of the accelerometer bias random walk expressed in
  * (m/s^2)^2/s.
- * @param externalAccelerationCovarianceMatrixEstimationMethod method to estimate external
- * acceleration.
- * @property processorListener listener to handle events raised by this processor.
+ * @param externalAccelerationCovarianceMatrixEstimationMethod method to estimate the covariance
+ * of the external acceleration that is added to the accelerometer noise (Suh by default,
+ * Sabatini, or none).
+ * @property processorListener listener notified, on the thread that calls `process`, of each new
+ * attitude, or `null` for none.
+ * @throws IllegalArgumentException if the gyroscope or accelerometer bias PSD is negative or not
+ * finite, or a noise standard deviation is negative.
+ * @see "Kalman attitude filter" page (kalman-attitude.adoc) of the documentation site.
  */
 class KalmanAbsoluteAttitudeProcessor(
     location: Location? = null,
@@ -200,7 +223,8 @@ class KalmanAbsoluteAttitudeProcessor(
      * When set, raw samples (without the Android-reported bias compensation) are corrected with
      * the corrector parameters (the gyroscope with the corrected accelerometer sample of the same
      * measurement); when null (default) samples are compensated with the Android-reported bias
-     * only.
+     * only. The reference is volatile, so it can be replaced from another thread; a corrector
+     * must not be modified while it is in use.
      */
     @Volatile
     var measurementCorrector: MeasurementCorrector? = null
@@ -229,7 +253,9 @@ class KalmanAbsoluteAttitudeProcessor(
     /**
      * Maximum allowed difference between the norm of the measured specific force and the expected
      * gravity norm, expressed in m/s^2. When exceeded (free fall, large dynamic acceleration) the
-     * accelerometer update is skipped and the external acceleration estimate is frozen.
+     * accelerometer update is skipped and the external acceleration estimate is frozen. The
+     * same gate decides whether a sample can initialise the attitude. Defaults to
+     * [DEFAULT_ACCELERATION_GATE] (0.3 g, about 2.94 m/s^2).
      *
      * @throws IllegalArgumentException if provided value is not positive and finite.
      */
@@ -241,12 +267,10 @@ class KalmanAbsoluteAttitudeProcessor(
         }
 
     /**
-     * Maximum allowed relative difference between the norm of the measured magnetic field and the
-     * norm of the reference field. Measurements beyond it are not used.
-     */
-    /**
      * Variance of the gyroscope bias, expressed in (rad/s)^2, assumed when the filter is
-     * initialized. It takes effect the next time the filter is initialized.
+     * initialized. A larger value lets the filter explain attitude errors as gyroscope bias
+     * sooner. It takes effect the next time the filter is initialized. Defaults to
+     * [DEFAULT_INITIAL_GYROSCOPE_BIAS_VARIANCE] (1e-7, a standard deviation of about 3e-4 rad/s).
      *
      * @throws IllegalArgumentException if provided value is negative or not finite.
      */
@@ -259,7 +283,9 @@ class KalmanAbsoluteAttitudeProcessor(
 
     /**
      * Variance of the accelerometer bias, expressed in (m/s^2)^2, assumed when the filter is
-     * initialized. It takes effect the next time the filter is initialized.
+     * initialized. It takes effect the next time the filter is initialized. Defaults to
+     * [DEFAULT_INITIAL_ACCELEROMETER_BIAS_VARIANCE] (1e-3, a standard deviation of about
+     * 0.03 m/s^2).
      *
      * @throws IllegalArgumentException if provided value is negative or not finite.
      */
@@ -275,6 +301,7 @@ class KalmanAbsoluteAttitudeProcessor(
      * integrated. When the interval is longer (samples were lost, the collector was paused) or
      * negative (timestamps restarted), the filter is reset and initialized again from the new
      * sample, because a single gyroscope sample cannot describe the motion during the gap.
+     * Defaults to [DEFAULT_MAX_TIME_INTERVAL_SECONDS] (1 s).
      *
      * @throws IllegalArgumentException if provided value is not positive and finite.
      */
@@ -305,7 +332,8 @@ class KalmanAbsoluteAttitudeProcessor(
     /**
      * Maximum allowed difference, expressed in radians, between the magnetic dip angle of the
      * measured field (using the current attitude estimate) and the reference dip angle.
-     * Measurements beyond it are not used.
+     * Measurements beyond it are not used. Defaults to [DEFAULT_MAGNETIC_DIP_TOLERANCE]
+     * (0.35 rad, about 20 degrees).
      *
      * @throws IllegalArgumentException if provided value is not positive and finite.
      */
@@ -317,8 +345,9 @@ class KalmanAbsoluteAttitudeProcessor(
         }
 
     /**
-     * True to restrict the magnetometer correction to the heading (yaw) component of the attitude
-     * error, as proposed by Suh. If false the full attitude error is corrected.
+     * True (default) to restrict the magnetometer correction to the heading (yaw) component of
+     * the attitude error, as proposed by Suh, so that a magnetic disturbance can never tilt the
+     * attitude. If false the full attitude error is corrected.
      */
     var useYawOnlyMagnetometerGain: Boolean = true
         set(value) {
@@ -327,9 +356,13 @@ class KalmanAbsoluteAttitudeProcessor(
         }
 
     /**
-     * Gets or sets current device location.
-     * When location and [currentDate] are provided, magnetic field dip and declination angles are
-     * estimated along with current gravity norm.
+     * Current device location (latitude, longitude and height are used), or null when it is
+     * not known. With a location, [gravityNorm] is the gravity at that position and, when
+     * [useWorldMagneticModel] is true, the magnetic reference ([magneticFluxDensity],
+     * [magneticDeclination], [magneticDip]) is the World Magnetic Model at that position and at
+     * [currentDate], so the heading is referred to true north. Without it, standard gravity and
+     * a reference derived from the first magnetometer sample (magnetic north) are used. Setting
+     * it recomputes those values.
      */
     var location: Location? = location
         set(value) {
@@ -338,8 +371,9 @@ class KalmanAbsoluteAttitudeProcessor(
         }
 
     /**
-     * Earth's magnetic model. If null, the default model is used if [useWorldMagneticModel] is
-     * true. If [useWorldMagneticModel] is false, this is ignored.
+     * Earth's magnetic model. If null (default), the default model of the upstream
+     * `WMMEarthMagneticFluxDensityEstimator` is used if [useWorldMagneticModel] is true. If
+     * [useWorldMagneticModel] is false, this is ignored.
      */
     var worldMagneticModel: WorldMagneticModel? = null
         set(value) {
@@ -348,8 +382,9 @@ class KalmanAbsoluteAttitudeProcessor(
         }
 
     /**
-     * Indicates whether world magnetic model is taken into account magnetic field dip and
-     * declination angles, so that orientation pointing to the true north is estimated.
+     * Indicates whether the World Magnetic Model is used (default true) to obtain the magnetic
+     * reference (field, dip and declination angles) at [location], so that the attitude is
+     * referred to true north. It has no effect without a location.
      */
     var useWorldMagneticModel: Boolean = true
         set(value) {
@@ -393,14 +428,16 @@ class KalmanAbsoluteAttitudeProcessor(
         private set
 
     /**
-     * Gets expected gravity norm at current location.
-     * If no location is available, average gravity at sea level is returned instead.
+     * Expected gravity norm at the current location, in meters per squared second (m/s^2).
+     * If no location is available, average gravity at sea level ([EARTH_GRAVITY]) is used
+     * instead. It is the reference of the accelerometer correction and of [accelerationGate].
      */
     var gravityNorm: Double = EARTH_GRAVITY
         private set
 
     /**
-     * Time interval between measurements expressed in seconds (s).
+     * Time elapsed between the last two processed samples, in seconds, derived from their
+     * timestamps. Zero until two samples have been processed and after a reset.
      */
     var timeIntervalSeconds: Double = 0.0
         private set
@@ -426,8 +463,11 @@ class KalmanAbsoluteAttitudeProcessor(
         private set
 
     /**
-     * Estimated external acceleration applied on the device expressed in leveled local NED
-     * coordinates respect to Earth.
+     * Estimated external (non gravitational) acceleration of the device in the local NED
+     * navigation frame, in m/s^2: the measured specific force minus the reaction to gravity and
+     * the estimated accelerometer bias, rotated with the estimated attitude. It is only updated
+     * on samples where the accelerometer correction runs. Null if [computeExternalAcceleration]
+     * is false. The returned instance is reused; use [getNedExternalAcceleration] to copy it.
      */
     val nedExternalAcceleration: AccelerationTriad?
         get() = if (computeExternalAcceleration) {
@@ -437,8 +477,9 @@ class KalmanAbsoluteAttitudeProcessor(
         }
 
     /**
-     * Estimated external acceleration applied on the device expressed in ECEF coordinates respect
-     * to Earth.
+     * Estimated external (non gravitational) acceleration of the device in ECEF axes, in m/s^2
+     * (see [nedExternalAcceleration]). Null if [computeExternalAcceleration] is false. The
+     * returned instance is reused; use [getEcefExternalAcceleration] to copy it.
      */
     val ecefExternalAcceleration: AccelerationTriad?
         get() = if (computeExternalAcceleration) {
@@ -448,8 +489,9 @@ class KalmanAbsoluteAttitudeProcessor(
         }
 
     /**
-     * Estimated external acceleration applied on the device expressed in NED coordinates respect
-     * to device body.
+     * Estimated external (non gravitational) acceleration of the device in the body frame with
+     * NED axes, in m/s^2 (see [nedExternalAcceleration]). Null if [computeExternalAcceleration]
+     * is false. The returned instance is reused; use [getBodyExternalAcceleration] to copy it.
      */
     val bodyExternalAcceleration: AccelerationTriad?
         get() = if (computeExternalAcceleration) {
@@ -459,19 +501,25 @@ class KalmanAbsoluteAttitudeProcessor(
         }
 
     /**
-     * Estimated device attitude (body to ECEF) expressed in ECEF coordinates respect to Earth.
+     * Estimated device attitude as a body-to-ECEF Hamilton quaternion: [bodyAttitude] composed
+     * with the rotation from the local NED frame at [location] to ECEF (the identity when no
+     * location is set). Updated in place on every sample.
      */
     val ecefAttitude = Quaternion()
 
     /**
-     * Estimated device attitude expressed in leveled local NED coordinates respect to Earth, that
-     * converts from local NED coordinates to body coordinates (inverse of [bodyAttitude]).
+     * Estimated device attitude as a navigation-to-body quaternion: it converts from local NED
+     * coordinates to body coordinates (inverse of [bodyAttitude]). Updated in place on every
+     * sample.
      */
     val nedAttitude = Quaternion()
 
     /**
-     * Estimated device attitude (body to local NED) expressed in body coordinates.
-     * This is the attitude of the device respect to the local navigation frame.
+     * Estimated device attitude as a body-to-navigation (local NED) Hamilton quaternion, the
+     * convention of the library: it converts from body coordinates to local NED coordinates.
+     * This is the attitude of the device respect to the local navigation frame, and the one
+     * notified to the listener. Updated in place on every sample, so it must be copied to keep a
+     * value across samples.
      */
     val bodyAttitude = Quaternion()
 
@@ -511,30 +559,37 @@ class KalmanAbsoluteAttitudeProcessor(
         }
 
     /**
-     * Estimated gyroscope bias expressed in radians per second (rad/s).
+     * Estimated gyroscope bias (3x1): body frame with NED axes, radians per second (rad/s). It
+     * is the residual bias left after the compensation applied to the samples. Without
+     * magnetometer its component along gravity is not observable. Updated in place.
      */
     val bg = Matrix(AngularSpeedTriad.COMPONENTS, 1)
 
     /**
-     * Estimated accelerometer bias expressed in meters per squared second (m/s^2).
+     * Estimated accelerometer bias (3x1): body frame with NED axes, meters per squared second
+     * (m/s^2). It is weakly observable (only with enough rotation). Updated in place.
      */
     val ba = Matrix(AccelerationTriad.COMPONENTS, 1)
 
     /**
-     * Covariance noise matrix of the gyroscope bias
+     * Continuous time noise matrix (3x3) of the gyroscope bias random walk used by the
+     * prediction: [gyroscopeBiasNoisePsd] on the diagonal, in (rad/s)^2/s.
      */
     val qbg: Matrix =
         Matrix.identity(AngularSpeedTriad.COMPONENTS, AngularSpeedTriad.COMPONENTS)
 
     /**
-     * Covariance noise matrix of the accelerometer bias
+     * Continuous time noise matrix (3x3) of the accelerometer bias random walk used by the
+     * prediction: [accelerometerBiasNoisePsd] on the diagonal, in (m/s^2)^2/s.
      */
     val qba: Matrix =
         Matrix.identity(AccelerationTriad.COMPONENTS, AccelerationTriad.COMPONENTS)
 
     /**
-     * Gets the state error covariance matrix (9x9) of the filter after the last update.
-     * The covariance is symmetric and positive semi-definite.
+     * Gets the state error covariance matrix (9x9) of the filter after the last update, for the
+     * error state `[q_e; b_g; b_a]`: attitude error (dimensionless, half the angle error),
+     * gyroscope bias ((rad/s)^2) and accelerometer bias ((m/s^2)^2).
+     * The covariance is symmetric and positive semi-definite. The internal instance is returned.
      */
     val kalmanErrorCovariance: Matrix
         get() = kalmanErrorCovCorrected
@@ -956,8 +1011,12 @@ class KalmanAbsoluteAttitudeProcessor(
      * Processes provided synced accelerometer, gyroscope and magnetometer measurement to obtain
      * an attitude.
      *
-     * @param syncedMeasurement measurement to be processed.
-     * @return true if a new attitude is estimated, false otherwise.
+     * @param syncedMeasurement measurement to be processed, in ENU (as collected) or NED
+     * coordinates: accelerometer in m/s^2, gyroscope in rad/s and magnetometer in microteslas.
+     * Its timestamp (nanoseconds) is the time of the sample.
+     * @return true if a new attitude is estimated; false if the accelerometer or the gyroscope
+     * sample is missing, the magnetometer sample is missing while [useMagnetometer] is true, or
+     * the sample was ignored (see the overload with single measurements).
      */
     fun process(syncedMeasurement: AccelerometerGyroscopeAndMagnetometerSyncedSensorMeasurement):
             Boolean {
@@ -983,8 +1042,11 @@ class KalmanAbsoluteAttitudeProcessor(
      * Processes provided synced accelerometer and gyroscope measurement to obtain a relative
      * attitude (the magnetometer is not used).
      *
-     * @param syncedMeasurement measurement to be processed.
-     * @return true if a new attitude is estimated, false otherwise.
+     * @param syncedMeasurement measurement to be processed, in ENU (as collected) or NED
+     * coordinates: accelerometer in m/s^2 and gyroscope in rad/s. Its timestamp (nanoseconds) is
+     * the time of the sample.
+     * @return true if a new attitude is estimated; false if either sample is missing or the
+     * sample was ignored (see the overload with single measurements).
      */
     fun process(syncedMeasurement: AccelerometerAndGyroscopeSyncedSensorMeasurement): Boolean {
         val accelerometerMeasurement = syncedMeasurement.accelerometerMeasurement
@@ -1705,7 +1767,7 @@ class KalmanAbsoluteAttitudeProcessor(
         const val DEFAULT_MAX_TIME_INTERVAL_SECONDS = 1.0
 
         /**
-         * Default external acceleration covariance matrix estimation method.
+         * Default external acceleration covariance matrix estimation method (Suh).
          */
         val DEFAULT_EXTERNAL_ACCELERATION_COVARIANCE_MATRIX_ESTIMATION_METHOD =
             ExternalAccelerationCovarianceMatrixEstimationMethod.SUH
@@ -1947,7 +2009,9 @@ class KalmanAbsoluteAttitudeProcessor(
     }
 
     /**
-     * Interface to notify when a new attitude has been processed.
+     * Listener notified each time a new attitude has been estimated. It is called on the thread
+     * that calls `process`. The instances it receives are owned and reused by the processor, so
+     * they must be copied to be kept after the call returns.
      */
     fun interface OnProcessedListener {
 
@@ -1955,11 +2019,11 @@ class KalmanAbsoluteAttitudeProcessor(
          * Called when a new attitude is processed.
          *
          * @param processor processor that raised this event.
-         * @param attitude estimated attitude (body to local NED).
+         * @param attitude estimated attitude: body-to-navigation (local NED) Hamilton quaternion.
          * @param eulerAngles estimated Euler angles associated to estimated attitude (roll, pitch
          * and yaw in radians), or null if they are not computed.
-         * @param quaternionCovariance error covariance of quaternion attitude, or null if
-         * covariances are not computed.
+         * @param quaternionCovariance error covariance (4x4) of the quaternion attitude, or null
+         * if covariances are not computed.
          * @param eulerAnglesCovariance error covariance of Euler angles for NED attitude. Variance
          * is expressed in radians^2. Null if it is not computed.
          * @param gyroscopeBias estimated gyroscope bias expressed in radians per second (rad/s) as

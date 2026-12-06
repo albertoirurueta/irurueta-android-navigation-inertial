@@ -21,6 +21,12 @@ import kotlin.math.sqrt
 
 /**
  * Converts [com.irurueta.android.navigation.inertial.collectors.measurements.GravitySensorMeasurement] into its norm value.
+ * The norm is `sqrt(gx² + gy² + gz²)`, in meters per squared second (m/s²); it does not depend
+ * on the coordinate system. The gravity sensor has no bias fields, so nothing is compensated.
+ *
+ * @see "Sensor collectors" page (sensor-collectors.adoc, section "Measurements and converters") of
+ * the documentation site.
+ * @see "Conventions" page (conventions.adoc) of the documentation site.
  */
 object GravitySensorMeasurementNormConverter :
     SensorMeasurementNormConverter<GravitySensorMeasurement> {

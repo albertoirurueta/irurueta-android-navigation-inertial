@@ -40,8 +40,24 @@ import com.irurueta.units.AccelerationUnit
  * Base class for estimators of device leveling (roll and pitch angles ignoring yaw angle) by
  * estimating gravity vector using accelerometer measurements only, or by using Android's gravity
  * sensor.
- * Implementations of this estimator does not estimate attitude yaw angle, as either a magnetometer
+ * Implementations of this estimator do not estimate attitude yaw angle, as either a magnetometer
  * or very accurate gyroscope would be needed.
+ *
+ * How it works: the gravity direction in the body frame is taken either from the accelerometer,
+ * low-pass filtered with [accelerometerAveragingFilter] to remove the linear acceleration of the
+ * device, or from the Android gravity sensor, which is already filtered by the platform. Roll
+ * and pitch then follow from the components of that vector `(gx, gy, gz)` in NED body axes
+ * (Groves eq. 5.101):
+ * ```
+ * roll = atan2(-gy, -gz)
+ * pitch = atan(gx / sqrt(gy² + gz²))
+ * ```
+ * and the attitude is the quaternion of the Euler angles (roll, pitch, 0): yaw is set to zero,
+ * not estimated. Only the direction of the vector matters, not its norm.
+ *
+ * Limits: the equations hold at rest. A linear acceleration `a` is read as a tilt of about
+ * `atan(a / g)` while it lasts, the accelerometer path lags a rotation by the time constant of
+ * the filter, and a horizontal accelerometer bias is indistinguishable from tilt.
  *
  * Threading: estimators are driven by sensor collectors, which deliver events on their own
  * background thread, so listeners are notified on that thread and not on the main thread. Marshal
@@ -69,6 +85,9 @@ import com.irurueta.units.AccelerationUnit
  * enabled when device is close to sea level.
  *
  * @param T type of the concrete estimator.
+ * @see "Attitude estimators" page (attitude-estimators.adoc) of the documentation site.
+ * @see "Leveling and geomagnetic attitude" page (leveling.adoc) of the documentation site.
+ * @see "Conventions" page (conventions.adoc) of the documentation site.
  */
 abstract class BaseLevelingEstimator<T : BaseLevelingEstimator<T>>(
     val context: Context,
@@ -245,7 +264,7 @@ abstract class BaseLevelingEstimator<T : BaseLevelingEstimator<T>>(
      * Euler angles.
      *
      * @param timestamp time in nanoseconds at which the measurement was made. Each measurement
-     * wil be monotonically increasing using the same time base as
+     * will be monotonically increasing using the same time base as
      * [SystemClock.elapsedRealtimeNanos].
      */
     private fun postProcessAttitudeAndNotify(timestamp: Long) {
@@ -298,24 +317,30 @@ abstract class BaseLevelingEstimator<T : BaseLevelingEstimator<T>>(
 
     /**
      * Interface to notify when a new leveling measurement is available.
+     * It is called on the background thread of the sensor collector that drives the estimator,
+     * not on the main thread.
      *
      * @param T type of estimator.
+     * @see "Attitude estimators" page (attitude-estimators.adoc) of the documentation site.
      */
     fun interface OnLevelingAvailableListener<T : BaseLevelingEstimator<T>> {
         /**
          * Called when a new leveling measurement is available.
          *
          * @param estimator leveling estimator that raised this event.
-         * @param attitude leveling attitude (roll and pitch angles) expressed in NED coordinates.
+         * @param attitude leveling attitude (roll and pitch angles, with zero yaw) as a
+         * body-to-navigation quaternion expressed in NED coordinates. The instance is reused by
+         * the estimator: copy it to keep it.
          * @param timestamp time in nanoseconds at which the measurement was made. Each measurement
-         * wil be monotonically increasing using the same time base as
+         * will be monotonically increasing using the same time base as
          * [SystemClock.elapsedRealtimeNanos].
          * @param roll roll angle expressed in radians respect to NED coordinate system. Only
          * available if [estimateEulerAngles].
          * @param pitch pitch angle expressed in radians respect to NED coordinate system. Only
          * available if [estimateEulerAngles].
-         * @param coordinateTransformation coordinate transformation containing measured leveling
-         * attitude. Only available if [estimateCoordinateTransformation].
+         * @param coordinateTransformation the same attitude as a body-to-navigation (NED)
+         * coordinate transformation. The instance is reused by the estimator. Only available if
+         * [estimateCoordinateTransformation].
          */
         fun onLevelingAvailable(
             estimator: T,
@@ -329,8 +354,11 @@ abstract class BaseLevelingEstimator<T : BaseLevelingEstimator<T>>(
 
     /**
      * Interface to notify when sensor (either accelerometer or gravity) accuracy changes.
+     * It is called on the background thread of the sensor collector that drives the estimator,
+     * not on the main thread.
      *
      * @param T type of estimator.
+     * @see "Attitude estimators" page (attitude-estimators.adoc) of the documentation site.
      */
     fun interface OnAccuracyChangedListener<T : BaseLevelingEstimator<T>> {
         /**

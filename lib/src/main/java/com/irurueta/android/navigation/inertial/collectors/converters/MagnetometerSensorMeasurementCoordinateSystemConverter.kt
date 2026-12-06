@@ -33,6 +33,10 @@ import com.irurueta.android.navigation.inertial.collectors.measurements.SensorMe
  * measurement in NED coordinates system would be (by, bx, -bz).
  *
  * Hard iron offsets, when available, are converted in the same way.
+ *
+ * @see "Sensor collectors" page (sensor-collectors.adoc, section "Measurements and converters") of
+ * the documentation site.
+ * @see "Conventions" page (conventions.adoc) of the documentation site.
  */
 object MagnetometerSensorMeasurementCoordinateSystemConverter :
     SensorMeasurementCoordinateSystemConverter<MagnetometerSensorMeasurement> {

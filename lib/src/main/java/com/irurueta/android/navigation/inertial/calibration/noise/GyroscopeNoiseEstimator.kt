@@ -51,6 +51,7 @@ import com.irurueta.units.AngularSpeedUnit
  * @param unreliableListener Listener to notify when sensor becomes unreliable, and thus,
  * estimation must be discarded.
  * @throws IllegalArgumentException when either [maxSamples] or [maxDurationMillis] is negative.
+ * @see "Noise estimation" page (noise-estimation.adoc) of the documentation site.
  */
 class GyroscopeNoiseEstimator(
     context: Context,

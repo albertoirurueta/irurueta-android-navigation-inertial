@@ -23,6 +23,12 @@ import kotlin.math.sqrt
  * Converts a [com.irurueta.android.navigation.inertial.collectors.measurements.MagnetometerSensorMeasurement] into its norm value.
  * Any available sensor bias (hard iron) is subtracted from the measured field, since Android
  * defines uncalibrated = calibrated + bias.
+ * The norm is expressed in micro-Teslas (µT) and does not depend on the
+ * coordinate system of the measurement.
+ *
+ * @see "Sensor collectors" page (sensor-collectors.adoc, section "Measurements and converters") of
+ * the documentation site.
+ * @see "Conventions" page (conventions.adoc) of the documentation site.
  */
 object MagnetometerSensorMeasurementNormConverter :
     SensorMeasurementNormConverter<MagnetometerSensorMeasurement> {

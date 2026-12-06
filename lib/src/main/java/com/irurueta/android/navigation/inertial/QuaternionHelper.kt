@@ -21,6 +21,12 @@ import kotlin.math.sqrt
 /**
  * Helper functions for quaternion operations used by the attitude processors: normalized dot
  * product between attitudes, and squared norm and norm of quaternions.
+ *
+ * Quaternions are treated as plain 4-vectors `(a, b, c, d)` with the real part first (Hamilton
+ * convention of irurueta-geometry `Quaternion`). None of the functions allocates or modifies its
+ * arguments, so they are safe on per-sample paths.
+ *
+ * @see "Conventions" page (conventions.adoc, section "Attitude") of the documentation site.
  */
 object QuaternionHelper {
 
@@ -49,9 +55,11 @@ object QuaternionHelper {
     }
 
     /**
-     * Computes squared norm of quaternion.
+     * Computes squared norm of quaternion, `a² + b² + c² + d²`.
+     * It is 1.0 for a quaternion that represents a rotation; a different value tells how far a
+     * quaternion has drifted from unit norm without the cost of a square root.
      *
-     * @param q quaternion.
+     * @param q quaternion. It is not modified.
      * @return squared norm.
      */
     fun sqrNorm(q: Quaternion): Double {
@@ -63,10 +71,10 @@ object QuaternionHelper {
     }
 
     /**
-     * Computes norm of quaternion.
+     * Computes norm of quaternion, `sqrt(a² + b² + c² + d²)`.
      *
-     * @param q quaternion.
-     * @return norm.
+     * @param q quaternion. It is not modified.
+     * @return norm, which is 1.0 for a quaternion that represents a rotation.
      */
     fun norm(q: Quaternion): Double {
         return sqrt(sqrNorm(q))

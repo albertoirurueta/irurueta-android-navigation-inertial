@@ -21,12 +21,20 @@ import com.irurueta.android.navigation.inertial.processors.attitude.PhiMatrixMet
 import com.irurueta.numerical.ExponentialMatrixEstimator
 
 /**
- * Computes matrix that relates previous and predicted Kalman filter state by computing a precise
- * estimation of process equation matrix exponential `Phi = exp(A * dt)` (computed by the
- * algebra library `ExponentialMatrixEstimator`).
+ * Computes the state transition matrix of the Kalman attitude filter as the matrix exponential
+ * `Phi = exp(A * dt)`, evaluated by the `ExponentialMatrixEstimator` of irurueta-numerical.
  *
- * @property a Process equation matrix relating previous and predicted state in a time continuous
- * space.
+ * The result is exact for a system matrix `A` that is constant over the interval, that is, for a
+ * constant angular rate between two samples, at the cost of one 9x9 matrix exponential per call.
+ * The instance reuses its working matrices, so it does not allocate per call and it is not
+ * thread-safe.
+ *
+ * @param a continuous-time system matrix `A` (9x9, units per second) of the error state
+ * `[q_e; b_g; b_a]`, or `null` to set it later through the property. The instance is kept, not
+ * copied, so the owner can update it in place before each call.
+ * @throws IllegalArgumentException if provided matrix is not 9x9.
+ * @see "Kalman attitude filter" page (kalman-attitude.adoc, section "1. Prediction") of the
+ * documentation site.
  */
 class PrecisePhiMatrixEstimator(a: Matrix? = null) : PhiMatrixEstimator(a) {
     /**
@@ -36,7 +44,7 @@ class PrecisePhiMatrixEstimator(a: Matrix? = null) : PhiMatrixEstimator(a) {
         ExponentialMatrixEstimator()
 
     /**
-     * Gets method to estimate phi matrix.
+     * Method implemented by this estimator: always [PhiMatrixMethod.PRECISE].
      */
     override val method: PhiMatrixMethod
         get() = PhiMatrixMethod.PRECISE
@@ -47,11 +55,12 @@ class PrecisePhiMatrixEstimator(a: Matrix? = null) : PhiMatrixEstimator(a) {
     private val at = Matrix(N_ROWS, N_COLUMNS)
 
     /**
-     * Estimates matrix that relates previous and predicted Kalman filter state.
+     * Computes the state transition matrix as the matrix exponential `Phi = exp(A·dt)` of the
+     * current [a] scaled by the time interval.
      *
-     * @param timeIntervalSeconds time interval between current and last sample expressed in
-     * seconds.
-     * @param result instance where estimated phi matrix will be stored.
+     * @param timeIntervalSeconds time interval `dt` between the current and the previous sample,
+     * in seconds. Zero gives the identity.
+     * @param result 9x9 instance where the state transition matrix is stored.
      * @throws IllegalArgumentException if provided time interval is negative or result matrix is
      * not 9x9.
      * @throws IllegalStateException if [a] matrix was not provided.

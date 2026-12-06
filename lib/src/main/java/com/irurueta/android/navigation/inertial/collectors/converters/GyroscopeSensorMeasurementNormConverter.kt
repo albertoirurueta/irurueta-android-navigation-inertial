@@ -24,6 +24,12 @@ import kotlin.math.sqrt
  * Conversion takes into account any available sensor bias data: Android defines
  * uncalibrated = calibrated + bias, so bias is subtracted (compensated = uncalibrated - bias)
  * before computing the norm.
+ * The norm is expressed in radians per second (rad/s) and does not depend on the
+ * coordinate system of the measurement.
+ *
+ * @see "Sensor collectors" page (sensor-collectors.adoc, section "Measurements and converters") of
+ * the documentation site.
+ * @see "Conventions" page (conventions.adoc) of the documentation site.
  */
 object GyroscopeSensorMeasurementNormConverter:
     SensorMeasurementNormConverter<GyroscopeSensorMeasurement> {

@@ -52,6 +52,7 @@ import java.lang.IllegalArgumentException
  * @param unreliableListener Listener to notify when sensor becomes unreliable, and thus,
  * estimation must be discarded.
  * @throws IllegalArgumentException when either [maxSamples] or [maxDurationMillis] is
+ * @see "Noise estimation" page (noise-estimation.adoc) of the documentation site.
  */
 class AccelerometerNoiseEstimator(
     context: Context,

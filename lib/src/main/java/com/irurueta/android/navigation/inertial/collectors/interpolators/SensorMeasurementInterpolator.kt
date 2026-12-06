@@ -21,17 +21,40 @@ import com.irurueta.android.navigation.inertial.collectors.measurements.SyncedSe
 import kotlin.math.abs
 
 /**
- * Interpolates measurements.
+ * Obtains the value of a sensor at an arbitrary timestamp from a buffer of its samples, which is
+ * how synced collectors align the sensors of a synced measurement.
+ *
+ * The buffer is searched for the newest sample at or before the target timestamp `t` (at `t0`)
+ * and the oldest sample at or after it (at `t1`):
+ * - when both exist, the result is interpolated with factor `alpha = (t - t0) / (t1 - t0)`
+ * (`alpha = 0` when `t1 == t0`, so a sample exactly at `t` is returned unchanged). What is
+ * interpolated is defined by each subclass: linearly for vector values, spherically for
+ * attitudes;
+ * - when only one of them exists, that sample is copied (held): values are never extrapolated;
+ * - when the buffer is empty, there is no result.
+ *
+ * The buffer does not need to be ordered: every call scans the whole collection, so its cost is
+ * linear in the number of buffered samples. The `...WithAge` variants additionally report how
+ * old the used data is and do not allocate (other than the iterator of the collection), so they
+ * are the ones used on per-sample paths. Instances hold no state and can be shared.
+ *
+ * @param T type of sensor measurement being interpolated.
+ *
+ * @see "Sensor collectors" page (sensor-collectors.adoc, section "Interpolation of each sensor") of
+ * the documentation site.
  */
 abstract class SensorMeasurementInterpolator<T : SensorMeasurement<T>> {
 
     /**
      * Finds the closest measurement to desired timestamp.
+     * Between the newest sample at or before the target and the oldest one at or after it, the
+     * previous one is returned only when it is strictly closer; on a tie the later one wins. The
+     * returned instance is the buffered one, not a copy.
      *
      * @param measurements a collection or buffer of measurements where the search is performed.
      * @param targetNanoSeconds the target timestamp of resulting measurement expressed in
      * nanoseconds (using the same clock as the measurements in the buffer).
-     * @return the closest measurement (if available)
+     * @return the closest measurement, or null if the collection is empty.
      */
     fun findClosest(
         measurements: Collection<T>,
@@ -65,12 +88,17 @@ abstract class SensorMeasurementInterpolator<T : SensorMeasurement<T>> {
      * Interpolates buffered sensor measurements according to desired timestamp.
      * This method finds the closest measurements to desired timestamp and computes a linear
      * interpolation between them.
+     * When there are samples only before, or only after, the target timestamp, the closest one is
+     * copied into the result instead. In every case the timestamp of the result is set to the
+     * target timestamp. This method allocates a pair on each call; use [interpolateWithAge] on
+     * per-sample paths.
      *
      * @param measurements a collection or buffer of measurements where the search is performed.
      * @param targetNanoSeconds the target timestamp of resulting measurement expressed in
      * nanoseconds (using the same clock as the measurements in the buffer).
      * @param result the resulting sensor measurement.
-     * @return true if interpolation was performed, false otherwise.
+     * @return true if the result was updated (interpolated or copied), false if the collection is
+     * empty.
      */
     fun interpolate(
         measurements: Collection<T>,
@@ -164,6 +192,8 @@ abstract class SensorMeasurementInterpolator<T : SensorMeasurement<T>> {
      * Interpolates buffered sensor measurements like [interpolate] and returns the age of the
      * data used, without allocating intermediate objects other than the iterator of the
      * collection.
+     * The timestamp of the result is always set to the target timestamp, also when a single
+     * sample is held; the returned age tells how far that sample actually is from the target.
      *
      * @param measurements a collection or buffer of measurements where the search is performed.
      * @param targetNanoSeconds the target timestamp expressed in nanoseconds.
@@ -219,9 +249,12 @@ abstract class SensorMeasurementInterpolator<T : SensorMeasurement<T>> {
 
     /**
      * Interpolates 2 measurements.
+     * Implementations must combine the values of both measurements with provided factor
+     * (0 returns the first one, 1 the second one), set the timestamp of the result to
+     * [targetNanoSeconds] and must not allocate, since this is called for every synced sample.
      *
-     * @param measurement1 the first measurement.
-     * @param measurement2 the second measurement.
+     * @param measurement1 the first measurement (at or before the target timestamp).
+     * @param measurement2 the second measurement (at or after the target timestamp).
      * @param alpha the interpolation factor (as a value between 0.0f and 1.0f).
      * @param targetNanoSeconds the target timestamp of resulting measurement expressed in
      * nanoseconds (using the same clock as the other measurements).
@@ -236,7 +269,7 @@ abstract class SensorMeasurementInterpolator<T : SensorMeasurement<T>> {
     )
 
     /**
-     * Interpolates between two values.
+     * Interpolates linearly between two values: `value1 + alpha * (value2 - value1)`.
      *
      * @param value1 the first value.
      * @param value2 the second value.
@@ -250,8 +283,15 @@ abstract class SensorMeasurementInterpolator<T : SensorMeasurement<T>> {
     /**
      * Finds within a buffer or collection of measurements, the measurements placed immediately
      * before and after respect to desired timestamp.
+     * A measurement exactly at the target timestamp is both the previous and the next one. Among
+     * measurements with the same timestamp, the last one in iteration order is used.
      *
      * @param measurements a collection or buffer of measurements where the search is performed.
+     * It does not need to be ordered.
+     * @param targetNanoSeconds the target timestamp expressed in nanoseconds (using the same
+     * clock as the measurements in the buffer).
+     * @return pair with the newest measurement at or before the target timestamp and the oldest
+     * one at or after it; each of them is null when there is no such measurement.
      */
     protected fun findPreviousAndNextMeasurements(
         measurements: Collection<T>,

@@ -150,6 +150,12 @@ import kotlin.math.sqrt
  * finite, if any measurement noise standard deviation is not strictly positive or not finite, if
  * [minZeroVelocityNoiseStandardDeviation] is greater than
  * [maxZeroVelocityNoiseStandardDeviation].
+ * @see PoseErrorStateKalmanFilter
+ * @see LocalPoseProcessor
+ * @see "Pose error-state Kalman filter" page (pose-error-state-filter.adoc, section "Parameters and
+ * their effect") of the documentation site.
+ * @see "Stationarity detection and zero updates" page (stationarity-zero-updates.adoc, section
+ * "Zero updates") of the documentation site.
  */
 data class PoseFilterSettings(
     val gyroscopeNoisePsd: Double = DEFAULT_GYROSCOPE_NOISE_PSD,

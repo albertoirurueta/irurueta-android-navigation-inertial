@@ -23,7 +23,9 @@ import com.irurueta.navigation.inertial.calibration.AngularSpeedTriad
 import java.util.Objects
 
 /**
- * Gyroscope sensor measurement.
+ * Gyroscope sensor measurement holding the angular speed of the device about its own axes,
+ * expressed in device coordinates. A rotation is positive counter-clockwise when looking from
+ * the positive end of the axis towards the origin (right-hand rule).
  * Android defines uncalibrated = calibrated + bias, so a compensated value is obtained as
  * uncalibrated - bias.
  *
@@ -51,6 +53,9 @@ import java.util.Objects
  * @property accuracy sensor accuracy.
  * @property sensorType gyroscope sensor type.
  * @property sensorCoordinateSystem coordinate system in which sensor measurements are expressed.
+ * @see "Sensor collectors" page (sensor-collectors.adoc, section "Measurements and converters") of
+ * the documentation site.
+ * @see "Conventions" page (conventions.adoc) of the documentation site.
  */
 class GyroscopeSensorMeasurement(
     var wx: Float = 0.0f,
@@ -107,7 +112,8 @@ class GyroscopeSensorMeasurement(
      * Converts this measurement to North-East-Down (NED) coordinates system.
      *
      * @param result instance where converted measurement will be stored.
-     * @throws IllegalArgumentException if current coordinate system is not supported.
+     * @throws IllegalArgumentException if this measurement is not expressed in ENU coordinates
+     * system. Use [toNed] to obtain a copy instead when it is already converted.
      */
     @Throws(IllegalArgumentException::class)
     override fun toNedOrThrow(result: GyroscopeSensorMeasurement) {
@@ -118,7 +124,8 @@ class GyroscopeSensorMeasurement(
      * Converts this measurement to North-East-Down (NED) coordinates system.
      *
      * @return a new instance containing converted measurement.
-     * @throws IllegalArgumentException if current coordinate system is not supported.
+     * @throws IllegalArgumentException if this measurement is not expressed in ENU coordinates
+     * system. Use [toNed] to obtain a copy instead when it is already converted.
      */
     @Throws(IllegalArgumentException::class)
     override fun toNedOrThrow(): GyroscopeSensorMeasurement {
@@ -129,7 +136,8 @@ class GyroscopeSensorMeasurement(
      * Converts this measurement to East-North-Up (ENU) coordinates system.
      *
      * @param result instance where converted measurement will be stored.
-     * @throws IllegalArgumentException if current coordinate system is not supported.
+     * @throws IllegalArgumentException if this measurement is not expressed in NED coordinates
+     * system. Use [toEnu] to obtain a copy instead when it is already converted.
      */
     @Throws(IllegalArgumentException::class)
     override fun toEnuOrThrow(result: GyroscopeSensorMeasurement) {
@@ -140,7 +148,8 @@ class GyroscopeSensorMeasurement(
      * Converts this measurement to East-North-Up (ENU) coordinates system.
      *
      * @return a new instance containing converted measurement.
-     * @throws IllegalArgumentException if current coordinate system is not supported.
+     * @throws IllegalArgumentException if this measurement is not expressed in NED coordinates
+     * system. Use [toEnu] to obtain a copy instead when it is already converted.
      */
     @Throws(IllegalArgumentException::class)
     override fun toEnuOrThrow(): GyroscopeSensorMeasurement {

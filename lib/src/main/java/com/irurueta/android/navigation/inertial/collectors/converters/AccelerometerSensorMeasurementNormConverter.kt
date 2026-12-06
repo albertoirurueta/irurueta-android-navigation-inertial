@@ -24,6 +24,12 @@ import kotlin.math.sqrt
  * Conversion takes into account any available sensor bias data.
  * Android defines uncalibrated = calibrated + bias, hence bias is subtracted before computing the
  * norm (compensated = uncalibrated - bias).
+ * The norm is expressed in meters per squared second (m/s²) and does not depend on the
+ * coordinate system of the measurement.
+ *
+ * @see "Sensor collectors" page (sensor-collectors.adoc, section "Measurements and converters") of
+ * the documentation site.
+ * @see "Conventions" page (conventions.adoc) of the documentation site.
  */
 object AccelerometerSensorMeasurementNormConverter:
     SensorMeasurementNormConverter<AccelerometerSensorMeasurement> {

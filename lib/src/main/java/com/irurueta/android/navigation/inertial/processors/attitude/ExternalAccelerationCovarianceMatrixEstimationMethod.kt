@@ -16,21 +16,36 @@
 package com.irurueta.android.navigation.inertial.processors.attitude
 
 /**
- * Method to determine external acceleration covariance matrix.
+ * Supported methods to estimate the covariance `Qab` of the external (non gravitational)
+ * acceleration in the Kalman attitude filter.
+ *
+ * `Qab` is added to the accelerometer measurement noise `Ra` in the accelerometer correction, so
+ * the larger it is the less the accelerometer corrects the attitude. Estimating it lets the filter
+ * rely on the gyroscope while the device accelerates and on gravity while it does not.
+ *
+ * @see KalmanAbsoluteAttitudeProcessor
+ * @see "Kalman attitude filter" page (kalman-attitude.adoc, section "2. Accelerometer correction")
+ * of the documentation site.
  */
 enum class ExternalAccelerationCovarianceMatrixEstimationMethod {
     /**
-     * Suh's method.
+     * Suh's adaptive method (`SuhExternalAccelerationCovarianceMatrixEstimator`): `Qab` is
+     * estimated from the covariance of the last accelerometer residuals when it exceeds what the
+     * filter predicts, and it is zero otherwise. It is the default.
      */
     SUH,
 
     /**
-     * Sabatini's method.
+     * Sabatini's method (`SabatiniExternalAccelerationCovarianceMatrixEstimator`): `Qab` is a
+     * fixed multiple of the identity while the norm of the specific force differs from gravity
+     * by more than a threshold, and zero otherwise.
      */
     SABATINI,
 
     /**
-     * Assume no external acceleration covariance.
+     * No estimation: `Qab` is always zero, so the accelerometer is always trusted with its
+     * measurement noise only and external accelerations are only handled by the gates of the
+     * filter.
      */
     ZEROES
 }

@@ -34,7 +34,22 @@ import java.util.concurrent.Executors
 /**
  * Service to obtain device location.
  *
+ * A location is optional for the library: attitude estimators use it to compute the local gravity
+ * and the magnetic declination, and the pose estimator to place its local frame on Earth. This
+ * service offers three ways to obtain one: the last cached location ([getLastKnownLocation]), a
+ * single request ([getCurrentLocation]) and periodic updates ([requestLocationUpdates]).
+ *
+ * When Google Play Services is available, the fused location client of Google Play Services is
+ * used for single requests and periodic updates; otherwise the system `LocationManager` is used
+ * with its fused provider. The choice is made once, when the instance is created.
+ *
+ * Location permission (coarse or fine) must be granted before requesting locations; see
+ * [LocationPermissionService].
+ *
  * @property context context where this service is instantiated from.
+ *
+ * @see "Architecture" page (architecture.adoc) of the documentation site.
+ * @see "Getting started" page (installation.adoc, section "Permissions") of the documentation site.
  */
 class LocationService(val context: Context) {
 
@@ -96,7 +111,9 @@ class LocationService(val context: Context) {
         LocationListener { location -> locationUpdateListener?.onLocationChanged(location) }
 
     /**
-     * Gets status for Google Play Services.
+     * Gets status for Google Play Services on this device, queried on each access.
+     * It is null when the code reported by Google Play Services does not match any
+     * [GooglePlayStatus] value.
      */
     val googlePlayServicesStatus: GooglePlayStatus?
         get() = GooglePlayStatus.from(
@@ -130,7 +147,11 @@ class LocationService(val context: Context) {
      * This method attempts to retrieve last cached device location, if available.
      * If no previous location is known, null is returned.
      * This method does not attempt to retrieve a new location if no location is known.
+     * The location is read from the fused provider of the system location manager, so null is
+     * also returned when that provider is disabled or the location manager is not available.
      * Location permission is required
+     *
+     * @return last cached location, or null if none is known or the fused provider is disabled.
      * @see [permission.ACCESS_COARSE_LOCATION]
      * @see [permission.ACCESS_FINE_LOCATION]
      */
@@ -160,6 +181,8 @@ class LocationService(val context: Context) {
      * There are no guarantees on which thread the listener will be called on. This will depend on
      * Android version on the device and whether Google Play Services location provider is available
      * or not.
+     *
+     * @param listener listener notified once with the current location, if one can be determined.
      */
     @RequiresPermission(anyOf = [permission.ACCESS_COARSE_LOCATION, permission.ACCESS_FINE_LOCATION])
     fun getCurrentLocation(listener: OnCurrentLocationListener) {
@@ -217,6 +240,9 @@ class LocationService(val context: Context) {
      * Changing this value while updates are already being requested has no effect until location
      * updates are cancelled by calling [cancelLocationUpdates] and new updates are requested again.
      *
+     * It is only honoured by the system location provider; when Google Play Services is available
+     * the request is built from [updateInterval] alone.
+     *
      * @throws IllegalArgumentException if provided value is negative
      */
     var smallestDisplacement = DEFAULT_SMALLEST_DISPLACEMENT
@@ -245,7 +271,9 @@ class LocationService(val context: Context) {
         }
 
     /**
-     * Listener to be notified of location updates.
+     * Listener to be notified of location updates requested with [requestLocationUpdates].
+     * It can be changed while updates are being requested; null stops notifications without
+     * cancelling the updates.
      */
     var locationUpdateListener: OnLocationUpdateListener? = null
 
@@ -255,6 +283,10 @@ class LocationService(val context: Context) {
      * location updates changes, and consequently so does battery usage.
      * Reasonable values must be used for each use case.
      * Current [locationUpdateListener] will be notified until [cancelLocationUpdates] is called.
+     * With Google Play Services the request uses high accuracy priority and [updateInterval];
+     * otherwise the fused provider of the system location manager is used with [updateInterval]
+     * and [smallestDisplacement]. Callbacks are delivered on the looper of the calling thread, or
+     * on the main looper if the calling thread has none.
      */
     @RequiresPermission(anyOf = [permission.ACCESS_COARSE_LOCATION, permission.ACCESS_FINE_LOCATION])
     fun requestLocationUpdates() {
@@ -301,9 +333,14 @@ class LocationService(val context: Context) {
         }
     }
 
+    /**
+     * Constants used to request location updates: the name of the fused provider and the default
+     * smallest displacement and update interval.
+     */
     companion object {
         /**
-         * Name of fused provider
+         * Name of the fused provider of the system location manager, which combines every
+         * location source of the device.
          */
         const val FUSED_PROVIDER = "fused"
 
@@ -331,9 +368,10 @@ class LocationService(val context: Context) {
     }
 
     /**
-     * Google Play Services status.
+     * Google Play Services status, as reported by `GoogleApiAvailability`.
+     * Only [SUCCESS] allows the fused location client of Google Play Services to be used.
      *
-     * @param value numerical value representing status.
+     * @property value numerical value representing status (a `ConnectionResult` code).
      */
     enum class GooglePlayStatus(val value: Int) {
         /**
@@ -396,7 +434,9 @@ class LocationService(val context: Context) {
     }
 
     /**
-     * Listener to notify periodic location updates.
+     * Listener to notify periodic location updates requested with [requestLocationUpdates].
+     * Methods are called on the looper of the thread that requested the updates, or on the main
+     * looper if that thread had none.
      */
     interface OnLocationUpdateListener {
         /**

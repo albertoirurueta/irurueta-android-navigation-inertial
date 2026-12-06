@@ -25,13 +25,23 @@ import com.irurueta.units.Acceleration
 import com.irurueta.units.AccelerationUnit
 
 /**
- * Estimates leveled absolute attitude using accelerometer and magnetometer sensors.
- * Roll and pitch Euler angles are leveled using accelerometer sensor.
- * Yaw angle is obtained from magnetometer once the leveling is estimated.
+ * Estimates the absolute attitude of the device from the accelerometer and the magnetometer,
+ * without gyroscope.
  *
- * @property processorListener listener to notify new leveled absolute attitudes.
- * @param accelerometerAveragingFilter averaging filter used to obtain the sensed gravity component
- * of specific force from accelerometer samples.
+ * Roll and pitch come from the gravity component of the specific force, obtained by low-pass
+ * filtering the accelerometer (see [AccelerometerGravityProcessor]), and yaw from the
+ * magnetometer, conditioned and tilt-compensated as described in
+ * [BaseGeomagneticAttitudeProcessor]. The result is the body-to-navigation (NED) quaternion
+ * `fusedAttitude`. Linear acceleration that the low-pass filter does not remove is read as tilt.
+ *
+ * @param processorListener listener notified, on the calling thread, of each new absolute
+ * attitude, or `null` for none.
+ * @param accelerometerAveragingFilter filter used to obtain the gravity component of the specific
+ * force from the accelerometer samples. The default is a [LowPassAveragingFilter] with a time
+ * constant of 0.1 s, which selects the exponential filter of [AccelerometerGravityProcessor]
+ * with that time constant.
+ * @see GeomagneticAttitudeProcessor
+ * @see "Leveling and geomagnetic attitude" page (leveling.adoc) of the documentation site.
  */
 class AccelerometerGeomagneticAttitudeProcessor(
     processorListener: OnProcessedListener<AccelerometerSensorMeasurement, AccelerometerAndMagnetometerSyncedSensorMeasurement>? = null,
@@ -41,15 +51,20 @@ class AccelerometerGeomagneticAttitudeProcessor(
     processorListener
 ) {
     /**
-     * Internal processor to estimate gravity from accelerometer sensor measurements.
+     * Internal processor that estimates gravity by low-pass filtering the accelerometer samples
+     * with the filter provided at construction.
      */
     override val gravityProcessor = AccelerometerGravityProcessor(accelerometerAveragingFilter)
 
     /**
-     * Processes provided synced measurement to estimate fused leveled absolute attitude.
+     * Processes a synced accelerometer and magnetometer measurement to estimate the absolute
+     * attitude, updating `fusedAttitude` and notifying the listener.
      *
-     * @param syncedMeasurement synced measurement to be processed.
-     * @return true if a new leveled absolute attitude is processed, false otherwise.
+     * @param syncedMeasurement synced measurement with the accelerometer sample (m/s^2) and the
+     * magnetometer sample (microtesla), in ENU (as collected) or NED coordinates.
+     * @return `true` if a new attitude was estimated and notified; `false` if either sample is
+     * missing, the gravity filter produced no estimate (its first sample, a timestamp that does
+     * not advance, free fall) or no magnetometer sample has been accepted yet.
      */
     override fun process(
         syncedMeasurement: AccelerometerAndMagnetometerSyncedSensorMeasurement

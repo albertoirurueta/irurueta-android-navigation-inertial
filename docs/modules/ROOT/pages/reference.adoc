@@ -22,6 +22,97 @@ GitHub Pages by the CI workflow.
 |CI build: unit tests, Android Lint, Dokka, JaCoCo coverage conversion and published unit-test results.
 |===
 
+== Packages and their documentation
+
+Every package of the `lib` module (relative to `com.irurueta.android.navigation.inertial`) has a description in the
+API documentation (`lib/module.md`) and a page that explains how its classes work.
+
+[cols="2,3,3",options="header"]
+|===
+|Package
+|Contents
+|Explained in
+
+|(root)
+|Location, permission and sensor-availability services, `GravityHelper`, `ENUtoNEDConverter`, `QuaternionHelper`,
+`DisplayOrientationHelper`.
+|xref:architecture.adoc[Architecture], xref:conventions.adoc[Conventions]
+
+|`collectors`
+|Single-sensor and synced sensor collectors, `SyncPolicy`, `SensorDelay`.
+|xref:sensor-collectors.adoc[Sensor collectors]
+
+|`collectors.measurements`
+|Measurement types, synced measurement types and sensor type enums.
+|xref:sensor-collectors.adoc[Sensor collectors], xref:conventions.adoc[Conventions]
+
+|`collectors.converters`
+|Converters from `SensorEvent` to measurements, between ENU and NED, to triads and to norms.
+|xref:conventions.adoc[Conventions]
+
+|`collectors.interpolators`
+|Interpolators the synced collectors use to align sensors in time.
+|xref:sensor-collectors.adoc[Sensor collectors]
+
+|`processors.attitude`
+|Gravity, leveling, geomagnetic, gyroscope, complementary and Kalman attitude processors.
+|xref:leveling.adoc[Leveling and geomagnetic attitude], xref:gyroscope-integration.adoc[Gyroscope integration],
+xref:complementary-attitude.adoc[Complementary attitude filter], xref:kalman-attitude.adoc[Kalman attitude filter]
+
+|`processors.attitude.kalman`
+|Predictor, correctors and noise integrators of the Kalman attitude filter.
+|xref:kalman-attitude.adoc[Kalman attitude filter]
+
+|`processors.filters`
+|Averaging filters that estimate gravity from accelerometer samples.
+|xref:leveling.adoc[Leveling and geomagnetic attitude]
+
+|`processors.correction`
+|`MeasurementCorrector`, which applies a `CalibrationResult` to raw measurements.
+|xref:calibration-application.adoc[Applying a calibration], xref:calibrators.adoc#correction[Calibrators]
+
+|`processors.pose`
+|`LocalPoseProcessor`, `PoseErrorStateKalmanFilter` and `PoseFilterSettings`.
+|xref:pose-mechanisation.adoc[Pose mechanisation], xref:pose-error-state-filter.adoc[Pose error-state Kalman filter]
+
+|`processors.pose.zupt`
+|`StationarityDetector` and `StationarityDetectorSettings`.
+|xref:stationarity-zero-updates.adoc[Stationarity detection and zero updates]
+
+|`estimators.attitude`
+|Attitude estimators.
+|xref:attitude-estimators.adoc[Attitude estimators]
+
+|`estimators.pose`
+|`LocalPoseEstimator`.
+|xref:pose-estimators.adoc[Pose estimators]
+
+|`calibration`
+|Static interval calibrators and `CalibrationResult`.
+|xref:calibration.adoc[Calibration], xref:calibrators.adoc[Calibrators],
+xref:calibration-application.adoc[Applying a calibration]
+
+|`calibration.builder`
+|Internal builders of the upstream calibrators.
+|xref:calibrators.adoc#builders[Calibrators, builders]
+
+|`calibration.intervals`
+|Interval detectors.
+|xref:static-interval-detection.adoc[Static interval detection]
+
+|`calibration.intervals.measurements`
+|Generators of calibration measurements from the detected intervals.
+|xref:static-interval-detection.adoc#generators[From intervals to calibration measurements]
+
+|`calibration.noise`
+|Noise and norm estimators, `StopMode` and `SensorNoiseProfile`.
+|xref:noise-estimation.adoc[Noise estimation]
+|===
+
+The figures measured for these algorithms, and what is not measured, are in
+xref:performance-and-limits.adoc[Measured performance and limits]; classes of earlier versions that no longer exist
+are in xref:migration.adoc[Migration].
+
 == Links of interest
 
 [cols="1,3",options="header"]
@@ -48,7 +139,8 @@ GitHub Pages by the CI workflow.
 
 |P. D. Groves, _Principles of GNSS, Inertial, and Multisensor Integrated Navigation Systems_, 2nd ed., Artech House, 2013.
 |Attitude representation and integration (sections 5.2 to 5.4, eq. 5.7), leveling and alignment (5.6), accelerometer
-specific force (eq. 5.100), zero-velocity updates (15.3).
+specific force (eq. 5.100), sensor error models (4.4), INS error-state Kalman filter (chapter 14), zero-velocity
+updates (15.3). Each algorithm page cites the equations it uses.
 
 |R. Mahony, T. Hamel, J.-M. Pflimlin, "Nonlinear Complementary Filters on the Special Orthogonal Group", _IEEE
 Transactions on Automatic Control_ 53(5), 2008.

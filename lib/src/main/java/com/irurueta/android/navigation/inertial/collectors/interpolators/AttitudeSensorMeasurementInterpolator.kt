@@ -22,7 +22,19 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * Interpolates attitude measurements.
+ * Interpolates attitude measurements at a target timestamp between two buffered samples.
+ *
+ * The attitude quaternion is interpolated spherically (`Quaternion.slerp` of irurueta-geometry)
+ * with the factor clamped to [0, 1], which follows the shortest rotation between both attitudes
+ * at constant angular speed and keeps unit norm. `slerp` (irurueta-geometry 1.6.2) normalizes
+ * both input quaternions in place, so the buffered measurements are modified, and allocates a
+ * temporary quaternion when the two attitudes have opposite signs. The heading accuracy is
+ * interpolated linearly when both measurements have it, and is null otherwise.
+ * The accuracy, sensor type and coordinate system of the result are taken from the first
+ * measurement, and its timestamp is the target timestamp.
+ *
+ * @see "Sensor collectors" page (sensor-collectors.adoc, section "Interpolation of each sensor") of
+ * the documentation site.
  */
 class AttitudeSensorMeasurementInterpolator() :
     SensorMeasurementInterpolator<AttitudeSensorMeasurement>() {

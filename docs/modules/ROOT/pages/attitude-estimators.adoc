@@ -19,106 +19,161 @@ the same pattern:
 
 == Choosing an estimator
 
-[cols="3,2,4",options="header"]
+Start from what the application needs, then check the sensors the device has
+(`SensorAvailabilityService`, see xref:architecture.adoc[Architecture]):
+
+[mermaid]
+....
+flowchart TD
+    Q1{"Heading needed?"} -- "no: roll and pitch only" --> LEV["LevelingEstimator"]
+    Q1 -- "yes" --> Q2{"Absolute heading\n(respect to north)?"}
+    Q2 -- "no: relative to the start" --> Q3{"Gyroscope only?"}
+    Q3 -- "yes" --> GYR["RelativeGyroscopeAttitudeEstimator\n(drifts)"]
+    Q3 -- "no: tilt corrected with gravity" --> REL["ComplementaryAttitudeEstimator (TILT_ONLY)\nKalmanAbsoluteAttitudeEstimator (useMagnetometer = false)"]
+    Q2 -- "yes" --> Q4{"Gyroscope available?"}
+    Q4 -- "no" --> GEO["GeomagneticAttitudeEstimator\n(noisy, no gyroscope)"]
+    Q4 -- "yes" --> ABS["ComplementaryAttitudeEstimator (TILT_AND_HEADING)\nKalmanAbsoluteAttitudeEstimator\nAttitudeEstimator (Android rotation vector)"]
+....
+
+[cols="3,2,4,2",options="header"]
 |===
 |Estimator
 |Sensors
-|What it estimates
+|What it estimates and when to use it
+|Algorithm
 
 |`LevelingEstimator`
 |Accelerometer or gravity
-|Roll and pitch only (no yaw). May become unreliable when the device is vertical (pitch close to 90 degrees).
+|Roll and pitch only (no yaw), from the direction of gravity. Use it when the device is at rest or moves gently and no
+heading is needed. Linear acceleration is read as tilt.
+|xref:leveling.adoc[Leveling and geomagnetic attitude]
 
 |`RelativeGyroscopeAttitudeEstimator`
 |Gyroscope
-|Attitude relative to the start attitude, by integrating gyroscope data (Euler or Runge-Kutta step, `stepType`).
+|Attitude relative to the start attitude, by integrating the gyroscope (`stepType`: Euler or Runge-Kutta). Smooth and
+immune to acceleration and magnetic disturbances, but it drifts at the rate of the gyroscope bias: use it for seconds,
+or as a building block.
+|xref:gyroscope-integration.adoc[Gyroscope integration]
 
 |`GeomagneticAttitudeEstimator`
 |Accelerometer or gravity + magnetometer
-|Leveled absolute attitude: roll and pitch from accelerometer/gravity, yaw from the magnetometer. No gyroscope.
+|Leveled absolute attitude: roll and pitch from gravity, yaw from the magnetometer. No gyroscope, so it does not drift
+but it is noisy and follows every acceleration and magnetic disturbance. Use it on devices without a gyroscope.
+|xref:leveling.adoc[Leveling and geomagnetic attitude]
 
 |`ComplementaryAttitudeEstimator`
 |Accelerometer or gravity + gyroscope (+ magnetometer in `TILT_AND_HEADING` mode)
-|Attitude from a complementary filter (see xref:complementary-attitude.adoc[Complementary attitude filter]): the gyroscope increment is applied on the right of the attitude quaternion and
-the tilt (and optionally the heading) is corrected with time constants (`tiltTimeConstant`, `headingTimeConstant`).
+|The gyroscope integration corrected towards gravity (`TILT_ONLY`: relative heading) and towards the magnetic field
+(`TILT_AND_HEADING`, the default: absolute heading), with time constants. The simplest fused estimator, with few
+parameters; it estimates no bias.
+|xref:complementary-attitude.adoc[Complementary attitude filter]
 
 |`KalmanAbsoluteAttitudeEstimator`
 |Accelerometer + gyroscope (+ magnetometer when `useMagnetometer` is `true`, the default)
-|Attitude from an error-state Kalman filter (see xref:kalman-attitude.adoc[Kalman attitude filter]). Absolute attitude with the magnetometer; with `useMagnetometer = false` the same filter gives a leveled relative attitude (arbitrary heading, zero at start). It also publishes the estimated gyroscope and accelerometer biases and the covariances. Replaces the removed `KalmanRelativeAttitudeEstimator`.
+|An error-state Kalman filter. Absolute attitude with the magnetometer; with `useMagnetometer = false` the same filter
+gives a leveled attitude with an arbitrary heading (zero at start). It also publishes the estimated gyroscope and
+accelerometer biases and the covariances. Use it when the biases or an uncertainty are needed.
+|xref:kalman-attitude.adoc[Kalman attitude filter]
 
 |`AttitudeEstimator`
 |Android rotation vector sensors
-|Absolute attitude with `AttitudeSensorType.ABSOLUTE_ATTITUDE` (Android combines accelerometer and magnetometer), or
-leveled attitude with arbitrary yaw with `AttitudeSensorType.RELATIVE_ATTITUDE` (no magnetometer).
+|The attitude Android fuses itself, converted to NED: absolute with `AttitudeSensorType.ABSOLUTE_ATTITUDE` (the
+default), or leveled with an arbitrary yaw with `AttitudeSensorType.RELATIVE_ATTITUDE` (no magnetometer). The algorithm
+is the vendor's and is not documented here; it is the reference the sample app compares the others with.
+|xref:conventions.adoc[Conventions] (frame conversion only)
 |===
+
+How the fused estimators compare in simulation, and what has not been measured on a device, is in
+xref:performance-and-limits.adoc#attitude[Measured performance and limits]. Classes of earlier versions that no longer
+exist are listed with their replacements in xref:migration.adoc[Migration].
 
 == Common options
 
+`sensorDelay`:: requested sensor rate. The default is `SensorDelay.GAME` for `ComplementaryAttitudeEstimator`,
+`GeomagneticAttitudeEstimator`, `LevelingEstimator` and `KalmanAbsoluteAttitudeEstimator`, and `SensorDelay.FASTEST`
+for `RelativeGyroscopeAttitudeEstimator` and `AttitudeEstimator`.
 `useAccelerometer`:: `true` (default) to estimate gravity from the accelerometer, `false` to use the Android gravity
-sensor for leveling.
+sensor (leveling, geomagnetic and complementary estimators).
 `accelerometerSensorType`, `gyroscopeSensorType`, `magnetometerSensorType`:: calibrated or uncalibrated variants;
-the uncalibrated ones are the default.
-
+the uncalibrated ones are the default, and the bias Android reports with them is subtracted (see
+xref:conventions.adoc[Conventions]). `RelativeGyroscopeAttitudeEstimator` names its single sensor type `sensorType`.
 `calibration`:: optional `CalibrationResult` (`null` by default) applied to the raw sensor values of the estimator,
-replacing the Android bias. The attitude estimators apply it immediately, and `KalmanAbsoluteAttitudeEstimator` takes the
-measured noise through the `fromCalibration(...)` factory. In simulation it reduces the attitude error at rest from about
-5.9 to 0.7 degrees; device results are _not measured_. See xref:calibration-application.adoc[Applying a calibration].
-`accelerometerAveragingFilter`:: filter used to obtain gravity from accelerometer samples when `useAccelerometer` is
-`true`: `LowPassAveragingFilter` (default, first-order IIR), `MeanAveragingFilter` (FIR mean) or
-`MedianAveragingFilter`.
-`location`:: optional device location. When provided, gravity is computed for that location (`GravityHelper`);
-otherwise default Earth gravity is used.
-`adjustGravityNorm`:: adjusts the gravity norm to the standard one, or to the norm at the provided location. Without
-a location it should only be enabled close to sea level.
-`useWorldMagneticModel`, `worldMagneticModel`, `timestamp`:: for geomagnetic estimators, adjust the yaw angle by the
-magnetic declination given by the World Magnetic Model at the provided location and timestamp.
-`tiltTimeConstant`, `headingTimeConstant`, `stepType`, `accelerationGate`, `magnetometerNormTolerance`:: tuning of the
-`ComplementaryAttitudeEstimator` (time constants in seconds, gyroscope integration step, gates).
+replacing the Android bias. It can only be set while the estimator is stopped (`IllegalStateException` while running),
+and a result solved with other sensor types is rejected (`IllegalArgumentException`). `AttitudeEstimator` has no such
+property. See xref:calibration-application.adoc[Applying a calibration].
+`accelerometerAveragingFilter`:: filter used by the leveling and geomagnetic estimators to obtain gravity from
+accelerometer samples when `useAccelerometer` is `true`: `LowPassAveragingFilter` (default), `MeanAveragingFilter` or
+`MedianAveragingFilter`; their equations are in xref:leveling.adoc[Leveling and geomagnetic attitude].
+`location`:: optional device location. When provided, the leveling, geomagnetic and Kalman estimators use the gravity
+norm at that location (upstream `NEDGravityEstimator`); otherwise the standard gravity is used. The complementary
+estimator always gates on the standard gravity and uses the location only for the World Magnetic Model.
+`adjustGravityNorm`:: (leveling and geomagnetic estimators) adjusts the gravity norm to the standard one, or to the
+norm at the provided location. Without a location it should only be enabled close to sea level.
+`useWorldMagneticModel`, `worldMagneticModel`, `timestamp`:: for the geomagnetic and complementary estimators, refer
+the yaw angle to true north with the magnetic declination of the World Magnetic Model at `location` and `timestamp`
+(`false` by default). `KalmanAbsoluteAttitudeEstimator` refers to true north whenever it has a `location`.
+`estimateEulerAngles`, `estimateCoordinateTransformation`:: whether the listener also receives the Euler angles
+(default `true`) and a `CoordinateTransformation` (default `false`); they are `null` otherwise.
 
-Default sampling rate is `SensorDelay.GAME` for `ComplementaryAttitudeEstimator`, `GeomagneticAttitudeEstimator`,
-`LevelingEstimator` and `KalmanAbsoluteAttitudeEstimator`; the other attitude estimators default to
-`SensorDelay.FASTEST`.
+The parameters of each algorithm (time constants, gates, noise densities), with their defaults and effect, are in the
+parameter table of its algorithm page.
 
-== Low-pass averaging filter
+== Usage
 
-The default `LowPassAveragingFilter` is a first-order IIR filter that follows
+Every snippet assumes a `Context` named `context`. Listeners run on the collector thread.
 
-[stem]
-++++
-y_k = a \, x_k + b \, y_{k-1}, \qquad a = 1 - b
-++++
+=== Leveling
 
-where stem:[x_k] is the new accelerometer sample and stem:[y_k] the estimated gravity.
+[source,kotlin]
+----
+val estimator = LevelingEstimator(
+    context,
+    levelingAvailableListener = { _, attitude, timestamp, roll, pitch, _ ->
+        // attitude: Quaternion respect to NED holding roll and pitch only; angles in radians
+    }
+)
+estimator.start()
+// ...
+estimator.stop()
+----
 
-== Kalman estimators
+=== Relative gyroscope attitude
 
-`KalmanAbsoluteAttitudeEstimator` wraps `KalmanAbsoluteAttitudeProcessor`, which uses a gyroscope predictor and
-accelerometer (and, with `useMagnetometer`, magnetometer) correctors from `processors.attitude.kalman`; the algorithm is
-described in xref:kalman-attitude.adoc[Kalman attitude filter]. It accepts noise parameters that can be obtained during
-calibration or with the noise estimators (see xref:calibration.adoc[Calibration]):
+[source,kotlin]
+----
+val estimator = RelativeGyroscopeAttitudeEstimator(
+    context,
+    stepType = RelativeGyroscopeAttitudeProcessor.StepType.RUNGE_KUTTA, // default
+    attitudeAvailableListener = { _, attitude, timestamp, roll, pitch, yaw, _ ->
+        // attitude relative to the attitude at start()
+    }
+)
+estimator.start()
+----
 
-* `gyroscopeNoisePsd` -- gyroscope noise PSD (Power Spectral Density);
-* `gyroscopeBiasNoisePsd`, `accelerometerBiasNoisePsd` -- random walks of the estimated biases, in (rad/s)²/s and
-  (m/s²)²/s (default 1e-8 both);
-* `accelerometerNoiseStandardDeviation` -- in m/s², for one sample at 50 Hz (the filter scales it with the sample rate);
-* `magnetometerNoiseStandardDeviation` -- in Tesla (used only with the magnetometer);
-* `useMagnetometer` -- `true` (default) for absolute attitude, `false` for relative attitude; the estimator then reports
-  `SensorType.RELATIVE_ATTITUDE` and does not request the magnetometer;
-* `estimateEulerAngles`, `estimateCoordinateTransformation`, `estimateCovariances` -- whether to compute them.
+=== Geomagnetic attitude
 
-The absolute attitude is referred to true north when a `location` is provided and to magnetic north otherwise. Without
-magnetometer the reported yaw variance is not meaningful (the heading error is not tracked).
-The attitude listener also receives the estimated gyroscope bias (rad/s) and accelerometer bias (m/s²) as 3x1 matrices.
-`minimumUnreliableDurationSeconds` and the unreliable-state logic were removed. The estimator is
-*not* source compatible with older versions: `KalmanRelativeAttitudeEstimator` no longer exists.
+[source,kotlin]
+----
+val estimator = GeomagneticAttitudeEstimator(
+    context,
+    location = location,          // optional: needed for the declination
+    useWorldMagneticModel = true, // yaw respect to true north
+    attitudeAvailableListener = { _, attitude, timestamp, roll, pitch, yaw, _ ->
+        // absolute attitude respect to NED
+    }
+)
+estimator.start()
+----
 
-== Example
+=== Complementary filter
 
 [source,kotlin]
 ----
 val estimator = ComplementaryAttitudeEstimator(
     context,
-    location = location,                  // optional
+    mode = ComplementaryAttitudeProcessor.Mode.TILT_AND_HEADING, // default; TILT_ONLY needs no magnetometer
+    location = location,                                         // optional
     useWorldMagneticModel = true,
     attitudeAvailableListener = { _, attitude, timestamp, roll, pitch, yaw, _ ->
         // attitude respect to NED
@@ -126,3 +181,59 @@ val estimator = ComplementaryAttitudeEstimator(
 )
 estimator.start()
 ----
+
+`tiltTimeConstant`, `headingTimeConstant`, `stepType`, `accelerationGate` and `magnetometerNormTolerance` tune the
+filter; see xref:complementary-attitude.adoc[Complementary attitude filter].
+
+=== Kalman filter
+
+[source,kotlin]
+----
+val estimator = KalmanAbsoluteAttitudeEstimator(
+    context,
+    location = location,    // optional: true north instead of magnetic north
+    useMagnetometer = true, // false: relative attitude, the magnetometer is not requested
+    attitudeAvailableListener = { _, attitude, timestamp, roll, pitch, yaw, _,
+                                  quaternionCovariance, eulerAnglesCovariance,
+                                  gyroscopeBias, accelerometerBias ->
+        // gyroscopeBias (rad/s) and accelerometerBias (m/s²) are 3x1 matrices;
+        // the covariances are null when estimateCovariances is false
+    }
+)
+estimator.start()
+----
+
+The noise parameters (`gyroscopeNoisePsd`, `accelerometerNoiseStandardDeviation`,
+`magnetometerNoiseStandardDeviation`, `gyroscopeBiasNoisePsd`, `accelerometerBiasNoisePsd`) are constructor arguments;
+their units, defaults and effect are in xref:kalman-attitude.adoc[Kalman attitude filter], and they can be measured
+with the noise estimators (xref:noise-estimation.adoc[Noise estimation]). Without magnetometer the estimator reports
+`SensorType.RELATIVE_ATTITUDE` and the reported yaw variance is not meaningful.
+
+To use a stored calibration together with its measured noise, build the estimator with the factory, which takes the
+noise values the profile has and the processor defaults for the rest:
+
+[source,kotlin]
+----
+val estimator = KalmanAbsoluteAttitudeEstimator.fromCalibration(context, calibrationResult)
+----
+
+=== Android rotation vector
+
+[source,kotlin]
+----
+val estimator = AttitudeEstimator(
+    context,
+    attitudeSensorType = AttitudeSensorType.ABSOLUTE_ATTITUDE,
+    attitudeAvailableListener = { _, attitude, timestamp, headingAccuracy, roll, pitch, yaw, _ ->
+        // headingAccuracy in radians, null when Android does not report it
+    }
+)
+estimator.start()
+----
+
+== Limits
+
+* Every fused estimator reads sustained linear acceleration as tilt, and an estimator without magnetometer has no
+  absolute heading. The limits of each algorithm are on its page.
+* None of the estimators has been validated on a device; see
+  xref:performance-and-limits.adoc#attitude[Measured performance and limits].

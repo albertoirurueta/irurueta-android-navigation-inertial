@@ -1,0 +1,424 @@
+= Noise estimation
+:stem: latexmath
+
+NOTE: This documentation was generated with the assistance of AI. Please report any inaccuracies.
+
+The filters of the library need to know how noisy each sensor is: the pose filter and the Kalman attitude filter weigh
+their models with it, and the stationarity detector derives its thresholds from it. The `calibration.noise` package
+measures that noise on the device, while it lies at rest, and `SensorNoiseProfile` carries the result to the filters.
+
+This page explains what is measured, the equations, the parameters and the limits. For how the profile is stored in a
+`CalibrationResult` and applied to an estimator see xref:calibration-application.adoc[Applying a calibration]; for
+frames, signs and units see xref:conventions.adoc[Conventions].
+
+== Problem
+
+A sensor at rest measures a constant (the reaction to gravity, a zero angular speed, the local magnetic field) plus a
+bias and noise. Over the few seconds of an estimation the bias is constant, so:
+
+* the *mean* of the samples is the constant plus the bias;
+* the *variance* of the samples is the variance of the noise, stem:[\sigma^2].
+
+The package accumulates both, sample by sample and without storing the samples, together with the mean interval
+between samples, which is needed to turn the variance into a power spectral density (PSD) that does not depend on the
+sample rate.
+
+Nothing here separates noise from motion: any movement, vibration or change of the magnetic field during the
+estimation is counted as noise. The device must be static.
+
+== Classes
+
+[cols="2,3",options="header"]
+|===
+|Class
+|Role
+
+|`BaseAccumulatedProcessor`
+|Common logic of every processor: sample count, first and last timestamp, the mean interval between samples and the
+stop rule (`StopMode`).
+
+|`AccumulatedTriadProcessor`
+|Statistics of a three-axis measurement, per axis. Subclasses: `AccelerometerNoiseProcessor`,
+`GyroscopeNoiseProcessor`, `MagnetometerNoiseProcessor`.
+
+|`AccumulatedMeasurementProcessor`
+|Statistics of a scalar, the norm of a measurement. Subclasses: `AccelerometerNormProcessor`, `GravityNormProcessor`,
+`GyroscopeNormProcessor`, `MagnetometerNormProcessor`.
+
+|`AccumulatedTriadEstimator`
+|Wires a sensor collector to an `AccumulatedTriadProcessor` and notifies listeners. Subclasses:
+`AccelerometerNoiseEstimator`, `GyroscopeNoiseEstimator`, `MagnetometerNoiseEstimator`.
+
+|`AccumulatedMeasurementEstimator`
+|Wires a sensor collector to an `AccumulatedMeasurementProcessor`. Subclasses: `AccelerometerNormEstimator`,
+`GravityNormEstimator`, `GyroscopeNormEstimator`, `MagnetometerNormEstimator`.
+
+|`SensorNoiseProfile`
+|Immutable result: standard deviation per sample and PSD of each sensor, with the conversions to filter settings.
+|===
+
+The processors have no Android sensor access and can be fed with recorded or simulated measurements; the estimators
+add the collector and the lifecycle (`start()`, `stop()`, listeners). The running statistics themselves are computed by
+the upstream classes of `irurueta-navigation-inertial` (`AccumulatedTriadNoiseEstimator`,
+`AccumulatedMeasurementNoiseEstimator` and `TimeIntervalEstimator`); the equations below are the ones of that code.
+
+== Inputs and outputs
+
+[cols="2,2,3",options="header"]
+|===
+|Sensor
+|Input
+|What the processor accumulates
+
+|Accelerometer
+|`AccelerometerSensorMeasurement`, m/s², device frame
+|Triad: the specific force converted to the body frame (NED axes). Norm: its magnitude.
+
+|Gyroscope
+|`GyroscopeSensorMeasurement`, rad/s, device frame
+|Triad: the angular speed converted to the body frame. Norm: its magnitude.
+
+|Magnetometer
+|`MagnetometerSensorMeasurement`, microtesla, device frame
+|Triad: the field converted to the body frame and to *tesla*. Norm: its magnitude, in tesla.
+
+|Gravity
+|`GravitySensorMeasurement`, m/s²
+|Norm only (`GravityNormEstimator`): the magnitude of the Android gravity sensor.
+|===
+
+* The triad processors convert every sample with `toNed()` before accumulating it, so `x`, `y` and `z` in the results
+  are the body axes of xref:conventions.adoc[Conventions], not the Android device axes. A norm does not depend on the
+  axes, so the norm processors do not convert.
+* Timestamps are the sensor timestamps in nanoseconds; intervals are reported in seconds.
+* The estimators use the *uncalibrated* sensor types by default. The value that is accumulated is the measurement
+  minus the bias (or hard iron) that Android reports with it, `uncalibrated - bias`. A constant bias does not change
+  the variance; a bias that Android updates during the estimation does, and is counted as noise.
+
+Outputs, available once the estimation has completed (`resultAvailable`); before that the getters return `null` (or
+`false` for the variants that fill a result instance):
+
+[cols="2,3",options="header"]
+|===
+|Output
+|Meaning
+
+|`averageX`, `averageY`, `averageZ`, `averageTriad`, `averageNorm`
+|Mean per axis, and the norm of the mean vector. For the norm processors `averageNorm` is the mean of the norms.
+
+|`varianceX`, `varianceY`, `varianceZ` (triad), `normVariance` (norm)
+|Variance, in the squared unit of the sensor.
+
+|`standardDeviationX`, `standardDeviationY`, `standardDeviationZ`, `standardDeviationTriad`
+|Standard deviation per axis.
+
+|`standardDeviationNorm`, `averageStandardDeviation`
+|Norm and mean of the three standard deviations (triad). `normStandardDeviation` for the norm processors.
+
+|`psdX`, `psdY`, `psdZ`, `rootPsdX`, `rootPsdY`, `rootPsdZ`
+|PSD per axis and its square root.
+
+|`averageNoisePsd`, `noiseRootPsdNorm`
+|Mean of the three PSDs, and the square root of their sum. `psd` and `rootPsd` for the norm processors.
+
+|`averageTimeInterval`, `timeIntervalVariance`, `timeIntervalStandardDeviation`
+|Statistics of the interval between samples, in seconds.
+
+|`numberOfProcessedMeasurements`, `elapsedTimeNanos`
+|Number of samples used and time between the first and last sample.
+
+|`resultUnreliable`
+|`true` if Android reported the sensor as unreliable at any moment.
+|===
+
+== Equations
+
+=== Running mean and variance
+
+With stem:[n] samples already accumulated, mean stem:[\mu_n] and variance stem:[s_n^2] (both zero at the start), a new
+sample stem:[x] updates them as
+
+[stem]
+++++
+\mu_{n+1} = \frac{n}{n+1}\,\mu_n + \frac{x}{n+1}, \qquad
+s_{n+1}^2 = \frac{n}{n+1}\,s_n^2 + \frac{(x - \mu_{n+1})^2}{n+1}
+++++
+
+The triad processors apply this to each axis independently. The mean is exact. The variance uses the mean already
+updated with the new sample and divides by the number of samples, so it is slightly below the unbiased sample variance
+for a short run; the difference vanishes as the number of samples grows. The standard deviation is
+stem:[\sigma = \sqrt{s^2}].
+
+The combined values of a triad are
+
+[stem]
+++++
+\lVert\mu\rVert = \sqrt{\mu_x^2 + \mu_y^2 + \mu_z^2}, \qquad
+\sigma_{norm} = \sqrt{\sigma_x^2 + \sigma_y^2 + \sigma_z^2}, \qquad
+\bar\sigma = \frac{\sigma_x + \sigma_y + \sigma_z}{3}
+++++
+
+returned as `averageNorm`, `standardDeviationNorm` and `averageStandardDeviation`.
+
+=== Interval between samples
+
+The mean interval stem:[\tau] between samples is accumulated with the same recursion over the differences of
+successive timestamps. With stem:[N] samples at times stem:[t_0 \dots t_{N-1}], the value the code returns as
+`averageTimeInterval` is
+
+[stem]
+++++
+\tau = \frac{t_{N-1} - t_1}{N - 1}
+++++
+
+The first timestamp is only used as the time origin and the first difference enters the recursion as if one sample
+were already accumulated, so the result is stem:[(N-2)/(N-1)] times the true mean interval: 0.1 % low for the default
+1000 samples, more for very short runs.
+
+=== Power spectral density
+
+White noise of variance stem:[\sigma^2] per sample, sampled every stem:[\tau] seconds, has the PSD (Groves eq. 14.83)
+
+[stem]
+++++
+S = \sigma^2\,\tau
+++++
+
+in unit² · s: m²/s³ for the accelerometer, rad²/s for the gyroscope, T² · s for the magnetometer. The processors
+compute it per axis when the estimation completes, with the measured stem:[\tau], and combine the axes as
+
+[stem]
+++++
+\bar S = \frac{S_x + S_y + S_z}{3}, \qquad \sqrt{S}_{norm} = \sqrt{S_x + S_y + S_z}
+++++
+
+(`averageNoisePsd` and `noiseRootPsdNorm`).
+
+The two representations answer different questions:
+
+* stem:[\sigma] is the noise of *one sample*. It grows with the sample rate (for white noise,
+  stem:[\sigma = \sqrt{S/\tau}]), so a value measured at one sensor delay is not valid at another.
+* stem:[S] does not depend on the rate. A filter that integrates the sensor over stem:[\tau] uses it to build its
+  process noise, whatever stem:[\tau] is at run time.
+
+This holds for white noise. If the device or Android low-pass filters the sensor, stem:[\sigma^2 \tau] measured at two
+rates differs, and the PSD should be measured at the sensor delay later used as well.
+
+== Data flow
+
+[mermaid]
+....
+flowchart TD
+    SEN["Sensor collector\n(device at rest)"] --> EST["Noise estimator\nAccumulatedTriadEstimator"]
+    EST --> NED["toNed(): device axes to body axes"]
+    NED --> TRI["Triad minus Android bias\n(SI units)"]
+    TRI --> ACC["Running mean and variance\nper axis"]
+    SEN -- "timestamp" --> TIM["Mean interval between samples"]
+    ACC --> STOP{"StopMode\nreached?"}
+    TIM --> STOP
+    STOP -- "no" --> SEN
+    STOP -- "yes" --> PSD["PSD = variance x interval"]
+    PSD --> RES["Results available\nonEstimationCompleted"]
+    RES --> PRO["SensorNoiseProfile.fromEstimators"]
+    PRO --> PF["PoseFilterSettings\n(PSD)"]
+    PRO --> SD["StationarityDetectorSettings\n(standard deviation)"]
+    PRO --> KA["KalmanNoiseParameters\n(gyroscope PSD, other standard deviations)"]
+....
+
+== Stopping: `StopMode`
+
+After each sample the processor checks whether the estimation is complete:
+
+[cols="2,4",options="header"]
+|===
+|`StopMode`
+|Complete when
+
+|`MAX_SAMPLES_ONLY`
+|`numberOfProcessedMeasurements >= maxSamples`.
+
+|`MAX_DURATION_ONLY`
+|The time between the first and the current sample, in whole milliseconds, is at least `maxDurationMillis`.
+
+|`MAX_SAMPLES_OR_DURATION` (default)
+|Either of the two, whichever comes first.
+|===
+
+The duration is measured with the sensor timestamps, not with a clock: if the sensor stops delivering samples the
+estimation never completes and must be stopped with `stop()`.
+
+When complete, the processor stores the mean interval so the PSDs can be computed, sets `resultAvailable` and returns
+`true`; the estimator then stops its collector and calls `OnEstimationCompletedListener`. `start()` resets the
+statistics, so an estimator can be run again.
+
+== Parameters
+
+The values are constructor arguments of the processors and of the estimators; they cannot be changed afterwards.
+
+[cols="2,3,2,3,2",options="header"]
+|===
+|Name
+|Meaning
+|Default
+|Effect
+|Where it is set
+
+|`maxSamples`
+|Number of samples that completes the estimation.
+|`1000` (`BaseAccumulatedProcessor.DEFAULT_MAX_SAMPLES`)
+|More samples give a less noisy variance, and take longer. Must not be negative.
+|Processor and estimator constructors
+
+|`maxDurationMillis`
+|Duration that completes the estimation, in milliseconds.
+|`20000` (`BaseAccumulatedProcessor.DEFAULT_MAX_DURATION_MILLIS`)
+|Bounds the time on a slow sensor. Must not be negative.
+|Processor and estimator constructors
+
+|`stopMode`
+|Which of the two limits applies.
+|`StopMode.MAX_SAMPLES_OR_DURATION`
+|See the table above.
+|Processor and estimator constructors
+
+|`sensorDelay`
+|Sample rate requested from Android.
+|`SensorDelay.FASTEST`
+|Sets the rate at which stem:[\sigma] is valid. Use the delay later used by the pose or attitude estimator.
+|Estimator constructor
+
+|`sensorType`
+|Android sensor used.
+|`ACCELEROMETER_UNCALIBRATED`, `GYROSCOPE_UNCALIBRATED`, `MAGNETOMETER_UNCALIBRATED`
+|With an uncalibrated type the bias (or hard iron) reported by Android in each sample is subtracted before
+accumulating. The gravity norm estimator has no sensor type.
+|Estimator constructor
+
+|`completedListener`
+|Called once when the estimation completes.
+|`null`
+|Read the results from within it.
+|Estimator constructor or property
+
+|`unreliableListener`
+|Called when Android reports the sensor accuracy as unreliable.
+|`null`
+|The estimation continues; `resultUnreliable` stays `true`.
+|Estimator constructor or property
+|===
+
+With the defaults the estimation ends after 1000 samples or 20 s of samples, whichever comes first.
+
+== `SensorNoiseProfile`
+
+`SensorNoiseProfile` holds, for the accelerometer, gyroscope and magnetometer, the standard deviation of one sample
+(m/s², rad/s, T) and the PSD (m²/s³, rad²/s, T² · s). Every value is optional: `null`, not finite or not positive means
+"not measured".
+
+`SensorNoiseProfile.fromEstimators(accelerometerNoiseEstimator, gyroscopeNoiseEstimator, magnetometerNoiseEstimator)`
+fills it from the triad estimators, taking `averageStandardDeviation` (stem:[\bar\sigma]) and `averageNoisePsd`
+(stem:[\bar S]). An estimator that is `null`, has no result yet or is flagged unreliable is ignored and leaves its two
+values `null`. Because one is a mean of standard deviations and the other a mean of variances,
+stem:[\bar S \ne \bar\sigma^2 \tau] unless the three axes have the same noise.
+
+The profile is converted to the settings of each consumer; a missing value always keeps the default of the target.
+
+[cols="2,2,3",options="header"]
+|===
+|Method
+|Uses
+|Result
+
+|`toPoseFilterSettings(base)`
+|`accelerometerPsd`, `gyroscopePsd`
+|A copy of `base` (default `PoseFilterSettings()`) with `accelerometerNoisePsd` and `gyroscopeNoisePsd` replaced. The
+PSDs are copied without conversion. Defaults replaced: `1e-5` m²/s³ and `1e-7` rad²/s. See
+xref:pose-error-state-filter.adoc[Pose error-state Kalman filter].
+
+|`toStationarityDetectorSettings(base)`
+|`accelerometerStandardDeviation`, `gyroscopeStandardDeviation`
+|`StationarityDetectorSettings.fromNoise(...)` over `base`: the per-sample noise from which the detector derives its
+thresholds. Defaults replaced: `0.015` m/s² and `0.001` rad/s. The PSDs are not used, because converting them would
+need the sample interval. See xref:stationarity-zero-updates.adoc[Stationarity detection and zero updates].
+
+|`toKalmanNoiseParameters()`
+|`gyroscopePsd`, `accelerometerStandardDeviation`, `magnetometerStandardDeviation`
+|A `KalmanNoiseParameters` with `gyroscopeNoisePsd`, `accelerometerNoiseStandardDeviation` and
+`magnetometerNoiseStandardDeviation`. Defaults used for missing values: `1e-7` rad²/s, `0.015` m/s² and `0.5e-6` T
+(the constants of `KalmanAbsoluteAttitudeProcessor`). See xref:kalman-attitude.adoc[Kalman attitude filter].
+|===
+
+The settings classes also offer direct factories that skip the profile:
+`PoseFilterSettings.fromNoiseEstimators(...)` (mean of the three variances times `averageTimeInterval`, which is
+stem:[\bar S]; it throws `IllegalStateException` when an estimator has no result or is unreliable),
+`PoseFilterSettings.fromNoiseStandardDeviations(...)` and `PoseFilterSettings.noisePsd(...)` (stem:[S = \sigma^2 \tau]
+from values obtained elsewhere), and `StationarityDetectorSettings.fromEstimators(...)`, which additionally takes the
+expected gravity from the `averageNorm` of a `GravityNormEstimator`.
+
+=== How the profile reaches the filters
+
+* `LocalPoseEstimator`: when its `calibration` has a `noise` profile, the pose filter and stationarity detector
+  settings are derived from it *only if they were left at their defaults*; settings passed at construction are never
+  replaced.
+* `KalmanAbsoluteAttitudeEstimator`: its noise values are constructor arguments, so the companion factory
+  `fromCalibration(...)` reads them from the profile; a value given explicitly wins.
+
+Details and persistence are in xref:calibration-application.adoc[Applying a calibration].
+
+== Usage
+
+[source,kotlin]
+----
+val accelerometerNoise = AccelerometerNoiseEstimator(context, sensorDelay = SensorDelay.GAME)
+val gyroscopeNoise = GyroscopeNoiseEstimator(
+    context,
+    sensorDelay = SensorDelay.GAME,
+    completedListener = {
+        // called on the background thread of the sensor collector
+        val profile = SensorNoiseProfile.fromEstimators(accelerometerNoise, gyroscopeNoise)
+        val filterSettings = profile.toPoseFilterSettings()
+        val detectorSettings = profile.toStationarityDetectorSettings()
+    }
+)
+
+// with the device lying still
+accelerometerNoise.start()
+gyroscopeNoise.start()
+----
+
+`start()` throws `IllegalStateException` if the estimator is already running or the sensor is not available; in the
+second case the estimator is left stopped. Each estimator completes on its own, so build the profile when the last one
+has finished: `fromEstimators` ignores an estimator whose result is not available yet.
+
+== Assumptions and limits
+
+* *The device is static.* Motion, hand tremor and vibration are not distinguished from noise and inflate the result.
+  Nothing checks that the device was still.
+* *Noise at rest is a lower bound of the noise in use.* Vibration and hand tremor increase the effective noise
+  (Groves section 14.2.6), so a filter set with the values measured at rest can be overconfident; enlarge the converted
+  settings if so.
+* *White noise is assumed.* The PSD stem:[\sigma^2 \tau] is rate independent only for white noise; bias instability
+  and any filtering done by the device are not modelled. Over a long estimation the drift of the bias adds to the
+  variance.
+* *The standard deviation depends on the rate.* Measure at the sensor delay later used. The stationarity detector and
+  the accelerometer and magnetometer noise of the Kalman attitude filter take standard deviations, not PSDs.
+* *One value for the three axes.* The profile keeps the mean over the axes, because the filters assume the same noise
+  on every axis; a sensor with one noisier axis is under-represented on that axis.
+* *Magnetometer.* The variance includes any change of the surrounding field during the estimation.
+* *Short runs.* The variance and the mean interval are slightly low for few samples (see the equations).
+* *Unreliable flag.* `resultUnreliable` is set when Android reports an unreliable accuracy and is not cleared by a
+  later `start()`; create a new estimator to measure again.
+* *Benefit not measured on a device.* The drift figures of the documentation come from simulation (see
+  xref:stationarity-zero-updates.adoc[Stationarity detection and zero updates] and
+  xref:calibration-experiment.adoc[Calibration experiment]); whether measured noise improves attitude or pose on a
+  phone is _not measured on a device_. Every default the profile replaces is itself an unvalidated order of magnitude.
+
+== References
+
+* P. D. Groves, _Principles of GNSS, Inertial, and Multisensor Integrated Navigation Systems_, 2nd ed.: section 4.4.3
+  (random noise of inertial sensors), eq. 14.83 (white-noise PSD from the noise of one sample and the interval between
+  samples) and section 14.2.6 (effect of vibration on the noise to assume).
+* xref:conventions.adoc[Conventions], xref:calibration-application.adoc[Applying a calibration],
+  xref:calibration.adoc[Calibration], xref:stationarity-zero-updates.adoc[Stationarity detection and zero updates],
+  xref:pose-error-state-filter.adoc[Pose error-state Kalman filter] and
+  xref:kalman-attitude.adoc[Kalman attitude filter].

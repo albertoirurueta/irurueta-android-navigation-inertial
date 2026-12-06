@@ -60,6 +60,8 @@ import com.irurueta.units.AngularSpeed
  * @property generatedGyroscopeMeasurementListener listener to notify when a new gyroscope
  * calibration measurement is generated.
  * @property resetListener listener to notify when generator is restarted.
+ * @see "Static interval detection" page (static-interval-detection.adoc, section "From intervals to
+ * calibration measurements") of the documentation site.
  */
 class AccelerometerAndGyroscopeMeasurementGenerator(
     context: Context,
@@ -275,8 +277,9 @@ class AccelerometerAndGyroscopeMeasurementGenerator(
          * level is estimated so that static and dynamic periods can be detected.
          *
          * @param generator generator that raised the event.
-         * @param baseNoiseLevel base measurement noise level expressed in meters per squared second
-         * (m/s^2).
+         * @param baseNoiseLevel accelerometer base noise level measured during initialization. It
+         * is variance based (the norm of the per-axis variances), so it is expressed in (m/s^2)^2,
+         * the squared unit of the sensor.
          */
         fun onInitializationCompleted(
             generator: AccelerometerAndGyroscopeMeasurementGenerator,

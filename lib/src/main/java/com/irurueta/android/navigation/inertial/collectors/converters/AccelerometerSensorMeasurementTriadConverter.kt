@@ -25,6 +25,12 @@ import com.irurueta.units.AccelerationUnit
  * Conversion keeps into account any available sensor bias data, and preserves coordinates system.
  * Android defines uncalibrated = calibrated + bias, hence bias compensated values are obtained as
  * compensated = uncalibrated - bias.
+ * The triad is expressed in meters per squared second (m/s²). `convertRaw` keeps the reading as
+ * reported by the sensor, without subtracting anything.
+ *
+ * @see "Sensor collectors" page (sensor-collectors.adoc, section "Measurements and converters") of
+ * the documentation site.
+ * @see "Conventions" page (conventions.adoc) of the documentation site.
  */
 object AccelerometerSensorMeasurementTriadConverter :
     SensorMeasurementTriadConverter<AccelerometerSensorMeasurement, AccelerationTriad> {

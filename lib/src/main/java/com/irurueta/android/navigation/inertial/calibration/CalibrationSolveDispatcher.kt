@@ -37,6 +37,9 @@ import java.util.concurrent.TimeUnit
  * not considered in progress anymore, its events are not notified and its result is discarded,
  * so that a new solve can be started right away. A cancelled solve that has not begun is skipped;
  * one that is already executing cannot be interrupted and finishes silently.
+ *
+ * @see "Calibration" page (calibration.adoc, section "Solve thread and listener dispatch") of the
+ * documentation site.
  */
 internal class CalibrationSolveDispatcher {
 

@@ -25,6 +25,7 @@ import com.irurueta.units.TimeUnit
  * Base class containing common logic for all processors that accumulate measurements.
  *
  * @property stopMode Determines when this processor will consider its estimation completed.
+ * @see "Noise estimation" page (noise-estimation.adoc) of the documentation site.
  */
 abstract class BaseAccumulatedProcessor private constructor(
     val stopMode: StopMode = StopMode.MAX_SAMPLES_OR_DURATION
@@ -40,6 +41,7 @@ abstract class BaseAccumulatedProcessor private constructor(
      * before completion. This is only taken into account if using either
      * [StopMode.MAX_DURATION_ONLY] or [StopMode.MAX_SAMPLES_OR_DURATION].
      * @param stopMode Determines when this estimator will consider its estimation completed.
+     * @throws IllegalArgumentException if either [maxSamples] or [maxDurationMillis] is negative.
      */
     constructor(
         maxSamples: Int = DEFAULT_MAX_SAMPLES,
@@ -217,7 +219,14 @@ abstract class BaseAccumulatedProcessor private constructor(
     }
 
     /**
-     * Handles new timestamp.
+     * Handles the timestamp of a new measurement.
+     * Except for the first measurement, the time elapsed since the first one (in seconds) is added
+     * to the time interval estimator, from which the average interval between samples and its
+     * variance are obtained. The timestamp is also kept as the end timestamp, used to decide when
+     * the maximum duration is reached.
+     *
+     * @param timestamp timestamp of the measurement expressed in nanoseconds, in the time base of
+     * the sensor events.
      */
     protected fun handleTimestamp(timestamp: Long) {
         if (numberOfProcessedMeasurements > 0) {

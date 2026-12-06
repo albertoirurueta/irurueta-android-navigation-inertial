@@ -26,6 +26,19 @@ import com.irurueta.android.navigation.inertial.processors.attitude.RelativeGyro
  * Estimates relative attitude respect to start attitude by integrating gyroscope sensor data
  * without using any additional sensors.
  *
+ * How it works: each gyroscope sample is converted to NED body axes, compensated with the bias
+ * Android reports for the uncalibrated sensor type (or corrected with [calibration] when set),
+ * and integrated into the attitude quaternion with the selected step type. A gyroscope increment
+ * is a rotation of the body frame, so it multiplies on the right: `q_new = q ⊗ dq_body`
+ * (Groves eq. 5.7). The time step is the difference between consecutive sample timestamps, never
+ * a nominal rate. The attitude starts at the identity on every [start], and the first sample
+ * only provides the initial timestamp, so it produces no output.
+ *
+ * Limits: nothing observes the attitude, so every error of the measured rate accumulates and is
+ * never corrected. A residual bias `b` gives an attitude error that grows as `|b|·t`, and white
+ * noise an angle random walk. The result is relative to the attitude at start: it is not
+ * leveled and has no heading reference. Use a fused estimator to bound the drift.
+ *
  * Threading: estimators are driven by sensor collectors, which deliver events on their own
  * background thread, so listeners are notified on that thread and not on the main thread. Marshal
  * to the UI thread when updating views. Listeners and the running flag are safe to replace from
@@ -44,6 +57,9 @@ import com.irurueta.android.navigation.inertial.processors.attitude.RelativeGyro
  * available.
  * @param accuracyChangedListener listener to notify changes in accuracy.
  * @param stepType integration scheme used on each step (Runge-Kutta by default).
+ * @see "Attitude estimators" page (attitude-estimators.adoc) of the documentation site.
+ * @see "Gyroscope integration" page (gyroscope-integration.adoc) of the documentation site.
+ * @see "Conventions" page (conventions.adoc) of the documentation site.
  */
 class RelativeGyroscopeAttitudeEstimator(
     context: Context,

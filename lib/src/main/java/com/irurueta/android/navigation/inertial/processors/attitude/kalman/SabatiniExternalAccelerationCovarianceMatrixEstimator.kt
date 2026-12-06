@@ -31,15 +31,26 @@ import kotlin.math.abs
  * below [epsilon], no external acceleration is assumed and the external acceleration covariance
  * matrix [qab] is zero. Otherwise [qab] is the identity scaled by [s].
  *
- * @param accelerometerNoiseStandardDeviation standard deviation for accelerometer noise
- * expressed in m/s^2.
+ * The test only sees accelerations that change the norm of the specific force: an acceleration
+ * perpendicular to gravity changes the norm only to second order (0.25 m/s^2 corresponds to
+ * about 2.2 m/s^2 of horizontal acceleration), and a constant [s] does not depend on how large
+ * the acceleration is. Unlike Suh's method it keeps no history, so it reacts on the same sample.
+ *
+ * Reference: A. M. Sabatini, "Quaternion-based extended Kalman filter for determining orientation
+ * by inertial and magnetic sensing", IEEE Trans. Biomed. Eng., 2006.
+ *
+ * @param accelerometerNoiseStandardDeviation standard deviation of the accelerometer noise of
+ * one sample, in m/s^2. Defaults to 0.015 m/s^2.
+ * @see "Kalman attitude filter" page (kalman-attitude.adoc, section "2. Accelerometer correction")
+ * of the documentation site.
  */
 class SabatiniExternalAccelerationCovarianceMatrixEstimator(
     accelerometerNoiseStandardDeviation: Double = DEFAULT_ACCELEROMETER_NOISE_STANDARD_DEVIATION
 ) : ExternalAccelerationCovarianceMatrixEstimator(accelerometerNoiseStandardDeviation) {
     // za
     /**
-     * Body accelerometer measurement in local NED coordinates obtained from accelerometer sensor.
+     * Measured specific force (3x1, input): body frame with NED axes, m/s^2. Only its norm is
+     * used. Setting it copies the values of the provided matrix into the internal one.
      *
      * @throws IllegalArgumentException if provided matrix is not 3x1.
      */
@@ -52,7 +63,9 @@ class SabatiniExternalAccelerationCovarianceMatrixEstimator(
         }
 
     /**
-     * Gets or sets gravity expressed in m/s^2.
+     * Expected norm of gravity, in m/s^2, that the norm of the specific force is compared with.
+     * Defaults to standard gravity ([EARTH_GRAVITY]); the owner sets the gravity norm at the
+     * device location when it is known.
      *
      * @throws IllegalArgumentException if provided value is negative.
      */
@@ -64,7 +77,10 @@ class SabatiniExternalAccelerationCovarianceMatrixEstimator(
         }
 
     /**
-     * Threshold to determine whether external acceleration is detected or not.
+     * Threshold, in m/s^2, on the difference between the norm of the specific force and
+     * [gravity]: external acceleration is detected when the difference is equal or larger. A
+     * smaller value detects weaker accelerations but also triggers on noise and on an
+     * accelerometer scale error. Defaults to [DEFAULT_EPSILON] (0.25 m/s^2).
      *
      * @throws IllegalArgumentException if provided value is negative.
      */
@@ -76,13 +92,16 @@ class SabatiniExternalAccelerationCovarianceMatrixEstimator(
         }
 
     /**
-     * Scale factor to be applied to external acceleration covariance matrix when external
-     * acceleration is detected.
+     * Variance, in (m/s^2)^2, assigned to each axis of the external acceleration while it is
+     * detected: [qab] is then `s·I`. A larger value makes the filter ignore the accelerometer
+     * more completely during the acceleration. Defaults to [DEFAULT_S] (10, a standard deviation
+     * of about 3.2 m/s^2). The value is not validated.
      */
     var s: Double = DEFAULT_S
 
     /**
-     * Computes estimation of external acceleration covariance matrix.
+     * Sets [qab] to zero when `| |f| - gravity | < epsilon` and to `s·I` otherwise, where `f` is
+     * [bodyAccelerationMatrix]. Also updates the predicted residual covariance of the base class.
      *
      * @throws com.irurueta.algebra.AlgebraException if there are numerical errors or instabilities.
      */
@@ -111,8 +130,8 @@ class SabatiniExternalAccelerationCovarianceMatrixEstimator(
         const val DEFAULT_EPSILON: Double = 0.25
 
         /**
-         * Default scale factor to be applied to external acceleration covariance matrix when
-         * external acceleration is detected.
+         * Default variance per axis, in (m/s^2)^2, of the external acceleration covariance matrix
+         * when external acceleration is detected.
          */
         const val DEFAULT_S: Double = 10.0
     }

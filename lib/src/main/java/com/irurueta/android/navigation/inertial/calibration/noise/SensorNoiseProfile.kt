@@ -44,6 +44,10 @@ import com.irurueta.android.navigation.inertial.processors.pose.zupt.Stationarit
  * @property accelerometerPsd accelerometer noise PSD, in m²/s³, or null if not measured.
  * @property gyroscopePsd gyroscope noise PSD, in rad²/s, or null if not measured.
  * @property magnetometerPsd magnetometer noise PSD, in T² · s, or null if not measured.
+ * @see "Noise estimation" page (noise-estimation.adoc, section "SensorNoiseProfile") of the
+ * documentation site.
+ * @see "Applying a calibration" page (calibration-application.adoc, section "Noise profile") of the
+ * documentation site.
  */
 data class SensorNoiseProfile(
     val accelerometerStandardDeviation: Double? = null,

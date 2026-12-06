@@ -44,15 +44,20 @@ import kotlin.math.max
  * (not consulted; the method is implemented as restated by Dang and Suh, Sensors 21(10), 2021,
  * PMC8156317).
  *
- * @param accelerometerNoiseStandardDeviation standard deviation for accelerometer noise
- * expressed in m/s^2.
+ * @param accelerometerNoiseStandardDeviation standard deviation of the accelerometer noise of
+ * one sample, in m/s^2. Defaults to 0.015 m/s^2.
+ * @see "Kalman attitude filter" page (kalman-attitude.adoc, section "2. Accelerometer correction")
+ * of the documentation site.
  */
 class SuhExternalAccelerationCovarianceMatrixEstimator(
     accelerometerNoiseStandardDeviation: Double = DEFAULT_ACCELEROMETER_NOISE_STANDARD_DEVIATION
 ) : ExternalAccelerationCovarianceMatrixEstimator(accelerometerNoiseStandardDeviation) {
     // ra
     /**
-     * Matrix containing last [SUH_M1] accelerometer residuals.
+     * Last [SUH_M1] accelerometer residuals (3x3, input), one per column with the most recent in
+     * the first column: body frame with NED axes, m/s^2. The owner shifts the columns and writes
+     * the new residual before calling [estimate]. Setting it copies the values of the provided
+     * matrix into the internal one.
      *
      * @throws IllegalArgumentException if provided matrix is not 3x3.
      */
@@ -124,14 +129,21 @@ class SuhExternalAccelerationCovarianceMatrixEstimator(
     private val qabTemp = Matrix(AccelerationTriad.COMPONENTS, AccelerationTriad.COMPONENTS)
 
     /**
-     * Resets this estimator.
+     * Clears the stored accelerometer residuals, so that the residuals of a previous motion do
+     * not trigger a detection after the filter is reset. The stored history of singular values
+     * and predicted variances is overwritten by the following calls to [estimate].
      */
     fun reset() {
         accelerometerResiduals.initialize(0.0)
     }
 
     /**
-     * Computes estimation of external acceleration covariance matrix.
+     * Estimates [qab] with Suh's method from [accelerometerResiduals] and the predicted residual
+     * covariance: computes the covariance `U` of the stored residuals and its singular values
+     * `λ_i` and vectors `u_i`, compares each `λ_i` with the predicted variance
+     * `μ_i = u_i'·(H_a·P⁻·H_a' + R_a)·u_i`, and, when `λ_i - μ_i` reaches the threshold for any
+     * axis in the current or the two previous calls, sets
+     * `Qab = Σ max(λ_i - μ_i, 0)·u_i·u_i'`. Otherwise `Qab` is zero.
      *
      * @throws com.irurueta.algebra.AlgebraException if there are numerical errors or instabilities.
      */
@@ -251,7 +263,8 @@ class SuhExternalAccelerationCovarianceMatrixEstimator(
     companion object {
 
         /**
-         * Default standard deviation for accelerometer noise expressed in m/s^2.
+         * Default standard deviation of the accelerometer noise of one sample, in m/s^2
+         * (0.015 m/s^2).
          */
         const val DEFAULT_ACCELEROMETER_NOISE_STANDARD_DEVIATION = 0.015
 
@@ -266,7 +279,8 @@ class SuhExternalAccelerationCovarianceMatrixEstimator(
         private const val SUH_M2 = 2
 
         /**
-         * Threshold to detect external acceleration.
+         * Threshold, in (m/s^2)^2, on the excess of a residual singular value over its predicted
+         * variance above which external acceleration is detected.
          */
         private const val SUH_GAMMA = 0.1
     }

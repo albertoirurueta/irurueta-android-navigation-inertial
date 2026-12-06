@@ -31,6 +31,10 @@ import com.irurueta.android.navigation.inertial.collectors.measurements.SensorMe
  *
  * For example, given a measurement (wx, wy, wz) in ENU coordinates system, the corresponding
  * measurement in NED coordinates system would be (wy, wx, -wz).
+ *
+ * @see "Sensor collectors" page (sensor-collectors.adoc, section "Measurements and converters") of
+ * the documentation site.
+ * @see "Conventions" page (conventions.adoc) of the documentation site.
  */
 object GyroscopeSensorMeasurementCoordinateSystemConverter :
     SensorMeasurementCoordinateSystemConverter<GyroscopeSensorMeasurement> {

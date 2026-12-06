@@ -43,6 +43,8 @@ import com.irurueta.units.Time
  * @property accelerometerSensorDelay Delay of sensor between samples.
  * @param I type of input data to be processed.
  * @param P type of internal processor.
+ * @see "Static interval detection" page (static-interval-detection.adoc, section "From intervals to
+ * calibration measurements") of the documentation site.
  */
 abstract class CalibrationMeasurementGenerator<I, P : CalibrationMeasurementGeneratorProcessor<I>>(
     val context: Context,
@@ -217,8 +219,10 @@ abstract class CalibrationMeasurementGenerator<I, P : CalibrationMeasurementGene
     }
 
     /**
-     * Gets accelerometer measurement base noise level that has been detected during initialization
-     * expressed in meters per squared second (m/s^2).
+     * Gets accelerometer measurement base noise level that has been detected during initialization.
+     * The raw value is variance based: it is the norm of the per-axis variances measured during the
+     * initialization period, so it is expressed in (m/s^2)^2, the squared unit of the sensor, and
+     * not in m/s^2. The measurement variant of this value returns its square root, in m/s^2.
      * This is only available once detector completes initialization.
      */
     val accelerometerBaseNoiseLevel: Double?
@@ -258,8 +262,10 @@ abstract class CalibrationMeasurementGenerator<I, P : CalibrationMeasurementGene
         get() = processor.accelerometerBaseNoiseLevelRootPsd
 
     /**
-     * Gets estimated threshold to determine static/dynamic period changes expressed in meters per
-     * squared second (m/s^2).
+     * Gets estimated threshold to determine static/dynamic period changes.
+     * The raw value is variance based: it is the base noise level multiplied by the threshold
+     * factor, so it is expressed in (m/s^2)^2, the squared unit of the sensor, and not in m/s^2.
+     * The measurement variant of this value returns its square root, in m/s^2.
      * This is only available once detector completes initialization.
      */
     val threshold: Double?

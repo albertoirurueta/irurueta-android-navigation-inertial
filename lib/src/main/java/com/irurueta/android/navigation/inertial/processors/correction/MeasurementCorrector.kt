@@ -66,6 +66,10 @@ import kotlin.math.abs
  * while that processor receives samples, or a sample could be corrected with parameters that are
  * only partly updated. To change a calibration, build a new corrector and set it on the processor
  * (its `measurementCorrector` property is volatile), which is what the estimators do.
+ *
+ * @see "Applying a calibration" page (calibration-application.adoc) of the documentation site.
+ * @see "Conventions" page (conventions.adoc, section "Bias compensation") of the documentation
+ * site.
  */
 class MeasurementCorrector {
 
@@ -525,7 +529,15 @@ class MeasurementCorrector {
             m[8] = 1.0
         }
 
-        /** Closed-form 3x3 inverse (adjugate / determinant) of row-major [a] into [result]. */
+        /**
+         * Closed-form 3x3 inverse (adjugate / determinant) of row-major [a] into [result].
+         *
+         * @param a matrix to invert, 9 values in row-major order.
+         * @param result array of 9 values where the inverse is stored in row-major order. It is
+         * only written when [a] is valid.
+         * @throws IllegalArgumentException if [a] does not have 9 values, contains a value that
+         * is not finite or is singular (`|det| ≤ 1e-12·(max|aᵢⱼ|)³`).
+         */
         private fun invert(a: DoubleArray, result: DoubleArray) {
             require(a.size == 9) { "matrix must have 9 values" }
             require(a.all { it.isFinite() }) { "matrix must be finite" }

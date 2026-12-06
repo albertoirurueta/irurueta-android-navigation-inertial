@@ -259,6 +259,9 @@ private val DEFAULT_STATIONARITY_DETECTOR_SETTINGS = StationarityDetectorSetting
  * @throws IllegalArgumentException if [attitudeSource] is [AttitudeSource.COMPLEMENTARY] and
  * [tiltTimeConstant], [headingTimeConstant], [accelerationGate] or [magnetometerNormTolerance] is
  * not valid (zero, negative or not finite).
+ * @see "Pose estimators" page (pose-estimators.adoc) of the documentation site.
+ * @see "Pose mechanisation" page (pose-mechanisation.adoc) of the documentation site.
+ * @see "Conventions" page (conventions.adoc) of the documentation site.
  */
 class LocalPoseEstimator(
     val context: Context,
@@ -926,6 +929,8 @@ class LocalPoseEstimator(
 
     /**
      * Source of the attitude used by [LocalPoseEstimator] to integrate the accelerometer.
+     *
+     * @see "Pose estimators" page (pose-estimators.adoc) of the documentation site.
      */
     enum class AttitudeSource {
         /**
@@ -949,6 +954,10 @@ class LocalPoseEstimator(
 
     /**
      * Listener notified when a new pose is available.
+     * It is called on the background thread of the sensor collector that drives the estimator,
+     * not on the main thread.
+     *
+     * @see "Pose estimators" page (pose-estimators.adoc) of the documentation site.
      */
     fun interface OnPoseAvailableListener {
         /**
@@ -972,6 +981,10 @@ class LocalPoseEstimator(
     /**
      * Listener notified when the accuracy of a sensor (rotation vector, accelerometer, gyroscope
      * or magnetometer) changes.
+     * It is called on the background thread of the sensor collector that drives the estimator,
+     * not on the main thread.
+     *
+     * @see "Pose estimators" page (pose-estimators.adoc) of the documentation site.
      */
     fun interface OnAccuracyChangedListener {
         /**

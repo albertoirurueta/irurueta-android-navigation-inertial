@@ -20,6 +20,49 @@ ignored several settings.
   axis (Groves, eq. 5.100). Some papers model it as stem:[+g]; check the sign when porting formulas.
 * Timestamps are nanoseconds, acceleration m/s^2^, angular speed rad/s; magnetometer values are µT.
 
+These are the conventions of the whole library; xref:conventions.adoc[Conventions] has the frames, signs and units in
+full.
+
+== Inputs and outputs
+
+[cols="2,3,3",options="header"]
+|===
+|Signal
+|Frame and unit
+|Notes
+
+|Accelerometer *or* gravity sensor (input)
+|Android device frame (ENU), m/s^2^; converted to the body frame with `toNed()`.
+|Only its direction is used. An uncalibrated accelerometer is compensated with the bias Android reports, or corrected
+by `measurementCorrector` when one is set; gravity sensor samples are never corrected.
+
+|Gyroscope (input)
+|Android device frame, rad/s; converted to the body frame.
+|Compensated as `uncalibrated - bias`, or corrected by `measurementCorrector`.
+
+|Magnetometer (input, `TILT_AND_HEADING` only)
+|Android device frame, µT; converted to the body frame.
+|Optional even in heading mode: a sample without it only predicts and corrects the tilt.
+
+|Timestamp (input)
+|Nanoseconds, the timestamp of the synced measurement.
+|stem:[\Delta t] is the difference between consecutive timestamps.
+
+|`fusedAttitude` (output)
+|Body-to-NED Hamilton quaternion.
+|Also passed to `OnProcessedListener` with the accuracies of the sensors. `ComplementaryAttitudeEstimator` adds Euler
+angles and a coordinate transformation on request.
+
+|`isInitialized`, `isTiltReliable`, `isHeadingCorrected` (output)
+|Flags.
+|Whether the filter has a first sample, whether the last sample passed the acceleration gate and whether it corrected
+the heading.
+|===
+
+The four `process` overloads take the synced measurements of the collectors (accelerometer or gravity, with gyroscope,
+with or without magnetometer; see xref:sensor-collectors.adoc[Sensor collectors]) and return `true` when a new attitude
+is available.
+
 == Algorithm
 
 Each sample runs three steps. stem:[\Delta t] is derived from the timestamps; it is never a constant.
@@ -34,8 +77,8 @@ attitude integration of sections 5.2 to 5.4):
 q_k^- = q_{k-1} \otimes \delta q_{body}(\omega, \Delta t)
 ++++
 
-`stepType` selects how stem:[\delta q_{body}] is computed: `EULER` uses the angular speed of the current sample and
-`RUNGE_KUTTA` (default) uses the previous and the current angular speeds, which is exact to second order and much more
+`stepType` selects how stem:[\delta q_{body}] is computed: `EULER` uses the angular speed of the previous sample (the rate at the start of the interval) and
+`RUNGE_KUTTA` (default) is a fourth order Runge-Kutta step that uses the previous and the current angular speeds, much more
 accurate under tremor (see <<Tuning evidence>>).
 
 === 2. Tilt correction
@@ -48,7 +91,7 @@ upright):
 
 [stem]
 ++++
-q_k = q_k^- \otimes \operatorname{rot}\left(\hat f \times f, \; \alpha_{tilt} \, \theta\right), \qquad
+q_k = q_k^- \otimes \operatorname{rot}\left(\hat f \times f, \; -\alpha_{tilt} \, \theta\right), \qquad
 \alpha = 1 - e^{-\Delta t / \tau}
 ++++
 
@@ -143,7 +186,22 @@ running average without location).
 |none, `false`, none
 |
 |Magnetic declination and expected field norm. Without them the declination is zero.
+
+|`currentDate` (`timestamp` on the estimator)
+|none
+|
+|Date at which the World Magnetic Model is evaluated. Without it the current time is used.
+
+|`measurementCorrector` (`calibration` on the estimator)
+|none
+|
+|Corrects the raw samples with the parameters of a `CalibrationResult` instead of the bias Android reports; see
+xref:calibration-application.adoc[Applying a calibration].
 |===
+
+All of them are properties of `ComplementaryAttitudeProcessor` that can be changed between samples; `mode` is also its
+constructor parameter and changing it restarts the filter on the next sample. The gap that restarts the filter
+(`MAX_TIME_INTERVAL_SECONDS`, 0.5 s) is a constant, not a setting.
 
 Every setter rejects values that are not strictly positive and finite with `IllegalArgumentException`.
 `ComplementaryAttitudeEstimator` forwards all of them to the processor, plus the sensor settings (`useAccelerometer`,

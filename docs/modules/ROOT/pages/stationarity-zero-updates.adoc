@@ -12,9 +12,8 @@ decides when that is, and `LocalPoseProcessor` then feeds _zero updates_ to its
 xref:pose-error-state-filter.adoc[error-state Kalman filter], which correct velocity, position, tilt and biases. This
 bounds the drift only while the device is detected at rest; between rests it grows as before.
 
-This page replaces the former ZUPT page. The five `ZuptProcessor` variants, `ZuptSettings`, `ZuptProcessorType`,
-`ZuptProcessorBuilder` and `AverageAndVarianceSensorMeasurementProcessor` were removed (issue #17; see the
-changelog): they produced a score that multiplied the velocity by stem:[1 - s] on every sample, with no covariance, no
+This page replaces the former ZUPT page. The zero-velocity processors of earlier versions, with their settings, types
+and builder, were removed (issue #17; xref:migration.adoc[Migration] lists them and maps their settings): they produced a score that multiplied the velocity by stem:[1 - s] on every sample, with no covariance, no
 dependence on the sampling interval and a gyroscope test that a steady rotation passed.
 
 == Data flow
@@ -32,8 +31,42 @@ flowchart LR
 ....
 
 `LocalPoseProcessor` runs the detector on every sample that carries a gyroscope measurement, after integrating it and
-propagating the filter. The detector receives the measurements compensated only by the bias Android reports, not by
-the bias the filter estimates, so that a bias correction is not mistaken for motion inside the window.
+propagating the filter. The detector receives the measurements compensated only by the bias Android reports (or
+corrected by the `CalibrationResult` when one is applied, see <<calibration>>), not by the bias the filter estimates, so
+that a bias correction is not mistaken for motion inside the window.
+
+== Inputs and outputs
+
+[cols="2,3,3",options="header"]
+|===
+|Signal
+|Frame and unit
+|Notes
+
+|Accelerometer (input)
+|Specific force, m/s^2^, in any frame.
+|The bias Android reports for an uncalibrated sensor is subtracted (`uncalibrated - bias`).
+
+|Gyroscope (input)
+|Angular rate, rad/s, in any frame.
+|Compensated in the same way.
+
+|Timestamp (input)
+|Nanoseconds.
+|Defines the moving window; see <<Validity>>.
+
+|`confidence`, `isStationary` (output)
+|Between 0 and 1; flag.
+|See <<Confidence>> and <<Outputs>> for the other readable values.
+
+|Estimated errors of the zero updates (output)
+|Attitude (rad), velocity (m/s) and position (m) in NED, biases in the body frame.
+|Fed back into the pose by `LocalPoseProcessor`; see
+xref:pose-error-state-filter.adoc#feedback[Feedback into the nominal state].
+|===
+
+The detector statistics are norms, so the frame of its inputs does not matter. The frames, signs and units of the
+library are in xref:conventions.adoc[Conventions].
 
 == Stationarity detector
 
@@ -206,6 +239,13 @@ val detectorSettings = StationarityDetectorSettings.fromEstimators(
 )
 ----
 
+The settings are given to the constructor of `StationarityDetector` (or assigned later to its `settings` property, from
+the next sample on), and as `stationarityDetectorSettings` to the constructors of `LocalPoseProcessor` and
+`LocalPoseEstimator`. The settings of the zero updates themselves (`minZeroVelocityNoiseStandardDeviation`,
+`maxZeroVelocityNoiseStandardDeviation`, `zeroUpdateReferenceInterval`, `zeroPositionDisplacementUpdateEnabled`,
+`zeroPositionDisplacementNoiseStandardDeviation`) belong to `PoseFilterSettings`; their defaults and effect are in
+the parameter table of xref:pose-error-state-filter.adoc[Pose error-state Kalman filter].
+
 `fromNoise(accelerometerNoiseStandardDeviation, gyroscopeNoiseStandardDeviation, gravityNorm, location, base)` takes
 plain values. A value that is null, not finite or not positive keeps the one of `base`, so a threshold never collapses
 to zero. The two tolerances are kept when the noise is measured.
@@ -348,7 +388,7 @@ estimated position 10 s before the end: it says whether the position has settled
 the share of samples detected at rest.
 
 The position settles with every source (largest change 1.9 mm, bound 5 mm). The error at 30 s is under 4 cm with every
-source except `complementary`, which ends 0.27 to 0.30 m away: that filter takes the linear acceleration of the move
+source except `complementary`, which ends 0.27 to 0.29 m away: that filter takes the linear acceleration of the move
 for tilt, and the zero-velocity updates after the stop cannot recover position lost during the move. The assertion of
 10 cm for that source is kept as an `@Ignore`d test.
 
@@ -424,7 +464,7 @@ keeps the Kalman attitude sources under 2 cm after the move.
 Before fixing the defaults, several updates and constraints were compared on the same streams. Every cell is the worst
 of the three rates. "Final" is the error at the end of the run, as the range over the six attitude sources; "max" and
 "settle" (the change over the last 10 s) are the largest over the sources. In the two move columns the ranges leave out
-`complementary`, whose final error is 0.27 to 0.30 m with every variant. Millimetres.
+`complementary`, whose final error is 0.27 to 0.29 m with every variant. Millimetres.
 
 .Variants compared: final / max / settle, in millimetres
 [cols="3,2,2,2",options="header"]
@@ -565,7 +605,7 @@ asserted on a device recording, because none has been measured.
   after up to 0.23 s instead of one sample.
 * *Bias and gravity errors* add directly to stem:[e_f] and stem:[m_\omega]: they lower the confidence and, beyond the
   tolerances, prevent detection.
-* *Attitude source.* With the complementary attitude source the error after a 0.5 m move is 0.27 to 0.30 m (`@Ignore`d
+* *Attitude source.* With the complementary attitude source the error after a 0.5 m move is 0.27 to 0.29 m (`@Ignore`d
   test `PoseDriftScenariosTest.moveAndStop_complementary_errorAtThirtySecondsStaysBelowTenCentimetres`).
 * *Heading* is not corrected by zero-velocity updates, and what the filter itself cannot observe is listed in
   xref:pose-error-state-filter.adoc#limits[its limits].

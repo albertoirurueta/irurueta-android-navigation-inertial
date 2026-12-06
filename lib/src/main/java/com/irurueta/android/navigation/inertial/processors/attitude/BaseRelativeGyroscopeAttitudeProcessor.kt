@@ -24,10 +24,23 @@ import com.irurueta.navigation.inertial.calibration.AngularSpeedTriad
 import com.irurueta.units.TimeConverter
 
 /**
- * Base class to estimate relative attitude of device respect to an arbitrary initial attitude using
- * gyroscope measurements only.
+ * Base class to estimate the relative attitude of the device, with respect to its attitude at the
+ * first sample, by integrating gyroscope measurements only.
  *
- * @property processorListener listener to notify new relative attitudes.
+ * This class holds what every integration scheme needs: the conversion of each measurement to the
+ * body frame with NED axes and its compensation ([updateTriad]), the time elapsed between
+ * consecutive samples derived from their timestamps ([updateTimeInterval], [timeIntervalSeconds])
+ * and the accumulated [attitude]. A subclass implements [process] with the integration step.
+ *
+ * The attitude is a body-to-reference Hamilton quaternion that starts at the identity, where the
+ * reference frame is the body frame (NED axes) at the first sample after construction or [reset].
+ * Its heading is therefore arbitrary, and it drifts with the residual gyroscope bias because
+ * nothing corrects it. Instances are not thread-safe.
+ *
+ * @property processorListener listener notified, on the calling thread, of each new relative
+ * attitude, or `null` for none.
+ * @see RelativeGyroscopeAttitudeProcessor
+ * @see "Gyroscope integration" page (gyroscope-integration.adoc) of the documentation site.
  */
 abstract class BaseRelativeGyroscopeAttitudeProcessor(var processorListener: OnProcessedListener?) {
 
@@ -37,22 +50,27 @@ abstract class BaseRelativeGyroscopeAttitudeProcessor(var processorListener: OnP
     private var previousTimestamp: Long = -1L
 
     /**
-     * Instance to be reused which contains integrated attitude of all gyroscope samples.
+     * Working attitude where a subclass accumulates the integration of all gyroscope samples
+     * (body to initial body frame, NED axes). It is copied into [attitude] after each step.
      */
     protected val internalAttitude = Quaternion()
 
     /**
-     * Measurement to be reused expressed in NED coordinates system.
+     * Reused measurement holding the last gyroscope sample converted to NED axes by
+     * [updateTriad].
      */
     protected val nedMeasurement = GyroscopeSensorMeasurement()
 
     /**
-     * Triad to be reused
+     * Angular speed of the last sample after [updateTriad]: body frame with NED axes, radians per
+     * second (rad/s), compensated with the bias Android reports or with [measurementCorrector].
      */
     protected val triad = AngularSpeedTriad()
 
     /**
-     * Time interval expressed in seconds between consecutive gyroscope measurements
+     * Time elapsed between the last two gyroscope samples, in seconds, derived from their
+     * timestamps. It is the step of the last integration. Zero until two samples have been
+     * processed and after [reset].
      */
     var timeIntervalSeconds = 0.0
         private set
@@ -66,26 +84,32 @@ abstract class BaseRelativeGyroscopeAttitudeProcessor(var processorListener: OnP
      * This processor does not receive accelerometer samples, so the g-dependent term `Gg·f` cannot
      * be removed. The calibrated bias is solved together with `Gg`, so when `Gg` is not zero the
      * calibration is not applied and the Android-reported bias is kept (see
-     * [MeasurementCorrector.correct]).
+     * [MeasurementCorrector.correct]). The reference is volatile, so it can be replaced from
+     * another thread; a corrector must not be modified while it is in use.
      */
     @Volatile
     var measurementCorrector: MeasurementCorrector? = null
 
     /**
-     * Instance to be reused which contains integrated attitude of all gyroscope samples using NED
-     * coordinates system.
+     * Last estimated relative attitude: Hamilton quaternion from the body frame to the body frame
+     * at the first sample (both with NED axes). It is the identity until the second sample is
+     * processed and after [reset]. The same instance is updated in place on every sample, so it
+     * must be copied to keep a value across samples.
      */
     val attitude = Quaternion()
 
     /**
-     * Processes a gyroscope sensor measurement to integrate angular speed values to obtain
-     * an accumulated attitude from an arbitrary attitude of origin.
+     * Integrates a gyroscope measurement into the accumulated [attitude] and notifies
+     * [processorListener].
      *
-     * @param measurement gyroscope measurement expressed in ENU android coordinates system to be
-     * processed
-     * @param timestamp optional timestamp that can be provided to override timestamp associated to
-     * gyroscope measurement. If not set, the timestamp from gyroscope measurement is used.
-     * @return true if a new relative attitude is estimated, false otherwise.
+     * @param measurement gyroscope measurement in radians per second (rad/s), in ENU (as
+     * collected) or NED coordinates, with the bias reported by Android when the sensor is
+     * uncalibrated. It is not modified.
+     * @param timestamp time of the sample in nanoseconds, used to derive the integration step.
+     * Defaults to the timestamp of the measurement; a synced collector may provide the common
+     * timestamp instead.
+     * @return `true` if a new relative attitude was estimated and notified; `false` for the first
+     * sample, which only stores the timestamp and the angular speed.
      */
     abstract fun process(
         measurement: GyroscopeSensorMeasurement,
@@ -93,7 +117,9 @@ abstract class BaseRelativeGyroscopeAttitudeProcessor(var processorListener: OnP
     ): Boolean
 
     /**
-     * Resets this processor to its initial state.
+     * Resets this processor to its initial state: identity attitude and no previous timestamp, so
+     * that the next sample is a first sample again and defines a new reference frame. The
+     * corrector and the listener are kept.
      * Subclasses holding additional state must override this method and call the super
      * implementation.
      */
@@ -106,9 +132,11 @@ abstract class BaseRelativeGyroscopeAttitudeProcessor(var processorListener: OnP
     }
 
     /**
-     * Converts gyroscope measurement values to NED coordinates and stores the result into [triad].
+     * Converts a gyroscope measurement to NED axes, compensates it (with [measurementCorrector]
+     * when set, otherwise with the bias Android reports) and stores the result into [triad] in
+     * radians per second.
      *
-     * @param measurement a gyroscope measurement.
+     * @param measurement gyroscope measurement in ENU or NED coordinates. It is not modified.
      */
     protected fun updateTriad(measurement: GyroscopeSensorMeasurement) {
         measurement.toNed(nedMeasurement)
@@ -121,11 +149,17 @@ abstract class BaseRelativeGyroscopeAttitudeProcessor(var processorListener: OnP
     }
 
     /**
-     * Updates current time interval estimation between gyroscope measurements.
+     * Updates [timeIntervalSeconds] with the time elapsed since the previous sample and stores
+     * the provided timestamp as the previous one.
      *
-     * @param timestamp optional timestamp that can be provided to override timestamp associated to
-     * gyroscope measurement. If not set, the timestamp from gyroscope measurement is used.
-     * @return true if it is the 1st measurement by the time interval estimator, false otherwise.
+     * A sample is the first one when no previous timestamp is stored. A stored timestamp of zero
+     * or less also counts as none, so a stream whose first timestamp is 0 loses one more sample.
+     * The interval is not validated: a timestamp that does not advance gives a zero or negative
+     * interval.
+     *
+     * @param timestamp time of the current sample in nanoseconds.
+     * @return `true` if this is the first sample (no interval is available yet), `false`
+     * otherwise.
      */
     protected fun updateTimeInterval(timestamp: Long): Boolean {
         val isFirst = previousTimestamp <= 0
@@ -154,15 +188,18 @@ abstract class BaseRelativeGyroscopeAttitudeProcessor(var processorListener: OnP
     }
 
     /**
-     * Interface to notify when a new relative attitude has been processed.
+     * Listener notified each time a new relative attitude has been estimated.
      */
     fun interface OnProcessedListener {
         /**
-         * Called when a new relative attitude measurement is processed.
+         * Called, on the thread that called [process], when a new relative attitude is estimated.
          *
          * @param processor processor that raised this event.
-         * @param attitude estimated relative attitude.
-         * @param accuracy gyroscope sensor accuracy.
+         * @param attitude estimated attitude, from the body frame to the body frame at the first
+         * sample (NED axes). The instance is reused by the processor, so it must be copied to be
+         * kept after this call returns.
+         * @param accuracy accuracy reported by Android for the gyroscope, or `null` when it is
+         * unknown.
          */
         fun onProcessed(
             processor: BaseRelativeGyroscopeAttitudeProcessor,

@@ -47,6 +47,8 @@ import com.irurueta.navigation.inertial.calibration.generators.AccelerometerMeas
  * @property generatedMeasurementListener listener to notify when a new calibration measurement is
  * generated.
  * @property resetListener listener to notify when generator is restarted.
+ * @see "Static interval detection" page (static-interval-detection.adoc, section "From intervals to
+ * calibration measurements") of the documentation site.
  */
 class AccelerometerMeasurementGenerator(
     context: Context,

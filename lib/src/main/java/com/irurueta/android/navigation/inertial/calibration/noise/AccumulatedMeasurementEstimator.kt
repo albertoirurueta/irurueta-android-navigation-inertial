@@ -43,6 +43,7 @@ import com.irurueta.units.Time
  * @property sensorDelay Delay of sensor between samples.
  * @property completedListener listener to notify when estimation completes.
  * @property unreliableListener listener to notify when measurements become unreliable.
+ * @see "Noise estimation" page (noise-estimation.adoc) of the documentation site.
  */
 abstract class AccumulatedMeasurementEstimator<E : AccumulatedMeasurementEstimator<E, P, C, M, SM>,
         P : AccumulatedMeasurementProcessor<*, *, *, M, SM>, C: SensorCollector<SM, C>,
