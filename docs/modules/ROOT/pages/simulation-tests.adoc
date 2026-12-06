@@ -230,7 +230,7 @@ complementary, Kalman with and without magnetometer, geomagnetic).
 acceptance criteria of issue #17, fixed before measuring: at rest, final and maximum drift under 5 cm, while the same
 stream without the filter drifts more than 1 m (so the bound is not met trivially); after the move, a position change
 under 5 mm over the last 10 s and an error at 30 s under 10 cm. One assertion is `@Ignore`d as a known limit: the
-error at 30 s with the complementary source (0.27 to 0.30 m; a second, active test asserts that it is above 10 cm and
+error at 30 s with the complementary source (0.27 to 0.29 m; a second, active test asserts that it is above 10 cm and
 does not run away, so it fails when the limit is fixed). Two labelled non-default variants: the detector without
 tremor tolerance (never stationary, drifts as without the filter) and the zero position-displacement update. See
 xref:stationarity-zero-updates.adoc#drift[Measured drift (simulation)].
