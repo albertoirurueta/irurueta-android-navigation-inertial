@@ -24,8 +24,13 @@ packages) should be removed rather than maintained.
     sensor access, so they are unit-testable with synthetic data.
   - `estimators`: wire a collector to a processor and expose listeners.
   - `calibration`: noise estimation, static-interval detection, sensor calibrators.
-- `app`: sample app. Shows 3DoF as a rotating cube and 6DoF as a cube fixed in a virtual scene,
-  using `irurueta-android-gl-cube` and `irurueta-android-glutils`.
+- `app`: sample app with four screens behind `MainActivity`: `AttitudeActivity` (3DoF as a rotating
+  cube; source rotation vector, complementary or Kalman), `LocalPoseEstimatorActivity` (6DoF as a
+  world-fixed scene: a floor grid with cubes drawn on a `GLTextureView` of
+  `irurueta-android-glutils`, or the single cube of `irurueta-android-gl-cube`; both take the
+  same pinhole camera), the sensor recorder and the calibration experiment. The pose to
+  view conversion is `PoseViewTransform` (`V = D(displayRotation)·T⁻¹`); see
+  `docs/modules/ROOT/pages/sample-app.adoc`.
 - `docs`: Antora documentation site.
 
 ## Dependencies owned by the same author
@@ -35,6 +40,16 @@ packages) should be removed rather than maintained.
 `irurueta-android-test-utils`. Sources are on GitHub under `albertoirurueta`; several are
 checked out next to this repository (`~/repositories/android`, `~/repositories/common`).
 When an upstream default or API changes, tests here that assert default values break.
+
+**Read the irurueta sources before coding against them.** A code change that touches, or could
+reuse, one of these dependencies must take its actual source into account: what the class does,
+its conventions (frames, signs, units, matrix layout), its threading and what it already offers,
+so that the change builds on the library and does not re-implement or contradict it. Read the
+source of the version this project depends on (`gradle/libs.versions.toml`): the public GitHub
+repository at that tag, the sources jar on Maven Central, or the local checkout at that tag
+(`git show <tag>:<path>`; a checkout may be ahead of the released version). Do not rely on
+memory or on the API surface alone, and prefer an irurueta class (for example `GLTextureView`
+and `CameraConverter` for OpenGL views) over a platform or hand-written equivalent.
 
 ## Commands
 
@@ -165,9 +180,15 @@ before changing an area.
   reach the oracle (0.7 to 0.8 degrees remain, an `@Ignore`d test). The benefit on a device is not measured, so the
   removal of calibrators that do not help is deferred to a follow-up issue (rule in
   `docs/modules/ROOT/pages/calibration-experiment.adoc`).
-- **Device.** None of the above has been validated on a device; the evidence is simulation only. The sample app has a
-  calibration experiment screen (`CalibrationExperimentScreen`) to measure the variants on a phone; its device columns in
-  the docs are still "not measured".
+- **Device.** None of the above has been validated on a device; the evidence is simulation only. Since #20 the sample
+  app has four screens (3DoF attitude, 6DoF pose, sensor recorder, calibration experiment) and shows on screen what is
+  needed to judge a device run: sample rate, velocity and speed, stationarity, position standard deviation and time
+  since reset on the pose screen, and the angle to the Android rotation vector on the attitude screen (a distance to
+  Android, not an error); both screens can apply the stored calibration. Its rendering (cube in front at start,
+  world-fixed, atomic handoff to the GL thread) is checked by unit tests on the matrices only, and the instrumented smoke
+  tests (`app/src/androidTest`) are compiled but have not been run. The calibration experiment screen
+  (`CalibrationExperimentScreen`) measures the variants on a phone; its device columns in the docs are still
+  "not measured".
 
 Unit tests currently verify getters, defaults and wiring, and in places assert the buggy
 behaviour. A passing test is not evidence that an algorithm is right; prefer tests that

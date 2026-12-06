@@ -2,17 +2,30 @@
 
 NOTE: This documentation was generated with the assistance of AI. Please report any inaccuracies.
 
-The sample app has no navigation graph: `MainActivity` starts each estimator activity with an explicit `Intent`
-carrying the estimator configuration as extras (the pose screen takes none), and the back action returns to
-`MainActivity`.
+The sample app has no navigation graph: `MainActivity` starts each of its four screens with an explicit `Intent`
+without extras, and the back action returns to `MainActivity`. The options of each screen (attitude source, renderer,
+stored calibration) are chosen on the screen itself.
 
 [mermaid]
 ....
 flowchart LR
-    M["MainActivity"] --> LEV["Leveling\nLevelingEstimatorActivity"]
-    M --> REL["Relative attitude\nRelativeGyroscope"]
-    M --> ABS["Absolute attitude\nGeomagnetic / Complementary\nAttitudeEstimator / Kalman\n(magnetometer switch)"]
-    M --> POSE["Pose\nLocalPoseEstimatorActivity\n(attitude-source selector)"]
-    M --> REC["Sensor recorder\nSensorRecorderActivity"]
-    M --> CAL["Calibration experiment\nCalibrationExperimentActivity"]
+    M["MainActivity"] --> ATT["3DoF Attitude: AttitudeActivity"]
+    M --> POSE["Local Pose Estimator: LocalPoseEstimatorActivity"]
+    M --> REC["Sensor Recorder: SensorRecorderActivity"]
+    M --> CAL["Calibration Experiment: CalibrationExperimentActivity"]
+    CAL -. "stored CalibrationResult" .-> ATT
+    CAL -. "stored CalibrationResult" .-> POSE
 ....
+
+The dotted arrows are not navigation: the calibration experiment screen saves a `CalibrationResult` in the private
+storage of the app, and the attitude and pose screens read it when they are resumed to offer their *Use stored
+calibration* switch.
+
+. xref:ui/screens/MainActivity.adoc[Launcher]
+. xref:ui/screens/AttitudeActivity.adoc[Attitude] (*3DoF Attitude* button)
+. xref:ui/screens/LocalPoseEstimatorActivity.adoc[Pose estimator] (*Local Pose Estimator* button)
+. xref:ui/screens/SensorRecorderScreen.adoc[Sensor recorder] (*Sensor Recorder* button)
+. xref:ui/screens/CalibrationExperimentScreen.adoc[Calibration experiment] (*Calibration Experiment* button)
+
+The UI tests capture screens, not flows, so this page has no step-by-step screenshots; see each screen page for its
+captures.

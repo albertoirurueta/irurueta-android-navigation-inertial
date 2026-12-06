@@ -74,4 +74,28 @@ class CalibrationResultStore(val file: File) {
     fun clear() {
         file.delete()
     }
+
+    /**
+     * Location of the result shared by the screens of the app: the calibration experiment screen
+     * saves it there and the pose screen restores it from there.
+     */
+    companion object {
+        /**
+         * Name of the folder, inside the private files folder of the app, that holds the result.
+         */
+        const val DIRECTORY_NAME = "calibration"
+
+        /**
+         * Name of the file that holds the result.
+         */
+        const val FILE_NAME = "accelerometer.properties"
+
+        /**
+         * Gets the file where the screens of the app keep the calibration result.
+         *
+         * @param filesDir private files folder of the app (`Context.getFilesDir()`).
+         * @return file `<filesDir>/calibration/accelerometer.properties`; it may not exist.
+         */
+        fun defaultFile(filesDir: File): File = File(File(filesDir, DIRECTORY_NAME), FILE_NAME)
+    }
 }

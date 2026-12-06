@@ -98,7 +98,7 @@ Euler angles) respect to NED.
 The library offers sensor collectors (single and synced), calibration and noise estimation, attitude estimators
 (leveling, relative gyroscope, geomagnetic, complementary and Kalman-filter based; the Kalman estimator gives absolute or relative attitude with `useMagnetometer`, and replaces the removed `KalmanRelativeAttitudeEstimator`), one 6DoF pose estimator (`LocalPoseEstimator`: pose relative
 to the start, with absolute NED/ECEF frames when an initial location is given), a drift filter for that pose (stationarity detection and zero-velocity updates in an error-state Kalman filter), and helper services (location, permissions, sensor
-availability). A sample app in `app/` exercises every estimator on a device.
+availability). A sample app in `app/` runs the 3DoF attitude and 6DoF pose estimators on a device, records sensors and measures the effect of calibration.
 
 ```kotlin
 val estimator = GeomagneticAttitudeEstimator(

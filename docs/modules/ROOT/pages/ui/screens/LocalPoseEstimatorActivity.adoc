@@ -2,15 +2,17 @@
 
 NOTE: This documentation was generated with the assistance of AI. Please report any inaccuracies.
 
-`LocalPoseEstimatorActivity` shows the 6DoF pose estimated by `LocalPoseEstimator` as a cube fixed in a virtual scene,
-plus the attitude, the position and the state of the drift bounding as text. It is the only pose screen of the sample
-app. See xref:pose-estimators.adoc[Pose estimators] for the algorithm and
-xref:stationarity-zero-updates.adoc[Stationarity detection and zero updates] for the drift bounding.
+`LocalPoseEstimatorActivity` shows the 6DoF pose estimated by `LocalPoseEstimator` as a virtual scene fixed in the
+world, plus the attitude, the position and diagnostics as text. It is the only pose screen of the sample app. See
+xref:pose-estimators.adoc[Pose estimators] for the algorithm,
+xref:stationarity-zero-updates.adoc[Stationarity detection and zero updates] for the drift bounding and
+xref:sample-app.adoc#pose-to-view[Sample app] for how the pose becomes the OpenGL view of the scene.
 
 == Where it is used
 
-Reached from the *Local Pose Estimator* button of `MainActivity` (see xref:ui/navigation.adoc[Navigation flows]). It
-takes no `Intent` extras.
+Reached from the *Local Pose Estimator* button of xref:ui/screens/MainActivity.adoc[`MainActivity`] (see
+xref:ui/navigation.adoc[Navigation flows]). It takes no `Intent` extras. The screen is locked to the orientation it was
+opened in (`android:screenOrientation="locked"`), so turning the device does not recreate it and reset the pose.
 
 == Regions
 
@@ -19,9 +21,11 @@ takes no `Intent` extras.
 |Region
 |Content
 
-|Cube view (`CubeTextureView`)
-|A cube 0.5 m in front of the start pose. The camera of the view follows the estimated pose (the inverse of the pose
-transformation is applied to the initial camera), so the cube appears fixed in space while the device moves.
+|Scene region
+|One of two renderers over the same area, chosen with the renderer selector; only one is visible. `PoseSceneView`
+(default) draws a horizontal floor grid (±10 m, one line every 0.5 m) and three cubes of 0.25 m. `CubeTextureView`
+(`irurueta-android-gl-cube`) draws a single cube of 0.25 m. Both are seen from the estimated pose with a vertical field
+of view of 60º, so the objects appear fixed in space while the device moves.
 
 |Pose text fields
 |Roll, pitch and yaw in degrees (NED convention, yaw relative to the heading at the start); x, y and z in meters, the
@@ -35,10 +39,41 @@ when it corrects the drift with zero-velocity updates; and *Position standard de
 the device moves and shrinks at rest. The second field is hidden when the estimator gives no value (it runs without
 the filter); the screen always uses the default filter, so it is shown from the first pose.
 
+|Diagnostics fields
+|*Velocity*: the three components in the start frame and the speed (their Euclidean norm), in m/s
+(`LocalPoseEstimator.getVelocity`). *Sample rate*: poses notified per second, in Hz, counted by `SampleRateMeter` over
+the last complete second ("measuring" during the first second). *Time since reset*: seconds between the first pose of
+the current estimator and the shown one, from the sensor timestamps.
+
 |Attitude-source selector
 |A `RadioGroup` with *Rotation vector* (default), *Complementary* and *Kalman*, mapped to
 `LocalPoseEstimator.AttitudeSource`.
+
+|Use stored calibration
+|A switch, visible only when the xref:ui/screens/CalibrationExperimentScreen.adoc[calibration experiment screen] has
+saved a `CalibrationResult` (read through `CalibrationResultStore` when the screen is resumed). When on, the result is
+set on `LocalPoseEstimator.calibration` before the estimator starts; see
+xref:calibration-application.adoc[Applying a calibration].
+
+|Renderer selector
+|A `RadioGroup` with *Scene* (default) and *Cube*.
+
+|Reset pose
+|A button that restarts the estimator.
 |===
+
+== Scene anchors
+
+The first pose notified after each start, `T0`, fixes the scene once; later poses only move the view.
+
+* Main cube: 2 m in front of the back of the device, at `T0 · (0, 0, -2)`, so it starts at the centre of the view.
+* Two side cubes: 1 m to the left and to the right of the main cube, at its height. The side direction is the horizontal
+  vector perpendicular to the viewing direction; when the device looks straight up or down, the horizontal part of the
+  screen's right axis is used instead.
+* Floor grid: 1.2 m below the start position. This is an assumed height of a hand-held device above the floor, not a
+  measurement, so the grid does not match the real floor.
+
+The cube renderer shows only the main cube.
 
 == Inputs
 
@@ -50,14 +85,20 @@ the filter); the screen always uses the default filter, so it is shown from the 
 
 |pose
 |`EuclideanTransformation3D`
-|Notified by the estimator on the collector thread. The activity copies it, computes the values to show there (so the
-absolute frame matches the notified pose) and hands them to the main thread through `UiThreadCoalescer`, which keeps
-only the latest update.
+|Notified by the estimator on the collector thread, with its timestamp in nanoseconds. The activity copies it, counts it
+in the sample rate and, at most every 100 ms (`RateLimiter`), computes the text values there (so the absolute frame, the
+velocity and the drift fields match the notified pose). The copy is handed to the main thread through
+`UiThreadCoalescer`, which keeps only the latest update.
 
 |location
 |`Location` (optional)
 |Last known or current location from `LocationService`, when the fine location permission is granted. Given to the
 estimator as `initialLocation`.
+
+|stored calibration
+|`CalibrationResult` (optional)
+|Read from the private storage of the app when the screen is resumed. A missing, unreadable or invalid file counts as no
+result and hides the switch.
 |===
 
 == Events
@@ -73,6 +114,21 @@ estimator as `initialLocation`.
 |The user picks another source. The running estimator is stopped and a new one is started with that source, which resets
 the pose to the start.
 
+|renderer selected
+|`RenderMode` (`SCENE` or `CUBE`)
+|The user picks another renderer. The visible view is swapped, the OpenGL thread of the hidden view is paused and the
+last pose is drawn again with the new renderer. The estimator is not restarted, so the pose and the anchors are kept.
+
+|reset pressed
+|none
+|The estimator is stopped and a new one is started: the pose, the anchors, the sample rate and the time since reset
+start again.
+
+|calibration toggled
+|on or off
+|The estimator is restarted with or without the stored calibration. If the result was solved with other sensor types
+than the ones the estimator uses, the estimator rejects it, runs without it and the switch goes back to off.
+
 |location available
 |`Location`
 |A location arrives after the screen started. The absolute position fields become visible and the estimator is restarted
@@ -80,20 +136,24 @@ with the location.
 |===
 
 The estimator runs between `onResume` and `onPause`, with `SensorDelay.FASTEST` and the default
-`PoseFilterSettings` and `StationarityDetectorSettings` (error-state filter and zero-velocity updates on). The
-stationary flag and the position standard deviation are read on the collector thread within the pose notification, so
-they belong to the notified pose. Notifications of an estimator that has been replaced are ignored. The screen starts
-estimating right away with the location known at that moment, possibly none: it works without the location permission.
+`PoseFilterSettings` and `StationarityDetectorSettings` (error-state filter and zero-velocity updates on).
+Notifications of an estimator that has been replaced are ignored. The screen starts estimating right away with the
+location known at that moment, possibly none: it works indoors and without the location permission.
+
+On the main thread every coalesced update builds one new `PoseSceneState` (scene) or one new `PinholeCamera` (cube) and
+hands it to the renderer as a single reference, so no frame is drawn with a partially updated pose. The text fields are
+set about 10 times per second, while the scene follows every coalesced update.
 
 == States
 
-The cube view is an OpenGL surface, which the JVM screenshot tests do not render, so the captures show an empty area in
-its place.
+Both renderers draw on an OpenGL surface, which the JVM screenshot tests do not render, so the captures show an empty
+area in its place.
 
 === Relative
 
 No location is available (no permission or no fix): only the relative pose is shown and the latitude, longitude and
-height fields are hidden. The device is not detected at rest.
+height fields are hidden. The device is not detected at rest. The scene renderer is selected and no calibration is
+stored, so the switch is hidden.
 
 [cols="1h,2a,2a",options="header",frame=none,grid=none]
 |===
@@ -137,9 +197,46 @@ estimator of a JVM test processes no sensor sample.
 | image::ui/screen/LocalPoseEstimatorActivity/stationary--rtl--dark.png[Pose estimator screen, device detected at rest, right-to-left, dark theme]
 |===
 
+=== Cube mode
+
+The *Cube* renderer is selected: `CubeTextureView` replaces the scene view over the same area.
+
+[cols="1h,2a,2a",options="header",frame=none,grid=none]
+|===
+| | Light | Dark
+| Left-to-right
+| image::ui/screen/LocalPoseEstimatorActivity/cube-mode--ltr--light.png[Pose estimator screen, cube renderer selected, left-to-right, light theme]
+| image::ui/screen/LocalPoseEstimatorActivity/cube-mode--ltr--dark.png[Pose estimator screen, cube renderer selected, left-to-right, dark theme]
+| Right-to-left
+| image::ui/screen/LocalPoseEstimatorActivity/cube-mode--rtl--light.png[Pose estimator screen, cube renderer selected, right-to-left, light theme]
+| image::ui/screen/LocalPoseEstimatorActivity/cube-mode--rtl--dark.png[Pose estimator screen, cube renderer selected, right-to-left, dark theme]
+|===
+
+=== Calibration available
+
+A calibration result is stored: the *Use stored calibration* switch is visible.
+
+[cols="1h,2a,2a",options="header",frame=none,grid=none]
+|===
+| | Light | Dark
+| Left-to-right
+| image::ui/screen/LocalPoseEstimatorActivity/calibration-available--ltr--light.png[Pose estimator screen, stored calibration switch visible, left-to-right, light theme]
+| image::ui/screen/LocalPoseEstimatorActivity/calibration-available--ltr--dark.png[Pose estimator screen, stored calibration switch visible, left-to-right, dark theme]
+| Right-to-left
+| image::ui/screen/LocalPoseEstimatorActivity/calibration-available--rtl--light.png[Pose estimator screen, stored calibration switch visible, right-to-left, light theme]
+| image::ui/screen/LocalPoseEstimatorActivity/calibration-available--rtl--dark.png[Pose estimator screen, stored calibration switch visible, right-to-left, dark theme]
+|===
+
 == Accessibility
 
-The cube view has the content description "Cube fixed in the virtual scene, seen from the estimated pose". The selector
-is labelled "Attitude source" (a visible label linked with `labelFor`, and the same content description on the group),
-and each option carries its own text. The automated check (level `report`) found no violation. No device or screen
-reader run was done.
+The scene view has the content description "Virtual scene with a floor grid and a cube fixed in the world, seen from the
+estimated pose" and the cube view "Cube fixed in the virtual scene, seen from the estimated pose". The two selectors are
+labelled "Attitude source" and "Renderer" (a visible label linked with `labelFor`, and the same content description on
+the group), and each option, the switch and the button carry their own text. The automated check (level `report`) found
+no violation. No device or screen reader run was done.
+
+== Limits
+
+Nothing on this screen has been validated on a device. The floor height is assumed, the position drifts as described in
+xref:pose-estimators.adoc[Pose estimators], and the scene only shows that drift: a cube that slides away is the
+estimated position error, not a rendering fault.

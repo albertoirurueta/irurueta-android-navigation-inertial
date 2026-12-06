@@ -5,11 +5,20 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent">
 
+    <!-- Scene region: the two renderers cover the same area and only one is visible -->
+    <com.irurueta.android.navigation.inertial.PoseSceneView
+        android:id="@+id/scene"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:contentDescription="@string/pose_scene_description"/>
     <com.irurueta.android.gl.cube.CubeTextureView
         android:id="@+id/cube"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
+        android:visibility="gone"
         android:contentDescription="@string/pose_cube_description"/>
+
+    <!-- Diagnostics region -->
     <androidx.appcompat.widget.AppCompatTextView
         android:id="@+id/roll"
         android:layout_width="wrap_content"
@@ -107,7 +116,32 @@
         tools:visibility="visible"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toBottomOf="@id/stationary"/>
+    <androidx.appcompat.widget.AppCompatTextView
+        android:id="@+id/velocity"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="24dp"
+        tools:text="@string/velocity_meters_per_second"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/position_standard_deviation"/>
+    <androidx.appcompat.widget.AppCompatTextView
+        android:id="@+id/sample_rate"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="24dp"
+        tools:text="@string/sample_rate_hz"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/velocity"/>
+    <androidx.appcompat.widget.AppCompatTextView
+        android:id="@+id/time_since_reset"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="24dp"
+        tools:text="@string/time_since_reset_seconds"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/sample_rate"/>
 
+    <!-- Controls region, start side: attitude source -->
     <androidx.appcompat.widget.AppCompatTextView
         android:id="@+id/attitude_source_label"
         android:layout_width="wrap_content"
@@ -147,4 +181,63 @@
             android:minHeight="48dp"
             android:text="@string/attitude_source_kalman"/>
     </RadioGroup>
+
+    <!-- Controls region, end side: calibration, renderer and reset -->
+    <androidx.appcompat.widget.SwitchCompat
+        android:id="@+id/use_calibration"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginEnd="24dp"
+        android:minHeight="48dp"
+        android:minWidth="48dp"
+        android:text="@string/use_calibration"
+        android:visibility="gone"
+        tools:visibility="visible"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintBottom_toTopOf="@id/render_mode_label"/>
+    <androidx.appcompat.widget.AppCompatTextView
+        android:id="@+id/render_mode_label"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginEnd="24dp"
+        android:labelFor="@id/render_mode"
+        android:text="@string/render_mode_label"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintBottom_toTopOf="@id/render_mode"/>
+    <RadioGroup
+        android:id="@+id/render_mode"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginEnd="24dp"
+        android:orientation="vertical"
+        android:contentDescription="@string/render_mode_label"
+        android:checkedButton="@id/render_mode_scene"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintBottom_toTopOf="@id/reset">
+        <androidx.appcompat.widget.AppCompatRadioButton
+            android:id="@+id/render_mode_scene"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:minHeight="48dp"
+            android:minWidth="48dp"
+            android:text="@string/render_mode_scene"/>
+        <androidx.appcompat.widget.AppCompatRadioButton
+            android:id="@+id/render_mode_cube"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:minHeight="48dp"
+            android:minWidth="48dp"
+            android:text="@string/render_mode_cube"/>
+    </RadioGroup>
+    <androidx.appcompat.widget.AppCompatButton
+        android:id="@+id/reset"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginEnd="24dp"
+        android:layout_marginBottom="24dp"
+        android:minHeight="48dp"
+        android:minWidth="48dp"
+        android:text="@string/reset_pose"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintBottom_toBottomOf="parent"/>
 </androidx.constraintlayout.widget.ConstraintLayout>

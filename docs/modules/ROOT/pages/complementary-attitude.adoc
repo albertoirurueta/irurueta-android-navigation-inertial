@@ -247,8 +247,9 @@ The step lag is read from the same replay: compare the time at which each attitu
 change. A lag comparable to the rotation vector (same order, below about 0.2 s) is expected with the default time
 constants; if the response is slower, decrease `tiltTimeConstant`, if it is noisier, increase it.
 
-The same procedure applies to `ComplementaryAttitudeEstimator` in the sample app, which can be compared by eye with
-`AttitudeEstimatorActivity` (the Android rotation vector) on the same device.
+The same procedure applies to `ComplementaryAttitudeEstimator` in the sample app: the attitude screen
+(xref:ui/screens/AttitudeActivity.adoc[`AttitudeActivity`]) runs it next to the Android rotation vector on the same
+device and shows the angle between both.
 
 == References
 

@@ -20,37 +20,71 @@ import android.location.Location
 import android.os.Bundle
 import android.view.View
 import android.widget.RadioGroup
+import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.widget.AppCompatButton
 import androidx.appcompat.widget.AppCompatTextView
-import com.irurueta.android.gl.cube.CubeRenderer
+import androidx.appcompat.widget.SwitchCompat
 import com.irurueta.android.gl.cube.CubeTextureView
 import com.irurueta.android.navigation.inertial.app.R
+import com.irurueta.android.navigation.inertial.calibration.CalibrationResult
 import com.irurueta.android.navigation.inertial.collectors.SensorDelay
 import com.irurueta.android.navigation.inertial.estimators.pose.LocalPoseEstimator
 import com.irurueta.android.navigation.inertial.estimators.pose.LocalPoseEstimator.AttitudeSource
 import com.irurueta.geometry.EuclideanTransformation3D
-import com.irurueta.geometry.InhomogeneousPoint3D
 import com.irurueta.geometry.PinholeCamera
-import com.irurueta.geometry.PinholeCameraIntrinsicParameters
-import com.irurueta.geometry.Point3D
 import com.irurueta.geometry.Quaternion
-import com.irurueta.geometry.Rotation3D
 import com.irurueta.navigation.frames.NEDFrame
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.math.hypot
+import kotlin.math.sqrt
 
 /**
- * Screen showing the 6DoF pose estimated by [LocalPoseEstimator] as a cube fixed in a virtual
- * scene, plus the attitude and the position as text.
+ * Screen showing the 6DoF pose estimated by [LocalPoseEstimator] as a virtual scene fixed in the
+ * world, plus the attitude, the position and diagnostics as text.
  *
  * Screen › regions:
  *
- * - cube view: its camera follows the estimated pose, so the cube appears fixed in space,
- * - pose text fields: roll, pitch and yaw (degrees), x, y and z (meters, relative to the start)
- *   and, only when a location is available, latitude, longitude and height,
- * - drift fields: whether the estimator detects the device at rest (which is when it corrects
- *   the drift with zero-velocity updates) and the standard deviation of the position error
- *   estimated by its filter (meters; hidden when the estimator runs without the filter),
- * - attitude-source selector: choosing a source stops the estimator and starts a new one, which
- *   resets the pose to the start.
+ * - scene region: one of two renderers covering the same area, chosen with the render-mode
+ *   selector. [PoseSceneView] (default) draws a floor grid and three reference cubes;
+ *   `CubeTextureView` draws a single cube. Both are seen from the estimated pose, so they appear
+ *   fixed in space,
+ * - diagnostics region: roll, pitch and yaw (degrees), x, y and z (meters, relative to the
+ *   start), latitude, longitude and height (only when a location is available), whether the
+ *   estimator detects the device at rest (which is when it corrects the drift with zero-velocity
+ *   updates), the standard deviation of the position error estimated by its filter (meters; hidden
+ *   when the estimator runs without the filter), the velocity and the speed (m/s), the sample rate
+ *   (Hz) and the time since the pose was last reset (s),
+ * - controls region: the attitude-source selector, the render-mode selector, the reset button and
+ *   the calibration switch (only visible when the calibration experiment screen has stored a
+ *   result). Choosing an attitude source, pressing reset or toggling the calibration stops the
+ *   estimator and starts a new one, which resets the pose to the start; choosing a renderer does
+ *   not.
+ *
+ * ## Frames and anchors
+ *
+ * The estimator reports the pose `T = [R | t]` that maps device coordinates into the start frame
+ * (ENU-style axes, z up, meters). The scene is defined in that start frame. The first pose `T0`
+ * notified after each start fixes, once, the anchors of the scene (see [computeCubeCenters]): the
+ * main cube at `T0 · (0, 0, -d)`, that is `d` = [SceneGeometry.CUBE_DISTANCE] meters in front of
+ * the back of the device, two more cubes at the same height [SIDE_CUBE_OFFSET] meters to each
+ * side of it, and the floor [SceneGeometry.FLOOR_DROP] meters below the start position. Later
+ * poses only change the view: the OpenGL view matrix is `V = D(ρ) · T⁻¹`
+ * ([PoseViewTransform.viewMatrix]), where `ρ` is the rotation of the display, read once when the
+ * screen is resumed (the screen is locked to the orientation it was opened in). Both renderers are
+ * driven by that same matrix: the scene receives it directly and the cube view receives the
+ * camera of [PoseCamera.createCamera], which yields the same matrix.
+ *
+ * ## Threading
+ *
+ * The estimator notifies on the sensor collector thread. There the pose is copied, the sample
+ * rate is measured and, at most every [RateLimiter.TEXT_INTERVAL_NANOS], the values of the text
+ * fields are computed. The copy is handed to the main thread through a [UiThreadCoalescer], which
+ * keeps only the latest one. On the main thread every coalesced update builds one **new**
+ * [PoseSceneState] or one **new** [PinholeCamera] and hands it to the renderer as a single
+ * reference, so no frame is drawn with a partially updated rotation; the text is only set when a
+ * new set of values is pending, about 10 times per second.
  *
  * The screen works without location permission: the estimator is started right away with the
  * location known at that moment (possibly none, which gives the relative pose only). When a
@@ -59,12 +93,10 @@ import com.irurueta.navigation.frames.NEDFrame
 class LocalPoseEstimatorActivity : AppCompatActivity() {
 
     /**
-     * Estimator currently in use, or `null` while the screen is not resumed. It is read from the
-     * collector thread to discard notifications of an estimator that has been replaced.
+     * Estimator currently in use, or `null` while the screen is not resumed.
      */
-    @Volatile
-    internal var poseEstimator: LocalPoseEstimator? = null
-        private set
+    internal val poseEstimator: LocalPoseEstimator?
+        get() = session?.estimator
 
     /**
      * Location given to the estimator, or `null` when none is known (no permission or no fix).
@@ -73,14 +105,64 @@ class LocalPoseEstimatorActivity : AppCompatActivity() {
         private set
 
     /**
+     * First pose notified by the current estimator (`T0`, device to start frame), from which the
+     * anchors of the scene were computed, or `null` until the current estimator notifies a pose.
+     * It must not be modified.
+     */
+    internal val firstPose: EuclideanTransformation3D?
+        get() = session?.anchors?.firstPose
+
+    /**
+     * Snapshot last handed to the scene view, or `null` when the current estimator has not
+     * produced one yet (no pose so far, or the cube renderer is selected). Main thread only.
+     */
+    internal var sceneState: PoseSceneState? = null
+        private set
+
+    /**
+     * Camera last built for the cube view, or `null` when the current estimator has not produced
+     * one yet (no pose so far, the scene renderer is selected or the cube view has no size yet).
+     * Main thread only.
+     */
+    internal var cubeCamera: PinholeCamera? = null
+        private set
+
+    /**
+     * Counter-clockwise rotation of the display content from its natural orientation, in radians,
+     * read when the screen is resumed.
+     */
+    internal var displayRotationRadians = 0.0
+        private set
+
+    /**
+     * Calibration result stored by the calibration experiment screen, read when the screen is
+     * resumed, or `null` when nothing (or nothing readable) is stored.
+     */
+    internal var storedCalibration: CalibrationResult? = null
+        private set
+
+    /**
+     * Estimator in use together with what belongs to its run (anchors, sample-rate meter, text
+     * limiter), or `null` while the screen is not resumed. It is replaced as a whole on every
+     * start, and read from the collector thread to discard notifications of a replaced estimator.
+     */
+    @Volatile
+    private var session: PoseSession? = null
+
+    /**
      * Coalesces the UI updates posted from the sensor collector thread, so that only the most
      * recent pose is rendered on the UI thread.
      */
     private val uiUpdates = UiThreadCoalescer()
 
     /**
-     * View that renders the cube. Its camera follows the estimated pose so that the cube appears
-     * fixed in the virtual scene.
+     * View that renders the scene (floor grid and reference cubes) seen from the estimated pose.
+     */
+    private var sceneView: PoseSceneView? = null
+
+    /**
+     * View that renders the single cube. Its camera follows the estimated pose so that the cube
+     * appears fixed in the virtual scene.
      */
     private var cubeView: CubeTextureView? = null
 
@@ -140,24 +222,54 @@ class LocalPoseEstimatorActivity : AppCompatActivity() {
     private var positionStandardDeviationView: AppCompatTextView? = null
 
     /**
+     * Text field that shows the three components of the velocity and the speed, in m/s.
+     */
+    private var velocityView: AppCompatTextView? = null
+
+    /**
+     * Text field that shows the rate at which poses are notified, in Hz.
+     */
+    private var sampleRateView: AppCompatTextView? = null
+
+    /**
+     * Text field that shows the time elapsed since the pose was last reset, in seconds.
+     */
+    private var timeSinceResetView: AppCompatTextView? = null
+
+    /**
      * Group of radio buttons that selects the attitude source used by the estimator.
      */
     private var attitudeSourceGroup: RadioGroup? = null
 
     /**
-     * Camera that maps the pose estimated at the start to the initial view of the cube. The
-     * estimated pose is applied on top of it.
+     * Group of radio buttons that selects the renderer of the scene region.
      */
-    private var initialCamera = PinholeCamera()
+    private var renderModeGroup: RadioGroup? = null
 
     /**
-     * Camera of the cube view, moved on every estimated pose, or `null` until the cube view has a
-     * surface.
+     * Button that resets the pose by restarting the estimator.
      */
-    private var camera: PinholeCamera? = null
+    private var resetButton: AppCompatButton? = null
+
+    /**
+     * Switch that applies the stored calibration to the estimator. Hidden when nothing is stored.
+     */
+    private var useCalibrationSwitch: SwitchCompat? = null
 
     /** `true` between `onResume` and `onPause`, which is when the estimator runs. */
     private var resumed = false
+
+    /**
+     * `true` once the cube view has a drawing surface, which is when it accepts a camera. Main
+     * thread only.
+     */
+    private var cubeSurfaceReady = false
+
+    /**
+     * `true` while the calibration switch is changed from code, so that its listener does not
+     * restart the estimator.
+     */
+    private var updatingCalibrationSwitch = false
 
     /**
      * Service used to request the last known location, created on first use.
@@ -175,8 +287,8 @@ class LocalPoseEstimatorActivity : AppCompatActivity() {
     }
 
     /**
-     * Inflates the layout, binds the views, configures the cube view and requests the fine
-     * location permission when it has not been granted yet.
+     * Inflates the layout, binds the views, connects the controls and requests the fine location
+     * permission when it has not been granted yet.
      *
      * @param savedInstanceState previously saved state, or `null` when the activity is created
      * for the first time.
@@ -185,6 +297,7 @@ class LocalPoseEstimatorActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
 
         setContentView(R.layout.activity_local_pose_estimator)
+        sceneView = findViewById(R.id.scene)
         cubeView = findViewById(R.id.cube)
         rollView = findViewById(R.id.roll)
         pitchView = findViewById(R.id.pitch)
@@ -197,7 +310,13 @@ class LocalPoseEstimatorActivity : AppCompatActivity() {
         heightView = findViewById(R.id.height)
         stationaryView = findViewById(R.id.stationary)
         positionStandardDeviationView = findViewById(R.id.position_standard_deviation)
+        velocityView = findViewById(R.id.velocity)
+        sampleRateView = findViewById(R.id.sample_rate)
+        timeSinceResetView = findViewById(R.id.time_since_reset)
         attitudeSourceGroup = findViewById(R.id.attitude_source)
+        renderModeGroup = findViewById(R.id.render_mode)
+        resetButton = findViewById(R.id.reset)
+        useCalibrationSwitch = findViewById(R.id.use_calibration)
 
         render(PoseUiState())
 
@@ -206,18 +325,26 @@ class LocalPoseEstimatorActivity : AppCompatActivity() {
                 restartEstimator()
             }
         }
-
-        val cubeView = cubeView
-        cubeView?.onSurfaceChangedListener = object : CubeTextureView.OnSurfaceChangedListener {
-            override fun onSurfaceChanged(width: Int, height: Int) {
-                cubeView.cubeSize = 0.5f * CubeRenderer.DEFAULT_CUBE_SIZE
-                initialCamera = createCamera(cubeView, Quaternion())
-                camera = createCamera(cubeView, Quaternion())
-                cubeView.camera = camera
-                cubeView.cubeSize = CUBE_SIZE
-                cubeView.cubePosition = InhomogeneousPoint3D(0.0, 0.0, CUBE_DISTANCE)
+        // the renderer changes without restarting the estimator: the pose goes on
+        renderModeGroup?.setOnCheckedChangeListener { _, _ -> applyRenderMode() }
+        resetButton?.setOnClickListener {
+            if (resumed) {
+                restartEstimator()
             }
         }
+        useCalibrationSwitch?.setOnCheckedChangeListener { _, _ ->
+            if (resumed && !updatingCalibrationSwitch) {
+                restartEstimator()
+            }
+        }
+
+        cubeView?.onSurfaceChangedListener = object : CubeTextureView.OnSurfaceChangedListener {
+            override fun onSurfaceChanged(width: Int, height: Int) {
+                // notified by the renderer of the cube view, possibly on its GL thread
+                runOnUiThread { onCubeSurfaceReady() }
+            }
+        }
+        applyRenderMode()
 
         if (!locationPermissionService.hasFineLocationPermission()) {
             locationPermissionService.requestFineLocationPermission()
@@ -225,13 +352,17 @@ class LocalPoseEstimatorActivity : AppCompatActivity() {
     }
 
     /**
-     * Resumes the cube view and starts the estimator right away, with or without a location. When
-     * no location is known yet and the permission is granted, it requests the location.
+     * Reads the display rotation and the stored calibration, resumes the selected renderer and
+     * starts the estimator right away, with or without a location. When no location is known yet
+     * and the permission is granted, it requests the location.
      */
     override fun onResume() {
         super.onResume()
+        // read once per resume: the screen is locked to the orientation it was opened in
+        displayRotationRadians = DisplayRotation.radians(this)
+        refreshStoredCalibration()
         resumed = true
-        cubeView?.onResume()
+        applyRenderMode()
 
         // the pose is estimated right away, with or without a location
         restartEstimator()
@@ -241,13 +372,14 @@ class LocalPoseEstimatorActivity : AppCompatActivity() {
     }
 
     /**
-     * Pauses the cube view, cancels any pending location request and stops the estimator.
+     * Pauses both renderers, cancels any pending location request and stops the estimator.
      */
     override fun onPause() {
         super.onPause()
         resumed = false
         locationService?.cancelCurrentLocation()
         stopEstimator()
+        sceneView?.onPause()
         cubeView?.onPause()
     }
 
@@ -265,6 +397,19 @@ class LocalPoseEstimatorActivity : AppCompatActivity() {
     }
 
     /**
+     * Renderer chosen in the render-mode selector.
+     *
+     * @return selected renderer; the scene unless the cube is checked.
+     */
+    internal fun selectedRenderMode(): RenderMode {
+        return if (renderModeGroup?.checkedRadioButtonId == R.id.render_mode_cube) {
+            RenderMode.CUBE
+        } else {
+            RenderMode.SCENE
+        }
+    }
+
+    /**
      * Receives the location of the device. It must be called on the main thread. The absolute
      * position fields become visible and, when the screen is resumed, the estimator is restarted
      * so that it uses the location.
@@ -273,51 +418,62 @@ class LocalPoseEstimatorActivity : AppCompatActivity() {
      */
     internal fun onLocationAvailable(location: Location) {
         this.location = location
-        render(
-            PoseUiState(
-                latitudeDegrees = location.latitude,
-                longitudeDegrees = location.longitude,
-                height = location.altitude
-            )
-        )
+        render(initialState())
         if (resumed) {
             restartEstimator()
         }
     }
 
     /**
-     * Handles a pose notified by the estimator. It runs on the collector thread: the values to
-     * show are computed here, where they are consistent with the notified pose, and a copy is
-     * handed over to the main thread, keeping only the latest update because the sensors run
-     * faster than the display.
+     * Handles a pose notified by the estimator. It runs on the collector thread: the sample rate
+     * is measured, the first pose of the estimator fixes the anchors of the scene, the values to
+     * show as text are computed here (where they are consistent with the notified pose) when the
+     * text limiter grants it, and a copy of the pose is handed over to the main thread, keeping
+     * only the latest update because the sensors run faster than the display.
      *
      * @param estimator estimator that notified the pose. Notifications of an estimator that is
      * no longer the current one are ignored.
-     * @param poseTransformation pose of the device relative to the start. The instance is reused
-     * by the estimator, so it is copied.
+     * @param timestamp time of the measurement in nanoseconds, monotonically increasing.
+     * @param poseTransformation pose of the device relative to the start (device to start frame,
+     * meters). The instance is reused by the estimator, so it is copied.
      */
     internal fun onPoseAvailable(
         estimator: LocalPoseEstimator,
+        timestamp: Long,
         poseTransformation: EuclideanTransformation3D
     ) {
-        if (estimator !== poseEstimator) {
+        val session = session
+        if (session == null || estimator !== session.estimator) {
             return
         }
 
+        session.meter.onSample(timestamp)
         val pose = poseTransformation.deepCopy()
-        val state = buildState(estimator, pose)
+        if (session.anchors == null) {
+            // first pose of this estimator: it fixes the scene, once
+            session.firstTimestampNanos = timestamp
+            session.anchors = SceneAnchors(
+                pose,
+                computeCubeCenters(pose, displayRotationRadians),
+                (pose.translationZ - SceneGeometry.FLOOR_DROP).toFloat()
+            )
+        }
+        if (session.textLimiter.tryAcquire(timestamp)) {
+            session.pendingText.set(buildState(session, timestamp, pose))
+        }
         uiUpdates.post {
-            if (estimator === poseEstimator) {
-                render(state)
-                updateCamera(pose)
+            if (session === this.session) {
+                session.pendingText.getAndSet(null)?.let { render(it) }
+                session.lastPose = pose
+                renderPose(session, pose)
             }
         }
     }
 
     /**
-     * Shows a pose in the text fields. The latitude, longitude and height fields are only
-     * visible when the state has an absolute position, and the position standard deviation field
-     * only when the state has one.
+     * Shows a set of values in the text fields. The latitude, longitude and height fields are
+     * only visible when the state has an absolute position, and the position standard deviation
+     * field only when the state has one.
      *
      * @param state values to show.
      */
@@ -339,6 +495,21 @@ class LocalPoseEstimatorActivity : AppCompatActivity() {
             R.string.position_standard_deviation_meters,
             state.positionStandardDeviation
         )
+        velocityView?.text = getString(
+            R.string.velocity_meters_per_second,
+            state.velocityX,
+            state.velocityY,
+            state.velocityZ,
+            state.speed
+        )
+        val sampleRateHz = state.sampleRateHz
+        sampleRateView?.text = if (sampleRateHz != null) {
+            getString(R.string.sample_rate_hz, sampleRateHz)
+        } else {
+            getString(R.string.sample_rate_unknown)
+        }
+        timeSinceResetView?.text =
+            getString(R.string.time_since_reset_seconds, state.secondsSinceReset)
     }
 
     /**
@@ -356,18 +527,41 @@ class LocalPoseEstimatorActivity : AppCompatActivity() {
     }
 
     /**
-     * Computes the values to show for a pose. Called on the collector thread, within the
-     * notification of the estimator, so that the absolute frame, the stationary flag and the
-     * position standard deviation match the notified pose.
+     * Values shown before the estimator notifies its first pose: everything at zero, plus the
+     * known location, if any.
      *
-     * @param estimator estimator that notified the pose.
+     * @return values to show.
+     */
+    private fun initialState(): PoseUiState {
+        val location = location
+        return PoseUiState(
+            latitudeDegrees = location?.latitude,
+            longitudeDegrees = location?.longitude,
+            height = location?.altitude
+        )
+    }
+
+    /**
+     * Computes the values to show for a pose. Called on the collector thread, within the
+     * notification of the estimator, so that the absolute frame, the velocity, the stationary
+     * flag and the position standard deviation match the notified pose.
+     *
+     * The speed is the Euclidean norm of the velocity, `sqrt(vx² + vy² + vz²)`, and the time
+     * since reset is the difference between the timestamp of this pose and the timestamp of the
+     * first pose of the estimator.
+     *
+     * @param session run of the estimator that notified the pose.
+     * @param timestamp time of the measurement in nanoseconds.
      * @param pose copy of the notified pose.
      * @return values to show.
      */
     private fun buildState(
-        estimator: LocalPoseEstimator,
+        session: PoseSession,
+        timestamp: Long,
         pose: EuclideanTransformation3D
     ): PoseUiState {
+        val estimator = session.estimator
+
         // the pose uses ENU-style axes; roll, pitch and yaw are given with the NED convention
         val rotation = Quaternion()
         pose.rotation.toQuaternion(rotation)
@@ -376,6 +570,8 @@ class LocalPoseEstimatorActivity : AppCompatActivity() {
         rotation.toEulerAngles(eulerAngles)
 
         val translation = pose.translation
+        val velocity = DoubleArray(VELOCITY_SIZE)
+        estimator.getVelocity(velocity)
         val nedFrame = NEDFrame()
         val absolute = estimator.getNedFrame(nedFrame)
         return PoseUiState(
@@ -391,26 +587,169 @@ class LocalPoseEstimatorActivity : AppCompatActivity() {
             stationary = estimator.isStationary,
             // the estimator gives NaN when it runs without the filter
             positionStandardDeviation = estimator.positionStandardDeviation
-                .takeUnless { it.isNaN() }
+                .takeUnless { it.isNaN() },
+            // the meter gives NaN until its first window is complete
+            sampleRateHz = session.meter.rateHz.takeUnless { it.isNaN() },
+            velocityX = velocity[0],
+            velocityY = velocity[1],
+            velocityZ = velocity[2],
+            speed = sqrt(
+                velocity[0] * velocity[0] + velocity[1] * velocity[1] + velocity[2] * velocity[2]
+            ),
+            secondsSinceReset = (timestamp - session.firstTimestampNanos) / NANOS_PER_SECOND
         )
     }
 
     /**
-     * Moves the camera of the cube view to the estimated pose, so that the cube stays fixed in
-     * the virtual scene. Does nothing until the surface of the cube view is ready.
+     * Draws the scene as seen from a pose with the selected renderer. Main thread only.
      *
-     * @param pose copy of the notified pose. It is modified.
+     * - Scene: a new [PoseSceneState] with a new camera from [PoseCamera.createCamera] (the camera
+     *   of the view matrix `V = D(ρ) · T⁻¹` of the pose) and the anchors of the run is handed to
+     *   the scene view, once it has a size.
+     * - Cube: a new camera from the same [PoseCamera.createCamera] is handed to the cube view,
+     *   once it has a size and a surface. The cube size and position (the main anchor) are set
+     *   once per run.
+     *
+     * In both cases the renderer receives a single new reference, never an object that is
+     * modified afterwards.
+     *
+     * @param session run of the estimator that notified the pose.
+     * @param pose copy of the notified pose (device to start frame). It is not modified.
      */
-    private fun updateCamera(pose: EuclideanTransformation3D) {
-        val camera = camera ?: return
-        pose.inverse()
-        pose.transform(initialCamera, camera)
-        cubeView?.camera = camera
+    private fun renderPose(session: PoseSession, pose: EuclideanTransformation3D) {
+        val anchors = session.anchors ?: return
+        when (selectedRenderMode()) {
+            RenderMode.SCENE -> {
+                val view = sceneView ?: return
+                if (view.width <= 0 || view.height <= 0) {
+                    // not laid out yet: the next pose draws it
+                    return
+                }
+                // a new camera per update: once published it belongs to the GL thread
+                val camera = PoseCamera.createCamera(
+                    pose,
+                    displayRotationRadians,
+                    view.width,
+                    view.height
+                )
+                val state = PoseSceneState(camera, anchors.cubeCenters, anchors.floorZ)
+                sceneState = state
+                view.setState(state)
+            }
+
+            RenderMode.CUBE -> {
+                val view = cubeView ?: return
+                if (!session.cubeConfigured) {
+                    // the cube of gl-cube spans -1..1 before it is scaled by cubeSize, so its
+                    // edge is twice cubeSize
+                    view.cubeSize = SceneGeometry.CUBE_SIZE / 2f
+                    view.cubePosition = PoseCamera.cubePosition(anchors.mainCube())
+                    session.cubeConfigured = true
+                }
+                if (view.width <= 0 || view.height <= 0) {
+                    // not laid out yet: the next pose or the surface notification draws it
+                    return
+                }
+                val camera = PoseCamera.createCamera(
+                    pose,
+                    displayRotationRadians,
+                    view.width,
+                    view.height
+                )
+                cubeCamera = camera
+                if (cubeSurfaceReady) {
+                    view.camera = camera
+                }
+            }
+        }
+    }
+
+    /**
+     * Draws again the last pose of the current run, if any, with the selected renderer. Used when
+     * the renderer changes or the cube view gets its surface, so that the view does not wait for
+     * the next pose.
+     */
+    private fun renderLastPose() {
+        val session = session ?: return
+        val pose = session.lastPose ?: return
+        renderPose(session, pose)
+    }
+
+    /**
+     * Called on the main thread when the cube view has a (new) drawing surface: sets the near and
+     * far planes of the scene and draws the last pose. Both are lost with the previous surface.
+     */
+    private fun onCubeSurfaceReady() {
+        cubeSurfaceReady = true
+        cubeView?.setNearFarPlanes(SceneGeometry.NEAR, SceneGeometry.FAR)
+        renderLastPose()
+    }
+
+    /**
+     * Shows the view of the selected renderer and hides the other one. While the screen is
+     * resumed, the GL thread of the shown view is resumed and the one of the hidden view is
+     * paused. The estimator is not touched, so the pose goes on.
+     */
+    private fun applyRenderMode() {
+        val scene = selectedRenderMode() == RenderMode.SCENE
+        sceneView?.visibility = if (scene) View.VISIBLE else View.GONE
+        cubeView?.visibility = if (scene) View.GONE else View.VISIBLE
+        if (resumed) {
+            if (scene) {
+                cubeView?.onPause()
+                sceneView?.onResume()
+            } else {
+                sceneView?.onPause()
+                cubeView?.onResume()
+            }
+        }
+        // only the snapshot of the selected renderer is kept
+        sceneState = null
+        cubeCamera = null
+        renderLastPose()
+    }
+
+    /**
+     * Reads the calibration result stored by the calibration experiment screen and shows the
+     * calibration switch only when there is one. A file that cannot be read or is not a valid
+     * result counts as no result. When there is none, the switch is also unchecked.
+     */
+    private fun refreshStoredCalibration() {
+        val store = CalibrationResultStore(CalibrationResultStore.defaultFile(filesDir))
+        val result = try {
+            store.restore()
+        } catch (_: IOException) {
+            null
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+        storedCalibration = result
+        useCalibrationSwitch?.visibility = if (result != null) View.VISIBLE else View.GONE
+        if (result == null) {
+            setCalibrationSwitchChecked(false)
+        }
+    }
+
+    /**
+     * Changes the calibration switch from code, without restarting the estimator.
+     *
+     * @param checked new state of the switch.
+     */
+    private fun setCalibrationSwitchChecked(checked: Boolean) {
+        updatingCalibrationSwitch = true
+        useCalibrationSwitch?.isChecked = checked
+        updatingCalibrationSwitch = false
     }
 
     /**
      * Stops the current estimator, if any, and starts a new one with the selected attitude
-     * source and the location known at this moment. The pose starts again from the start.
+     * source, the location known at this moment and, when the calibration switch is on, the
+     * stored calibration (set before the start). The pose starts again from the start: the first
+     * pose, the anchors, the sample-rate meter and the text limiter belong to the run of the
+     * estimator, so new ones are created, and the text fields go back to their initial values.
+     *
+     * If the stored calibration was solved with other sensor types than the ones the estimator
+     * uses, it cannot be applied: the estimator runs without it and the switch is turned off.
      */
     private fun restartEstimator() {
         stopEstimator()
@@ -420,21 +759,36 @@ class LocalPoseEstimatorActivity : AppCompatActivity() {
             initialLocation = location,
             sensorDelay = SensorDelay.FASTEST,
             attitudeSource = selectedAttitudeSource(),
-            poseAvailableListener = { estimator, _, poseTransformation ->
-                onPoseAvailable(estimator, poseTransformation)
+            poseAvailableListener = { estimator, timestamp, poseTransformation ->
+                onPoseAvailable(estimator, timestamp, poseTransformation)
             }
         )
-        poseEstimator = estimator
+        val calibration = storedCalibration
+        if (calibration != null && useCalibrationSwitch?.isChecked == true) {
+            try {
+                estimator.calibration = calibration
+            } catch (_: IllegalArgumentException) {
+                setCalibrationSwitchChecked(false)
+                Toast.makeText(this, R.string.calibration_not_applicable, Toast.LENGTH_LONG)
+                    .show()
+            }
+        }
+        render(initialState())
+        session = PoseSession(estimator)
         estimator.start()
     }
 
     /**
-     * Stops the current estimator, if any, and discards the update it has pending.
+     * Stops the current estimator, if any, discards the update it has pending and clears what
+     * the renderers were showing for it.
      */
     private fun stopEstimator() {
-        poseEstimator?.stop()
-        poseEstimator = null
+        session?.estimator?.stop()
+        session = null
         uiUpdates.cancel()
+        sceneState = null
+        cubeCamera = null
+        sceneView?.setState(null)
     }
 
     /**
@@ -456,56 +810,111 @@ class LocalPoseEstimatorActivity : AppCompatActivity() {
     }
 
     /**
-     * Constants of the activity: the focal lengths of the virtual pinhole camera of the cube view,
-     * the cube geometry and the helper that creates that camera.
+     * Constants of the screen and the computation of the anchors of its scene.
      */
     companion object {
         /**
-         * Horizontal focal length of the virtual pinhole camera of the cube view, in pixels.
+         * Number of cubes of the scene: the main one in front of the first pose and one to each
+         * side of it.
          */
-        private const val HORIZONTAL_FOCAL_LENGTH = 2065.920810699463
+        internal const val CUBE_COUNT = 3
 
         /**
-         * Vertical focal length of the virtual pinhole camera of the cube view, in pixels.
+         * Horizontal distance from the main cube to each of the two side cubes, in meters.
          */
-        private const val VERTICAL_FOCAL_LENGTH = 2125.98623752594
+        internal const val SIDE_CUBE_OFFSET = 1.0
 
         /**
-         * Edge length of the cube, in scene units.
+         * Number of components of a velocity.
          */
-        private const val CUBE_SIZE = 0.25f
+        private const val VELOCITY_SIZE = 3
 
         /**
-         * Distance of the cube from the origin along the z axis, in scene units.
+         * Nanoseconds in one second, to convert timestamps into seconds.
          */
-        private const val CUBE_DISTANCE = 0.5
+        private const val NANOS_PER_SECOND = 1e9
 
         /**
-         * Creates a pinhole camera for the cube view, with its principal point at the center of the
-         * view and the given attitude.
+         * Smallest length of a horizontal direction that is still normalized, relative to a unit
+         * vector. Below it the direction is considered vertical.
+         */
+        private const val HORIZONTAL_EPSILON = 1e-6
+
+        /**
+         * Computes the centres of the cubes of the scene from the first pose `T0 = [R0 | t0]`
+         * (device to start frame; the start frame has ENU-style axes with z up).
          *
-         * @param view cube view whose size sets the principal point.
-         * @param attitude attitude of the camera.
-         * @return pinhole camera with the intrinsics of the cube view.
+         * - Main cube: `c = T0 · (0, 0, -d) = t0 - d · R0·ẑ` with `d` =
+         *   [SceneGeometry.CUBE_DISTANCE], that is `d` meters along the direction the back of the
+         *   device points to ([PoseViewTransform.pointInFront]), so it starts at the centre of
+         *   the view.
+         * - Side cubes: `c ∓ s · r` with `s` = [SIDE_CUBE_OFFSET], where `r` is the horizontal
+         *   unit vector pointing to the right of the viewing direction `f = c - t0`:
+         *   `r = f × ẑ / |f × ẑ| = (f_y, -f_x, 0) / hypot(f_x, f_y)`. Being horizontal, it keeps
+         *   the side cubes at the height of the main one. When the device looks straight up or
+         *   down `f × ẑ` vanishes; then `r` is the horizontal part of the screen's right axis,
+         *   which is the first row of the rotation block of the view matrix `D(ρ) · T0⁻¹`
+         *   ([PoseViewTransform.viewMatrix]) and is horizontal in that case.
+         *
+         * @param firstPose first pose notified by the estimator, device to start frame, in
+         * meters. It is not modified.
+         * @param displayRotationRadians counter-clockwise rotation `ρ` of the display content
+         * from its natural orientation, in radians. Only used when the device looks straight up
+         * or down.
+         * @return new array with the centres in the start frame, in meters, as consecutive
+         * (x, y, z) triplets: main cube, cube to the left, cube to the right
+         * ([CUBE_COUNT] triplets).
          */
-        private fun createCamera(view: CubeTextureView, attitude: Rotation3D): PinholeCamera {
-            val px = view.width / 2.0
-            val py = view.height / 2.0
+        internal fun computeCubeCenters(
+            firstPose: EuclideanTransformation3D,
+            displayRotationRadians: Double
+        ): FloatArray {
+            val main = DoubleArray(PoseViewTransform.POINT_SIZE)
+            PoseViewTransform.pointInFront(firstPose, SceneGeometry.CUBE_DISTANCE, main)
 
-            val intrinsics = PinholeCameraIntrinsicParameters(
-                HORIZONTAL_FOCAL_LENGTH,
-                VERTICAL_FOCAL_LENGTH,
-                px,
-                py,
-                0.0
+            // right of the viewing direction f, in the horizontal plane: f × ẑ = (f_y, -f_x, 0)
+            var rightX = main[1] - firstPose.translationY
+            var rightY = -(main[0] - firstPose.translationX)
+            var norm = hypot(rightX, rightY)
+            if (norm < HORIZONTAL_EPSILON * SceneGeometry.CUBE_DISTANCE) {
+                // looking straight up or down: use the right axis of the screen, which is the
+                // first row of the rotation block of the (column-major) view matrix
+                val viewMatrix = FloatArray(PoseViewTransform.MATRIX_SIZE)
+                PoseViewTransform.viewMatrix(firstPose, displayRotationRadians, viewMatrix)
+                rightX = viewMatrix[0].toDouble()
+                rightY = viewMatrix[PoseViewTransform.MATRIX_SIZE / 4].toDouble()
+                norm = hypot(rightX, rightY)
+            }
+            if (norm < HORIZONTAL_EPSILON) {
+                // unreachable with a valid rotation; keeps the division defined
+                rightX = 1.0
+                rightY = 0.0
+                norm = 1.0
+            }
+            val offsetX = SIDE_CUBE_OFFSET * rightX / norm
+            val offsetY = SIDE_CUBE_OFFSET * rightY / norm
+
+            return floatArrayOf(
+                main[0].toFloat(), main[1].toFloat(), main[2].toFloat(),
+                (main[0] - offsetX).toFloat(), (main[1] - offsetY).toFloat(), main[2].toFloat(),
+                (main[0] + offsetX).toFloat(), (main[1] + offsetY).toFloat(), main[2].toFloat()
             )
-
-            return PinholeCamera(intrinsics, attitude, Point3D.create())
         }
     }
 
     /**
-     * Values shown by the pose text fields.
+     * Renderer of the scene region.
+     */
+    internal enum class RenderMode {
+        /** [PoseSceneView]: a floor grid and three reference cubes. */
+        SCENE,
+
+        /** `CubeTextureView`: a single cube. */
+        CUBE
+    }
+
+    /**
+     * Values shown by the text fields.
      *
      * @property rollDegrees roll angle in degrees.
      * @property pitchDegrees pitch angle in degrees.
@@ -522,6 +931,14 @@ class LocalPoseEstimatorActivity : AppCompatActivity() {
      * @property positionStandardDeviation standard deviation of the position error estimated by
      * the filter of the estimator (root sum square of the three axes), in meters, or `null` when
      * there is none: before the first pose, or when the estimator runs without the filter.
+     * @property sampleRateHz rate at which the estimator notifies poses, in Hz, measured over the
+     * last complete second, or `null` while the first second is not complete.
+     * @property velocityX velocity along the x axis of the start frame, in m/s.
+     * @property velocityY velocity along the y axis of the start frame, in m/s.
+     * @property velocityZ velocity along the z (up) axis of the start frame, in m/s.
+     * @property speed norm of the velocity, in m/s.
+     * @property secondsSinceReset time elapsed since the first pose of the current estimator,
+     * that is since the pose was last reset, in seconds.
      */
     internal data class PoseUiState(
         val rollDegrees: Double = 0.0,
@@ -534,6 +951,98 @@ class LocalPoseEstimatorActivity : AppCompatActivity() {
         val longitudeDegrees: Double? = null,
         val height: Double? = null,
         val stationary: Boolean = false,
-        val positionStandardDeviation: Double? = null
+        val positionStandardDeviation: Double? = null,
+        val sampleRateHz: Double? = null,
+        val velocityX: Double = 0.0,
+        val velocityY: Double = 0.0,
+        val velocityZ: Double = 0.0,
+        val speed: Double = 0.0,
+        val secondsSinceReset: Double = 0.0
     )
+
+    /**
+     * Anchors of the scene, fixed by the first pose of an estimator. Immutable: nothing is
+     * modified after construction, so it is shared between the collector and the main thread.
+     *
+     * The first pose is used as it comes: the attitude sources initialise from their first sample
+     * (tilt from the accelerometer, heading from the magnetometer or the rotation vector), so it
+     * is settled up to the noise of one sample. If the device is being accelerated at that moment
+     * the tilt is wrong and the scene is anchored off; the reset button anchors it again.
+     *
+     * @property firstPose first pose `T0` notified by the estimator (device to start frame).
+     * @property cubeCenters centres of the cubes in the start frame, in meters, as (x, y, z)
+     * triplets with the main cube first (see [computeCubeCenters]).
+     * @property floorZ height of the floor grid in the start frame, in meters:
+     * `T0.z - SceneGeometry.FLOOR_DROP`.
+     */
+    private class SceneAnchors(
+        val firstPose: EuclideanTransformation3D,
+        val cubeCenters: FloatArray,
+        val floorZ: Float
+    ) {
+        /**
+         * Centre of the main cube, the anchor of the single cube of the cube view.
+         *
+         * @return new array with its x, y, z coordinates in the start frame, in meters.
+         */
+        fun mainCube(): DoubleArray = doubleArrayOf(
+            cubeCenters[0].toDouble(),
+            cubeCenters[1].toDouble(),
+            cubeCenters[2].toDouble()
+        )
+    }
+
+    /**
+     * One run of an estimator, from its start until it is replaced, with everything that must
+     * start afresh with it. A new instance is created per start, which is what resets the first
+     * pose, the sample-rate meter and the text limiter, and makes a late notification of a
+     * replaced estimator harmless.
+     *
+     * @property estimator estimator of this run.
+     */
+    private class PoseSession(val estimator: LocalPoseEstimator) {
+
+        /**
+         * Measures the rate of the notified poses. Collector thread only (its rate may be read
+         * from any thread).
+         */
+        val meter = SampleRateMeter()
+
+        /**
+         * Grants the computation of the text values at most every
+         * [RateLimiter.TEXT_INTERVAL_NANOS]. Collector thread only.
+         */
+        val textLimiter = RateLimiter(RateLimiter.TEXT_INTERVAL_NANOS)
+
+        /**
+         * Text values computed on the collector thread and not shown yet. The main thread takes
+         * them on its next coalesced update, so a granted set is never lost when updates are
+         * coalesced.
+         */
+        val pendingText = AtomicReference<PoseUiState?>(null)
+
+        /**
+         * Timestamp of the first pose of the run, in nanoseconds: the origin of the time since
+         * reset. Collector thread only.
+         */
+        var firstTimestampNanos = 0L
+
+        /**
+         * Anchors fixed by the first pose of the run, or `null` until it arrives. Written once on
+         * the collector thread and read on the main thread.
+         */
+        @Volatile
+        var anchors: SceneAnchors? = null
+
+        /**
+         * Last pose handed to the main thread, or `null` when there is none. Main thread only.
+         */
+        var lastPose: EuclideanTransformation3D? = null
+
+        /**
+         * `true` once the size and the position of the cube of the cube view have been set for
+         * this run. Main thread only.
+         */
+        var cubeConfigured = false
+    }
 }

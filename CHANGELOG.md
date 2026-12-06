@@ -128,6 +128,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   `POSE_MOVE_AND_STOP_RECORDING`), skipped while no recording exists.
 - Sample app: the pose screen shows whether the device is detected at rest and the position standard deviation
   estimated by the filter.
+- Sample app (issue #20): the pose screen (`LocalPoseEstimatorActivity`) has a renderer selector between a new
+  world-fixed scene (floor grid and three reference cubes, `PoseSceneView`, a `GLTextureView` of
+  `irurueta-android-glutils` that shares the pinhole camera of the cube view) and the single cube, a reset button, and
+  shows the sample rate (Hz), the velocity and speed (m/s) and the time since reset (s).
+- Sample app (issue #20): `AttitudeActivity`, a single 3DoF screen with a source selector (Android rotation vector,
+  complementary, Kalman) that shows the sample rate and, for the fused sources, the angle to the Android rotation vector.
+- Sample app (issue #20): a "Use stored calibration" switch on the attitude and pose screens applies the result saved by
+  the calibration experiment screen. It is hidden when nothing is stored and disabled for the rotation-vector source of
+  the attitude screen.
+- Sample app (issue #20): instrumented smoke tests, one per screen, under `app/src/androidTest` (they need a device).
 
 ### Changed
 
@@ -187,9 +197,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Breaking** (issue #17): the `zuptScore` argument of `LocalPoseProcessor.process` is removed, and the velocity is no
   longer multiplied by `1 - zuptScore` on every sample. Rest is detected inside the processor: pass the gyroscope
   measurement to the new four-argument `process` and construct the processor with `filterSettings`.
+- Sample app (issue #20): the launcher lists four screens (3DoF attitude, 6DoF pose, sensor recorder, calibration
+  experiment) instead of one button per estimator configuration; text fields are refreshed about 10 times per second;
+  the pose screen is locked to the orientation it was opened in; the app manifest declares the location and
+  high-sampling-rate permissions itself.
 
 ### Fixed
 
+- Sample app (issue #20): the 6DoF screen draws the cube 2 m in front of the user at the start and keeps it fixed in
+  the world. The view matrix is now the inverse of the pose with the display rotation compensated
+  (`V = D·T⁻¹`); before, the pose was inverted twice, the cube was placed with the wrong sign (below the start
+  point), 0.5 m away with a narrow field of view, and the display rotation was ignored.
+- Sample app (issue #20): the renderers receive a new immutable object per update (scene state, camera or cube
+  rotation), so no frame is drawn with a partially updated rotation; the attitude screens used to modify the
+  quaternion held by the renderer.
 - Kalman attitude filter (issue #15): the accelerometer reference is the specific force `[0, 0, -g]`; the magnetometer is
   converted from microtesla to tesla at the processor input and gated on its norm and dip angle; the process noise is
   discretised as `Qd = Qc * dt` (a power spectral density, never divided by `dt`) and
@@ -252,6 +273,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Removed
 
+- Sample app (issue #20): `LevelingEstimatorActivity`, `RelativeGyroscopeAttitudeEstimatorActivity`,
+  `GeomagneticAttitudeEstimatorActivity`, `ComplementaryAttitudeEstimatorActivity`, `AttitudeEstimatorActivity` and
+  `KalmanAbsoluteAttitudeActivity`, replaced by `AttitudeActivity`. The library estimators are not affected. The
+  magnetometer switch and the bias and covariance fields of the Kalman screen are gone with it.
 - The `createSensorMeasurement` hook of `SyncedSensorCollector`, replaced by `newSensorMeasurement` and
   `updateSensorMeasurement` (affects authors of custom subclasses only).
 - The legacy `old` packages (`old.collectors`, `old.calibration`, `old.processors` and `old.estimators`), which were
