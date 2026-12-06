@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Kotlin is held below 2.4.30 because the CodeQL analysis of the Security workflow only supports
+  Kotlin versions below 2.4.30 and fails the build otherwise. Raise kotlin and kotlinReflect in
+  gradle/libs.versions.toml, and remove these entries, once CodeQL supports a newer Kotlin.
+-->
+<lint>
+    <issue id="NewerVersionAvailable">
+        <ignore regexp="org\.jetbrains\.kotlin" />
+    </issue>
+    <issue id="GradleDependency">
+        <ignore regexp="org\.jetbrains\.kotlin:kotlin-reflect" />
+    </issue>
+</lint>

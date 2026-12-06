@@ -155,7 +155,7 @@ lists every removed class with its replacement.
 
 ### Changed
 
-- Build and lint clean-up (issue #33): `compileSdk` 37.1 and `targetSdk` 37, Kotlin 2.5.0, Android Gradle Plugin 9.5.3,
+- Build and lint clean-up (issue #33): `compileSdk` 37.1 and `targetSdk` 37, Kotlin 2.4.21 (held below 2.4.30 for CodeQL), Android Gradle Plugin 9.5.3,
   Gradle 9.9.3 and the latest compatible dependency versions, using the AGP built-in Kotlin support. Android Lint
   now reports no issues in `lib` and `app`: redundant SDK checks and resource folders removed, adaptive launcher icons
   with a monochrome layer. No behaviour changes.
