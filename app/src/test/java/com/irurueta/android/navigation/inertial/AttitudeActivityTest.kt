@@ -48,6 +48,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowToast
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.GraphicsMode
 import kotlin.math.cos
@@ -684,6 +685,33 @@ class AttitudeActivityTest {
         assertNull(second.calibration)
         assertFalse(switch.isChecked)
         assertEquals(View.VISIBLE, switch.visibility)
+        assertEquals(
+            "The stored calibration cannot be applied to these sensors",
+            ShadowToast.getTextOfLatestToast()
+        )
+    }
+
+    @Test
+    fun calibrationSwitch_whenRotationVectorIsSelected_isTurnedOff() {
+        calibrationStore().save(calibrationResult())
+        val activity = launch().get()
+        val group = activity.findViewById<RadioGroup>(R.id.attitude_source)
+        val switch = activity.findViewById<SwitchCompat>(R.id.use_calibration)
+        group.check(R.id.attitude_source_complementary)
+        switch.isChecked = true
+        assertNotNull((activity.attitudeEstimator as ComplementaryAttitudeEstimator).calibration)
+
+        group.check(R.id.attitude_source_rotation_vector)
+
+        // a disabled switch left on would claim a calibration that is not applied
+        assertFalse(switch.isEnabled)
+        assertFalse(switch.isChecked)
+
+        group.check(R.id.attitude_source_complementary)
+
+        assertTrue(switch.isEnabled)
+        assertFalse(switch.isChecked)
+        assertNull((activity.attitudeEstimator as ComplementaryAttitudeEstimator).calibration)
     }
 
     @Test

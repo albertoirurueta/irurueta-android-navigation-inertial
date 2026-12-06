@@ -36,7 +36,9 @@ the Android rotation vector, shown only with a fused source ("measuring" until t
 
 |Use stored calibration
 |A switch, visible only when the xref:ui/screens/CalibrationExperimentScreen.adoc[calibration experiment screen] has
-saved a `CalibrationResult`, and disabled while the rotation-vector source is selected.
+saved a `CalibrationResult`. While the rotation-vector source is selected it is disabled and turned off, because that
+source takes no calibration. A stored result that does not fit the sensors in use turns the switch off and shows a
+short message.
 |===
 
 == Sources

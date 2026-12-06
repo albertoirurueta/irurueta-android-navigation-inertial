@@ -131,7 +131,8 @@ The first pose notified after each start, stem:[T_0], fixes the scene once (`Loc
   viewing direction;
 * the floor grid (±10 m, a line every 0.5 m) is 1.2 m below the start position.
 
-The cubes are 0.25 m wide. The projection has a vertical field of view of 60º, a near plane at 0.05 m and a far plane at
+The cubes are 0.25 m wide in both render modes (the cube of `irurueta-android-gl-cube` spans -1 to 1 before its size
+factor is applied, so the cube view is given half that width). The projection has a vertical field of view of 60º, a near plane at 0.05 m and a far plane at
 100 m (`SceneGeometry`), so a cube at 2 m is well inside the picture and is not clipped when the device approaches it.
 
 Later poses only change stem:[V]. This is the same camera as rendering objects expressed in the first device frame with

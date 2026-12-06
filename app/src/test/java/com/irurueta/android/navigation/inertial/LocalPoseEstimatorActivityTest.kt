@@ -455,7 +455,7 @@ class LocalPoseEstimatorActivityTest {
                 FLOAT_TOLERANCE
             )
             // the cube renderer translates by minus the cube position: it stays at the anchor
-            assertEquals(SceneGeometry.CUBE_SIZE, cubeView.cubeSize, 0.0f)
+            assertEquals(SceneGeometry.CUBE_SIZE / 2f, cubeView.cubeSize, 0.0f)
             assertEquals(-anchor[0], cubeView.cubePosition.inhomX, DOUBLE_TOLERANCE)
             assertEquals(-anchor[1], cubeView.cubePosition.inhomY, DOUBLE_TOLERANCE)
             assertEquals(-anchor[2], cubeView.cubePosition.inhomZ, DOUBLE_TOLERANCE)

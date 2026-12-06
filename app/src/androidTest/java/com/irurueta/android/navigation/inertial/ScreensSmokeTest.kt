@@ -17,7 +17,6 @@
 package com.irurueta.android.navigation.inertial
 
 import android.app.Activity
-import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -32,12 +31,16 @@ import androidx.test.espresso.matcher.ViewMatchers.withEffectiveVisibility
 import androidx.test.espresso.matcher.ViewMatchers.withId
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.Until
 import com.irurueta.android.navigation.inertial.app.R
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.util.regex.Pattern
 
 /**
  * Instrumented smoke tests of the screens of the sample app.
@@ -165,44 +168,26 @@ class ScreensSmokeTest {
     }
 
     /**
-     * Dismisses, without granting it, the system permission request that covers the screen.
+     * Denies the system permission request that covers the screen, if one is shown.
      *
-     * The request is shown shortly after the screen is launched and takes the screen out of the
-     * resumed state. This waits up to [PERMISSION_REQUEST_TIMEOUT_MILLIS] for that to happen,
-     * presses back to dismiss the request and waits for the screen to be resumed again. When no
-     * request appears (the permission was already granted or permanently denied) nothing is
-     * pressed, so that the back key never closes the screen under test.
+     * The request belongs to another application (the permission controller), so it is driven
+     * with UI Automator: this waits up to [PERMISSION_REQUEST_TIMEOUT_MILLIS] for its deny button,
+     * clicks it and waits for the screen to be resumed again. When no request appears (the
+     * permission was already granted or permanently denied) nothing is pressed.
      *
      * @param A type of the activity under test.
      * @param scenario scenario of the launched screen.
      */
     private fun <A : Activity> dismissPermissionRequest(scenario: ActivityScenario<A>) {
-        val covered = waitUntil(PERMISSION_REQUEST_TIMEOUT_MILLIS) {
-            scenario.state != Lifecycle.State.RESUMED
-        }
-        if (!covered) {
-            return
-        }
+        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        val denyButton = device.wait(
+            Until.findObject(By.res(PERMISSION_DENY_BUTTON_PATTERN)),
+            PERMISSION_REQUEST_TIMEOUT_MILLIS
+        ) ?: return
 
-        // let the request finish its entrance before the key is sent to it
-        SystemClock.sleep(POLL_MILLIS)
-        pressBackOnForegroundWindow()
+        denyButton.click()
         waitUntil(PERMISSION_REQUEST_TIMEOUT_MILLIS) {
             scenario.state == Lifecycle.State.RESUMED
-        }
-    }
-
-    /**
-     * Presses the back key on whatever window is in the foreground, through the shell, because
-     * the instrumentation is not allowed to inject keys into windows of other applications such
-     * as the system permission request.
-     */
-    private fun pressBackOnForegroundWindow() {
-        val descriptor = InstrumentationRegistry.getInstrumentation().uiAutomation
-            .executeShellCommand(BACK_KEY_COMMAND)
-        // the command has finished when its output reaches the end of the stream
-        ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { stream ->
-            stream.readBytes()
         }
     }
 
@@ -250,9 +235,11 @@ class ScreensSmokeTest {
         const val POLL_MILLIS = 100L
 
         /**
-         * Shell command that presses the back key.
+         * Resource name of the deny button of the system permission request. The package of the
+         * permission controller differs between devices, so only the identifier is matched.
          */
-        const val BACK_KEY_COMMAND = "input keyevent KEYCODE_BACK"
+        val PERMISSION_DENY_BUTTON_PATTERN: Pattern =
+            Pattern.compile(".*:id/permission_deny_button")
 
         /**
          * Title of the sensor recorder screen, which is not a string resource.

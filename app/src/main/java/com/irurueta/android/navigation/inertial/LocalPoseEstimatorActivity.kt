@@ -20,6 +20,7 @@ import android.location.Location
 import android.os.Bundle
 import android.view.View
 import android.widget.RadioGroup
+import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.AppCompatButton
 import androidx.appcompat.widget.AppCompatTextView
@@ -628,7 +629,9 @@ class LocalPoseEstimatorActivity : AppCompatActivity() {
             RenderMode.CUBE -> {
                 val view = cubeView ?: return
                 if (!session.cubeConfigured) {
-                    view.cubeSize = SceneGeometry.CUBE_SIZE
+                    // the cube of gl-cube spans -1..1 before it is scaled by cubeSize, so its
+                    // edge is twice cubeSize
+                    view.cubeSize = SceneGeometry.CUBE_SIZE / 2f
                     view.cubePosition = PoseCubeCamera.cubePosition(anchors.mainCube())
                     session.cubeConfigured = true
                 }
@@ -755,6 +758,8 @@ class LocalPoseEstimatorActivity : AppCompatActivity() {
                 estimator.calibration = calibration
             } catch (_: IllegalArgumentException) {
                 setCalibrationSwitchChecked(false)
+                Toast.makeText(this, R.string.calibration_not_applicable, Toast.LENGTH_LONG)
+                    .show()
             }
         }
         render(initialState())
@@ -947,6 +952,11 @@ class LocalPoseEstimatorActivity : AppCompatActivity() {
     /**
      * Anchors of the scene, fixed by the first pose of an estimator. Immutable: nothing is
      * modified after construction, so it is shared between the collector and the main thread.
+     *
+     * The first pose is used as it comes: the attitude sources initialise from their first sample
+     * (tilt from the accelerometer, heading from the magnetometer or the rotation vector), so it
+     * is settled up to the noise of one sample. If the device is being accelerated at that moment
+     * the tilt is wrong and the scene is anchored off; the reset button anchors it again.
      *
      * @property firstPose first pose `T0` notified by the estimator (device to start frame).
      * @property cubeCenters centres of the cubes in the start frame, in meters, as (x, y, z)

@@ -19,6 +19,7 @@ package com.irurueta.android.navigation.inertial
 import android.os.Bundle
 import android.view.View
 import android.widget.RadioGroup
+import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.AppCompatTextView
 import androidx.appcompat.widget.SwitchCompat
@@ -477,11 +478,16 @@ class AttitudeActivity : AppCompatActivity() {
 
     /**
      * Enables the calibration switch only for the fused sources: the Android rotation vector
-     * cannot take a calibration. Its checked state is kept, so it applies again when a fused
-     * source is selected.
+     * cannot take a calibration. For that source the switch is also turned off, so that it never
+     * shows on while no calibration is applied.
      */
     private fun updateCalibrationSwitchEnabled() {
-        useCalibrationSwitch?.isEnabled = selectedSource() != Source.ROTATION_VECTOR
+        val applicable = selectedSource() != Source.ROTATION_VECTOR
+        useCalibrationSwitch?.isEnabled = applicable
+        if (!applicable) {
+            // a disabled switch left on would claim a calibration that is not applied
+            setCalibrationSwitchChecked(false)
+        }
     }
 
     /**
@@ -578,6 +584,7 @@ class AttitudeActivity : AppCompatActivity() {
             setter(calibration)
         } catch (_: IllegalArgumentException) {
             setCalibrationSwitchChecked(false)
+            Toast.makeText(this, R.string.calibration_not_applicable, Toast.LENGTH_LONG).show()
         }
     }
 

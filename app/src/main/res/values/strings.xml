@@ -24,6 +24,7 @@
     <string name="render_mode_cube">Cube</string>
     <string name="reset_pose">Reset pose</string>
     <string name="use_calibration">Use stored calibration</string>
+    <string name="calibration_not_applicable">The stored calibration cannot be applied to these sensors</string>
     <string name="attitude_cube_description">Cube rotated with the estimated attitude of the device</string>
     <string name="angle_to_rotation_vector_degrees">Angle to rotation vector: %1$.2f º</string>
     <string name="angle_to_rotation_vector_unknown">Angle to rotation vector: measuring</string>
