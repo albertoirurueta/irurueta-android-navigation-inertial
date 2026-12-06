@@ -37,6 +37,13 @@ import com.irurueta.android.navigation.inertial.collectors.measurements.SensorTy
 /**
  * Collector that synchronizes accelerometer, gravity and magnetometer measurements.
  *
+ * A synced measurement is emitted for each sample of the [primarySensor], containing that
+ * sample and the value of every other sensor interpolated at its timestamp (or held from its
+ * closest sample when it cannot be interpolated, see [SyncPolicy]). The sensors are sampled
+ * independently, each one at its own requested delay, so the rate of the primary sensor is
+ * the output rate. Buffering, emission policy, stalled sensor detection, threading and
+ * lifecycle are those of [SyncedSensorCollector].
+ *
  * @property context Android context.
  * @property windowNanoseconds amount of time to keep measurements buffered expressed in
  * nanoseconds.
@@ -50,6 +57,8 @@ import com.irurueta.android.navigation.inertial.collectors.measurements.SensorTy
  * @property interpolationEnabled indicates whether measurements interpolation is enabled or not.
  * @property measurementListener listener to notify new measurements.
  * @property accuracyChangedListener listener to notify changes in accuracy.
+ * @see "Sensor collectors" page (sensor-collectors.adoc, section "Synced collectors") of the
+ * documentation site.
  */
 class AccelerometerGravityAndMagnetometerSyncedSensorCollector(
     context: Context,
@@ -313,6 +322,15 @@ class AccelerometerGravityAndMagnetometerSyncedSensorCollector(
 
     /**
      * Indicates the sensor type of the primary sensor being used for measurements synchronization.
+     *
+     * The primary sensor is the one that drives synchronization: a synced measurement is built
+     * for the timestamp of each of its samples, so its rate is the output rate of the collector
+     * and its values are never interpolated nor held (its sample age is always 0). The other
+     * sensors are interpolated at that timestamp. Choose the sensor the consuming algorithm
+     * integrates.
+     *
+     * @see "Sensor collectors" page (sensor-collectors.adoc, section "Synced collectors") of the
+     * documentation site.
      */
     enum class PrimarySensor {
         /**

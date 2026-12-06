@@ -41,6 +41,9 @@ import com.irurueta.units.MagneticFluxDensityUnit
  *
  * Values explicitly set by the user take precedence over seeded values (see
  * [SeededTriad.isXExplicit]) and they are never touched by [reset].
+ *
+ * @see "Antora page 'Calibrators' (calibrators.adoc), section 'Initial bias seeding'"
+ * @see "Antora page 'Calibration' (calibration.adoc), section 'Initial bias'"
  */
 internal class InitialBiasSeeder : AccelerometerInitialBias, GyroscopeInitialBias,
     MagnetometerInitialHardIron {

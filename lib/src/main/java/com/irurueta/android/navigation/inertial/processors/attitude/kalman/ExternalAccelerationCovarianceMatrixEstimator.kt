@@ -29,14 +29,26 @@ import kotlin.math.pow
  * accelerometer is not measuring pure gravity. Subclasses implement Suh's and Sabatini's methods.
  * Units: m/s^2 for the noise standard deviation and (m/s^2)^2 for the covariances.
  *
- * @property accelerometerNoiseStandardDeviation standard deviation for accelerometer noise
- * expressed in m/s^2.
+ * Usage, on every accelerometer correction: the owner (`KalmanAccelerometerCorrector`) sets the
+ * inputs ([kalmanErrorCovPostPredicted], [ha] and those of the subclass), calls [estimate] and
+ * reads [qab]. The matrices are reused, so no allocation is done per sample and instances are
+ * not thread-safe.
+ *
+ * @property accelerometerNoiseStandardDeviation standard deviation of the accelerometer noise of
+ * one sample, in m/s^2. It defines the measurement covariance `R_a = σ²·I` used in the predicted
+ * residual covariance. It is fixed at construction.
+ * @see SuhExternalAccelerationCovarianceMatrixEstimator
+ * @see SabatiniExternalAccelerationCovarianceMatrixEstimator
+ * @see "Kalman attitude filter" documentation page (`kalman-attitude.adoc`),
+ * section "2. Accelerometer correction"
  */
 abstract class ExternalAccelerationCovarianceMatrixEstimator(
     val accelerometerNoiseStandardDeviation: Double
 ) {
     /**
-     * Kalman's filter post-predicted state covariance matrix.
+     * Error covariance `P⁻` of the Kalman filter after the prediction and before the
+     * accelerometer correction (9x9, input). Setting it copies the values of the provided
+     * matrix into the internal one.
      *
      * @throws IllegalArgumentException if provided matrix is not 9x9.
      */
@@ -50,7 +62,9 @@ abstract class ExternalAccelerationCovarianceMatrixEstimator(
         }
 
     /**
-     * Accelerometer measurement matrix
+     * Accelerometer measurement matrix `H_a` (3x9, input) relating the error state to the
+     * accelerometer residual. Setting it copies the values of the provided matrix into the
+     * internal one.
      *
      * @throws IllegalArgumentException if provided matrix is not 3x9
      */
@@ -63,18 +77,21 @@ abstract class ExternalAccelerationCovarianceMatrixEstimator(
         }
 
     /**
-     * Estimated external acceleration covariance matrix.
+     * Estimated external acceleration covariance matrix `Qab` (3x3, body frame, (m/s^2)^2),
+     * updated in place by [estimate]. It is zero when no external acceleration is detected.
      */
     val qab: Matrix = Matrix(AccelerationTriad.COMPONENTS, AccelerationTriad.COMPONENTS)
 
     /**
-     * Contains partial accelerometer residual covariance matrix.
+     * Residual covariance the filter predicts without external acceleration,
+     * `S_a = H_a·P⁻·H_a' + R_a` (3x3, (m/s^2)^2), updated in place by [estimate]. It is called
+     * partial because `Qab` is not included.
      */
     val partialAccelerometerResidualCovarianceMatrix =
         Matrix(AccelerationTriad.COMPONENTS, AccelerationTriad.COMPONENTS)
 
     /**
-     * Transpose of [ha].
+     * Transpose of [ha] (9x3), updated in place by [estimate] and reused by the owner.
      */
     val haTransposed =
         Matrix(KALMAN_FILTER_DYNAMIC_PARAMETERS, AccelerationTriad.COMPONENTS)
@@ -93,7 +110,8 @@ abstract class ExternalAccelerationCovarianceMatrixEstimator(
         Matrix(AccelerationTriad.COMPONENTS, KALMAN_FILTER_DYNAMIC_PARAMETERS)
 
     /**
-     * Computes estimation of external acceleration covariance matrix.
+     * Estimates the external acceleration covariance matrix from the current inputs, updating
+     * [qab], [partialAccelerometerResidualCovarianceMatrix] and [haTransposed].
      *
      * @throws com.irurueta.algebra.AlgebraException if there are numerical errors or instabilities.
      */
@@ -117,7 +135,8 @@ abstract class ExternalAccelerationCovarianceMatrixEstimator(
 
     companion object {
         /**
-         * Default standard deviation for accelerometer noise expressed in m/s^2.
+         * Default standard deviation of the accelerometer noise of one sample, in m/s^2
+         * (0.015 m/s^2).
          */
         const val DEFAULT_ACCELEROMETER_NOISE_STANDARD_DEVIATION = 0.015
 

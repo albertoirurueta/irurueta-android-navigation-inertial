@@ -32,8 +32,8 @@ two different devices.
 == Results
 
 Metrics: attitude error after 300 s at rest and after a 90 degree rotation (complementary `Comp` and Kalman `Kal`
-filters) and, for the 6DoF pipeline, the largest displacement error over 60 s at rest and the error 30 s after a 0.5 m
-move and stop. `A` Android bias only, `C` calibration solved on a simulated static session, `O` oracle (true errors).
+filters) and, for the 6DoF pipeline given the true attitude (`6DoF`) or the Kalman attitude (`6DoF Kal`), the largest
+displacement error over 60 s at rest and the error at 30 s of a run with a 0.5 m move and stop. `A` Android bias only, `C` calibration solved on a simulated static session, `O` oracle (true errors).
 
 .Simulation (`CalibrationBenefitSimulationTest`, `TYPICAL_PHONE` errors, fixed seed)
 [cols="1,1,1,1,1,1,1,1,1,1",options="header"]

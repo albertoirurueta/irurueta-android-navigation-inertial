@@ -73,6 +73,8 @@ import kotlin.math.sqrt
  * based on the amount ot standard deviation (the larger the variability, the worse the score
  * will be).
  * @see StaticIntervalMagnetometerCalibrator
+ * @see "Antora page 'Calibrators' (calibrators.adoc)"
+ * @see "Antora page 'Calibration' (calibration.adoc)"
  */
 class SingleSensorStaticIntervalMagnetometerCalibrator private constructor(
     context: Context,
@@ -115,6 +117,9 @@ class SingleSensorStaticIntervalMagnetometerCalibrator private constructor(
      * @param sensorDelay Delay of sensor between samples.
      * @param solveCalibrationWhenEnoughMeasurements true to automatically solve calibration once
      * enough measurements are available, false otherwise.
+     * @param isGroundTruthInitialHardIron true to take the initial hard iron as the true hard
+     * iron, in which case it is not estimated and the estimated hard iron equals the initial one;
+     * false to use the initial hard iron only as the starting point of the solve.
      * @param initializationStartedListener listener to notify when initialization starts.
      * @param initializationCompletedListener listener to notify when initialization completes.
      * @param errorListener listener to notify errors.
@@ -747,7 +752,8 @@ class SingleSensorStaticIntervalMagnetometerCalibrator private constructor(
      * Gets estimated covariance matrix for estimated magnetometer parameters or null if not
      * available.
      * When hard iron is known, diagonal elements of the covariance matrix contains variance for the
-     * following parameters (following indicated order): sx, sy, sz, mxy, mxz, myz, mzx, mzy.
+     * following parameters (following indicated order): sx, sy, sz, mxy, mxz, myx, myz, mzx,
+     * mzy.
      * When hard iron is not known, diagonal elements of the covariance matrix contains variance for
      * the following parameters (following indicated order): bx, by, bz, sx, sy, sz, mxy, mxz,
      * myx, myz, mzx, mzy.
@@ -1087,6 +1093,11 @@ class SingleSensorStaticIntervalMagnetometerCalibrator private constructor(
     /**
      * Internally solves calibration using collected measurements without checking pre-requisites
      * (if either calibrator is already running or enough measurements are available).
+     * This is executed on the solve executor and does not notify listeners.
+     *
+     * @throws NavigationException if the internal calibrator fails to solve, for instance because
+     * of numerical instability. The caller reports it as
+     * [CalibratorErrorReason.NUMERICAL_INSTABILITY_DURING_CALIBRATION].
      */
     @Throws(NavigationException::class)
     override fun internalCalibrate() {

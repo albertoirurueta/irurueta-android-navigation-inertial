@@ -125,7 +125,11 @@ import kotlin.math.sqrt
  *
  * This class is not thread-safe and allocates nothing per sample once the window is filled.
  *
- * @param settings detector settings.
+ * @param settings detector settings: window length, thresholds, hysteresis and the gravity
+ * reference. Defaults to the consumer-grade defaults of [StationarityDetectorSettings].
+ * @see StationarityDetectorSettings
+ * @see "Stationarity detection and zero updates" documentation page
+ * (`stationarity-zero-updates.adoc`), section "Stationarity detector"
  */
 class StationarityDetector(
     settings: StationarityDetectorSettings = StationarityDetectorSettings()

@@ -30,9 +30,14 @@ import kotlin.math.abs
 import kotlin.math.sqrt
 
 /**
- * Base class for a gravity processor.
- * Collects accelerometer or gravity sensor measurements and process them and converts
- * them to NED coordinates.
+ * Base class of the processors that estimate the gravity component of the specific force from
+ * accelerometer or gravity sensor measurements.
+ *
+ * A subclass converts each measurement to the body frame with NED axes (x forward, y right,
+ * z down), filters it if needed and leaves the result in [triad]; then
+ * [finishProcessingAndNotify] validates it, sets [isReliable], optionally rescales it to
+ * [expectedGravityNorm] ([adjustGravityNorm]) and publishes it in [gx], [gy], [gz], [timestamp]
+ * and [accuracy]. The result feeds a [BaseLevelingProcessor] or an attitude fusion filter.
  *
  * Samples whose norm is (almost) zero, as happens in free fall, cannot define a gravity direction.
  * They are discarded: the previous gravity is kept, [process] returns false and listeners are not
@@ -45,13 +50,23 @@ import kotlin.math.sqrt
  *
  * At rest the accelerometer measures specific force, the reaction to gravity, which is `-g` on the
  * NED down axis (Groves, eq. 5.100), so the gravity direction is obtained from the (low-pass
- * filtered) measurement. Gravity sensors report the gravity vector directly.
+ * filtered) measurement. Gravity sensors report the gravity vector directly, with the same sign.
  *
- * @property adjustGravityNorm indicates whether gravity norm must be adjusted to either Earth
- * standard norm, or norm at provided location. If no location is provided, this should only be
- * enabled when device is close to sea level.
- * @property processorListener listener to notify new gravity measurements.
- * @param location current device location.
+ * Instances are not thread-safe.
+ *
+ * @param T type of sensor measurement being processed.
+ * @property adjustGravityNorm whether the estimated vector is rescaled to [expectedGravityNorm],
+ * keeping its direction. The rescaling does not change the leveling, only the published norm.
+ * Without a location the expected norm is standard gravity, so this should only be enabled when
+ * the device is close to sea level.
+ * @property processorListener listener notified, on the calling thread, of each new gravity
+ * estimate, or `null` for none.
+ * @param location current device location, used to compute [expectedGravityNorm], or `null` to
+ * use standard gravity.
+ * @see GravityProcessor
+ * @see AccelerometerGravityProcessor
+ * @see "Leveling and geomagnetic attitude" documentation page (`leveling.adoc`),
+ * section "Validation, reliability and norm"
  */
 abstract class BaseGravityProcessor<T : SensorMeasurement<T>>(
     location: Location?,
@@ -60,8 +75,10 @@ abstract class BaseGravityProcessor<T : SensorMeasurement<T>>(
 ) {
 
     /**
-     * Current device location. Setting a new value invalidates the cached [expectedGravityNorm].
-     * If the same instance is modified in place, it must be set again to refresh the cache.
+     * Current device location (latitude, longitude and height are used), or `null` when it is
+     * unknown, in which case [expectedGravityNorm] is standard gravity. Setting a new value
+     * invalidates the cached [expectedGravityNorm]. If the same instance is modified in place, it
+     * must be set again to refresh the cache.
      */
     var location: Location? = location
         set(value) {
@@ -72,7 +89,10 @@ abstract class BaseGravityProcessor<T : SensorMeasurement<T>>(
     /**
      * Maximum allowed difference, expressed in meters per squared second (m/s^2), between the norm
      * of a sample and the expected gravity norm for the sample to be considered reliable.
-     * Default value is 10 % of standard gravity.
+     * A larger gate accepts more linear acceleration as reliable; zero marks every sample whose
+     * norm is not exactly the expected one as unreliable. The gate only sets [isReliable]: an
+     * unreliable sample is still processed and notified. Default value is 10 % of standard
+     * gravity (about 0.98 m/s^2).
      *
      * @throws IllegalArgumentException if provided value is negative or NaN.
      */
@@ -85,7 +105,8 @@ abstract class BaseGravityProcessor<T : SensorMeasurement<T>>(
 
     /**
      * Indicates whether the last processed sample is reliable as a gravity measurement, that is,
-     * its norm is within [accelerationGate] of [expectedGravityNorm].
+     * the norm of the unfiltered sample is within [accelerationGate] of [expectedGravityNorm].
+     * It is `true` until the first sample is processed and after [reset].
      */
     var isReliable: Boolean = true
         private set
@@ -106,49 +127,62 @@ abstract class BaseGravityProcessor<T : SensorMeasurement<T>>(
     private val nedPosition = NEDPosition()
 
     /**
-     * Triad to be reused.
+     * Working triad, in the body frame with NED axes and in m/s^2, where a subclass leaves the
+     * converted (and filtered) sample before calling [finishProcessingAndNotify]. A subclass that
+     * filters may also keep its filter state here between samples.
      */
     protected val triad = AccelerationTriad()
 
     /**
-     * X-coordinates of last sensed gravity component of specific force expressed in NED coordinates
-     * and in meters per squared second (m/s^2).
+     * X-coordinate of the last estimated gravity component of the specific force, in the body
+     * frame with NED axes and in meters per squared second (m/s^2). It is the reaction to
+     * gravity, so the vector is `(0, 0, -g)` when the device lies flat. Zero until the first
+     * sample is processed and after [reset].
      */
     var gx: Double = 0.0
         private set
 
     /**
-     * Y-coordinate of last sensed gravity component of specific force expressed in NED coordinates
-     * and in meters per squared second (m/s^2).
+     * Y-coordinate of the last estimated gravity component of the specific force, in the body
+     * frame with NED axes and in meters per squared second (m/s^2). It is the reaction to
+     * gravity, so the vector is `(0, 0, -g)` when the device lies flat. Zero until the first
+     * sample is processed and after [reset].
      */
     var gy: Double = 0.0
         private set
 
     /**
-     * Z-coordinate of last sensed gravity component of specific force expressed in NED coordinates
-     * and in meters per squared second (m/s^2).
+     * Z-coordinate of the last estimated gravity component of the specific force, in the body
+     * frame with NED axes and in meters per squared second (m/s^2). It is the reaction to
+     * gravity, so the vector is `(0, 0, -g)` when the device lies flat. Zero until the first
+     * sample is processed and after [reset].
      */
     var gz: Double = 0.0
         private set
 
     /**
-     * Gets a new triad containing gravity component of specific force expressed in NED coordinates
-     * and in meters per squared second (m/s^2).
+     * Last estimated gravity component of the specific force ([gx], [gy], [gz]) as a triad, in
+     * the body frame with NED axes and in meters per squared second (m/s^2). A new instance is
+     * allocated on every read; use [getGravity] on per-sample paths.
      */
     val gravity: AccelerationTriad
         get() = AccelerationTriad(gx, gy, gz)
 
     /**
-     * Gets norm of current gravity.
+     * Norm of the last estimated gravity vector ([gx], [gy], [gz]), in meters per squared second
+     * (m/s^2). It equals [expectedGravityNorm] when [adjustGravityNorm] is `true`, and it is zero
+     * until the first sample is processed.
      */
     val gravityNorm: Double
         get() = sqrt(gx * gx + gy * gy + gz * gz)
 
     /**
-     * Gets NED position from provided location.
+     * Converts [location] to a curvilinear position (latitude and longitude in radians, height in
+     * meters) as used by the navigation classes of irurueta-navigation.
      *
-     * @param result instance where converted location expressed in NED coordinates will be stored.
-     * @return true if location is available and conversion is computed, false otherwise.
+     * @param result instance where the converted position is stored. It is not modified when
+     * there is no location.
+     * @return `true` if a location is available and [result] was updated, `false` otherwise.
      */
     fun getNedPosition(result: NEDPosition): Boolean {
         val location = this.location
@@ -161,10 +195,11 @@ abstract class BaseGravityProcessor<T : SensorMeasurement<T>>(
     }
 
     /**
-     * Updates provided triad to contain gravity component of specific force expressed in NED
-     * coordinates and in meters per squared second (m/s^2).
+     * Copies the last estimated gravity component of the specific force ([gx], [gy], [gz]) into
+     * the provided triad, in the body frame with NED axes, without allocating.
      *
-     * @param result instance where gravity expressed in NED coordinates will be stored.
+     * @param result instance where the gravity is stored. Its unit is set to meters per squared
+     * second (m/s^2).
      */
     fun getGravity(result: AccelerationTriad) {
         result.setValueCoordinatesAndUnit(
@@ -176,23 +211,32 @@ abstract class BaseGravityProcessor<T : SensorMeasurement<T>>(
     }
 
     /**
-     * Time in nanoseconds at which the measurement was made. Each measurement will be monotonically
-     * increasing using the same time base as [android.os.SystemClock.elapsedRealtimeNanos].
+     * Time in nanoseconds of the last sample that updated the gravity estimate: the timestamp
+     * provided to [process], which by default is the one of the measurement (monotonic, same time
+     * base as [android.os.SystemClock.elapsedRealtimeNanos]). Zero until the first sample is
+     * processed and after [reset].
      */
     var timestamp: Long = 0L
         private set
 
     /**
-     * Accuracy of last sensed gravity measurement.
+     * Accuracy reported by Android for the last measurement that updated the gravity estimate,
+     * or `null` when it is unknown or no sample has been processed.
      */
     var accuracy: SensorAccuracy? = null
         private set
 
     /**
-     * Gets expected gravity norm at provided location.
-     * If No location is provided, average gravity at sea level is returned instead.
-     * This value will be used to adjust gravity norm if [adjustGravityNorm] is true.
-     * It is computed once per location and cached.
+     * Expected norm of gravity, in meters per squared second (m/s^2).
+     *
+     * With a [location] it is the norm of the gravity given by the upstream `NEDGravityEstimator`
+     * of irurueta-navigation-inertial at the latitude and height of the location (the Somigliana
+     * model, Groves eq. 2.134, corrected for height). Without a location it is standard gravity
+     * (`SensorManager.GRAVITY_EARTH`, 9.80665 m/s^2).
+     *
+     * It is the reference of the reliability gate ([accelerationGate]) and the norm the estimate
+     * is rescaled to when [adjustGravityNorm] is `true`. It is computed once per location and
+     * cached.
      */
     val expectedGravityNorm: Double
         get() {
@@ -210,19 +254,23 @@ abstract class BaseGravityProcessor<T : SensorMeasurement<T>>(
         }
 
     /**
-     * Processes a gravity or accelerometer sensor measurement collected by a collector or a syncer.
-     * Notice that this processor will convert provided measurements to NED coordinates system if
-     * needed, and results will always be returned in NED coordinates system.
+     * Processes a gravity or accelerometer measurement collected by a collector or a syncer:
+     * converts it to NED if needed, validates it, updates [gx], [gy], [gz], [isReliable],
+     * [timestamp] and [accuracy], and notifies [processorListener].
      *
-     * @param measurement measurement expressed in ENU or NED coordinates system to be processed.
-     * @param timestamp optional timestamp that can be provided to override timestamp associated to
-     * accelerometer or gravity measurement. If not set, the timestamp from measurement is used.
-     * @return true if a new gravity is estimated, false otherwise.
+     * @param measurement measurement in meters per squared second (m/s^2), in ENU (as collected)
+     * or NED coordinates. It is not modified.
+     * @param timestamp time of the sample in nanoseconds. Defaults to the timestamp of the
+     * measurement; a synced collector may provide the common timestamp instead.
+     * @return `true` if gravity was updated and the listener notified; `false` if the sample was
+     * discarded (not finite or degenerate norm) or only initialised a filter, in which case the
+     * previous gravity is kept and the listener is not called.
      */
     abstract fun process(measurement: T, timestamp: Long = measurement.timestamp): Boolean
 
     /**
-     * Resets this processor to its initial values.
+     * Resets this processor to its initial values: zero gravity, zero timestamp, unknown accuracy
+     * and [isReliable] `true`. The location, the settings and the listener are kept.
      * Subclasses holding filter state must override this method, call super and reset it.
      */
     open fun reset() {
@@ -236,7 +284,8 @@ abstract class BaseGravityProcessor<T : SensorMeasurement<T>>(
     }
 
     /**
-     * Adjusts norm (only if [adjustGravityNorm] is true and norm is not degenerate).
+     * Rescales ([gx], [gy], [gz]) to [expectedGravityNorm], keeping the direction. It does nothing
+     * when [adjustGravityNorm] is `false` or the norm is below 1e-3 m/s^2 (degenerate).
      */
     protected fun adjustNorm() {
         if (!adjustGravityNorm) {
@@ -255,11 +304,13 @@ abstract class BaseGravityProcessor<T : SensorMeasurement<T>>(
     }
 
     /**
-     * Finish processing and notify listeners.
+     * Publishes the vector a subclass left in [triad]: discards it when its norm is degenerate,
+     * otherwise stores it in [gx], [gy], [gz], sets [isReliable] from [sampleNorm], rescales it
+     * when [adjustGravityNorm] is `true`, stores [timestamp] and the accuracy of [measurement] and
+     * notifies [processorListener].
      *
-     * @param measurement measurement expressed in ENU or NED coordinates system to be processed.
-     * @param timestamp optional timestamp that can be provided to override timestamp associated to
-     * accelerometer or gravity measurement. If not set, the timestamp from measurement is used.
+     * @param measurement measurement being processed; only its accuracy is read.
+     * @param timestamp time of the sample in nanoseconds.
      * @param sampleNorm norm of the raw (unfiltered) sample, used to determine [isReliable].
      * @return true if gravity was updated and listeners notified, false if the sensed gravity
      * norm is degenerate (e.g. free fall) and the sample was discarded.
@@ -291,24 +342,27 @@ abstract class BaseGravityProcessor<T : SensorMeasurement<T>>(
     }
 
     /**
-     * Interface to notify when a new gravity measurement has been processed.
+     * Listener notified each time a new gravity estimate is available.
+     *
+     * @param T type of sensor measurement processed by the notifying processor.
      */
     fun interface OnProcessedListener<T : SensorMeasurement<T>> {
 
         /**
-         * Called when a new gravity measurement is processed.
+         * Called, on the thread that called [process], when a new gravity estimate is available.
+         * Discarded samples are not notified.
          *
          * @param processor processor that raised this event.
-         * @param gx x-coordinate of sensed gravity component of specific force expressed in NED
-         * coordinates and meters per squared second (m/s^2).
-         * @param gy y-coordinate of sensed gravity component of specific force expressed in NED
-         * coordinates and meters per squared second (m/s^2).
-         * @param gz z-coordinate of sensed gravity component of specific force expressed in NED
-         * coordinates and meters per squared second (m/s^2).
-         * @param timestamp time in nanoseconds at which the measurement was made. Each measurement
-         * will be monotonically increasing using the same time base as
-         * [android.os.SystemClock.elapsedRealtimeNanos].
-         * @param accuracy gravity or accelerometer sensor accuracy.
+         * @param gx x-coordinate of the gravity component of the specific force, in the body
+         * frame with NED axes and in meters per squared second (m/s^2).
+         * @param gy y-coordinate of the gravity component of the specific force, in the body
+         * frame with NED axes and in meters per squared second (m/s^2).
+         * @param gz z-coordinate of the gravity component of the specific force, in the body
+         * frame with NED axes and in meters per squared second (m/s^2).
+         * @param timestamp time of the sample in nanoseconds, monotonically increasing and using
+         * the same time base as [android.os.SystemClock.elapsedRealtimeNanos].
+         * @param accuracy accuracy reported by Android for the gravity or accelerometer sensor,
+         * or `null` when it is unknown.
          */
         fun onProcessed(
             processor: BaseGravityProcessor<T>,

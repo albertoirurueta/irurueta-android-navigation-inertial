@@ -20,6 +20,17 @@ import android.hardware.Sensor
 
 /**
  * Indicates the gyroscope types supported by this gyroscope sensor.
+ *
+ * The calibrated type has the drift estimated by Android already removed. The uncalibrated type
+ * reports the raw angular speed together with that estimated drift (uncalibrated = calibrated +
+ * bias), which lets the library choose whether to compensate it or to apply its own calibration.
+ *
+ * @property value numerical value representing gyroscope sensor type (an Android
+ * `Sensor.TYPE_*` constant).
+ *
+ * @see "Sensor collectors" page (sensor-collectors.adoc, section "Measurements and converters") of
+ * the documentation site.
+ * @see "Conventions" page (conventions.adoc) of the documentation site.
  */
 enum class GyroscopeSensorType(val value: Int) {
     /**

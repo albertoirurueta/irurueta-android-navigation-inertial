@@ -51,6 +51,9 @@ import java.util.Objects
  * @property accuracy sensor accuracy.
  * @property sensorType accelerometer sensor type.
  * @property sensorCoordinateSystem coordinate system in which sensor measurements are expressed.
+ * @see "Sensor collectors" page (sensor-collectors.adoc, section "Measurements and converters") of
+ * the documentation site.
+ * @see "Conventions" page (conventions.adoc) of the documentation site.
  */
 class AccelerometerSensorMeasurement(
     var ax: Float = 0.0f,
@@ -107,7 +110,8 @@ class AccelerometerSensorMeasurement(
      * Converts this measurement to North-East-Down (NED) coordinates system.
      *
      * @param result instance where converted measurement will be stored.
-     * @throws IllegalArgumentException if current coordinate system is not supported.
+     * @throws IllegalArgumentException if this measurement is not expressed in ENU coordinates
+     * system. Use [toNed] to obtain a copy instead when it is already converted.
      */
     @Throws(IllegalArgumentException::class)
     override fun toNedOrThrow(result: AccelerometerSensorMeasurement) {
@@ -118,7 +122,8 @@ class AccelerometerSensorMeasurement(
      * Converts this measurement to North-East-Down (NED) coordinates system.
      *
      * @return a new instance containing converted measurement.
-     * @throws IllegalArgumentException if current coordinate system is not supported.
+     * @throws IllegalArgumentException if this measurement is not expressed in ENU coordinates
+     * system. Use [toNed] to obtain a copy instead when it is already converted.
      */
     @Throws(IllegalArgumentException::class)
     override fun toNedOrThrow(): AccelerometerSensorMeasurement {
@@ -129,7 +134,8 @@ class AccelerometerSensorMeasurement(
      * Converts this measurement to East-North-Up (ENU) coordinates system.
      *
      * @param result instance where converted measurement will be stored.
-     * @throws IllegalArgumentException if current coordinate system is not supported.
+     * @throws IllegalArgumentException if this measurement is not expressed in NED coordinates
+     * system. Use [toEnu] to obtain a copy instead when it is already converted.
      */
     @Throws(IllegalArgumentException::class)
     override fun toEnuOrThrow(result: AccelerometerSensorMeasurement) {
@@ -140,7 +146,8 @@ class AccelerometerSensorMeasurement(
      * Converts this measurement to East-North-Up (ENU) coordinates system.
      *
      * @return a new instance containing converted measurement.
-     * @throws IllegalArgumentException if current coordinate system is not supported.
+     * @throws IllegalArgumentException if this measurement is not expressed in NED coordinates
+     * system. Use [toEnu] to obtain a copy instead when it is already converted.
      */
     @Throws(IllegalArgumentException::class)
     override fun toEnuOrThrow(): AccelerometerSensorMeasurement {

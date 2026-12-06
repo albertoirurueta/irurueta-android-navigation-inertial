@@ -33,6 +33,9 @@ import com.irurueta.units.Acceleration
  * location.
  *
  * @param context Android context.
+ * @property sensorType One of the supported accelerometer sensor types. It selects whether the norm
+ * is computed from measurements that Android has already bias compensated or from uncalibrated ones
+ * (the default, [AccelerometerSensorType.ACCELEROMETER_UNCALIBRATED]).
  * @param sensorDelay Delay of sensor between samples.
  * @param maxSamples Maximum number of samples to take into account before completion. This is
  * only taken into account if using either [StopMode.MAX_SAMPLES_ONLY] or
@@ -43,6 +46,7 @@ import com.irurueta.units.Acceleration
  * @param stopMode Determines when this estimator will consider its estimation completed.
  * @param completedListener listener to notify when estimation completes.
  * @param unreliableListener listener to notify when measurements become unreliable.
+ * @see "Antora page 'Noise estimation' (noise-estimation.adoc)"
  */
 class AccelerometerNormEstimator(
     context: Context,

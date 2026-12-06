@@ -22,7 +22,18 @@ import android.os.Build
 import com.irurueta.android.navigation.inertial.collectors.measurements.SensorType
 
 /**
- * Indicates whether a given sensor is available or not.
+ * Indicates whether the device has each of the sensors used by the library.
+ *
+ * A sensor is considered available when the Android `SensorManager` returns a default sensor
+ * for its type. Each availability property is evaluated lazily on first access and then cached
+ * for the lifetime of this instance, since the set of sensors of a device does not change.
+ * Availability does not guarantee a sampling rate or quality; it only tells that a collector or
+ * estimator requiring the sensor can be started.
+ *
+ * @property context Android context used to obtain the sensor manager.
+ *
+ * @see "Sensor collectors" page (sensor-collectors.adoc) of the documentation site.
+ * @see "Getting started" page (installation.adoc) of the documentation site.
  */
 class SensorAvailabilityService(val context: Context) {
 
@@ -107,7 +118,7 @@ class SensorAvailabilityService(val context: Context) {
 
     /**
      * Indicates whether device can return measurements containing the direction and magnitude of
-     * gravity, expressed in meters per squared second around the device x, y and z aes.
+     * gravity, expressed in meters per squared second along the device x, y and z axes.
      */
     val gravityAvailable: Boolean by lazy { hasSensor(Sensor.TYPE_GRAVITY) }
 
@@ -125,9 +136,12 @@ class SensorAvailabilityService(val context: Context) {
 
     /**
      * Indicates whether device has provided sensor type.
+     * Unlike the availability properties, the result of this method is not cached: the sensor
+     * manager is queried on every call.
      *
      * @param sensorType a sensor type.
-     * @return true if sensor exists, false otherwise.
+     * @return true if the device has a default sensor of the provided type, false otherwise
+     * (also when no sensor manager is available).
      */
     fun hasSensor(sensorType: SensorType): Boolean {
         return hasSensor(sensorType.value)

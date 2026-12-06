@@ -7,8 +7,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+No version has been published yet, so this section accumulates every change since the start of the project, in the
+order it was made. Some entries describe classes that a later entry of the same section removed; they are kept as
+history and marked "removed in #N". The "Migration" page of the documentation site (`docs/modules/ROOT/pages/migration.adoc`)
+lists every removed class with its replacement.
+
 ### Added
 
+- Documentation (issue #21): an explanation page for every algorithm that remains ("Conventions", "Leveling and
+  geomagnetic attitude", "Gyroscope integration", "Noise estimation", "Static interval detection", "Calibrators" and
+  "Pose mechanisation", besides the existing complementary, Kalman, pose filter and stationarity pages), each with
+  equations, a data-flow diagram, a parameter table with defaults, assumptions and limits, and references; a
+  "Measured performance and limits" page that gathers the simulation figures and states what is not measured on a
+  device; a "Migration" page with the removed classes and their replacements; complete KDoc for every public
+  class, property and method of the library, linked to its page; and Dokka descriptions for every package
+  (`lib/module.md`). No behaviour changes.
 - `ComplementaryAttitudeProcessor` and `ComplementaryAttitudeEstimator`: one complementary filter (gyroscope increment
   applied on the right of the body-to-NED quaternion, gains derived from the time constants `tiltTimeConstant` and
   `headingTimeConstant`, acceleration and magnetometer norm gates) with `TILT_ONLY` and `TILT_AND_HEADING` modes. It
@@ -28,12 +41,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   stalled-sensor notifications are posted to the same handler.
 - `numberOfDiscardedMeasurements` counter on synced sensor collectors.
 - `sampleAgeNanoseconds` is negative when the only sample available is later than the measurement timestamp.
-- Zero-velocity update support in the pose estimator and processor (see the issue #17 entries below for its current
-  form), backed by new per-sensor measurement
+- Zero-velocity update support in the pose estimator and processor (its first form, the `Zupt*` processors, was
+  _removed in #17_; see the issue #17 entries below for its current form), backed by new per-sensor measurement
   interfaces (`WithAccelerometerSensorMeasurement`, `WithAttitudeSensorMeasurement`, `WithGravitySensorMeasurement`,
   `WithGyroscopeSensorMeasurement`, `WithMagnetometerSensorMeasurement`) implemented by the synced sensor measurements.
 - Pose estimators `EcefAbsolutePoseEstimator`, `LocalPoseEstimator` and `RelativePoseEstimator`, with their family of
   attitude-, accelerometer-fused and double-fused pose processors for ECEF absolute, local and relative poses.
+  _Removed in #16, except `LocalPoseEstimator`, which was rebuilt on `LocalPoseProcessor` (see the issue #16 entries)._
 - Common `AttitudeEstimator` base and `SensorType` enum for attitude estimation over synced sensor collectors.
 - Kalman filter based `KalmanAbsoluteAttitudeEstimator` (with its processor, gyroscope predictor, accelerometer/magnetometer
   correctors, phi matrix estimators, process noise covariance integrators and external acceleration covariance
@@ -52,7 +66,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   it horizontally is no longer fused at full gain.
 - Sample app: `KalmanAbsoluteAttitudeActivity` has a magnetometer switch and shows the gyroscope and accelerometer biases
   and the attitude covariance trace. With the switch off it needs neither the location permission nor a location fix. Its
-  launcher button is labelled "Kalman attitude".
+  launcher button is labelled "Kalman attitude". _Removed in #20: `AttitudeActivity` replaces it._
 - Antora documentation site under `docs/`.
 - `toRawTriad()` on the accelerometer, gyroscope and magnetometer sensor measurements (and `convertRaw` on their triad
   converters) to get the reading without bias compensation. Calibration measurement generators and interval detectors use it.
@@ -153,7 +167,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Refactored the library: calibrators now use internal accelerometer, gyroscope and magnetometer calibrator builders,
   and measurement generators delegate to dedicated measurement generator processors.
 - Reworked attitude estimators (geomagnetic, fused, double-fused, leveling, leveled relative and relative gyroscope)
-  and synced sensor collectors on top of the new shared attitude estimation base.
+  and synced sensor collectors on top of the new shared attitude estimation base. _The fused, double-fused and leveled
+  relative estimators were removed in #14: `ComplementaryAttitudeEstimator` replaces them._
 - Updated Gradle wrapper and dependency versions; the release workflow replaces the former `publish` workflow.
 - Updated the irurueta dependencies to `irurueta-navigation` 1.8.3, `irurueta-navigation-inertial` 1.12.1,
   `irurueta-navigation-inertial-extra` 1.9.1, `irurueta-android-glutils` 1.2.0, `irurueta-android-gl-cube` 1.2.0 and
@@ -175,11 +190,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   sample, low-pass filters the magnetometer with `magnetometerTimeConstant`, rejects samples outside
   `magnetometerNormTolerance` and keeps the heading when the field is parallel to gravity.
 - `accelerometerAveragingFilter` of `GeomagneticAttitudeEstimator` and `LevelingEstimator` is now forwarded to the
-  processor instead of being ignored, and `RelativePoseEstimator` forwards its `location` and `adjustGravityNorm`.
+  processor instead of being ignored, and `RelativePoseEstimator` forwards its `location` and `adjustGravityNorm`
+  (_`RelativePoseEstimator` was removed in #16_).
 - The default `SensorDelay` of the fused, complementary, geomagnetic and leveling estimators is `SensorDelay.GAME`.
 - The pose processors `Fused{Local,ECEFAbsolute,Relative}PoseProcessor` use a single `ComplementaryAttitudeProcessor`
   (`TILT_AND_HEADING` for local and ECEF, `TILT_ONLY` for relative) for both accelerometer and gravity input. They
   expose `tiltTimeConstant`, `headingTimeConstant`, `stepType` and `accelerationGate` instead of the removed settings.
+  _These processors were removed in #16: `LocalPoseProcessor` replaces them._
 - **Breaking** (issue #16): `LocalPoseEstimator` is rebuilt on `LocalPoseProcessor`. `initialLocation` is now optional
   (`null` gives the pose relative to the start only) and is copied instead of shared; the attitude is selected with
   `attitudeSource` instead of `useAttitudeSensor`; the fused sources always use the accelerometer, gyroscope and
@@ -273,6 +290,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Removed
 
+Every class below is listed with its replacement in the "Migration" page of the documentation site.
+
 - Sample app (issue #20): `LevelingEstimatorActivity`, `RelativeGyroscopeAttitudeEstimatorActivity`,
   `GeomagneticAttitudeEstimatorActivity`, `ComplementaryAttitudeEstimatorActivity`, `AttitudeEstimatorActivity` and
   `KalmanAbsoluteAttitudeActivity`, replaced by `AttitudeActivity`. The library estimators are not affected. The
@@ -320,7 +339,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   removed.
 - Removed sample activities `FusedGeomagneticAttitudeEstimatorActivity`, `DoubleFusedGeomagneticAttitudeEstimatorActivity`,
   `LeveledRelativeAttitudeEstimatorActivity`, `AccurateRelativeGyroscopeAttitudeEstimatorActivity` and
-  `AccurateLevelingEstimatorActivity`; `ComplementaryAttitudeEstimatorActivity` replaces them.
+  `AccurateLevelingEstimatorActivity`; `ComplementaryAttitudeEstimatorActivity` replaces them (_itself removed in #20_).
 - **Breaking** (issue #16): removed pose estimators `EcefAbsolutePoseEstimator` and `RelativePoseEstimator`. Use
   `LocalPoseEstimator`: its pose is relative to the start, and `getEcefFrame`/`getNedFrame` give the absolute frame when an
   initial location is configured.

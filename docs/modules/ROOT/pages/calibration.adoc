@@ -7,6 +7,10 @@ measurements on the device and solves those parameters, using the calibration al
 `irurueta-navigation-inertial` libraries. All calibrators convert device ENU measurements into local plane NED
 coordinates, so every x-y-z value they report refers to NED.
 
+This page is how to run a calibrator: which one to choose, its lifecycle, its threads and where the results are. The
+algorithms are on their own pages: xref:calibrators.adoc[Calibrators] (measurement model, unknowns, observability),
+xref:static-interval-detection.adoc[Static interval detection] and xref:noise-estimation.adoc[Noise estimation].
+
 == Static interval calibrators
 
 These calibrators detect periods when the device remains static (and, for gyroscope calibration, the dynamic
@@ -119,24 +123,15 @@ handled by the internal `InitialBiasSeeder`:
   when the internal calibrator is built, instead of silently using 0.
 
 The gyroscope calibrator also needs the accelerometer bias (explicit or seeded, NED, m/s^2) to remove the
-specific-force contribution; without it the error is much larger (see the simulation results). `gravityNorm` is kept
+specific-force contribution; without it the error is much larger (see
+xref:calibrators.adoc#gyroscope[the gyroscope calibrator]). `gravityNorm` is kept
 from the location (or the ground-truth value) across `reset()` and `start()`, and is only replaced by the gravity norm
 estimator when that estimator is used.
 
 Interval detection can be tuned with `windowSize`, `initialStaticSamples`, `thresholdFactor`,
-`instantaneousNoiseLevelFactor` and `baseNoiseLevelAbsoluteThreshold`.
-
-`baseNoiseLevelAbsoluteThreshold` is an upper bound on the base noise level measured during initialization. The
-raw value is variance based, like the base noise level itself (`sqrt(varX^2 + varY^2 + varZ^2)` over the initial
-static samples, in (m/s^2)^2 for acceleration), and initialization fails with
-`OVERALL_EXCESSIVE_MOVEMENT_DETECTED_DURING_INITIALIZATION` when the measured base noise level exceeds it. Its default
-follows the upstream `TriadStaticIntervalDetector.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD`
-(`Double.MAX_VALUE`, i.e. no limit). The value exposed as a measurement
-(`baseNoiseLevelAbsoluteThresholdAsMeasurement`) is the square root of the raw value, expressed in the sensor unit
-(for example m/s^2), so by default it reads `sqrt(Double.MAX_VALUE)`. Lower the threshold to reject noisy starts.
-
-`thresholdFactor` defaults to the upstream `TriadStaticIntervalDetector.DEFAULT_THRESHOLD_FACTOR` (4.0): the static
-or dynamic decision threshold is the detected base noise level multiplied by this factor.
+`instantaneousNoiseLevelFactor` and `baseNoiseLevelAbsoluteThreshold`. What each one does, its unit and default, and
+the statistic the detector compares with them, are in
+xref:static-interval-detection.adoc[Static interval detection].
 
 === Results
 
@@ -160,39 +155,26 @@ val calibrator = StaticIntervalAccelerometerCalibrator(
 calibrator.start()
 ----
 
-=== Simulation results
+=== What the calibrators recover
 
-Measured on the JVM with the ground-truth fixture (see xref:simulation-tests.adoc[Simulation tests]) at 50, 200 and
-500 Hz with `TYPICAL_PHONE` errors. Nothing here has been validated on a device.
-
-* Accelerometer and combined calibrators recover the injected errors: accelerometer bias error about 4.5e-4 to
-  9e-4 m/s^2, scale about 1e-3 to 1.6e-3, gyroscope bias 1e-4 to 1.8e-4 rad/s.
-* The reported covariance of `SingleSensorStaticIntervalAccelerometerCalibrator` is on a different scale from its real
-  error (an `@Ignore`d test records it).
-* Magnetometer: hard iron is recovered to about 3e-9 T. The soft iron matrix M is recovered only up to a global scale
-  `k = true field norm / reference norm` (the WMM norm, or the measured norm including hard iron). This is inherent to
-  the norm reference, not a defect. The reported M covariance is orders of magnitude larger than the actual error
-  (possibly a separate issue).
-* The gyroscope-only calibrator needs the accelerometer bias and Ma: the bias error is 4.8e-3 rad/s without them,
-  1e-4 to 1.6e-4 rad/s with them and 3.5e-4 to 4.9e-4 rad/s with only the Android-reported bias.
-* Pairing each accelerometer sample with the latest gyroscope sample is immaterial: it changes the bias about 30 times
-  less than the reported sigma (see xref:simulation-tests.adoc[Simulation tests]).
-* Limits of the experiment: `ImuErrorModel` has no gyroscope g-dependent bias, so those terms could not be injected;
-  the simulator gravity (9.80665) differs from the `defaultLocation` gravity and adds about 7e-4 to the accelerometer
-  scale in the accelerometer-only test; the antisymmetric part of the `TYPICAL_PHONE` cross-coupling is unobservable.
+The measurement model, the unknowns of each calibrator, which of them the data can and cannot determine, the builders
+and the reported covariance are explained in xref:calibrators.adoc[Calibrators]. In short, measured in simulation only
+(50, 200 and 500 Hz, `TYPICAL_PHONE` errors): the accelerometer and the combined calibrators recover the injected
+errors; the covariance reported by `SingleSensorStaticIntervalAccelerometerCalibrator` is not consistent with its real
+error; the magnetometer soft iron is recovered only up to a global scale; the gyroscope-only calibrator needs the
+accelerometer bias and `Ma`; and the antisymmetric part of the cross-coupling is unobservable.
 
 Whether calibration improves 3DoF or 6DoF results is measured in simulation only: with the result applied (see
 xref:calibration-application.adoc[Applying a calibration]) the attitude error falls from about 5.9 to 0.7 degrees and
 the 6DoF drift at rest to about a third (xref:calibration-experiment.adoc[Calibration experiment]). Device results are
-_not measured_.
+_not measured_; see xref:performance-and-limits.adoc#calibration[Measured performance and limits].
 
 == Interval detectors
 
 `AccelerometerIntervalDetector`, `GyroscopeIntervalDetector` and `MagnetometerIntervalDetector` (package
-`calibration.intervals`) can be used on their own to know whether the device is moving. After an initialization
-phase that measures sensor noise while static, they use accumulated averages during static intervals and windowed
-averages during dynamic intervals. Their `Status` goes through `IDLE`, `INITIALIZING`, `INITIALIZATION_COMPLETED`,
-`STATIC_INTERVAL`, `DYNAMIC_INTERVAL` and `FAILED`.
+`calibration.intervals`) can be used on their own to know whether the device is moving. Their `Status` goes through
+`IDLE`, `INITIALIZING`, `INITIALIZATION_COMPLETED`, `STATIC_INTERVAL`, `DYNAMIC_INTERVAL` and `FAILED`. The algorithm
+and its parameters are in xref:static-interval-detection.adoc[Static interval detection].
 
 [#noise-estimators]
 == Noise estimators
@@ -205,28 +187,27 @@ The `calibration.noise` package estimates sensor noise and measurement norms whi
   statistics of the measurement norm.
 
 They stop according to `StopMode`: `MAX_SAMPLES_ONLY`, `MAX_DURATION_ONLY` or `MAX_SAMPLES_OR_DURATION` (default),
-using `maxSamples` and `maxDurationMillis`. Results are notified through `OnEstimationCompletedListener`. The
-estimated noise values can be passed to the Kalman attitude estimator (`gyroscopeNoisePsd` in (rad/s)²/Hz,
-`accelerometerNoiseStandardDeviation` in m/s², `magnetometerNoiseStandardDeviation` in tesla; see
-xref:kalman-attitude.adoc[Kalman attitude filter]).
+using `maxSamples` and `maxDurationMillis`. Results are notified through `OnEstimationCompletedListener`. Run the
+estimation with the device at rest and at the sensor delay later used by the estimator, because the noise per sample
+depends on the rate.
 
-The accelerometer and gyroscope estimators also feed the 6DoF drift bounding, through two factories:
+The results feed the filters in three ways, all described with their equations in
+xref:noise-estimation.adoc[Noise estimation]:
 
-* `PoseFilterSettings.fromNoiseEstimators(accelerometerNoiseEstimator, gyroscopeNoiseEstimator)` computes the
-  white-noise power spectral densities of the pose filter as `S = σ² τ` (Groves eq. 14.83), with `σ²` the mean of
-  `varianceX`, `varianceY` and `varianceZ` and `τ` the `averageTimeInterval` of each estimator. It throws
-  `IllegalStateException` when an estimator has no result or its result is unreliable. See
-  xref:pose-error-state-filter.adoc[Pose error-state Kalman filter].
-* `StationarityDetectorSettings.fromEstimators(accelerometerNoiseEstimator, gyroscopeNoiseEstimator,
-  gravityNormEstimator)` sets the per-sample noise of the stationarity thresholds from `averageStandardDeviation` and
-  the expected gravity from the `averageNorm` of `GravityNormEstimator`. An estimator that is null or has no result
-  keeps the default. See xref:stationarity-zero-updates.adoc[Stationarity detection and zero updates].
+* as constructor arguments of the Kalman attitude estimator (`gyroscopeNoisePsd`,
+  `accelerometerNoiseStandardDeviation`, `magnetometerNoiseStandardDeviation`; see
+  xref:kalman-attitude.adoc[Kalman attitude filter]);
+* through `PoseFilterSettings.fromNoiseEstimators(...)` and `StationarityDetectorSettings.fromEstimators(...)` for the
+  6DoF drift bounding (see xref:pose-error-state-filter.adoc[Pose error-state Kalman filter] and
+  xref:stationarity-zero-updates.adoc[Stationarity detection and zero updates]);
+* gathered in a `SensorNoiseProfile` that travels with a `CalibrationResult`.
 
-Run the estimation with the device at rest and at the sensor delay later used for the pose, because the noise per
-sample depends on the rate. Both settings have consumer-grade defaults, and whether measured noise improves the pose
-on a device has not been measured: the drift figures in the documentation use the defaults, in simulation.
+Whether measured noise improves the result on a device has not been measured: the figures in the documentation use the
+defaults, in simulation.
+
+== Using the results
 
 The results of the calibrators are not used unless they are given to an estimator: by default the estimators subtract
 only the bias Android reports for uncalibrated sensors (and the pose filter its own residual bias estimate). Build a
-`CalibrationResult` from a solved calibrator, optionally with a `SensorNoiseProfile` from these estimators, and set it
-as `estimator.calibration`; see xref:calibration-application.adoc[Applying a calibration].
+`CalibrationResult` from a solved calibrator, optionally with a `SensorNoiseProfile` from the noise estimators, and
+set it as `estimator.calibration`; see xref:calibration-application.adoc[Applying a calibration].

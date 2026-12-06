@@ -20,18 +20,29 @@ import com.irurueta.algebra.Matrix
 import com.irurueta.android.navigation.inertial.processors.attitude.PhiMatrixMethod
 
 /**
- * Computes matrix that relates previous and predicted Kalman filter state.
+ * Computes the state transition matrix `Phi` that relates the previous and the predicted error
+ * state of the Kalman attitude filter (`x⁻ = Phi·x`, `P⁻ = Phi·P·Phi' + Qd`).
  *
  * The state transition matrix is `Phi = exp(A * dt)` for the 9x9 continuous process equation
- * matrix `A` of the error state `[q_e; b_g; b_a]`.
+ * matrix `A` of the error state `[q_e; b_g; b_a]` (attitude error, gyroscope bias in rad/s and
+ * accelerometer bias in m/s^2) and the interval `dt` between samples in seconds. `A` depends on
+ * the angular rate, so the owner updates it before each call.
  *
- * @property a Process equation matrix relating previous and predicted state in a time continuous
- * space.
+ * @param a continuous-time system matrix `A` (9x9, units per second) of the error state
+ * `[q_e; b_g; b_a]`, or `null` to set it later through the property. The instance is kept, not
+ * copied, so the owner can update it in place before each call.
+ * @throws IllegalArgumentException if provided matrix is not 9x9.
+ * @see PrecisePhiMatrixEstimator
+ * @see "Kalman attitude filter" documentation page (`kalman-attitude.adoc`),
+ * section "1. Prediction"
  */
 abstract class PhiMatrixEstimator(a: Matrix?) {
     /**
-     * Gets or sets process equation matrix relating previous and predicted state in a time
-     * continuous space.
+     * Continuous-time system matrix `A` (9x9, units per second) such that `dx/dt = A·x` for the
+     * error state `[q_e; b_g; b_a]`. `null` until it is provided. The instance is kept, not
+     * copied.
+     *
+     * @throws IllegalArgumentException if provided matrix is not 9x9.
      */
     var a: Matrix? = a
         set(value) {
@@ -44,7 +55,7 @@ abstract class PhiMatrixEstimator(a: Matrix?) {
         }
 
     /**
-     * Gets method to estimate phi matrix.
+     * Method this estimator implements to compute the state transition matrix.
      */
     abstract val method: PhiMatrixMethod
 
@@ -53,41 +64,47 @@ abstract class PhiMatrixEstimator(a: Matrix?) {
     }
 
     /**
-     * Estimates matrix that relates previous and predicted Kalman filter state.
+     * Computes the state transition matrix `Phi = exp(A·dt)` for the current [a].
      *
-     * @param timeIntervalSeconds time interval between current and last sample expressed in
-     * seconds.
-     * @param result instance where estimated phi matrix will be stored.
+     * @param timeIntervalSeconds time interval `dt` between the current and the previous sample,
+     * in seconds. Zero gives the identity.
+     * @param result 9x9 instance where the state transition matrix is stored.
      * @throws IllegalArgumentException if provided time interval is negative or result matrix is
      * not 9x9.
      * @throws IllegalStateException if [a] matrix was not provided.
      */
     abstract fun estimate(timeIntervalSeconds: Double, result: Matrix)
 
+    /**
+     * Constants shared by the transition matrix estimators: the size of the error state and the
+     * method used when none is requested.
+     */
     companion object {
 
         /**
-         * Number of rows of A (Process equation matrix)
+         * Number of rows of `A` and `Phi`: the size of the error state (3 attitude error, 3
+         * gyroscope bias and 3 accelerometer bias components).
          */
         const val N_ROWS = 9
 
         /**
-         * Number of columns of A (Process equation matrix)
+         * Number of columns of `A` and `Phi`: the size of the error state.
          */
         const val N_COLUMNS = 9
 
         /**
-         * Default method used to instantiate estimators.
+         * Method used by [create] when none is requested: [PhiMatrixMethod.PRECISE].
          */
         val DEFAULT_METHOD = PhiMatrixMethod.PRECISE
 
         /**
-         * Creates a new instance of [PhiMatrixEstimator] using provided method.
+         * Creates the estimator that implements the requested method.
          *
-         * @param a Process equation matrix relating previous and predicted state in a time
-         * continuous space.
-         * @param method method to be used (currently only precise).
-         * @return created instance
+         * @param a continuous-time system matrix `A` (9x9), or `null` to set it later. The
+         * instance is kept, not copied.
+         * @param method method to be used (currently only [PhiMatrixMethod.PRECISE]).
+         * @return a new estimator.
+         * @throws IllegalArgumentException if provided matrix is not 9x9.
          */
         fun create(a: Matrix? = null, method: PhiMatrixMethod = DEFAULT_METHOD): PhiMatrixEstimator {
             return when(method) {

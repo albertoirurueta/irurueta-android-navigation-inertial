@@ -31,6 +31,10 @@ import com.irurueta.android.navigation.inertial.collectors.measurements.SensorMe
  *
  * For example, given a measurement (ax, ay, az) in ENU coordinates system, the corresponding
  * measurement in NED coordinates system would be (ay, ax, -az).
+ *
+ * @see "Sensor collectors" page (sensor-collectors.adoc, section "Measurements and converters") of
+ * the documentation site.
+ * @see "Conventions" page (conventions.adoc) of the documentation site.
  */
 object AccelerometerSensorMeasurementCoordinateSystemConverter :
     SensorMeasurementCoordinateSystemConverter<AccelerometerSensorMeasurement> {

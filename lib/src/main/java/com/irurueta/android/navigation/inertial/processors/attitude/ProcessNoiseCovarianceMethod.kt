@@ -16,16 +16,27 @@
 package com.irurueta.android.navigation.inertial.processors.attitude
 
 /**
- * Supported methods to estimate process noise covariance matrix
+ * Supported methods to discretise the process noise of the Kalman attitude filter, that is, to
+ * compute the covariance `Qd = ∫₀^Δt exp(A·t)·Qc·exp(Aᵀ·t) dt` added to the error covariance on
+ * every prediction, where `Qc` is the continuous-time noise (a power spectral density), `A` the
+ * system matrix and `Δt` the interval between samples in seconds. Both methods integrate `Qc`
+ * over `Δt`, so the prediction behaves the same at any sample rate.
+ *
+ * @see KalmanAbsoluteAttitudeProcessor
+ * @see "Kalman attitude filter" documentation page (`kalman-attitude.adoc`),
+ * section "Process noise discretisation"
  */
 enum class ProcessNoiseCovarianceMethod {
     /**
-     * Precise method. Requires more computational power.
+     * Computes the integral exactly with Van Loan's method, which needs one matrix exponential
+     * per sample (`PreciseProcessNoiseCovarianceIntegrator`). It is the default.
      */
     PRECISE,
 
     /**
-     * Better approximation method
+     * Second order approximation, `Qd ≈ Qc·Δt + ½·(A·Qc + Qc·Aᵀ)·Δt²`
+     * (`BetterProcessNoiseCovarianceIntegrator`). Cheaper than [PRECISE], and its error grows
+     * with the sample interval and the angular rate.
      */
     BETTER
 }

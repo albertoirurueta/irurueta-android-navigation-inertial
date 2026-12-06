@@ -19,7 +19,15 @@ package com.irurueta.android.navigation.inertial.collectors.interpolators
 import com.irurueta.android.navigation.inertial.collectors.measurements.GravitySensorMeasurement
 
 /**
- * Interpolates gravity measurements.
+ * Interpolates gravity measurements at a target timestamp between two buffered samples.
+ *
+ * Each gravity component is interpolated linearly, so the norm of the result can be slightly
+ * smaller than the norm of the inputs when the direction of gravity changes between them.
+ * The accuracy, sensor type and coordinate system of the result are taken from the first
+ * measurement, and its timestamp is the target timestamp.
+ *
+ * @see "Sensor collectors" page (sensor-collectors.adoc, section "Interpolation of each sensor")
+ * of the documentation site.
  */
 class GravitySensorMeasurementInterpolator() :
     SensorMeasurementInterpolator<GravitySensorMeasurement>() {

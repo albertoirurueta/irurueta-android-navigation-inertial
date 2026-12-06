@@ -21,7 +21,15 @@ import android.hardware.Sensor
 /**
  * Indicates the magnetometer types supported by this magnetometer sensor.
  *
+ * The calibrated type has the hard iron offset estimated by Android already removed. The
+ * uncalibrated type reports the raw magnetic field together with that estimated offset
+ * (uncalibrated = calibrated + hard iron), which lets the library choose whether to compensate
+ * it or to apply its own calibration.
+ *
  * @property value numerical value representing magnetometer sensor type.
+ * @see "Sensor collectors" page (sensor-collectors.adoc, section "Measurements and converters") of
+ * the documentation site.
+ * @see "Conventions" page (conventions.adoc) of the documentation site.
  */
 enum class MagnetometerSensorType(val value: Int) {
     /**

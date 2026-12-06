@@ -34,10 +34,16 @@ import com.irurueta.numerical.ExponentialMatrixEstimator
  * intervals (1 ms to 10 ms) of 100 - 1000 Hz sensors, where most entries of the integrand are
  * close to zero.
  *
- * @property q Continuous time process noise covariance matrix.
- * @property a Process equation matrix relating previous and predicted state in a time continuous
- * space.
+ * The instance reuses its working matrices, so it does not allocate per call and it is not
+ * thread-safe.
+ *
+ * @param q continuous time process noise covariance matrix `Q` (9x9, a power spectral density),
+ * or `null` to set it later through the property. The instance is kept, not copied.
+ * @param a continuous-time system matrix `A` (9x9, units per second), or `null` to set it later
+ * through the property. The instance is kept, not copied.
  * @throws IllegalArgumentException if provided q and a matrices are not 9x9.
+ * @see "Kalman attitude filter" documentation page (`kalman-attitude.adoc`),
+ * section "Process noise discretisation"
  */
 class PreciseProcessNoiseCovarianceIntegrator(
     q: Matrix? = null,
@@ -87,18 +93,22 @@ class PreciseProcessNoiseCovarianceIntegrator(
     private val aTransposed: Matrix = Matrix(N_ROWS, N_COLUMNS)
 
     /**
-     * Gets method use to estimate process noise covariance.
+     * Method implemented by this integrator: always [ProcessNoiseCovarianceMethod.PRECISE].
      */
     override val method: ProcessNoiseCovarianceMethod
         get() = ProcessNoiseCovarianceMethod.PRECISE
 
     /**
-     * Computes process noise covariance as the integration of [a] and [q] during provided time
-     * interval.
+     * Computes the discrete process noise covariance exactly with Van Loan's method, for the
+     * current [a] and [q], and symmetrises it to remove round-off asymmetry.
      *
-     * @param timeIntervalSeconds time interval between current and last sample expressed in
-     * seconds.
-     * @param result instance where result of integration will be stored. The result is symmetric.
+     * @param timeIntervalSeconds time interval `dt` between the current and the previous sample,
+     * in seconds. Zero gives a zero matrix.
+     * @param result 9x9 instance where the discrete covariance is stored. The result is
+     * symmetric.
+     * @throws IllegalArgumentException if provided time interval is negative or result matrix is
+     * not 9x9.
+     * @throws IllegalStateException if [a] or [q] was not provided.
      */
     override fun integrate(timeIntervalSeconds: Double, result: Matrix) {
         val a = this.a

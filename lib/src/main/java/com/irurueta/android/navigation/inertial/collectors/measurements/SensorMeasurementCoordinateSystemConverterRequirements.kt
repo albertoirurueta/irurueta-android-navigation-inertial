@@ -19,8 +19,13 @@ package com.irurueta.android.navigation.inertial.collectors.measurements
 /**
  * Contains helper methods to check requirements for converting sensor measurements between
  * NED (North-East-Down) and ENU (East-North-Up) coordinates systems.
+ * The `...OrThrow` conversions use them to refuse a measurement that is not expressed in the
+ * expected source system, since converting it again would silently undo the conversion.
  *
  * @see SensorMeasurement for more information about sensor measurements.
+ * @see "Sensor collectors" page (sensor-collectors.adoc, section "Measurements and converters") of
+ * the documentation site.
+ * @see "Conventions" page (conventions.adoc) of the documentation site.
  */
 object SensorMeasurementCoordinateSystemConverterRequirements {
 

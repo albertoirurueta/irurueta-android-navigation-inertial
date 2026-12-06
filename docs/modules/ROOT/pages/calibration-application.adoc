@@ -29,38 +29,43 @@ flowchart LR
 . `estimator.calibration = result` builds a `MeasurementCorrector` with `result.toMeasurementCorrector()` and gives it
   to the processors of the estimator. It exists on `ComplementaryAttitudeEstimator`, `KalmanAbsoluteAttitudeEstimator`,
   `GeomagneticAttitudeEstimator`, the leveling estimators, `RelativeGyroscopeAttitudeEstimator` and
-  `LocalPoseEstimator`. The attitude estimators apply it immediately; `LocalPoseEstimator` rejects the change while it
-  is running (it rebuilds its pose processor).
+  `LocalPoseEstimator`. Every one of them rejects the change while it is running (`IllegalStateException`). The
+  attitude estimators hand the corrector to their existing processors; `LocalPoseEstimator` rebuilds its pose processor.
+  `AttitudeEstimator` (Android rotation vector) has no `calibration`.
 . Each processor reads the raw NED triad of the sample (`toRawTriad()`), corrects it into a reusable triad and goes on
   as before. No object is allocated per sample.
 
-== Model
+== Usage
 
-For each sensor the specific force, angular speed or magnetic flux density measured by the sensor is modelled as
-(Groves §4.4):
+[source,kotlin]
+----
+// 1. Once the calibrator has solved (for example in its calibrationCompletedListener)
+val result = CalibrationResult.fromAccelerometerAndGyroscopeCalibrator(calibrator) // null if not solved
 
-[stem]
-++++
-\tilde{f} = b_a + (I + M_a)\, f, \qquad
-\tilde{\omega} = b_g + (I + M_g)\, \omega + G_g\, f, \qquad
-\tilde{m} = h + (I + M_m)\, m
-++++
+// 2. Store it and load it in a later session
+context.openFileOutput("calibration.properties", Context.MODE_PRIVATE).use { result?.save(it) }
+val stored = context.openFileInput("calibration.properties").use { CalibrationResult.load(it) }
 
-where stem:[b_a, b_g] are biases, stem:[M_a, M_g, M_m] the scale-factor and cross-coupling matrices (their diagonal
-is the scale error, the rest the axis misalignment), stem:[G_g] the gyroscope sensitivity to specific force and
-stem:[h] the magnetometer hard iron. The corrector inverts the model:
+// 3. Apply it to an estimator that uses the same sensor types, while it is stopped
+val estimator = ComplementaryAttitudeEstimator(context)
+estimator.calibration = stored
+estimator.start()
+----
 
-[stem]
-++++
-f = M_a^{-1}\,(\tilde{f} - b_a), \qquad
-\omega = M_g^{-1}\,(\tilde{\omega} - b_g - G_g\, f), \qquad
-m = M_m^{-1}\,(\tilde{m} - h)
-++++
+`KalmanAbsoluteAttitudeEstimator.fromCalibration(context, stored)` also takes the measured noise of the result (see
+<<Noise profile>>), and `estimator.calibration = null` returns to the Android bias.
 
-The corrected specific force stem:[f] of the same sample is the one used in the gyroscope term. The matrix inverses
-are computed once, in closed form, when the parameters are set; a singular matrix is rejected. `Ma`, `Mg` and `Mm`
-here are the full matrices handed over by the calibrators, the identity when nothing was estimated (`I + M` convention
-of the calibrators), and the zero matrix for `Gg`.
+== What the corrector does
+
+Each sensor is modelled with a bias, a scale-factor and cross-coupling matrix and, for the gyroscope, a sensitivity to
+specific force; `MeasurementCorrector` inverts that model for every sample of a sensor the result covers. The model
+and the inversion, with their equations, are in xref:calibrators.adoc#correction[Calibrators]. What matters when
+applying a result:
+
+* the corrected specific force of a sample is the one used to remove the g-dependent term of the gyroscope sample
+  that goes with it;
+* the matrix inverses are computed once, when the parameters are set, and a singular matrix is rejected;
+* a sensor with no parameters in the result is left as it was.
 
 == Frames and units
 
@@ -159,4 +164,6 @@ xref:ui/screens/CalibrationExperimentScreen.adoc[Calibration experiment screen])
 
 * P. D. Groves, _Principles of GNSS, Inertial, and Multisensor Integrated Navigation Systems_, 2nd ed., §4.4 (sensor
   errors) and §5.6 (leveling and alignment).
+* xref:calibrators.adoc[Calibrators] (model and correction equations), xref:noise-estimation.adoc[Noise estimation]
+  (noise profile) and xref:performance-and-limits.adoc#calibration[Measured performance and limits].
 * Android `SensorEvent` documentation for the `*_UNCALIBRATED` sensor types and their bias.

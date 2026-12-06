@@ -58,6 +58,8 @@ import com.irurueta.units.Time
  * @param U type of unit.
  * @param M a type of measurement.
  * @param T a triad type.
+ * @see "Antora page 'Calibrators' (calibrators.adoc)"
+ * @see "Antora page 'Calibration' (calibration.adoc), section 'Lifecycle'"
  */
 abstract class SingleSensorStaticIntervalCalibrator<
         C : SingleSensorStaticIntervalCalibrator<C, R, I, U, M, T>,
@@ -264,9 +266,11 @@ abstract class SingleSensorStaticIntervalCalibrator<
     }
 
     /**
-     * Gets sensor measurement base noise level that has been detected during initialization
-     * expressed in meters per squared second (m/s^2) for accelerometer or Teslas (T) for
-     * magnetometer.
+     * Gets sensor measurement base noise level that has been detected during initialization.
+     * The raw value is variance based: it is the norm of the per-axis variances measured during the
+     * initialization period, so it is expressed in the squared unit of the sensor: (m/s^2)^2 for
+     * accelerometer or T^2 for magnetometer, and not in the unit of the sensor. The measurement
+     * variant of this value returns its square root, in the unit of the sensor.
      * This is only available once initialization is completed.
      */
     val baseNoiseLevel
@@ -307,8 +311,11 @@ abstract class SingleSensorStaticIntervalCalibrator<
         get() = intervalDetector.baseNoiseLevelRootPsd
 
     /**
-     * Gets estimated threshold to determine static/dynamic period changes expressed in meters per
-     * squared second (m/s^2) for accelerometer or Teslas (T) for magnetometer.
+     * Gets estimated threshold to determine static/dynamic period changes.
+     * The raw value is variance based: it is the base noise level multiplied by the threshold
+     * factor, so it is expressed in the squared unit of the sensor: (m/s^2)^2 for accelerometer or
+     * T^2 for magnetometer, and not in the unit of the sensor. The measurement variant of this
+     * value returns its square root, in the unit of the sensor.
      * This is only available once initialization is completed.
      */
     val threshold
@@ -798,8 +805,8 @@ abstract class SingleSensorStaticIntervalCalibrator<
      * Gets estimated covariance matrix for estimated sensor parameters or null if not
      * available.
      * When bias or hard iron is known, diagonal elements of the covariance matrix contains variance
-     * for the following parameters (following indicated order): sx, sy, sz, mxy, mxz, myz, mzx,
-     * mzy.
+     * for the following parameters (following indicated order): sx, sy, sz, mxy, mxz, myx,
+     * myz, mzx, mzy.
      * When bias or hard iron is not known, diagonal elements of the covariance matrix contains
      * variance for the following parameters (following indicated order): bx, by, bz, sx, sy, sz,
      * mxy, mxz, myx, myz, mzx, mzy, where bx, by, bz corresponds to bias or hard iron coordinates.

@@ -22,9 +22,14 @@ import com.irurueta.navigation.inertial.calibration.Triad
 /**
  * Converts a [com.irurueta.android.navigation.inertial.collectors.measurements.SensorMeasurement] into a [com.irurueta.navigation.inertial.calibration.Triad] of measurements.
  * Conversion keeps into account any available sensor bias data, and preserves coordinates system.
+ * The triad is expressed in the unit of the measurement. Implementations are stateless objects;
+ * the variant taking an output instance does not allocate.
  *
  * @param SM a sensor measurement type.
  * @param T a triad type.
+ * @see "Sensor collectors" page (sensor-collectors.adoc, section "Measurements and converters") of
+ * the documentation site.
+ * @see "Conventions" page (conventions.adoc) of the documentation site.
  */
 interface SensorMeasurementTriadConverter<SM : SensorMeasurement<SM>,
         T : Triad<*, *, T>> {

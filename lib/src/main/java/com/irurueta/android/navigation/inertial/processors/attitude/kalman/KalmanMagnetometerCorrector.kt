@@ -51,14 +51,29 @@ import kotlin.math.pow
  * The magnetic dip gate is applied by the caller
  * ([com.irurueta.android.navigation.inertial.processors.attitude.KalmanAbsoluteAttitudeProcessor.magneticDipTolerance]).
  *
+ * Usage, on every sample with a magnetometer measurement: the owner sets the inputs
+ * ([correctedBodyQ], [nedBodyMagneticFluxDensityTriad], [magneticFluxDensity],
+ * [kalmanStateAccelerometerCorrected] and [kalmanErrorCovAccelerometerCorrected]), calls
+ * [correct] and reads [kalmanStateMagnetometerCorrected],
+ * [kalmanErrorCovMagnetometerCorrected], [isLastUpdateAccepted] and [noiseScale]. The gain is
+ * computed from the attitude block of the covariance only, so the magnetometer corrects the
+ * attitude error and not the biases; the covariance is updated in Joseph form. The matrices are
+ * reused, so no allocation is done per sample and instances are not thread-safe.
+ *
  * References: Y. S. Suh, "Orientation estimation using a quaternion-based indirect Kalman filter
  * with adaptive estimation of external acceleration", IEEE Trans. Instrum. Meas., 2010 (not consulted).
+ *
+ * @see "Kalman attitude filter" documentation page (`kalman-attitude.adoc`),
+ * section "3. Magnetometer correction (`useMagnetometer` only)"
  */
 class KalmanMagnetometerCorrector {
     /**
-     * Standard deviation for magnetometer noise expressed in Teslas (T).
+     * Standard deviation of the magnetometer noise of one sample, per axis, in Teslas (T). It
+     * defines the measurement covariance `R_m = σ²·I`: a smaller value gives a larger heading
+     * gain. Unlike the accelerometer covariance it is not scaled with the sample rate. Defaults
+     * to [DEFAULT_MAGNETOMETER_NOISE_STANDARD_DEVIATION] (0.5 µT).
      *
-     * @throws IllegalArgumentException if provided value is negative.
+     * @throws IllegalArgumentException if provided value is negative or NaN.
      */
     var magnetometerNoiseStandardDeviation: Double = DEFAULT_MAGNETOMETER_NOISE_STANDARD_DEVIATION
         @Throws(IllegalArgumentException::class)
@@ -89,7 +104,8 @@ class KalmanMagnetometerCorrector {
      * and the norm of the reference [magneticFluxDensity], that is
      * `| |y_m| - |m_n| | / |m_n|`. Measurements exceeding it (magnetic disturbances or a
      * measurement expressed in a wrong unit, such as microteslas instead of Teslas) are rejected
-     * and the accelerometer corrected state and covariance are returned unchanged.
+     * and the accelerometer corrected state and covariance are returned unchanged. Dimensionless;
+     * defaults to [DEFAULT_MAX_RELATIVE_NORM_DEVIATION] (0.5, that is 50 %).
      *
      * @throws IllegalArgumentException if provided value is negative or not a number.
      */
@@ -128,7 +144,11 @@ class KalmanMagnetometerCorrector {
     private val correctedNedQ: Quaternion = Quaternion()
 
     /**
-     * Gets or sets corrected body attitude.
+     * Current nominal attitude (input), after the accelerometer correction: body-to-navigation
+     * (local NED) Hamilton quaternion. It is used to rotate the reference field to the body
+     * frame. Setting it copies the values of the provided quaternion into the internal one,
+     * which [correct] normalises. This corrector does not inject the attitude error: the owner
+     * does it from [kalmanStateMagnetometerCorrected].
      */
     var correctedBodyQ: Quaternion = Quaternion()
         set(value) {
@@ -136,7 +156,9 @@ class KalmanMagnetometerCorrector {
         }
 
     /**
-     * Gets or sets magnetometer data expressed in NED coordinates respect to body, in Teslas (T).
+     * Measured magnetic flux density (input): body frame with NED axes, in Teslas (T), already
+     * compensated for hard and soft iron. Setting it copies the values of the provided triad
+     * into the internal one.
      */
     var nedBodyMagneticFluxDensityTriad: MagneticFluxDensityTriad = MagneticFluxDensityTriad()
         set(value) {
@@ -144,7 +166,8 @@ class KalmanMagnetometerCorrector {
         }
 
     /**
-     * Accelerometer corrected Kalman error covariance.
+     * Error covariance after the accelerometer correction (9x9, input). Setting it copies the
+     * values of the provided matrix into the internal one.
      *
      * @throws IllegalArgumentException if provided matrix is not 9x9
      */
@@ -159,7 +182,9 @@ class KalmanMagnetometerCorrector {
 
     // x_hat_a__next_next
     /**
-     * Corrected Kalman state after processing accelerometer measurement.
+     * Error state after the accelerometer correction (9x1, input) `x = [q_e; b_g; b_a]`: attitude
+     * error (half the rotation angle error, dimensionless), gyroscope bias (rad/s) and
+     * accelerometer bias (m/s^2). Setting it copies the values of the provided matrix into the internal one.
      *
      * @throws IllegalArgumentException if provided matrix is not 9x1
      */
@@ -172,12 +197,15 @@ class KalmanMagnetometerCorrector {
         }
 
     /**
-     * Corrected Kalman state after processing magnetometer measurement.
+     * Error state after the magnetometer correction (9x1, output of [correct]). It is a copy of
+     * [kalmanStateAccelerometerCorrected] when the measurement is rejected. Updated in place.
      */
     val kalmanStateMagnetometerCorrected = Matrix(KALMAN_FILTER_DYNAMIC_PARAMETERS, 1)
 
     /**
-     * Magnetometer corrected Kalman error covariance.
+     * Error covariance after the magnetometer correction (9x9, output of [correct]). It is a
+     * copy of [kalmanErrorCovAccelerometerCorrected] when the measurement is rejected. Updated
+     * in place.
      */
     val kalmanErrorCovMagnetometerCorrected =
         Matrix(KALMAN_FILTER_DYNAMIC_PARAMETERS, KALMAN_FILTER_DYNAMIC_PARAMETERS)
@@ -219,8 +247,10 @@ class KalmanMagnetometerCorrector {
         Matrix(MagneticFluxDensityTriad.COMPONENTS, MagneticFluxDensityTriad.COMPONENTS)
 
     /**
-     * Magnetic flux density at current location expressed in local NED reference system, in
-     * Teslas (T).
+     * Reference magnetic flux density `m_n` (input): Earth field at the current location in the
+     * local NED navigation frame, in Teslas (T), for example from the World Magnetic Model. A
+     * zero or non finite reference rejects every measurement. Setting it copies the values of
+     * the provided triad into the internal one.
      */
     var magneticFluxDensity = MagneticFluxDensityTriad()
         set(value) {
@@ -513,6 +543,10 @@ class KalmanMagnetometerCorrector {
         }
     }
 
+    /**
+     * Constants of the magnetometer corrector: the size of the Kalman filter state and the default
+     * magnetometer noise.
+     */
     companion object {
         /**
          * Kalman filter's number of dynamic parameters.

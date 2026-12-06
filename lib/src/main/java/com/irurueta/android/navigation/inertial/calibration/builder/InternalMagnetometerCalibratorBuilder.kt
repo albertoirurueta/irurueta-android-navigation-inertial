@@ -57,6 +57,35 @@ import java.util.Date
 /**
  * Builds a magnetometer calibrator to be used internally by other calibrators.
  *
+ * [build] chooses and configures the upstream solver of `irurueta-navigation-inertial` from the
+ * settings held by this builder:
+ * - hard iron unknown ([isGroundTruthInitialHardIron] false), [location] and [timestamp] given:
+ * `KnownPositionAndInstantMagnetometerCalibrator`;
+ * - hard iron unknown, otherwise: `KnownMagneticFluxDensityNormMagnetometerCalibrator`, which
+ * requires [groundTruthMagneticFluxDensityNorm];
+ * - hard iron known, [location] and [timestamp] given:
+ * `KnownHardIronPositionAndInstantMagnetometerCalibrator`;
+ * - hard iron known, otherwise: `KnownHardIronMagneticFluxDensityNormMagnetometerCalibrator`,
+ * which requires [groundTruthMagneticFluxDensityNorm].
+ *
+ * With a location and a timestamp the solver computes the norm of the Earth's magnetic field
+ * itself from [worldMagneticModel], so the equations are the same as with a given norm. When the
+ * hard iron is known the initial hard iron is taken as ground truth and is not estimated, so its
+ * three coordinates must be available.
+ *
+ * When [robustMethod] is not null the robust variant of the same solver is created (RANSAC, MSAC,
+ * PROSAC, LMedS or PROMedS): it solves many subsets of [robustPreliminarySubsetSize] measurements
+ * (never fewer than [minimumRequiredMeasurements]) and keeps the solution that most measurements
+ * agree with, so that outliers such as an interval where the device was not really at rest are
+ * discarded. The inlier threshold of RANSAC, MSAC and PROSAC is [robustThreshold] when provided,
+ * otherwise `robustThresholdFactor * baseNoiseLevel`; LMedS and PROMedS use [robustThreshold], or
+ * otherwise `robustThresholdFactor * robustStopThresholdFactor * baseNoiseLevel`, as their stop
+ * threshold. PROSAC and PROMedS additionally use one quality score per measurement, computed by
+ * [qualityScoreMapper].
+ *
+ * The builder only chooses and configures the solver; it does not solve anything. It is used at
+ * configuration time, when a calibrator is about to solve, never per sensor sample.
+ *
  * @property measurements List of magnetometer measurements.
  * @property location Location of device when running calibration. Either [location] and
  * [timestamp], or only [groundTruthMagneticFluxDensityNorm] must be provided.
@@ -83,12 +112,17 @@ import java.util.Date
  * @property initialMzx initial z-x cross coupling error for magnetometer calibration.
  * @property initialMzy initial z-y cross coupling error for magnetometer calibration.
  * @property baseNoiseLevel magnetometer measurement base noise level that has been detected during
- * initialization expressed in Teslas (T).
+ * initialization. It is only used by robust methods when no [robustThreshold] is given, to derive
+ * the threshold, and it is used as given. The calibrators that detect intervals with the
+ * accelerometer pass the norm of the standard deviations of the magnetometer during
+ * initialization, in Teslas (T); the single-sensor magnetometer calibrator passes the base noise
+ * level of its magnetometer interval detector, which is variance based and expressed in T^2.
  * @property worldMagneticModel Earth's magnetic model. Null indicates that default model is being
  * used.
  * @property qualityScoreMapper mapper to convert collected magnetometer measurements
  * into quality scores, based on the amount of standard deviation (the larger the variability, the
  * worse the score will be).
+ * @see "Antora page 'Calibrators' (calibrators.adoc), section 'Builders'"
  */
 class InternalMagnetometerCalibratorBuilder private constructor(
     var measurements: List<StandardDeviationBodyMagneticFluxDensity>,
@@ -159,12 +193,18 @@ class InternalMagnetometerCalibratorBuilder private constructor(
      * @param initialMzx initial z-x cross coupling error for magnetometer calibration.
      * @param initialMzy initial z-y cross coupling error for magnetometer calibration.
      * @param baseNoiseLevel magnetometer measurement base noise level that has been detected during
-     * initialization expressed in Teslas (T).
-     * @property worldMagneticModel Earth's magnetic model. Null indicates that default model is
+     * initialization. It is only used by robust methods when no robust threshold is given, to
+     * derive the threshold, and it is used as given. The calibrators that detect intervals with
+     * the accelerometer pass the norm of the standard deviations of the magnetometer during
+     * initialization, in Teslas (T); the single-sensor magnetometer calibrator passes the base
+     * noise level of its magnetometer interval detector, which is variance based and expressed in
+     * T^2.
+     * @param worldMagneticModel Earth's magnetic model. Null indicates that default model is
      * being used.
      * @param qualityScoreMapper mapper to convert collected magnetometer measurements
      * into quality scores, based on the amount of standard deviation (the larger the variability, the
      * worse the score will be).
+     * @throws IllegalArgumentException if any of provided parameters is invalid.
      */
     @Throws(IllegalArgumentException::class)
     constructor(
@@ -935,7 +975,7 @@ class InternalMagnetometerCalibratorBuilder private constructor(
         /**
          * Default factor to be used respect estimated base noise level to consider a measurement
          * an outlier when using robust calibration methods.
-         * By default this is 3.0 times [magnetometerBaseNoiseLevel], which considering the noise
+         * By default this is 3.0 times the magnetometer base noise level, which considering the noise
          * level as the standard deviation of a Gaussian distribution, should account for 99% of
          * the cases.
          * Any measurement having an error greater than that in the estimated solution, will be

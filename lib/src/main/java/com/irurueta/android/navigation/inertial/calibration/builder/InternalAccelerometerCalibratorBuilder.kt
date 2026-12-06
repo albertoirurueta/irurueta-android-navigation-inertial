@@ -55,6 +55,33 @@ import com.irurueta.numerical.robust.RobustEstimatorMethod
 /**
  * Builds an accelerometer calibrator to be used internally by other calibrators.
  *
+ * [build] chooses and configures the upstream solver of `irurueta-navigation-inertial` from the
+ * settings held by this builder:
+ * - bias unknown ([isGroundTruthInitialBias] false) and [location] given:
+ * `KnownPositionAccelerometerCalibrator`;
+ * - bias unknown and no location: `KnownGravityNormAccelerometerCalibrator`, which requires
+ * [gravityNorm];
+ * - bias known and [location] given: `KnownBiasAndPositionAccelerometerCalibrator`;
+ * - bias known and no location: `KnownBiasAndGravityNormAccelerometerCalibrator`, which requires
+ * [gravityNorm].
+ *
+ * With a location the solver computes the gravity norm itself (WGS84 model), so the equations are
+ * the same as with a given norm. When the bias is known the initial bias is taken as ground truth
+ * and is not estimated, so its three coordinates must be available.
+ *
+ * When [robustMethod] is not null the robust variant of the same solver is created (RANSAC, MSAC,
+ * PROSAC, LMedS or PROMedS): it solves many subsets of [robustPreliminarySubsetSize] measurements
+ * (never fewer than [minimumRequiredMeasurements]) and keeps the solution that most measurements
+ * agree with, so that outliers such as an interval where the device was not really at rest are
+ * discarded. The inlier threshold of RANSAC, MSAC and PROSAC is [robustThreshold] when provided,
+ * otherwise `robustThresholdFactor * baseNoiseLevel`; LMedS and PROMedS use [robustThreshold], or
+ * otherwise `robustThresholdFactor * robustStopThresholdFactor * baseNoiseLevel`, as their stop
+ * threshold. PROSAC and PROMedS additionally use one quality score per measurement, computed by
+ * [qualityScoreMapper].
+ *
+ * The builder only chooses and configures the solver; it does not solve anything. It is used at
+ * configuration time, when a calibrator is about to solve, never per sensor sample.
+ *
  * @property measurements List of accelerometer measurements.
  * @property robustMethod Indicates robust method used to solve accelerometer calibration.
  * @property location Location of device when running calibration.
@@ -77,11 +104,15 @@ import com.irurueta.numerical.robust.RobustEstimatorMethod
  * @property initialMyz initial y-z cross coupling error for accelerometer calibration.
  * @property initialMzx initial z-x cross coupling error for accelerometer calibration.
  * @property initialMzy initial z-y cross coupling error for accelerometer calibration.
- * @property baseNoiseLevel accelerometer measurement base noise level that has been
- * detected during initialization expressed in meters per squared second (m/s^2).
+ * @property baseNoiseLevel accelerometer measurement base noise level that has been detected
+ * during initialization. It is only used by robust methods when no [robustThreshold] is given, to
+ * derive the threshold, and it is used as given. The calibrators of this library pass the base
+ * noise level of their interval detector or measurement generator, which is variance based and
+ * expressed in (m/s^2)^2.
  * @property qualityScoreMapper mapper to convert collected accelerometer measurements
  * into quality scores, based on the amount of standard deviation (the larger the variability, the
  * worse the score will be).
+ * @see "Antora page 'Calibrators' (calibrators.adoc), section 'Builders'"
  */
 class InternalAccelerometerCalibratorBuilder private constructor(
     var measurements: List<StandardDeviationBodyKinematics>,
@@ -147,8 +178,11 @@ class InternalAccelerometerCalibratorBuilder private constructor(
      * @param initialMyz initial y-z cross coupling error for accelerometer calibration.
      * @param initialMzx initial z-x cross coupling error for accelerometer calibration.
      * @param initialMzy initial z-y cross coupling error for accelerometer calibration.
-     * @param baseNoiseLevel accelerometer measurement base noise level that has been
-     * detected during initialization expressed in meters per squared second (m/s^2).
+     * @param baseNoiseLevel accelerometer measurement base noise level that has been detected
+     * during initialization. It is only used by robust methods when no robust threshold is given,
+     * to derive the threshold, and it is used as given. The calibrators of this library pass the
+     * base noise level of their interval detector or measurement generator, which is variance
+     * based and expressed in (m/s^2)^2.
      * @param qualityScoreMapper mapper to convert collected accelerometer measurements
      * into quality scores, based on the amount of standard deviation (the larger the variability, the
      * worse the score will be).
@@ -328,6 +362,10 @@ class InternalAccelerometerCalibratorBuilder private constructor(
     /**
      * Contains gravity norm (either obtained by the gravity sensor, or determined by current
      * location using WGS84 Earth model). Expressed in meters per squared second (m/s^2).
+     * It is only used when no location is provided; in that case it is required to build a
+     * calibrator.
+     *
+     * @throws IllegalArgumentException if a negative value is set.
      */
     var gravityNorm: Double? = null
         @Throws(IllegalArgumentException::class)

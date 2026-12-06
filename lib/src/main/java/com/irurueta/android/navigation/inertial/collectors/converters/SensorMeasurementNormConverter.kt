@@ -21,8 +21,13 @@ import com.irurueta.android.navigation.inertial.collectors.measurements.SensorMe
 /**
  * Converts a [com.irurueta.android.navigation.inertial.collectors.measurements.SensorMeasurement] into its norm value.
  * Conversion takes into account any available sensor bias data.
+ * The norm does not depend on the coordinate system of the measurement and is expressed in the
+ * unit of the measurement. Implementations are stateless objects that do not allocate.
  *
  * @param T a sensor measurement type.
+ * @see "Sensor collectors" page (sensor-collectors.adoc, section "Measurements and converters") of
+ * the documentation site.
+ * @see "Conventions" page (conventions.adoc) of the documentation site.
  */
 interface SensorMeasurementNormConverter<T: SensorMeasurement<T>> {
 

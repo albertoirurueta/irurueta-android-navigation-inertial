@@ -19,9 +19,16 @@ package com.irurueta.android.navigation.inertial.collectors.measurements
 import android.hardware.Sensor
 
 /**
- * Indicates a sensor type.
+ * Indicates a sensor type: every Android sensor the library can collect, identified by its
+ * `Sensor.TYPE_*` constant.
+ * The per-sensor enums ([AccelerometerSensorType], [GyroscopeSensorType],
+ * [MagnetometerSensorType] and [AttitudeSensorType]) restrict the choice to the variants of one
+ * sensor and can be converted to this type with [from].
  *
  * @property value numerical value representing a sensor type.
+ * @see "Sensor collectors" page (sensor-collectors.adoc, section "Measurements and converters") of
+ * the documentation site.
+ * @see "Conventions" page (conventions.adoc) of the documentation site.
  */
 enum class SensorType(val value: Int) {
     /**
@@ -69,6 +76,8 @@ enum class SensorType(val value: Int) {
 
     /**
      * Gravity.
+     * Returns the low-frequency part of the accelerometer reading, isolated by Android: at rest
+     * it equals the reaction to gravity, with the same sign convention as the accelerometer.
      */
     GRAVITY(Sensor.TYPE_GRAVITY),
 
@@ -90,7 +99,7 @@ enum class SensorType(val value: Int) {
         /**
          * Gets sensor type based on provided numerical value.
          *
-         * @param value code used for sensor types.
+         * @param value code used for sensor types (one of the Android `Sensor.TYPE_*` constants).
          * @return code expressed as an enum or null if code has no match.
          */
         fun from(value: Int): SensorType? {
@@ -101,7 +110,7 @@ enum class SensorType(val value: Int) {
          * Gets sensor type based on provided [AccelerometerSensorType].
          *
          * @param accelerometerSensorType accelerometer sensor type.
-         * @return conversion to [SensorType] or null if no match is found.
+         * @return equivalent [SensorType]. Every value has a match, so it is never null.
          */
         fun from(accelerometerSensorType: AccelerometerSensorType): SensorType {
             return when (accelerometerSensorType) {
@@ -114,7 +123,7 @@ enum class SensorType(val value: Int) {
          * Gets sensor type based on provided [GyroscopeSensorType].
          *
          * @param gyroscopeSensorType gyroscope sensor type.
-         * @return conversion to [SensorType] or null if no match is found.
+         * @return equivalent [SensorType]. Every value has a match, so it is never null.
          */
         fun from(gyroscopeSensorType: GyroscopeSensorType): SensorType {
             return when (gyroscopeSensorType) {
@@ -127,7 +136,7 @@ enum class SensorType(val value: Int) {
          * Gets sensor type based on provided [MagnetometerSensorType].
          *
          * @param magnetometerSensorType magnetometer sensor type.
-         * @return conversion to [SensorType] or null if no match is found.
+         * @return equivalent [SensorType]. Every value has a match, so it is never null.
          */
         fun from(magnetometerSensorType: MagnetometerSensorType): SensorType {
             return when (magnetometerSensorType) {
@@ -140,7 +149,7 @@ enum class SensorType(val value: Int) {
          * Gets sensor type based on provided [AttitudeSensorType].
          *
          * @param attitudeSensorType attitude sensor type.
-         * @return conversion to [SensorType] or null if no match is found.
+         * @return equivalent [SensorType]. Every value has a match, so it is never null.
          */
         fun from(attitudeSensorType: AttitudeSensorType): SensorType {
             return when (attitudeSensorType) {

@@ -1,0 +1,315 @@
+= Gyroscope integration
+:stem: latexmath
+
+NOTE: This documentation was generated with the assistance of AI. Please report any inaccuracies.
+
+`RelativeGyroscopeAttitudeProcessor` estimates how the device has rotated since it started, by integrating the angular
+speed that the gyroscope measures. It uses no other sensor, so the result is a *relative* attitude: it has no reference
+to gravity or to north and its error grows with time. `RelativeGyroscopeAttitudeEstimator` wires the processor to a
+gyroscope collector. The same integration step is the prediction of the
+xref:complementary-attitude.adoc[complementary attitude filter], which adds the corrections that this processor lacks.
+
+Frames, the direction of the quaternion, signs and units follow xref:conventions.adoc[Conventions] and are not
+repeated here.
+
+== Problem, inputs and outputs
+
+Given gyroscope samples stem:[\omega_k] at times stem:[t_k], find the attitude stem:[q_k] of the body frame with
+respect to the body frame at the first sample.
+
+[cols="2,3,3",options="header"]
+|===
+|Signal
+|Frame and unit
+|Notes
+
+|Gyroscope sample (input), `GyroscopeSensorMeasurement`
+|Android device frame, rad/s; converted to the body frame with `toNed()`.
+|An uncalibrated sample is compensated with the bias Android reports (`uncalibrated - bias`), or corrected by
+`measurementCorrector` when one is set and applicable (see <<parameters>>).
+
+|Timestamp (input)
+|Nanoseconds.
+|The timestamp of the measurement, or the value given as second argument of `process`.
+
+|`attitude` (output)
+|Hamilton quaternion, body to reference frame, with NED-style axes.
+|The reference frame is the body frame at the first sample after a reset: the attitude starts at the identity. Its
+heading is arbitrary and its roll and pitch are *not* relative to gravity.
+
+|`timeIntervalSeconds` (output)
+|Seconds.
+|Time between the last two samples (the latest value, not an average). Zero until the second sample.
+
+|Euler angles and `CoordinateTransformation` (estimator outputs, optional)
+|Radians, roll, pitch and yaw; body frame to local navigation frame types.
+|Computed from the same relative quaternion, so they are angles with respect to the start attitude.
+|===
+
+`process` returns `false` for the first sample, which only stores the timestamp and the angular speed, and `true` for
+every later one, after updating `attitude` and calling the listener with the attitude and the accuracy of the
+measurement.
+
+== Equations
+
+=== Attitude kinematics
+
+The gyroscope measures the angular speed of the body with respect to inertial space, expressed in body axes. A body
+rate multiplies the attitude on the right (Groves eq. 5.7; a left multiplication would rotate about the axes of the
+reference frame and is only equivalent when the rotation axis is fixed):
+
+[stem]
+++++
+\dot q = \tfrac{1}{2}\, q \otimes \begin{bmatrix} 0 \\ \omega \end{bmatrix} = \tfrac{1}{2}\, \Omega(\omega)\, q,
+\qquad
+\Omega(\omega) = \begin{bmatrix}
+0 & -\omega_x & -\omega_y & -\omega_z \\
+\omega_x & 0 & \omega_z & -\omega_y \\
+\omega_y & -\omega_z & 0 & \omega_x \\
+\omega_z & \omega_y & -\omega_x & 0
+\end{bmatrix}
+++++
+
+with stem:[q = (a, b, c, d)^T]. This is the matrix that `QuaternionStepIntegrator` of `irurueta-navigation-inertial`
+builds, and it is the matrix form of the quaternion product with the rate on the right. The Earth rotation
+(stem:[7.3 \cdot 10^{-5}] rad/s) is not removed: it is far below the bias of a phone gyroscope.
+
+Both steps below integrate this equation over one interval stem:[\Delta t = t_k - t_{k-1}] with the upstream
+integrator, selected by `stepType`.
+
+=== `StepType.EULER`
+
+A first order step with the rate held constant over the interval (`QuaternionStepIntegratorType.EULER_METHOD`):
+
+[stem]
+++++
+\tilde q_k = q_{k-1} + \frac{\Delta t}{2}\, \Omega(\omega_{k-1})\, q_{k-1}, \qquad
+q_k = \frac{\tilde q_k}{\lVert \tilde q_k \rVert}
+++++
+
+The upstream integrator uses the rate at the *start* of the interval, stem:[\omega_{k-1}], that is the previous sample;
+the sample that has just arrived is only used in the next step. The error per step is of second order in
+stem:[\Delta t], so the accumulated error is proportional to the sampling period.
+
+=== `StepType.RUNGE_KUTTA`
+
+A fourth order Runge-Kutta step (`QuaternionStepIntegratorType.RUNGE_KUTTA`, the default). It uses the previous and
+the current samples and takes their mean as the rate at the middle of the interval, which assumes that the rate
+changes linearly between two samples:
+
+[stem]
+++++
+\omega_0 = \omega_{k-1}, \qquad \omega_{1/2} = \tfrac{1}{2}(\omega_{k-1} + \omega_k), \qquad \omega_1 = \omega_k
+++++
+
+[stem]
+++++
+\begin{aligned}
+k_1 &= \tfrac{1}{2}\, \Omega(\omega_0)\, q_{k-1} \\
+k_2 &= \tfrac{1}{2}\, \Omega(\omega_{1/2}) \left(q_{k-1} + \tfrac{\Delta t}{2} k_1\right) \\
+k_3 &= \tfrac{1}{2}\, \Omega(\omega_{1/2}) \left(q_{k-1} + \tfrac{\Delta t}{2} k_2\right) \\
+k_4 &= \tfrac{1}{2}\, \Omega(\omega_1) \left(q_{k-1} + \Delta t\, k_3\right) \\
+\tilde q_k &= q_{k-1} + \Delta t \left(\tfrac{1}{6} k_1 + \tfrac{1}{3} k_2 + \tfrac{1}{3} k_3 + \tfrac{1}{6} k_4\right),
+\qquad q_k = \frac{\tilde q_k}{\lVert \tilde q_k \rVert}
+\end{aligned}
+++++
+
+It costs four evaluations of the derivative instead of one, with no allocation: the integrator reuses its matrices.
+
+=== Normalisation
+
+Both steps add to the quaternion instead of multiplying it by a rotation, so stem:[\tilde q_k] is not exactly a unit
+quaternion. The integrator normalises the attitude it receives and the one it returns, on every step, so the norm
+never drifts and the result is always a rotation.
+
+=== Why it drifts
+
+Nothing in the equations observes the attitude, so every error of the measured rate is integrated and stays:
+
+* A constant bias stem:[b] left in the rate gives an attitude error that grows as stem:[\lVert b \rVert\, t]. It is
+  the dominant term on a phone (Groves section 4.4.1).
+* White noise of power spectral density stem:[S] gives an angle random walk of standard deviation stem:[\sqrt{S\, t}]
+  per axis.
+* Scale factor and cross-coupling errors give an error proportional to the angle that was turned.
+* The integration error of the step itself, which depends on the sample rate (see <<evidence>>).
+
+A fused estimator bounds roll and pitch with gravity and heading with the magnetometer; see
+xref:complementary-attitude.adoc[Complementary attitude filter] and xref:kalman-attitude.adoc[Kalman attitude filter].
+
+[#time-step]
+== Time step and gaps
+
+`BaseRelativeGyroscopeAttitudeProcessor` derives stem:[\Delta t] from the timestamps, never from a nominal rate:
+
+* stem:[\Delta t] is the difference between the timestamp of this sample and that of the previous one, converted from
+  nanoseconds to seconds.
+* A sample is the *first* one when no previous timestamp is stored (after construction or `reset()`). It produces no
+  attitude; it only becomes the previous sample of the next step. A stored timestamp of zero or less also counts as
+  "no previous timestamp", so a stream whose first timestamp is 0 loses one more sample.
+* There is no gap detection. After a pause of the sensor the whole gap is integrated in one step, with the two samples
+  at its ends: the result is only right if the rate really changed linearly in between, and both steps lose accuracy
+  when stem:[\lVert \omega \rVert \Delta t] is not small.
+* stem:[\Delta t] is not checked. Two samples with the same timestamp leave the attitude unchanged (and still notify);
+  a timestamp that goes backwards integrates backwards.
+* `reset()` returns to the identity and forgets the previous timestamp and rate. The estimator resets the processor
+  in `start()`, so each run starts at the identity.
+
+== Data flow
+
+[mermaid]
+....
+flowchart LR
+    G["Gyroscope<br/>device frame, rad/s"] --> C["GyroscopeSensorCollector"]
+    C --> N["toNed()<br/>body frame"]
+    N --> B{"measurementCorrector<br/>applicable?"}
+    B -- "yes" --> MC["raw - calibrated bias,<br/>inverse of Mg"]
+    B -- "no" --> AB["uncalibrated - Android bias"]
+    MC --> W["rate of this sample"]
+    AB --> W
+    T["timestamp, ns"] --> DT["dt = t(k) - t(k-1)"]
+    W --> S["Step: EULER or RUNGE_KUTTA<br/>q = normalize(q + increment)"]
+    P["rate of previous sample"] --> S
+    DT --> S
+    S --> Q["attitude<br/>relative quaternion"]
+    Q --> L["OnProcessedListener"]
+    Q --> E["Estimator: Euler angles,<br/>CoordinateTransformation,<br/>OnAttitudeAvailableListener"]
+    W -. "stored for next step" .-> P
+....
+
+The estimator calls the processor from the thread of the collector, and its listeners are notified on that thread.
+
+[#parameters]
+== Parameters
+
+.`RelativeGyroscopeAttitudeProcessor`
+[cols="2,3,1,3,2",options="header"]
+|===
+|Name
+|Meaning
+|Default
+|Effect
+|Where it is set
+
+|`stepType`
+|Integration scheme, `StepType.EULER` or `StepType.RUNGE_KUTTA`.
+|`RUNGE_KUTTA`
+|Runge-Kutta is more accurate at a given rate, most of all at low rates and under fast changing rotation; Euler is
+cheaper. A change takes effect on the next sample.
+|Constructor or property.
+
+|`processorListener`
+|Listener notified with each new attitude.
+|`null`
+|None on the estimate.
+|Constructor or property.
+
+|`measurementCorrector`
+|`MeasurementCorrector` with the calibrated gyroscope bias and matrix.
+|`null`
+|When set and it has gyroscope parameters, the raw sample is corrected with them instead of with the bias Android
+reports. This processor receives no accelerometer sample, so the g-dependent term cannot be removed: if the
+calibration has a non-zero `Gg`, it is not applied and the Android bias is kept.
+|Property.
+|===
+
+.`RelativeGyroscopeAttitudeEstimator`
+[cols="2,3,2,3",options="header"]
+|===
+|Name
+|Meaning
+|Default
+|Effect
+
+|`sensorType`
+|Gyroscope sensor, a `GyroscopeSensorType`.
+|`GYROSCOPE_UNCALIBRATED`
+|The uncalibrated sensor reports the bias Android estimates next to the raw rate, which is what a calibration
+replaces.
+
+|`sensorDelay`
+|Requested rate, a `SensorDelay`.
+|`FASTEST`
+|A higher rate reduces the integration error; the step never assumes a rate.
+
+|`stepType`
+|As in the processor.
+|`RUNGE_KUTTA`
+|As in the processor. Constructor argument and property.
+
+|`estimateCoordinateTransformation`
+|Whether a `CoordinateTransformation` is given to the listener.
+|`false`
+|Only cost.
+
+|`estimateEulerAngles`
+|Whether roll, pitch and yaw are given to the listener.
+|`true`
+|Only cost.
+
+|`attitudeAvailableListener`, `accuracyChangedListener`
+|Listeners for a new attitude and for a change of the sensor accuracy.
+|`null`
+|None on the estimate.
+
+|`calibration`
+|`CalibrationResult` converted into the `measurementCorrector` of the processor.
+|`null`
+|See `measurementCorrector`. It cannot be set while the estimator runs and must have been solved with the same
+gyroscope sensor type; see xref:calibration-application.adoc[Applying a calibration].
+|===
+
+The processor has no gain, no time constant and no noise parameter: there is nothing to tune besides the step.
+
+== Assumptions and limits
+
+* The attitude is relative to the start. It cannot be compared with gravity, with north or with another run unless it
+  is aligned first.
+* The error grows without bound: bias, noise, scale factor and integration errors accumulate and are never corrected.
+  How fast it grows on a device has not been measured on a device.
+* No bias is estimated. The only compensation is the bias Android reports (uncalibrated sensor) or a calibration.
+  With the calibrated sensor type Android has already removed its bias estimate and may change it during a run.
+* The first sample gives no output, and a rotation that happened before it is not seen.
+* Timestamps must increase. Gaps, repeated and decreasing timestamps are integrated as they come (see
+  <<time-step>>).
+* The Euler step uses the rate of the previous sample, so it lags by one interval at the end of each step; the
+  Runge-Kutta step assumes a linear change of the rate between samples. Neither sees a rotation faster than half the
+  sample rate.
+* Roll and yaw of the Euler angles are not defined at a pitch of ±90°; the quaternion has no singularity.
+* The processor is not synchronised: `process`, `reset` and the setters must be called from one thread, or guarded by
+  the caller.
+
+[#evidence]
+== Evidence in simulation
+
+The figures are those of xref:simulation-tests.adoc[Simulation tests] (`AttitudeScenariosTest`), with ideal sensors
+unless stated; none has been measured on a device.
+
+* A constant rotation about each body axis, from a start attitude with distinct yaw, pitch and roll, is integrated
+  with an error below 0.01° at 50, 200 and 500 Hz.
+* Under hand-held tremor on three axes the maximum error in degrees is:
++
+[cols="1,1,1",options="header"]
+|===
+|Rate |`EULER` |`RUNGE_KUTTA`
+
+|50 Hz |1.83 |0.239
+|200 Hz |0.455 |0.015
+|500 Hz |0.178 |0.002
+|===
++
+The Euler error is proportional to the sampling period; the Runge-Kutta error is much smaller.
+* With a constant gyroscope bias and the device at rest, the error grows no faster than
+  stem:[\lVert b \rVert\, t].
+* Used as the attitude source of the pose pipeline with consumer-grade errors, the uncorrected tilt error makes the
+  unfiltered position drift by about 2.5 km in 60 s at rest; see
+  xref:stationarity-zero-updates.adoc[Stationarity and zero updates].
+
+== References
+
+* P. D. Groves, _Principles of GNSS, Inertial, and Multisensor Integrated Navigation Systems_, 2nd ed., Artech House,
+  2013: eq. 5.7 (attitude update with the body rate on the right), sections 5.2 to 5.4 (navigation equations) and
+  section 4.4.1 (biases).
+* `QuaternionStepIntegrator` of `irurueta-navigation-inertial` (package
+  `com.irurueta.navigation.inertial.calibration.gyroscope`), with its Euler and Runge-Kutta implementations.
+* xref:conventions.adoc[Conventions], xref:attitude-estimators.adoc[Attitude estimators],
+  xref:complementary-attitude.adoc[Complementary attitude filter] and xref:simulation-tests.adoc[Simulation tests].

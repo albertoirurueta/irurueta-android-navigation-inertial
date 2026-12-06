@@ -56,16 +56,30 @@ import kotlin.math.sqrt
  * The noise defaults follow Dang and Suh, Sensors 21(10), 2021 (PMC8156317); Suh's original paper
  * was not consulted.
  *
- * @property externalAccelerationCovarianceMatrixEstimationMethod method used to estimate
- * external acceleration covariance.
+ * Usage, on every sample: the owner sets the inputs ([predictedBodyQ],
+ * [nedBodyAccelerationTriad], [kalmanStatePostPredicted], [kalmanErrorCovPostPredicted],
+ * [timeIntervalSeconds] and [gravityNorm]), calls [correct] and reads [bodyQ],
+ * [kalmanStateAccelerometerCorrected], [kalmanErrorCovAccelerometerCorrected], [bg], [ba] and
+ * [externalAcceleration]. The matrices are reused, so no allocation is done per sample and
+ * instances are not thread-safe.
+ *
+ * @property externalAccelerationCovarianceMatrixEstimationMethod method used to estimate the
+ * external acceleration covariance `Qab` (Suh by default, Sabatini, or none). It is fixed at
+ * construction.
+ * @see "Kalman attitude filter" documentation page (`kalman-attitude.adoc`),
+ * section "2. Accelerometer correction"
  */
 class KalmanAccelerometerCorrector(
     val externalAccelerationCovarianceMatrixEstimationMethod: ExternalAccelerationCovarianceMatrixEstimationMethod = DEFAULT_EXTERNAL_ACCELERATION_COVARIANCE_MATRIX_ESTIMATION_METHOD
 ) {
     /**
-     * Standard deviation for accelerometer noise expressed in m/s^2.
+     * Standard deviation of the accelerometer noise, per axis, in m/s^2: that of one sample at
+     * the reference rate of 50 Hz, since the measurement covariance `Ra = σ²·I` is scaled with
+     * the sample rate (see [timeIntervalSeconds]). A smaller value gives a larger accelerometer
+     * gain. Setting a different value rebuilds the external acceleration estimators, which
+     * discards their history. Defaults to [DEFAULT_ACCELEROMETER_NOISE_STANDARD_DEVIATION].
      *
-     * @throws IllegalArgumentException if provided value is negative.
+     * @throws IllegalArgumentException if provided value is negative or NaN.
      */
     var accelerometerNoiseStandardDeviation: Double = DEFAULT_ACCELEROMETER_NOISE_STANDARD_DEVIATION
         @Throws(IllegalArgumentException::class)
@@ -81,19 +95,6 @@ class KalmanAccelerometerCorrector(
         }
 
     /**
-     * Indicates whether the correction must leave the heading untouched.
-     *
-     * The accelerometer measures the direction of gravity, so a rotation about that direction
-     * (heading) and the gyroscope bias component along it are not observable. When no other sensor
-     * (magnetometer) observes them, small residuals (prediction errors, tilt of the specific force
-     * with respect to the body axes) leak into those directions through the covariance, which
-     * produces spurious heading corrections and a drifting gyroscope bias estimate. When true, the
-     * Kalman gain rows of the attitude error and of the gyroscope bias are projected onto the plane
-     * perpendicular to the predicted specific force direction `u`, `K <- (I - u u^T) K`, so the
-     * accelerometer only corrects roll, pitch and the gyroscope bias perpendicular to gravity. The
-     * covariance is still updated in Joseph form, which is valid for any gain.
-     */
-    /**
      * Time interval between this accelerometer sample and the previous one, expressed in
      * seconds. The measurement covariance is multiplied by
      * [REFERENCE_TIME_INTERVAL_SECONDS] / [timeIntervalSeconds], see [correct]. Zero (default)
@@ -108,11 +109,28 @@ class KalmanAccelerometerCorrector(
             field = value
         }
 
+    /**
+     * Indicates whether the correction must leave the heading untouched.
+     *
+     * The accelerometer measures the direction of gravity, so a rotation about that direction
+     * (heading) and the gyroscope bias component along it are not observable. When no other sensor
+     * (magnetometer) observes them, small residuals (prediction errors, tilt of the specific force
+     * with respect to the body axes) leak into those directions through the covariance, which
+     * produces spurious heading corrections and a drifting gyroscope bias estimate. When true, the
+     * Kalman gain rows of the attitude error and of the gyroscope bias are projected onto the plane
+     * perpendicular to the predicted specific force direction `u`, `K <- (I - u u^T) K`, so the
+     * accelerometer only corrects roll, pitch and the gyroscope bias perpendicular to gravity. The
+     * covariance is still updated in Joseph form, which is valid for any gain. Before the update
+     * the uncertainty of those two unobservable directions is also removed from the predicted
+     * covariance, so the reported heading variance is not meaningful in this mode.
+     *
+     * Defaults to `false`; the owner sets it to `true` when no magnetometer is used.
+     */
     var restrictHeadingCorrection: Boolean = false
 
     /**
-     * Gets expected gravity norm at current location.
-     * If no location is available, average gravity at sea level is returned instead.
+     * Expected norm of gravity (input), in m/s^2. The owner sets the norm at the device
+     * location; it defaults to standard gravity ([EARTH_GRAVITY]).
      * Internally the reference vector used to predict the specific force is `[0, 0, -norm]`
      * in leveled NED coordinates.
      *
@@ -134,10 +152,9 @@ class KalmanAccelerometerCorrector(
     private val predictedNedQ : Quaternion = Quaternion()
 
     /**
-     * Contains predicted body attitude for next step.
-     * Because rotation is defined respect to body, rotation converts from body coordinates
-     * to leveled local NED coordinates respect to Earth:
-     * pn = previousBodyQ * pb
+     * Nominal attitude after the prediction (input): body-to-navigation (local NED) Hamilton
+     * quaternion, so that a vector in body coordinates is rotated to NED as
+     * `pn = predictedBodyQ * pb`.
      */
     var predictedBodyQ: Quaternion = Quaternion()
         set(value) {
@@ -146,8 +163,8 @@ class KalmanAccelerometerCorrector(
 
     // y_a = C*g  b_a + n_a + a_b
     /**
-     * Contains accelerometer data expressed in NED coordinates respect to body.
-     * This is reused for performance reasons.
+     * Measured specific force (input): body frame with NED axes, m/s^2, already compensated for
+     * the bias Android reports or corrected with a calibration.
      */
     var nedBodyAccelerationTriad: AccelerationTriad = AccelerationTriad()
         set(value) {
@@ -155,7 +172,7 @@ class KalmanAccelerometerCorrector(
         }
 
     /**
-     * Kalman state error covariance after prediction stage.
+     * Error covariance `P⁻` after the prediction (9x9, input).
      *
      * @throws IllegalArgumentException if provided matrix is not 9x9.
      */
@@ -170,7 +187,9 @@ class KalmanAccelerometerCorrector(
 
     // x_hat__next_prev
     /**
-     * Kalman state after prediction.
+     * Error state after the prediction (9x1, input) `x = [q_e; b_g; b_a]`: attitude error (half
+     * the rotation angle error, dimensionless), gyroscope bias (rad/s) and accelerometer bias
+     * (m/s^2).
      *
      * @throws IllegalArgumentException if provided matrix is not 9x1.
      */
@@ -183,34 +202,44 @@ class KalmanAccelerometerCorrector(
         }
 
     /**
-     * Contains corrected body attitude.
+     * Nominal attitude after the correction (output of [correct]): body-to-navigation (local
+     * NED) Hamilton quaternion obtained by injecting the estimated attitude error into
+     * [predictedBodyQ], `bodyQ = predictedBodyQ * [1, q_e]`, normalised. Updated in place.
      */
     val bodyQ: Quaternion = Quaternion()
 
     /**
-     * Accelerometer corrected Kalman error covariance.
+     * Error covariance after the accelerometer correction (9x9, output of [correct]), updated
+     * in Joseph form. Updated in place.
      */
     val kalmanErrorCovAccelerometerCorrected =
         Matrix(KALMAN_FILTER_DYNAMIC_PARAMETERS, KALMAN_FILTER_DYNAMIC_PARAMETERS)
 
     // x_hat_a__next_next
     /**
-     * Corrected Kalman state after processing accelerometer measurement.
+     * Error state after the accelerometer correction (9x1, output of [correct]). Updated in
+     * place.
      */
     val kalmanStateAccelerometerCorrected = Matrix(KALMAN_FILTER_DYNAMIC_PARAMETERS, 1)
 
     /**
-     * Contains gyroscope bias expressed in radians per second (rad/s).
+     * Estimated gyroscope bias (3x1, output of [correct]): body frame with NED axes, radians
+     * per second (rad/s). It is the gyroscope bias block of the corrected error state.
      */
     val bg = Matrix(AngularSpeedTriad.COMPONENTS, 1)
 
     /**
-     * Contains accelerometer bias expressed in meters per squared second (m/s^2).
+     * Estimated accelerometer bias (3x1, output of [correct]): body frame with NED axes,
+     * meters per squared second (m/s^2). It is the accelerometer bias block of the corrected
+     * error state.
      */
     val ba = Matrix(AccelerationTriad.COMPONENTS, 1)
 
     /**
-     * Contains external acceleration in body coordinates.
+     * Estimated external (non gravitational) acceleration (output of [correct]): the measured
+     * specific force minus the predicted reaction to gravity and the accelerometer bias,
+     * `a_b = y_a - C * [0, 0, -g] - b_a`, in the body frame with NED axes and in m/s^2. The
+     * accelerometer noise is included in it.
      */
     val externalAcceleration = AccelerationTriad()
 
@@ -393,7 +422,9 @@ class KalmanAccelerometerCorrector(
     }
 
     /**
-     * Resets this corrector instance to its initial state.
+     * Clears the history used to estimate the external acceleration (the stored accelerometer
+     * residuals and the last `Qab`), so that a previous motion does not affect the samples that
+     * follow a reset of the filter. The settings and the inputs are kept.
      */
     fun reset() {
         accelerometerResiduals.initialize(0.0)
@@ -401,7 +432,11 @@ class KalmanAccelerometerCorrector(
     }
 
     /**
-     * Computes accelerometer measurement correction.
+     * Computes the accelerometer measurement correction from the current inputs: builds `H_a`,
+     * optionally removes the unobservable heading directions ([restrictHeadingCorrection]),
+     * estimates the external acceleration covariance, applies the rate scaling and the
+     * innovation gate to the measurement covariance, computes the gain, updates the error state
+     * and its covariance (Joseph form) and injects the attitude error into [bodyQ].
      * The residual is `y_a - C * [0, 0, -g] - H_a * x`, which is zero when the predicted attitude
      * matches the true one and the reading is pure specific force.
      *

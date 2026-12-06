@@ -24,6 +24,14 @@ import com.irurueta.android.navigation.inertial.collectors.measurements.SensorCo
 
 /**
  * Converts [android.hardware.SensorEvent] data into an [com.irurueta.android.navigation.inertial.collectors.measurements.GravitySensorMeasurement].
+ * Values are copied exactly as reported by Android: in the device frame (ENU-based) and in
+ * meters per squared second (m/s²). Events of any other sensor type are rejected. The
+ * measurement keeps the event timestamp (nanoseconds, same time base as
+ * `SystemClock.elapsedRealtimeNanos`) and accuracy.
+ *
+ * @see "Sensor collectors" page (sensor-collectors.adoc, section "Measurements and converters") of
+ * the documentation site.
+ * @see "Conventions" page (conventions.adoc) of the documentation site.
  */
 object GravitySensorEventMeasurementConverter {
     /**

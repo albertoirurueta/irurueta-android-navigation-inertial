@@ -70,6 +70,8 @@ import com.irurueta.units.MagneticFluxDensity
  * @property generatedMagnetometerMeasurementListener listener to notify when a new magnetometer
  * calibration measurement is generated.
  * @property resetListener listener to notify when generator is restarted.
+ * @see "Antora page 'Static interval detection' (static-interval-detection.adoc),
+ * section 'From intervals to calibration measurements'"
  */
 class AccelerometerGyroscopeAndMagnetometerMeasurementGenerator(
     context: Context,
@@ -396,8 +398,9 @@ class AccelerometerGyroscopeAndMagnetometerMeasurementGenerator(
          * level is estimated so that static and dynamic periods can be detected.
          *
          * @param generator generator that raised the event.
-         * @param baseNoiseLevel base measurement noise level expressed in meters per squared second
-         * (m/s^2).
+         * @param baseNoiseLevel accelerometer base noise level measured during initialization. It
+         * is variance based (the norm of the per-axis variances), so it is expressed in (m/s^2)^2,
+         * the squared unit of the sensor.
          */
         fun onInitializationCompleted(
             generator: AccelerometerGyroscopeAndMagnetometerMeasurementGenerator,

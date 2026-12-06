@@ -51,6 +51,7 @@ import com.irurueta.units.AngularSpeedUnit
  * @param unreliableListener Listener to notify when sensor becomes unreliable, and thus,
  * estimation must be discarded.
  * @throws IllegalArgumentException when either [maxSamples] or [maxDurationMillis] is negative.
+ * @see "Antora page 'Noise estimation' (noise-estimation.adoc)"
  */
 class GyroscopeNoiseEstimator(
     context: Context,

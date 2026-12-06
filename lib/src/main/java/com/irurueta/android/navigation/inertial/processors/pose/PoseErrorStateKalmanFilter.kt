@@ -177,6 +177,11 @@ import kotlin.math.sqrt
  * @param initialGyroscopeBiasStandardDeviation initial standard deviation of each gyroscope bias
  * component, in rad/s.
  * @throws IllegalArgumentException if any value is negative or not finite.
+ * @see PoseFilterSettings
+ * @see LocalPoseProcessor
+ * @see "Pose error-state Kalman filter" documentation page (`pose-error-state-filter.adoc`)
+ * @see "Stationarity detection and zero updates" documentation page
+ * (`stationarity-zero-updates.adoc`), section "Zero updates"
  */
 class PoseErrorStateKalmanFilter(
     gyroscopeNoisePsd: Double = PoseFilterSettings.DEFAULT_GYROSCOPE_NOISE_PSD,

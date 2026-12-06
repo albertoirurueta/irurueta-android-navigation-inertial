@@ -20,26 +20,41 @@ import com.irurueta.navigation.inertial.calibration.intervals.TriadStaticInterva
 
 /**
  * Reason why interval detection fails.
+ *
+ * A detector can only fail during its initialization (while the base noise level is measured with
+ * the device at rest) or when Android reports the sensor as unreliable. On any failure the
+ * detector stops itself, its status becomes [Status.FAILED] and it must be started again, which
+ * repeats the initialization.
+ *
+ * @see "Antora page 'Static interval detection' (static-interval-detection.adoc),
+ * section 'Assumptions, failure modes and limits'"
  */
 enum class ErrorReason {
     /**
-     * If a sudden movement is detected during initialization.
+     * The device moved abruptly during initialization: before the initial static period finished,
+     * the noise within the sliding window exceeded the noise accumulated since the start by more
+     * than `instantaneousNoiseLevelFactor` (a ratio of variance-based values).
      */
     SUDDEN_EXCESSIVE_MOVEMENT_DETECTED_DURING_INITIALIZATION,
 
     /**
-     * If overall noise level is excessive during initialization.
+     * The whole initialization was too noisy: when the initial static period finished, the base
+     * noise level exceeded `baseNoiseLevelAbsoluteThreshold`. With the default threshold (no
+     * limit) this reason is never raised.
      */
     OVERALL_EXCESSIVE_MOVEMENT_DETECTED_DURING_INITIALIZATION,
 
     /**
-     * If sensor becomes unreliable.
+     * Android reported the accuracy of the sensor as unreliable, so its measurements cannot be
+     * trusted. This reason takes precedence over the reason reported by the internal detector.
      */
     UNRELIABLE_SENSOR;
 
     companion object {
         /**
          * Maps a [com.irurueta.navigation.inertial.calibration.intervals.TriadStaticIntervalDetector.ErrorReason] into an [ErrorReason].
+         * The upstream detector knows nothing about Android sensor accuracy, so the unreliable
+         * flag is provided separately and wins over the upstream reason.
          *
          * @param reason reason to map from.
          * @param unreliable when true, mapping result is always [ErrorReason.UNRELIABLE_SENSOR].

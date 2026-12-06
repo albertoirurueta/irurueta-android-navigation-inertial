@@ -31,9 +31,26 @@ import kotlin.math.sqrt
 /**
  * Converts between ENU (East, North, Up) coordinates system and NED (North, East, Down).
  * It must be noticed that Android uses ENU coordinates system for its sensors.
- * ENU is a RHS (Right Handed System) that matches the coordinate system used by OpenGL tod display
+ * ENU is a RHS (Right Handed System) that matches the coordinate system used by OpenGL to display
  * 3D scenes.
  * This converter can be used to convert from ENU to NED and conversely from NED to ENU.
+ *
+ * Both conversions are the same operation: the x and y axes are swapped and the z axis is
+ * negated, which is the matrix
+ * ```
+ * C = [0  1  0]
+ *     [1  0  0]
+ *     [0  0 -1]
+ * ```
+ * Since `C * C = I`, `C` is its own inverse, and applying a conversion twice returns the original
+ * value. A vector or point converts as `v' = C * v`, a rotation as `R' = C * R * C` (for a
+ * quaternion `(a, b, c, d)` the result is `(-a, -c, -b, d)`) and an euclidean transformation as
+ * `T' = Chom * T * Chom`, where `Chom` is `C` in homogeneous coordinates.
+ *
+ * Functions taking an `output` or `result` instance do not allocate and can be used on per-sample
+ * paths; the `...AndReturnNew` variants and the properties allocate a new instance on each call.
+ *
+ * @see "Conventions" page (conventions.adoc, section "Frames") of the documentation site.
  */
 object ENUtoNEDConverter {
     /**
@@ -53,10 +70,16 @@ object ENUtoNEDConverter {
     private val CONVERSION_ROTATION = Quaternion(0.0, VALUE, VALUE, 0.0)
 
     /**
-     * Converts from ENU to NED or from NED to ENU.
+     * Converts a triad from ENU to NED or from NED to ENU.
+     * The x and y values are swapped, the z value is negated and the measurement unit of the
+     * input is copied to the output.
      *
      * @param input input triad to be converted.
      * @param output instance where result of conversion will be stored.
+     * @param T type of triad (for example an acceleration, angular speed or magnetic flux density
+     * triad).
+     * @param U type of measurement unit of the triad.
+     * @param M type of measurement of each coordinate of the triad.
      */
     fun <T : Triad<U, M, T>, U : Enum<*>, M : Measurement<U>> convert(input: T, output: T) {
         convert(input.valueX, input.valueY, input.valueZ, output)
@@ -64,12 +87,18 @@ object ENUtoNEDConverter {
     }
 
     /**
-     * Converts from ENU to NED or from NED to ENU.
+     * Converts triad coordinates from ENU to NED or from NED to ENU.
+     * The x and y values are swapped and the z value is negated. The measurement unit of the
+     * output is left unchanged, so provided values must be expressed in that unit.
      *
      * @param valueX x-coordinate of input triad to be converted.
      * @param valueY y-coordinate of input triad to be converted.
      * @param valueZ z-coordinate of input triad to be converted.
      * @param output instance where result of conversion will be stored.
+     * @param T type of triad (for example an acceleration, angular speed or magnetic flux density
+     * triad).
+     * @param U type of measurement unit of the triad.
+     * @param M type of measurement of each coordinate of the triad.
      */
     fun <T : Triad<U, M, T>, U : Enum<*>, M : Measurement<U>> convert(
         valueX: Double,
@@ -284,7 +313,7 @@ object ENUtoNEDConverter {
      * Tenu = Chom * Tned * Chom
      * Tned = Chom * Tenu * Chom
      *
-     * @param input Input euclidean 3D transformation t be converted.
+     * @param input Input euclidean 3D transformation to be converted.
      * @return converted euclidean 3D transformation.
      */
     fun convertAndReturnNew(input: EuclideanTransformation3D): EuclideanTransformation3D {
@@ -327,6 +356,7 @@ object ENUtoNEDConverter {
 
     /**
      * Converts 3D inhomogeneous point from ENU to NED or from NED to ENU.
+     * The inhomogeneous x and y coordinates are swapped and the z coordinate is negated.
      *
      * @param input point to be converted.
      * @param output instance where result of conversion will be stored.
@@ -363,6 +393,8 @@ object ENUtoNEDConverter {
 
     /**
      * Obtains a rotation to convert from ENU to NED and from NED to ENU coordinate systems.
+     * The conversion matrix is a proper rotation (determinant 1): a turn of 180 degrees about
+     * the axis `(1, 1, 0) / sqrt(2)`, which is the quaternion `(0, -1/sqrt(2), -1/sqrt(2), 0)`.
      *
      * @param result instance where result will be stored.
      */
@@ -371,13 +403,17 @@ object ENUtoNEDConverter {
     }
 
     /**
-     * Obtains a rotation to convert from ENU to NED and from NED to ENU coordinate systems.
+     * Obtains a rotation to convert from ENU to NED and from NED to ENU coordinate systems: a
+     * turn of 180 degrees about the axis `(1, 1, 0) / sqrt(2)`.
+     * A new quaternion is allocated on each access.
      */
     val conversionRotation: Quaternion
         get() = Quaternion(CONVERSION_ROTATION)
 
     /**
      * Obtains a matrix to convert from ENU to NED and from NED to ENU coordinate systems.
+     * The matrix has rows `[0 1 0]`, `[1 0 0]` and `[0 0 -1]`; it is symmetric and its own
+     * inverse.
      *
      * @param result instance where result will be stored. If matrix is not 3x3, it will be resized.
      */
@@ -400,6 +436,8 @@ object ENUtoNEDConverter {
 
     /**
      * Obtains a matrix to convert from ENU to NED and from NED to ENU coordinate systems.
+     * The matrix has rows `[0 1 0]`, `[1 0 0]` and `[0 0 -1]`. A new 3x3 matrix is allocated on
+     * each access.
      */
     val conversionRotationMatrix: Matrix
         get() {
@@ -410,6 +448,10 @@ object ENUtoNEDConverter {
 
     /**
      * Computes jacobian resulting from ENU to NED quaternion conversion.
+     * The conversion maps `q = (a, b, c, d)` into `q' = (-a, -c, -b, d)`, which is linear, so the
+     * jacobian of `q'` with respect to `q` is the constant matrix with rows `[-1 0 0 0]`,
+     * `[0 0 -1 0]`, `[0 -1 0 0]` and `[0 0 0 1]`. It propagates a quaternion covariance between
+     * coordinate systems as `J * P * J^T` and is the same in both directions.
      *
      * @param result instance where jacobian will be stored. If matrix is not 4x4, it will be
      * resized.
@@ -461,7 +503,8 @@ object ENUtoNEDConverter {
     }
 
     /**
-     * Obtains jacobian resulting from ENU to NED quaternion conversion.
+     * Obtains jacobian resulting from ENU to NED quaternion conversion (see the function of the
+     * same name for its contents). A new 4x4 matrix is allocated on each access.
      */
     val quaternionConversionJacobian: Matrix
         get() {

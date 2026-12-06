@@ -30,6 +30,12 @@ import com.irurueta.android.navigation.inertial.collectors.measurements.SensorMe
  * Base class for sensor collectors.
  * This collector does not have an internal buffer.
  *
+ * A collector registers a listener for one Android sensor at the requested [sensorDelay],
+ * converts each sensor event into a measurement and notifies it. Subclasses only declare the
+ * sensor and how its events are converted. Use a synced collector instead when samples of
+ * several sensors must be aligned in time, since separate collectors notify independently and
+ * their samples have different timestamps.
+ *
  * Sensor events are delivered on a dedicated background thread owned by the collector, which is
  * created by [start] and terminated by [stop]. Hence, by default [measurementListener] is
  * notified on that thread, not on the main thread, and the notified measurement instance is
@@ -45,6 +51,7 @@ import com.irurueta.android.navigation.inertial.collectors.measurements.SensorMe
  *
  * @param M type of measurement.
  * @param C type of collector.
+ * @see "Sensor collectors" page (sensor-collectors.adoc) of the documentation site.
  */
 abstract class SensorCollector<M: SensorMeasurement<M>, C: SensorCollector<M, C>>(
     val context: Context,
@@ -141,7 +148,8 @@ abstract class SensorCollector<M: SensorMeasurement<M>, C: SensorCollector<M, C>
     abstract val sensor: Sensor?
 
     /**
-     * Indicates whether requested sensor is available or not.
+     * Indicates whether requested sensor is available or not on this device. [start] fails when
+     * it is not.
      */
     open val sensorAvailable: Boolean
         get() = sensor != null
@@ -161,7 +169,8 @@ abstract class SensorCollector<M: SensorMeasurement<M>, C: SensorCollector<M, C>
         private set
 
     /**
-     * Gets number of processed measurements since this collector started.
+     * Gets number of processed measurements since this collector started. It is reset to zero by
+     * [stop].
      */
     @Volatile
     var numberOfProcessedMeasurements: Long = 0
@@ -299,16 +308,19 @@ abstract class SensorCollector<M: SensorMeasurement<M>, C: SensorCollector<M, C>
 
     /**
      * Interface to notify when sensor accuracy changes.
+     * It is called on the collector thread, or on [listenerHandler] when set.
      *
      * @param M type of measurement.
      * @param C type of collector.
+     * @see "Sensor collectors" page (sensor-collectors.adoc) of the documentation site.
      */
     fun interface OnAccuracyChangedListener<M: SensorMeasurement<M>, C: SensorCollector<M, C>> {
         /**
          * Called when accuracy changes.
          *
          * @param collector collector that raised this event.
-         * @param accuracy new accuracy.
+         * @param accuracy new accuracy, or null if Android reported a value that is not one of
+         * the known accuracy levels.
          */
         fun onAccuracyChanged(
             collector: C,
@@ -324,6 +336,7 @@ abstract class SensorCollector<M: SensorMeasurement<M>, C: SensorCollector<M, C>
      *
      * @param M type of measurement.
      * @param C type of collector.
+     * @see "Sensor collectors" page (sensor-collectors.adoc) of the documentation site.
      */
     fun interface OnMeasurementListener<M: SensorMeasurement<M>, C: SensorCollector<M, C>> {
         /**

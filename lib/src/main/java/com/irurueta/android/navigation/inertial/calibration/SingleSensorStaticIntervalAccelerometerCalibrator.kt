@@ -76,6 +76,8 @@ import kotlin.math.sqrt
  * based on the amount of standard deviation (the larger the variability, the worse the score
  * will be).
  * @see StaticIntervalAccelerometerCalibrator
+ * @see "Antora page 'Calibrators' (calibrators.adoc)"
+ * @see "Antora page 'Calibration' (calibration.adoc)"
  */
 class SingleSensorStaticIntervalAccelerometerCalibrator private constructor(
     context: Context,
@@ -455,6 +457,9 @@ class SingleSensorStaticIntervalAccelerometerCalibrator private constructor(
      * If [isGroundTruthInitialBias] is true, this is assumed to be the true bias, and
      * [estimatedBiasY] will be equal to this value, otherwise [estimatedBiasY] will be the
      * estimated bias after solving calibration, which will differ from [estimatedBiasY].
+     *
+     * @param result instance where the y-coordinate of the initial bias will be stored, in meters
+     * per squared second (m/s^2).
      */
     fun getInitialBiasYAsMeasurement(result: Acceleration) {
         result.value = initialBiasY
@@ -491,6 +496,9 @@ class SingleSensorStaticIntervalAccelerometerCalibrator private constructor(
      * If [isGroundTruthInitialBias] is true, this is assumed to be the true bias, and
      * [estimatedBiasZ] will be equal to this value, otherwise [estimatedBiasZ] will be the
      * estimated bias after solving calibration, which will differ from [estimatedBiasZ].
+     *
+     * @param result instance where the z-coordinate of the initial bias will be stored, in meters
+     * per squared second (m/s^2).
      */
     fun getInitialBiasZAsMeasurement(result: Acceleration) {
         result.value = initialBiasZ
@@ -705,6 +713,11 @@ class SingleSensorStaticIntervalAccelerometerCalibrator private constructor(
     /**
      * Gets estimated average gravity norm as Acceleration.
      * This is only available if no location is provided and initialization has completed.
+     *
+     * @param result instance where the estimated average gravity norm will be stored, in meters per
+     * squared second (m/s^2).
+     * @return true if the gravity norm is estimated (no location is provided) and a value is
+     * available, in which case result is updated; false otherwise, leaving result unmodified.
      */
     fun getAverageGravityNormAsMeasurement(result: Acceleration): Boolean {
         return if (isGravityNormEstimated) {
@@ -886,7 +899,8 @@ class SingleSensorStaticIntervalAccelerometerCalibrator private constructor(
      * Gets estimated covariance matrix for estimated accelerometer parameters or null if not
      * available.
      * When bias is known, diagonal elements of the covariance matrix contains variance for the
-     * following parameters (following indicated order): sx, sy, sz, mxy, mxz, myz, mzx, mzy.
+     * following parameters (following indicated order): sx, sy, sz, mxy, mxz, myx, myz, mzx,
+     * mzy.
      * When bias is not known, diagonal elements of the covariance matrix contains variance for
      * the following parameters (following indicated order): bx, by, bz, sx, sy, sz, mxy, mxz,
      * myx, myz, mzx, mzy.
@@ -1269,6 +1283,10 @@ class SingleSensorStaticIntervalAccelerometerCalibrator private constructor(
      * This is called when calibration occurs automatically when enough measurements are collected.
      * When calling [calibrate] method, pre-requisites are checked before calling this method.
      * This is executed on the solve executor and does not notify listeners.
+     *
+     * @throws NavigationException if the internal calibrator fails to solve, for instance because
+     * of numerical instability. The caller reports it as
+     * [CalibratorErrorReason.NUMERICAL_INSTABILITY_DURING_CALIBRATION].
      */
     @Throws(NavigationException::class)
     override fun internalCalibrate() {

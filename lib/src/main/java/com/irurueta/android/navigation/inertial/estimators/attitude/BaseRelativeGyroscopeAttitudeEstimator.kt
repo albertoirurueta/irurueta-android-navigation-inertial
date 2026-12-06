@@ -32,6 +32,19 @@ import com.irurueta.navigation.frames.FrameType
  * Base class for estimators of device relative attitude respect to start attitude by integrating
  * gyroscope sensor data without using any additional sensors.
  *
+ * How it works: each gyroscope sample is converted to NED body axes, compensated with the bias
+ * Android reports for the uncalibrated sensor type (or corrected with [calibration] when set),
+ * and integrated into the attitude quaternion with the selected step type. A gyroscope increment
+ * is a rotation of the body frame, so it multiplies on the right: `q_new = q ⊗ dq_body`
+ * (Groves eq. 5.7). The time step is the difference between consecutive sample timestamps, never
+ * a nominal rate. The attitude starts at the identity on every [start], and the first sample
+ * only provides the initial timestamp, so it produces no output.
+ *
+ * Limits: nothing observes the attitude, so every error of the measured rate accumulates and is
+ * never corrected. A residual bias `b` gives an attitude error that grows as `|b|·t`, and white
+ * noise an angle random walk. The result is relative to the attitude at start: it is not
+ * leveled and has no heading reference. Use a fused estimator to bound the drift.
+ *
  * Threading: estimators are driven by sensor collectors, which deliver events on their own
  * background thread, so listeners are notified on that thread and not on the main thread. Marshal
  * to the UI thread when updating views. Listeners and the running flag are safe to replace from
@@ -50,6 +63,9 @@ import com.irurueta.navigation.frames.FrameType
  * @property attitudeAvailableListener listener to notify when a new attitude measurement is
  * available.
  * @property accuracyChangedListener listener to notify changes in accuracy.
+ * @see "Attitude estimators" page (attitude-estimators.adoc) of the documentation site.
+ * @see "Gyroscope integration" page (gyroscope-integration.adoc) of the documentation site.
+ * @see "Conventions" page (conventions.adoc) of the documentation site.
  */
 abstract class BaseRelativeGyroscopeAttitudeEstimator<T : BaseRelativeGyroscopeAttitudeEstimator<T>>(
     val context: Context,
@@ -169,7 +185,7 @@ abstract class BaseRelativeGyroscopeAttitudeEstimator<T : BaseRelativeGyroscopeA
      * Euler angles.
      *
      * @param timestamp time in nanoseconds at which the measurement was made. Each measurement
-     * wil be monotonically increasing using the same time base as
+     * will be monotonically increasing using the same time base as
      * [SystemClock.elapsedRealtimeNanos].
      */
     private fun postProcessAttitudeAndNotify(timestamp: Long) {
@@ -210,8 +226,11 @@ abstract class BaseRelativeGyroscopeAttitudeEstimator<T : BaseRelativeGyroscopeA
 
     /**
      * Interface to notify when a new relative attitude measurement is available.
+     * It is called on the background thread of the sensor collector that drives the estimator,
+     * not on the main thread.
      *
      * @param T type of estimator.
+     * @see "Attitude estimators" page (attitude-estimators.adoc) of the documentation site.
      */
     fun interface OnAttitudeAvailableListener<T : BaseRelativeGyroscopeAttitudeEstimator<T>> {
 
@@ -219,9 +238,10 @@ abstract class BaseRelativeGyroscopeAttitudeEstimator<T : BaseRelativeGyroscopeA
          * Called when a new attitude measurement is available.
          *
          * @param estimator attitude estimator that raised this event.
-         * @param attitude attitude expressed in NED coordinates.
+         * @param attitude estimated attitude as a body-to-navigation quaternion expressed in NED
+         * coordinates. The instance is reused by the estimator: copy it to keep it.
          * @param timestamp time in nanoseconds at which the measurement was made. Each measurement
-         * wil be monotonically increasing using the same time base as
+         * will be monotonically increasing using the same time base as
          * [SystemClock.elapsedRealtimeNanos].
          * @param roll roll angle expressed in radians respect to NED coordinate system. Only
          * available if [estimateEulerAngles].
@@ -229,8 +249,9 @@ abstract class BaseRelativeGyroscopeAttitudeEstimator<T : BaseRelativeGyroscopeA
          * available if [estimateEulerAngles].
          * @param yaw yaw angle expressed in radians respect to NED coordinate system. Only
          * available if [estimateEulerAngles].
-         * @param coordinateTransformation coordinate transformation containing measured leveling
-         * attitude. Only available if [estimateCoordinateTransformation].
+         * @param coordinateTransformation the same attitude as a body-to-navigation (NED)
+         * coordinate transformation. The instance is reused by the estimator. Only available if
+         * [estimateCoordinateTransformation].
          */
         fun onAttitudeAvailable(
             estimator: T,
@@ -245,8 +266,11 @@ abstract class BaseRelativeGyroscopeAttitudeEstimator<T : BaseRelativeGyroscopeA
 
     /**
      * Interface to notify when sensor accuracy changes.
+     * It is called on the background thread of the sensor collector that drives the estimator,
+     * not on the main thread.
      *
      * @param T type of estimator.
+     * @see "Attitude estimators" page (attitude-estimators.adoc) of the documentation site.
      */
     fun interface OnAccuracyChangedListener<T : BaseRelativeGyroscopeAttitudeEstimator<T>> {
 

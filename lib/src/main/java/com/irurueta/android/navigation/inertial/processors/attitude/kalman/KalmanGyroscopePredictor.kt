@@ -52,15 +52,32 @@ import com.irurueta.navigation.inertial.calibration.gyroscope.YuanQuaternionStep
  * The magnetometer restriction, the `Qd = Qc * dt` discretisation and the noise defaults follow
  * Dang and Suh, Sensors 21(10), 2021 (PMC8156317). Suh's original paper was not consulted.
  *
- * @param phiMatrixMethod method to estimate phi matrix relating previous and current filter state.
- * @param processNoiseCovarianceMethod method to estimate process noise covariance matrix.
- * @param quaternionStepIntegratorType method to integrate quaternions on each measurement.
- * @property gyroscopeNoisePsd gyroscope noise PSD.
+ * Usage, on every sample: the owner sets the inputs ([nedBodyAngularSpeedTriad],
+ * [timeIntervalSeconds], [previousBodyQ], [kalmanStatePrePredicted] and
+ * [kalmanErrorCovPrePredicted]), calls [predict] and reads [predictedBodyQ],
+ * [kalmanStatePostPredicted] and [kalmanErrorCovPostPredicted]. The matrices are reused, so no
+ * allocation is done per sample and instances are not thread-safe.
+ *
+ * @param phiMatrixMethod method to compute the state transition matrix `Phi`. Defaults to
+ * [PhiMatrixMethod.PRECISE] (matrix exponential).
+ * @param processNoiseCovarianceMethod method to discretise the process noise into `Qd`.
+ * Defaults to [ProcessNoiseCovarianceMethod.PRECISE] (Van Loan).
+ * @param quaternionStepIntegratorType upstream integrator used to propagate the nominal
+ * attitude. Defaults to Runge-Kutta; `SUH` is not recommended (it makes the attitude drift at
+ * low sample rates).
+ * @property gyroscopeNoisePsd power spectral density of the gyroscope white noise, in
+ * (rad/s)^2/Hz (equivalently rad^2/s). A larger value makes the attitude uncertainty grow
+ * faster between corrections, so the filter follows the accelerometer and the magnetometer
+ * more. Defaults to [DEFAULT_GYROSCOPE_NOISE_PSD]. It is not validated.
  * @property gyroscopeBiasNoisePsd PSD of the gyroscope bias random walk expressed in
  * (rad/s)^2/s. The standard deviation of the bias change after `t` seconds is `sqrt(psd * t)`.
+ * Defaults to [DEFAULT_GYROSCOPE_BIAS_NOISE_PSD].
  * @property accelerometerBiasNoisePsd PSD of the accelerometer bias random walk expressed in
- * (m/s^2)^2/s.
- * @throws IllegalArgumentException if any PSD is negative or not finite.
+ * (m/s^2)^2/s. Defaults to [DEFAULT_ACCELEROMETER_BIAS_NOISE_PSD].
+ * @throws IllegalArgumentException if the gyroscope or accelerometer bias PSD is negative or not
+ * finite.
+ * @see "Kalman attitude filter" documentation page (`kalman-attitude.adoc`),
+ * section "1. Prediction"
  */
 class KalmanGyroscopePredictor(
     phiMatrixMethod: PhiMatrixMethod = PhiMatrixMethod.PRECISE,
@@ -71,7 +88,9 @@ class KalmanGyroscopePredictor(
     val accelerometerBiasNoisePsd: Double = DEFAULT_ACCELEROMETER_BIAS_NOISE_PSD
 ) {
     /**
-     * Contains gyroscope data expressed in NED coordinates respect to body.
+     * Angular speed of the current sample (input): body frame with NED axes, radians per second
+     * (rad/s), already compensated for bias. Setting it copies the values of the provided triad
+     * into the internal one.
      */
     var nedBodyAngularSpeedTriad: AngularSpeedTriad = AngularSpeedTriad()
         set(value) {
@@ -79,9 +98,11 @@ class KalmanGyroscopePredictor(
         }
 
     /**
-     * Time interval between measurements expressed in seconds (s).
+     * Time elapsed between the previous and the current sample (input), in seconds. It is the
+     * step of the attitude integration and of the discretisation of the process noise. Zero
+     * (default) or a non finite value makes [predict] a no-op.
      *
-     * @throws IllegalArgumentException if provided value is negative.
+     * @throws IllegalArgumentException if provided value is negative or NaN.
      */
     var timeIntervalSeconds: Double = 0.0
         @Throws(IllegalArgumentException::class)
@@ -91,10 +112,10 @@ class KalmanGyroscopePredictor(
         }
 
     /**
-     * Previous step attitude respect to body.
-     * Because rotation is defined respect to body, rotation converts from body coordinates
-     * to leveled local NED coordinates respect to Earth:
-     * pn = previousBodyQ * pb
+     * Nominal attitude before the prediction (input): body-to-navigation (local NED) Hamilton
+     * quaternion, so that a vector in body coordinates is rotated to NED as
+     * `pn = previousBodyQ * pb`. Setting it copies the values of the provided quaternion into the
+     * internal one.
      */
     var previousBodyQ : Quaternion = Quaternion()
         set(value) {
@@ -102,10 +123,9 @@ class KalmanGyroscopePredictor(
         }
 
     /**
-     * Contains predicted attitude respect to body for next step.
-     * Because rotation is defined respect to body, rotation converts from body coordinates
-     * to leveled local NED coordinates respect to Earth:
-     * pn = previousBodyQ * pb
+     * Nominal attitude after the prediction (output of [predict]): body-to-navigation (local
+     * NED) Hamilton quaternion, `predictedBodyQ = previousBodyQ * dq_body`, so that
+     * `pn = predictedBodyQ * pb`. Updated in place.
      */
     val predictedBodyQ: Quaternion = Quaternion()
 
@@ -116,31 +136,41 @@ class KalmanGyroscopePredictor(
      * It is a continuous-time quantity: it is not divided by the time interval. The
      * discrete-time covariance is obtained by integrating the continuous-time process noise
      * over the time interval, which yields Q_d = Q_c * dt for small intervals.
+     * The matrix is rebuilt by every effective [predict]; until then, and after [reset], it is
+     * the identity.
      */
     val rg: Matrix =
         Matrix.identity(AngularSpeedTriad.COMPONENTS, AngularSpeedTriad.COMPONENTS)
 
     /**
-     * Continuous time process noise covariance matrix.
+     * Continuous time process noise covariance matrix (9x9)
+     * `Qc = diag(gyroscopeNoisePsd / 4 * I3, qbg, qba)` of the error state. It is rebuilt by
+     * every effective [predict]; until then, and after [reset], it is zero.
      */
     val q: Matrix =
         Matrix(KALMAN_FILTER_DYNAMIC_PARAMETERS, KALMAN_FILTER_DYNAMIC_PARAMETERS)
 
     /**
-     * Covariance noise matrix of the gyroscope bias
+     * Continuous time noise matrix (3x3) of the gyroscope bias random walk:
+     * [gyroscopeBiasNoisePsd] on the diagonal, in (rad/s)^2/s. It keeps the gyroscope bias state
+     * from freezing.
      */
     val qbg: Matrix =
         Matrix.identity(AngularSpeedTriad.COMPONENTS, AngularSpeedTriad.COMPONENTS)
 
     /**
-     * Covariance noise matrix of the accelerometer bias
+     * Continuous time noise matrix (3x3) of the accelerometer bias random walk:
+     * [accelerometerBiasNoisePsd] on the diagonal, in (m/s^2)^2/s. It keeps the accelerometer
+     * bias state from freezing.
      */
     val qba: Matrix =
         Matrix.identity(AccelerationTriad.COMPONENTS, AccelerationTriad.COMPONENTS)
 
     // x_hat__prev_prev
     /**
-     * Kalman filter state before prediction.
+     * Error state before the prediction (9x1, input) `x = [q_e; b_g; b_a]`: attitude error (half
+     * the rotation angle error, dimensionless), gyroscope bias (rad/s) and accelerometer bias
+     * (m/s^2). Setting it copies the values of the provided matrix into the internal one.
      *
      * @throws IllegalArgumentException if provided matrix is not 9x1.
      */
@@ -154,12 +184,13 @@ class KalmanGyroscopePredictor(
 
     // x_hat__next_prev
     /**
-     * Kalman filter state after prediction.
+     * Error state after the prediction (9x1, output of [predict]): `Phi * x`. Updated in place.
      */
     val kalmanStatePostPredicted = Matrix(KALMAN_FILTER_DYNAMIC_PARAMETERS, 1)
 
     /**
-     * Kalman filter error covariance matrix before prediction.
+     * Error covariance `P` of the error state before the prediction (9x9, input). Setting it
+     * copies the values of the provided matrix into the internal one.
      *
      * @throws IllegalArgumentException if provided matrix is not 9x9.
      */
@@ -176,7 +207,8 @@ class KalmanGyroscopePredictor(
         }
 
     /**
-     * Kalman filter error covariance matrix after prediction.
+     * Error covariance after the prediction (9x9, output of [predict]):
+     * `Phi * P * Phi' + Qd`. Updated in place.
      */
     val kalmanErrorCovPostPredicted =
         Matrix(KALMAN_FILTER_DYNAMIC_PARAMETERS, KALMAN_FILTER_DYNAMIC_PARAMETERS)
@@ -254,7 +286,9 @@ class KalmanGyroscopePredictor(
     }
 
     /**
-     * Resets internal parameter.
+     * Resets the predictor to its initial state: zero time interval, error state and
+     * covariances, identity attitudes, zero previous angular speed and the noise matrices of the
+     * construction settings. The current angular speed input is kept.
      */
     fun reset() {
         timeIntervalSeconds = 0.0
@@ -300,10 +334,13 @@ class KalmanGyroscopePredictor(
      *
      * If [timeIntervalSeconds] is not strictly positive (or not finite), no time has elapsed and
      * the prediction is a no-op: predicted attitude, state and covariance are copies of their
-     * previous values, and the stored previous gyroscope measurement is left untouched.
+     * previous values. The current gyroscope measurement is still stored as the previous one of
+     * the next step.
      *
-     * @throws com.irurueta.numerical.integration.IntegrationException if numerical integration of
-     * the process noise covariance fails (precise integration method).
+     * @throws com.irurueta.geometry.RotationException if the quaternion step integrator fails
+     * numerically.
+     * @throws com.irurueta.algebra.AlgebraException if the matrix exponential of the state
+     * transition matrix or of the process noise integration fails numerically.
      */
     fun predict() {
         if (!(timeIntervalSeconds > 0.0) || !timeIntervalSeconds.isFinite()) {
@@ -459,7 +496,8 @@ class KalmanGyroscopePredictor(
          * This is equivalent to the gyroscope PSD (Power Spectral Density) that can be
          * obtained during calibration or with noise estimators.
          * This is a typical value that can be used for non-calibrated devices.
-         * This is expressed as (rad/s)^2 / Hz or rad^2/s.
+         * This is expressed as (rad/s)^2 / Hz or rad^2/s (1e-7, a noise density of about
+         * 3.2e-4 rad/s/√Hz).
          */
         const val DEFAULT_GYROSCOPE_NOISE_PSD = 1e-7
 
@@ -472,7 +510,8 @@ class KalmanGyroscopePredictor(
         const val DEFAULT_GYROSCOPE_BIAS_NOISE_PSD = 1e-8
 
         /**
-         * Default PSD of the accelerometer bias random walk expressed in (m/s^2)^2/s.
+         * Default PSD of the accelerometer bias random walk expressed in (m/s^2)^2/s: the bias
+         * is allowed to change 1e-4 m/s^2 in one second.
          */
         const val DEFAULT_ACCELEROMETER_BIAS_NOISE_PSD = 1e-8
     }

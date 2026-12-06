@@ -20,26 +20,54 @@ import com.irurueta.navigation.inertial.calibration.Triad
 import com.irurueta.units.Measurement
 
 /**
- * First order IIR averaging filter.
- * IIR (Infinite Impulse Response) filters of first order follow expressions like the one below:
- * output = a * input + b * prevOutput, where a = 1.0-b,
- * where:
- * b = e^-2*π*fc -> ln(b) = -2*π*fc -> fc = -ln(b) / (2*π) and fc is the cutoff frequency.
- * For typical default values:
- * dt = 0.02 (50 Hz) s, and timeConstant = 0.1, dt is the time interval between samples,
- * b = timeConstant / (timeConstant + dt) = 0.1 / (0.1 + 0.02)
- * b = 0.8333
- * Consequently fc = -ln(0.8333) / (2*π) = 0.02 Hz
+ * First order IIR (Infinite Impulse Response) low-pass filter.
  *
- * @property timeConstant a constant relative to the period between consecutive samples to
- * determine the cut frequency of the low-pass filter. If not specified by default this is 0.1.
+ * Each sample `x[k]` updates the previous output `y[k-1]` as
+ *
+ * ```
+ * y[k] = b · y[k-1] + (1 - b) · x[k],    b = τ / (τ + dt[k])
+ * ```
+ *
+ * where `τ` is `timeConstant` in seconds and `dt[k]` is the measured interval between the two
+ * samples in seconds. This is the backward Euler discretisation of the continuous first order
+ * low-pass filter `τ·dy/dt + y = x`, whose cutoff (-3 dB) frequency is
+ *
+ * ```
+ * fc = 1 / (2π·τ)
+ * ```
+ *
+ * in Hz. The cutoff is set by `τ` alone: because `b` is recomputed from `dt[k]` on every sample,
+ * it does not change with the sensor rate. The discrete filter decays by `b` per sample, which
+ * corresponds to an effective time constant `τ' = -dt / ln(b)`; `τ'` tends to `τ` when `dt ≪ τ`.
+ *
+ * For the default `τ` = 0.1 s the nominal cutoff is `1 / (2π·0.1)` ≈ 1.59 Hz. At 50 Hz
+ * (`dt` = 0.02 s), `b = 0.1 / 0.12` ≈ 0.8333, `τ'` = `-0.02 / ln(0.8333)` ≈ 0.110 s and the
+ * effective cutoff is about 1.45 Hz.
+ *
+ * The filter keeps no copy of its state: the `output` triad provided to [filter] is read as
+ * `y[k-1]` and overwritten with `y[k]`, so the same instance must be provided on every call, and
+ * its initial content is the initial state of the filter.
+ *
+ * Inside `AccelerometerGravityProcessor` this class only selects the exponential filter of that
+ * processor and supplies its initial time constant; its own [filter] method is not called there.
+ *
+ * @param U type of unit of the filtered triad (for example `AccelerationUnit`).
+ * @param M type of measurement of each coordinate of the triad (for example `Acceleration`).
+ * @param T type of triad being filtered (usually an `AccelerationTriad`).
+ * @param timeConstant time constant `τ` of the filter, in seconds. Defaults to
+ * [AveragingFilter.DEFAULT_TIME_CONSTANT] (0.1 s).
+ * @throws IllegalArgumentException if provided time constant is zero, negative or NaN.
+ * @see AveragingFilter
+ * @see "Leveling and geomagnetic attitude" documentation page (`leveling.adoc`),
+ * section "Averaging filters"
  */
 class LowPassAveragingFilter<U : Enum<*>, M : Measurement<U>, T : Triad<U, M, T>>(
     timeConstant: Double = DEFAULT_TIME_CONSTANT
 ) : AveragingFilter<U, M, T>(timeConstant) {
 
     /**
-     * Copy constructor.
+     * Copy constructor: creates a filter with the time constant and previous timestamp of the
+     * provided one. The filtered value is not copied, because it lives in the output triad.
      *
      * @param input filter instance to copy from.
      */
@@ -48,7 +76,7 @@ class LowPassAveragingFilter<U : Enum<*>, M : Measurement<U>, T : Triad<U, M, T>
     }
 
     /**
-     * Makes a deep copy from provided filter into this instance.
+     * Copies the time constant and previous timestamp from provided filter into this instance.
      *
      * @param input filter instance to copy from.
      */
@@ -57,7 +85,7 @@ class LowPassAveragingFilter<U : Enum<*>, M : Measurement<U>, T : Triad<U, M, T>
     }
 
     /**
-     * Makes a deep copy to provided filter from this instance.
+     * Copies the time constant and previous timestamp from this instance to provided filter.
      *
      * @param output filter instance to copy to.
      */
@@ -66,13 +94,15 @@ class LowPassAveragingFilter<U : Enum<*>, M : Measurement<U>, T : Triad<U, M, T>
     }
 
     /**
-     * Internal method to be in charge of processing a single triad of measurements.
+     * Applies `y[k] = b·y[k-1] + (1 - b)·x[k]` with `b = timeConstant / (timeConstant + dt)` to
+     * each axis.
      *
-     * @param input input triad to be filtered.
-     * @param output triad containing result of filtering. This triad is used as previous filter
-     * state.
-     * @param intervalSeconds time interval between consecutive samples expressed in seconds.
-     * @return true if result is reliable, false otherwise.
+     * @param input sample `x[k]` to be filtered.
+     * @param output triad read as the previous output `y[k-1]` and overwritten with `y[k]`, with
+     * the unit of [input]. The values are combined without unit conversion, so it must already be
+     * expressed in the unit of [input].
+     * @param intervalSeconds time elapsed since the previous sample, in seconds.
+     * @return `true` if [output] was updated, `false` if [intervalSeconds] is not positive.
      */
     override fun process(input: T, output: T, intervalSeconds: Double): Boolean {
         if (intervalSeconds <= 0.0) {

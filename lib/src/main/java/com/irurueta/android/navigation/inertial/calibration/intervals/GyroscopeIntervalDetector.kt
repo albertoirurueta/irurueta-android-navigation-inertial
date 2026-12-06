@@ -62,6 +62,7 @@ import com.irurueta.units.TimeConverter
  * @property dynamicIntervalDetectedListener listener to notify when a new dynamic interval is
  * detected.
  * @property resetListener listener to notify when a reset occurs.
+ * @see "Antora page 'Static interval detection' (static-interval-detection.adoc)"
  */
 class GyroscopeIntervalDetector(
     context: Context,

@@ -1,0 +1,240 @@
+= Migration
+
+NOTE: This documentation was generated with the assistance of AI. Please report any inaccuracies.
+
+The milestone "Fix and simplify inertial navigation" removed the duplicate and non-working variants of the library and
+kept one implementation per goal: one complementary and one Kalman attitude filter, one 6DoF pose pipeline with one
+drift filter. No version with the removed classes was published to Maven Central, so this page matters to code built
+from the sources of the repository before those changes.
+
+This is the only page of the documentation that names classes that no longer exist. Each row gives what was removed,
+what to use instead and the issue that made the change. The complete list of changes, including behaviour changes that
+keep their names, is in the
+https://github.com/albertoirurueta/irurueta-android-navigation-inertial/blob/main/CHANGELOG.md[changelog].
+
+== Attitude
+
+[cols="4,4,1",options="header"]
+|===
+|Removed
+|Use instead
+|Issue
+
+|Estimators `FusedGeomagneticAttitudeEstimator` and `DoubleFusedGeomagneticAttitudeEstimator`
+|`ComplementaryAttitudeEstimator` with `ComplementaryAttitudeProcessor.Mode.TILT_AND_HEADING` (see
+xref:complementary-attitude.adoc[Complementary attitude filter]).
+|#14
+
+|Estimator `LeveledRelativeAttitudeEstimator`
+|`ComplementaryAttitudeEstimator` with `ComplementaryAttitudeProcessor.Mode.TILT_ONLY`.
+|#14
+
+|Estimator `AccurateRelativeGyroscopeAttitudeEstimator` and processor `AccurateRelativeGyroscopeAttitudeProcessor`
+|`RelativeGyroscopeAttitudeEstimator` and `RelativeGyroscopeAttitudeProcessor` with `stepType` (see
+xref:gyroscope-integration.adoc[Gyroscope integration]).
+|#14
+
+|Estimator `AccurateLevelingEstimator` and processor `AccurateLevelingProcessor`
+|`LevelingEstimator` and `LevelingProcessor` (see xref:leveling.adoc[Leveling and geomagnetic attitude]).
+|#14
+
+|Processors `BaseFusedGeomagneticAttitudeProcessor`, `FusedGeomagneticAttitudeProcessor`,
+`AccelerometerFusedGeomagneticAttitudeProcessor`, `BaseLeveledRelativeAttitudeProcessor`,
+`LeveledRelativeAttitudeProcessor`, `AccelerometerLeveledRelativeAttitudeProcessor`,
+`BaseDoubleFusedGeomagneticAttitudeProcessor`, `DoubleFusedGeomagneticAttitudeProcessor` and
+`AccelerometerDoubleFusedGeomagneticAttitudeProcessor`
+|`ComplementaryAttitudeProcessor`, one class for accelerometer and gravity input and for both modes.
+|#14
+
+|Settings of the fused estimators and processors: the `useAccurate*` switches, `useIndirectInterpolation`,
+`indirectInterpolationWeight`, `interpolationValue`, `outlierThreshold`, `outlierPanicThreshold`,
+`panicCounterThreshold`, `useDoubleFusedAttitudeProcessor`
+|`tiltTimeConstant`, `headingTimeConstant`, `stepType` and `accelerationGate` of the complementary filter, expressed
+as time constants so that they do not depend on the sensor rate.
+|#14
+
+|`useAccurateLevelingProcessor` and `useAccurateLevelingEstimation` of `GeomagneticAttitudeEstimator`
+|No replacement; there is one leveling processor.
+|#14
+
+|`KalmanRelativeAttitudeEstimator` and `KalmanRelativeAttitudeProcessor`
+|`KalmanAbsoluteAttitudeEstimator` and `KalmanAbsoluteAttitudeProcessor` with `useMagnetometer = false`: the same
+filter without the magnetometer correction (see xref:kalman-attitude.adoc[Kalman attitude filter]).
+|#15
+
+|`KalmanAbsoluteAttitudeProcessor2`
+|`KalmanAbsoluteAttitudeProcessor`.
+|#15
+
+|`ApproximatedPhiMatrixEstimator` and `ApproximatedProcessNoiseCovarianceIntegrator`
+|`PrecisePhiMatrixEstimator`, and `PreciseProcessNoiseCovarianceIntegrator` or
+`BetterProcessNoiseCovarianceIntegrator`.
+|#15
+
+|`minimumUnreliableDurationSeconds` and the unreliable-state logic of the Kalman estimator
+|No replacement. Disturbed samples are handled by the gates and the innovation inflation of the correctors
+(`accelerationGate`, magnetometer norm and dip gates). The listeners of the Kalman processor and estimator also gained
+the `gyroscopeBias` and `accelerometerBias` parameters.
+|#15
+|===
+
+== Pose
+
+[cols="4,4,1",options="header"]
+|===
+|Removed
+|Use instead
+|Issue
+
+|Estimators `EcefAbsolutePoseEstimator` and `RelativePoseEstimator`
+|`LocalPoseEstimator`. Its pose is relative to the start; `getEcefFrame` and `getNedFrame` give the absolute frame
+when an initial location is configured (see xref:pose-estimators.adoc[Pose estimators]).
+|#16
+
+|Processors `BaseLocalPoseProcessor`, `BaseECEFAbsolutePoseProcessor`, `BaseRelativePoseProcessor`,
+`BaseFusedLocalPoseProcessor`, `BaseFusedECEFAbsolutePoseProcessor`, `BaseFusedRelativePoseProcessor`,
+`AttitudeLocalPoseProcessor`, `AttitudeECEFAbsolutePoseProcessor`, `AttitudeRelativePoseProcessor`,
+`FusedLocalPoseProcessor`, `FusedECEFAbsolutePoseProcessor` and `FusedRelativePoseProcessor`
+|`LocalPoseProcessor`, which takes the attitude of each sample from any source (see
+xref:pose-mechanisation.adoc[Pose mechanisation]).
+|#16
+
+|Processors `BaseDoubleFusedLocalPoseProcessor`, `DoubleFusedLocalPoseProcessor`,
+`AccelerometerDoubleFusedLocalPoseProcessor`, `BaseDoubleFusedECEFAbsolutePoseProcessor`,
+`DoubleFusedECEFAbsolutePoseProcessor`, `AccelerometerDoubleFusedECEFAbsolutePoseProcessor`,
+`AccelerometerFusedLocalPoseProcessor`, `AccelerometerFusedECEFAbsolutePoseProcessor` and
+`AccelerometerFusedRelativePoseProcessor`
+|`LocalPoseProcessor`.
+|#14, #16
+
+|`LocalPoseEstimator.useAttitudeSensor`
+|`attitudeSource` (`LocalPoseEstimator.AttitudeSource`: `ROTATION_VECTOR`, `COMPLEMENTARY`, `KALMAN`).
+|#16
+
+|`LocalPoseEstimator.useAccelerometerForAttitudeEstimation`, `estimatePoseTransformation`,
+`accelerometerAveragingFilter`, `useLeveledRelativeAttitudeRespectStart`, `adjustGravityNorm` and the gravity getters
+|No replacement: the fused sources always use the accelerometer, the pose is always computed and gravity is the WGS84
+value at the initial location or the standard gravity.
+|#16
+
+|`OnPoseAvailableListener.onPoseAvailable` with the current, previous and initial ECEF frames
+|`onPoseAvailable(estimator, timestamp, poseTransformation)`; read `getEcefFrame` or `getNedFrame` inside the
+listener.
+|#16
+
+|Synced collectors `AccelerometerGravityAndGyroscopeSyncedSensorCollector`,
+`AttitudeAndAccelerometerSyncedSensorCollector` and
+`AccelerometerGravityGyroscopeAndMagnetometerSyncedSensorCollector`, with their measurement types
+`AccelerometerGravityAndGyroscopeSyncedSensorMeasurement`, `AttitudeAndAccelerometerSyncedSensorMeasurement` and
+`AccelerometerGravityGyroscopeAndMagnetometerSyncedSensorMeasurement`
+|`AttitudeAccelerometerAndGyroscopeSyncedSensorCollector` and
+`AccelerometerGyroscopeAndMagnetometerSyncedSensorCollector`, the two collectors `LocalPoseEstimator` uses (see
+xref:sensor-collectors.adoc[Sensor collectors]).
+|#16
+|===
+
+== Zero-velocity updates
+
+[cols="4,4,1",options="header"]
+|===
+|Removed
+|Use instead
+|Issue
+
+|`ZuptProcessor` and its five variants `NoneZuptProcessor`, `ThresholdZuptProcessor`, `NonAdaptiveZuptProcessor`,
+`AdaptiveZuptProcessor` and `SoftZuptProcessor`; `ZuptProcessorBuilder`; `ZuptProcessorType`;
+`AverageAndVarianceSensorMeasurementProcessor`
+|`StationarityDetector` with `StationarityDetectorSettings` for the detection (there are no processor types any more),
+and `PoseFilterSettings` for what a detected rest does (see
+xref:stationarity-zero-updates.adoc[Stationarity detection and zero updates] and
+xref:pose-error-state-filter.adoc[Pose error-state Kalman filter]).
+|#17
+
+|`ZuptSettings`
+|`StationarityDetectorSettings`. `windowNanoseconds` and `location` keep their names; `gravityThreshold` is
+`gravityTolerance`; `accelerometerNoiseVariance` and `gyroscopeNoiseVariance` are the standard deviations
+`accelerometerNoiseStandardDeviation` and `gyroscopeNoiseStandardDeviation`; `accelerometerFactor` and
+`gyroscopeFactor` are `accelerometerVarianceFactor` and `gyroscopeVarianceFactor`. The fixed variance thresholds, the
+weights and normalization factors of the soft score and `processorType` have no replacement.
+|#17
+
+|`LocalPoseEstimator.zuptSettings`
+|`poseFilterSettings` and `stationarityDetectorSettings` of `LocalPoseEstimator`. The filter is on by default
+(`PoseFilterSettings()`); pass `poseFilterSettings = null` for the pure integration.
+|#17
+
+|The `zuptScore` argument of `LocalPoseProcessor.process`
+|Pass the gyroscope measurement to `process(attitude, accelerometerMeasurement, gyroscopeMeasurement, timestamp)` and
+construct the processor with `filterSettings`: rest is detected inside the processor.
+|#17
+|===
+
+A detected rest used to scale the velocity by a per-sample factor. It is now a Kalman measurement that also corrects
+position, tilt and biases, so the pose and the velocity of `LocalPoseEstimator` change while the device is at rest.
+
+== Collectors, helpers and numerical utilities
+
+[cols="4,4,1",options="header"]
+|===
+|Removed
+|Use instead
+|Issue
+
+|The `old` packages (`old.collectors`, `old.calibration`, `old.processors`, `old.estimators`), with their buffered
+collectors and syncers, interpolators, `GravityEstimator`, numbered Kalman processor variants and `*2` estimators and
+calibrators
+|The packages of the same name without the `old` prefix; several features were intentionally not ported (the
+changelog lists them). Synchronisation of several sensors is done by the synced collectors and their `SyncPolicy`
+(see xref:sensor-collectors.adoc[Sensor collectors]). The `old` packages were never part of the supported API.
+|--
+
+|`SyncedSensorCollector.createSensorMeasurement`
+|`newSensorMeasurement` and `updateSensorMeasurement` (authors of custom collectors only).
+|--
+
+|`BatteryTemperatureService` and `QuaternionCoordinateSystemConverter`
+|No replacement in the library. `ENUtoNEDConverter` converts quaternions between ENU and NED.
+|--
+
+|Numerical utilities: factorial, matrix exponential and Pade approximant estimators, the Suh, Trawny and Yuan
+quaternion step integrators, the quadrature integrators and the interpolators
+|The same utilities of `irurueta-numerical` and `irurueta-navigation-inertial`.
+|--
+|===
+
+== Behaviour changes that keep their names
+
+These do not fail to compile, so they are easy to miss:
+
+* Listeners of collectors and estimators run on the collector background thread, not on the main thread (see
+  xref:sensor-collectors.adoc#threading[Threading]).
+* The bias of uncalibrated sensors is subtracted (`uncalibrated - bias`); it used to be added (see
+  xref:conventions.adoc[Conventions]).
+* The gyroscope increment multiplies the attitude on the right (`q = q ⊗ dq_body`).
+* `calibrate()` is valid as soon as a calibrator is ready, and the solve runs on a background executor (see
+  xref:calibration.adoc[Calibration]).
+* The default `SensorDelay` of the complementary, geomagnetic and leveling estimators is `SensorDelay.GAME`.
+
+== Sample app
+
+[cols="4,4,1",options="header"]
+|===
+|Removed
+|Use instead
+|Issue
+
+|`LevelingEstimatorActivity`, `AccurateLevelingEstimatorActivity`, `RelativeGyroscopeAttitudeEstimatorActivity`,
+`AccurateRelativeGyroscopeAttitudeEstimatorActivity`, `GeomagneticAttitudeEstimatorActivity`,
+`FusedGeomagneticAttitudeEstimatorActivity`, `DoubleFusedGeomagneticAttitudeEstimatorActivity`,
+`LeveledRelativeAttitudeEstimatorActivity`, `ComplementaryAttitudeEstimatorActivity`, `AttitudeEstimatorActivity`,
+`KalmanAbsoluteAttitudeActivity` and `KalmanRelativeAttitudeActivity`
+|`AttitudeActivity`, one 3DoF screen with a source selector (rotation vector, complementary, Kalman). The library
+estimators without a screen are not affected.
+|#14, #15, #20
+
+|`PoseEstimatorActivity` and `RelativePoseEstimatorActivity`
+|`LocalPoseEstimatorActivity`, the only pose screen.
+|#16
+|===
+
+See xref:sample-app.adoc[Sample app] for the four screens that remain.

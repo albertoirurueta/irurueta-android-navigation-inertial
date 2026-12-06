@@ -17,6 +17,8 @@ primary sensor, and how each event is converted. `SyncPolicy` selects whether a 
 is emitted immediately (holding the latest sample of the other sensors) or delayed until every
 other sensor has a sample at or after the primary timestamp.
 
+See the "Sensor collectors" page (`sensor-collectors.adoc`) of the documentation site.
+
 # Package com.irurueta.android.navigation.inertial.collectors.measurements
 
 Sensor measurement types populated from Android sensor events. Each measurement holds the
@@ -26,6 +28,8 @@ triad or norm representations. Uncalibrated sensor types additionally expose the
 (accelerometer and gyroscope) or hard iron offset (magnetometer), which is subtracted by the
 triad and norm converters since Android defines uncalibrated = calibrated + bias.
 
+See the "Sensor collectors" page (`sensor-collectors.adoc`) and "Conventions" page (`conventions.adoc`) of the documentation site.
+
 # Package com.irurueta.android.navigation.inertial.collectors.converters
 
 Stateless converters used by the sensor measurements. They convert measurements into
@@ -34,11 +38,34 @@ irurueta navigation libraries, compute their norm, and change the coordinate sys
 ENU and NED. Each sensor has a triad converter and a norm converter, each offering a
 bias-compensated conversion and a raw conversion where applicable.
 
+See the "Sensor collectors" page (`sensor-collectors.adoc`) and "Conventions" page (`conventions.adoc`) of the documentation site.
+
+# Package com.irurueta.android.navigation.inertial.collectors.interpolators
+
+Interpolators that obtain the value of a sensor at an arbitrary timestamp from a buffer of its
+samples, which is how the synced collectors align the sensors of a synced measurement.
+`SensorMeasurementInterpolator` finds the newest sample at or before the target timestamp and the
+oldest one at or after it, and interpolates between them with factor
+`alpha = (t - t0) / (t1 - t0)`; when only one of them exists that sample is held, so values are
+never extrapolated. The accelerometer, gravity, gyroscope and magnetometer interpolators
+interpolate linearly, and `AttitudeSensorMeasurementInterpolator` interpolates the quaternion
+spherically (slerp).
+
+See the "Sensor collectors" page (`sensor-collectors.adoc`) of the documentation site.
+
 # Package com.irurueta.android.navigation.inertial
 
-Shared helpers used across the library. `QuaternionHelper` computes the normalized dot product,
-squared norm and norm of quaternions, which the attitude processors use to detect divergence
-between the gyroscope-based relative attitude and the leveling attitude.
+Shared helpers used across the library. `ENUtoNEDConverter` changes triads, rotations and
+transformations between the Android ENU convention (device and world frame) and the NED convention
+of the navigation algorithms (swap x and y, negate z). `GravityHelper` computes the gravity vector
+and its norm at a location, `QuaternionHelper` computes the normalized dot product, squared norm
+and norm of quaternions, and `DisplayOrientationHelper` converts an attitude from the device frame
+to the frame of the display as currently rotated. `LocationService` and
+`LocationPermissionService` obtain the device location and its permission, the `LocationExtensions`
+convert an Android `Location` into the position types of the navigation libraries, and
+`SensorAvailabilityService` reports which sensors the device has.
+
+See the "Conventions" page (`conventions.adoc`) and "Architecture" page (`architecture.adoc`) of the documentation site.
 
 # Package com.irurueta.android.navigation.inertial.processors.attitude
 
@@ -58,6 +85,12 @@ an exponential filter whose gain is derived from the elapsed time, `alpha = 1 - 
 the gravity estimate does not depend on the sensor rate. `AccelerometerGeomagneticAttitudeProcessor`
 combines that gravity estimate with the magnetometer to obtain a leveled absolute attitude.
 
+`KalmanAbsoluteAttitudeProcessor` estimates the attitude with the error-state Kalman filter built
+from the components of the `kalman` sub-package; with the magnetometer it is an absolute attitude,
+without it the heading is arbitrary.
+
+See the "Leveling and geomagnetic attitude" page (`leveling.adoc`) and "Gyroscope integration" page (`gyroscope-integration.adoc`) and "Complementary attitude filter" page (`complementary-attitude.adoc`) of the documentation site.
+
 # Package com.irurueta.android.navigation.inertial.processors.attitude.kalman
 
 Components of an error-state Kalman filter for attitude, in the style of Suh's indirect filter.
@@ -71,6 +104,20 @@ gravity direction measured by the accelerometer and estimates external accelerat
 both derived from `ExternalAccelerationCovarianceMatrixEstimator`. `KalmanMagnetometerCorrector`
 corrects the heading with the magnetic flux density, rejecting measurements whose norm is
 inconsistent with the expected field. These components are experimental.
+
+See the "Kalman attitude filter" page (`kalman-attitude.adoc`) of the documentation site.
+
+# Package com.irurueta.android.navigation.inertial.processors.filters
+
+Smoothing filters applied to a triad of sensor measurements, such as the accelerometer samples
+that are low-pass filtered to obtain gravity. `AveragingFilter` measures the interval between
+consecutive timestamps on every sample, so the amount of smoothing is set by a time constant in
+seconds and does not depend on the sensor rate. `LowPassAveragingFilter` is a first order IIR
+low-pass filter (`y[k] = b · y[k-1] + (1 - b) · x[k]`, `b = τ / (τ + dt)`), `MeanAveragingFilter`
+is a moving average over a window of about one time constant, and `MedianAveragingFilter` is a
+moving median over the same window, which rejects isolated spikes.
+
+See the "Leveling and geomagnetic attitude" page (`leveling.adoc`) of the documentation site.
 
 # Package com.irurueta.android.navigation.inertial.processors.pose
 
@@ -97,6 +144,8 @@ nominal state. Its noise and initial uncertainty values are held by `PoseFilterS
 data holder with defaults for a consumer-grade phone IMU. The filter is experimental and has not
 been validated on a device.
 
+See the "Pose mechanisation" page (`pose-mechanisation.adoc`) and "Pose error-state Kalman filter" page (`pose-error-state-filter.adoc`) of the documentation site.
+
 # Package com.irurueta.android.navigation.inertial.processors.pose.zupt
 
 Zero velocity update (ZUPT) detection. `StationarityDetector` decides, from a moving time window of
@@ -109,6 +158,8 @@ the thresholds and the noise values, with defaults for a consumer-grade phone IM
 from noise estimations made at rest. Its gyroscope-variance threshold includes a tremor tolerance
 (`gyroscopeTremorTolerance`), so that a device held still in a hand is still detected at rest.
 
+See the "Stationarity detection and zero updates" page (`stationarity-zero-updates.adoc`) of the documentation site.
+
 # Package com.irurueta.android.navigation.inertial.estimators.attitude
 
 Attitude estimators that connect a sensor collector to an attitude processor and expose listeners.
@@ -120,7 +171,11 @@ gravity or magnetic reference is used.
 or the system gravity sensor. `GeomagneticAttitudeEstimator` adds the yaw angle obtained from the
 magnetometer to that leveling, without using the gyroscope. `ComplementaryAttitudeEstimator`
 integrates the gyroscope and corrects its drift with the gravity direction (tilt) and, optionally,
-with the magnetometer (heading), using time constants configured in seconds.
+with the magnetometer (heading), using time constants configured in seconds. `KalmanAbsoluteAttitudeEstimator` runs the
+error-state Kalman filter of `KalmanAbsoluteAttitudeProcessor`, absolute with the magnetometer and
+relative without it, and also publishes the estimated gyroscope and accelerometer biases.
+
+See the "Attitude estimators" page (`attitude-estimators.adoc`) of the documentation site.
 
 # Package com.irurueta.android.navigation.inertial.estimators.pose
 
@@ -130,6 +185,8 @@ a gravity-aligned local frame, feeding `LocalPoseProcessor`. It selects its atti
 (`AttitudeSource`: Android rotation vector, complementary or Kalman filter) and produces a new pose
 for every sample that has an attitude. Its `poseFilterSettings` parameter enables the error-state
 filter and the zero-velocity updates by default; `null` runs the plain mechanisation.
+
+See the "Pose estimators" page (`pose-estimators.adoc`) of the documentation site.
 
 # Package com.irurueta.android.navigation.inertial.calibration
 
@@ -141,6 +198,60 @@ vectors (accelerometer and gyroscope) or hard iron vector (magnetometer) and sca
 matrices, given and returned as copied 3x3 `Matrix` instances and saved as 9 row-major values. A result can be saved to and restored from a flat
 `Properties` text format with a version key, which round trips every double exactly. Blocks that
 were not calibrated are `null`.
+
+The package also holds the calibrators. The `StaticInterval*Calibrator` classes collect sensor
+measurements while the device is alternately held still and moved, turn every static interval (or
+the sequence between two of them, for the gyroscope) into a calibration measurement and, once
+enough are available, solve the bias (or hard iron) and the scale and cross-coupling matrix with
+the solvers of `irurueta-navigation-inertial`. `SingleSensorStaticIntervalAccelerometerCalibrator`
+and `SingleSensorStaticIntervalMagnetometerCalibrator` use one sensor only; the others detect the
+intervals with the accelerometer and calibrate the accelerometer, the gyroscope, the magnetometer
+or a combination of them. Measurements are converted from the device ENU frame to NED.
+`BackgroundSolvingCalibrator` and `CalibrationSolveDispatcher` run the solve on a background
+executor and notify its outcome on a callback handler, with only one solve in progress.
+`InitialBiasSeeder` seeds the initial bias from the bias reported by Android, and
+`CalibratorErrorReason` tells why a calibration failed.
+
+See the "Calibrators" page (`calibrators.adoc`) and "Calibration" page (`calibration.adoc`) and "Applying a calibration" page (`calibration-application.adoc`) of the documentation site.
+
+# Package com.irurueta.android.navigation.inertial.calibration.builder
+
+Builders used internally by the calibrators to choose and configure the solver of
+`irurueta-navigation-inertial` that matches the available inputs. `InternalAccelerometerCalibratorBuilder`
+chooses between a known position and a known gravity norm, `InternalMagnetometerCalibratorBuilder`
+between a known position and instant and a known magnetic flux density norm, and
+`InternalGyroscopeCalibratorBuilder` configures the gyroscope solver, which needs the accelerometer
+bias and cross-coupling matrix; each one has a variant where the initial bias (or hard iron) is
+taken as ground truth and is not estimated. When a robust method is set (RANSAC, MSAC, PROSAC,
+LMedS or PROMedS) the robust variant of the solver is built, with its threshold derived from the
+base noise level. The builders are used at configuration time, when a calibrator is about to
+solve, never per sensor sample.
+
+See the "Calibrators" page (`calibrators.adoc`) of the documentation site.
+
+# Package com.irurueta.android.navigation.inertial.calibration.intervals
+
+Detection of static and dynamic intervals. An `IntervalDetector` (`AccelerometerIntervalDetector`,
+`GyroscopeIntervalDetector`, `MagnetometerIntervalDetector`) first measures the noise of its sensor
+while the device is kept still (the base noise level, a variance in the squared unit of the
+sensor), and then compares a windowed variance of the measurements with a threshold that is a
+multiple of that level to report when the device starts and stops moving. `Status` is the state of
+the detector and `ErrorReason` tells why a detection failed (sudden motion during initialization or
+an unreliable sensor).
+
+See the "Static interval detection" page (`static-interval-detection.adoc`) of the documentation site.
+
+# Package com.irurueta.android.navigation.inertial.calibration.intervals.measurements
+
+Generators of calibration measurements from the detected intervals. Intervals are always detected
+with the accelerometer. Each static interval produces one accelerometer measurement (the average
+specific force and its standard deviation) or one magnetometer measurement, and the gyroscope
+samples of the dynamic interval between two static ones produce one gyroscope sequence. The
+`*MeasurementGenerator` classes connect a sensor collector to the matching
+`*MeasurementGeneratorProcessor`, which holds the logic without sensor access so that it can be
+tested with synthetic data. Measurements are converted from the device ENU frame to NED.
+
+See the "Static interval detection" page (`static-interval-detection.adoc`) and "Calibrators" page (`calibrators.adoc`) of the documentation site.
 
 # Package com.irurueta.android.navigation.inertial.calibration.noise
 
@@ -155,6 +266,8 @@ processors of this package accumulate the samples taken at rest and compute thes
 Noise measured at rest excludes vibration and hand tremor, so the converted settings may need to be
 enlarged when the filters are overconfident.
 
+See the "Noise estimation" page (`noise-estimation.adoc`) of the documentation site.
+
 # Package com.irurueta.android.navigation.inertial.processors.correction
 
 Systematic error correction of raw sensor samples. `MeasurementCorrector` removes the bias, scale
@@ -164,3 +277,5 @@ to 4.4.3. Its parameters are set with setters from any source, such as a calibra
 each correction converts the sample to SI units, applies the inverse of the stored matrices in
 closed form and writes the result in the unit of the output triad, without allocating. It is
 independent of how the parameters were obtained and is not thread safe.
+
+See the "Applying a calibration" page (`calibration-application.adoc`) of the documentation site.

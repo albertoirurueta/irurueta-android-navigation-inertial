@@ -98,6 +98,10 @@ import java.util.Date
  * @property accuracyChangedListener listener to notify changes in accuracy.
  * @throws IllegalArgumentException if any time constant, gate or tolerance is not strictly
  * positive and finite.
+ * @see "Attitude estimators" page (attitude-estimators.adoc) of the documentation site.
+ * @see "Complementary attitude filter" page (complementary-attitude.adoc) of the documentation
+ * site.
+ * @see "Conventions" page (conventions.adoc) of the documentation site.
  */
 class ComplementaryAttitudeEstimator(
     val context: Context,
@@ -431,7 +435,7 @@ class ComplementaryAttitudeEstimator(
      * Euler angles.
      *
      * @param timestamp time in nanoseconds at which the measurement was made. Each measurement
-     * wil be monotonically increasing using the same time base as
+     * will be monotonically increasing using the same time base as
      * [SystemClock.elapsedRealtimeNanos].
      */
     private fun postProcessAttitudeAndNotify(timestamp: Long) {
@@ -484,15 +488,20 @@ class ComplementaryAttitudeEstimator(
 
     /**
      * Interface to notify when a new attitude measurement is available.
+     * It is called on the background thread of the sensor collector that drives the estimator,
+     * not on the main thread.
+     *
+     * @see "Attitude estimators" page (attitude-estimators.adoc) of the documentation site.
      */
     fun interface OnAttitudeAvailableListener {
         /**
          * Called when a new attitude measurement is available.
          *
          * @param estimator attitude estimator that raised this event.
-         * @param attitude attitude expressed in NED coordinates.
+         * @param attitude estimated attitude as a body-to-navigation quaternion expressed in NED
+         * coordinates. The instance is reused by the estimator: copy it to keep it.
          * @param timestamp time in nanoseconds at which the measurement was made. Each measurement
-         * wil be monotonically increasing using the same time base as
+         * will be monotonically increasing using the same time base as
          * [SystemClock.elapsedRealtimeNanos].
          * @param roll roll angle expressed in radians respect to NED coordinate system. Only
          * available if [estimateEulerAngles] is true.
@@ -500,8 +509,9 @@ class ComplementaryAttitudeEstimator(
          * available if [estimateEulerAngles] is true.
          * @param yaw yaw angle expressed in radians respect to NED coordinate system. Only
          * available if [estimateEulerAngles] is true.
-         * @param coordinateTransformation coordinate transformation containing the estimated
-         * attitude. Only available if [estimateCoordinateTransformation] is true.
+         * @param coordinateTransformation the same attitude as a body-to-navigation (NED)
+         * coordinate transformation. The instance is reused by the estimator. Only available if
+         * [estimateCoordinateTransformation] is true.
          */
         fun onAttitudeAvailable(
             estimator: ComplementaryAttitudeEstimator,
@@ -517,6 +527,10 @@ class ComplementaryAttitudeEstimator(
     /**
      * Interface to notify when sensor (either accelerometer, gravity, gyroscope or magnetometer)
      * accuracy changes.
+     * It is called on the background thread of the sensor collector that drives the estimator,
+     * not on the main thread.
+     *
+     * @see "Attitude estimators" page (attitude-estimators.adoc) of the documentation site.
      */
     fun interface OnAccuracyChangedListener {
         /**

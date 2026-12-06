@@ -21,8 +21,16 @@ import com.irurueta.android.navigation.inertial.collectors.measurements.SensorMe
 /**
  * Converts sensor measurements between NED (North-East-Down) and ENU (East-North-Up)
  * coordinates systems.
+ * Both directions are the same operation (swap x and y, negate z) applied to the values and to
+ * any bias fields, plus setting the coordinate system of the result. The `...OrThrow` variants
+ * require the input to be in the opposite system; the plain variants copy an input that is
+ * already in the requested system. Implementations are stateless objects.
  *
+ * @param T type of sensor measurement being converted.
  * @see com.irurueta.android.navigation.inertial.collectors.measurements.SensorMeasurement for more information about sensor measurements.
+ * @see "Sensor collectors" page (sensor-collectors.adoc, section "Measurements and converters") of
+ * the documentation site.
+ * @see "Conventions" page (conventions.adoc) of the documentation site.
  */
 interface SensorMeasurementCoordinateSystemConverter<T: SensorMeasurement<T>> {
 

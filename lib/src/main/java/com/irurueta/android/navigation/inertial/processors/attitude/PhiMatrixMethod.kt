@@ -16,11 +16,20 @@
 package com.irurueta.android.navigation.inertial.processors.attitude
 
 /**
- * Supported methods to estimate phi matrix relating previous and predicted Kalman filter state.
+ * Supported methods to compute the state transition matrix `Φ = exp(A·Δt)` that propagates the
+ * error state and its covariance of the Kalman attitude filter from one sample to the next
+ * (`x⁻ = Φ·x`, `P⁻ = Φ·P·Φᵀ + Qd`), where `A` is the continuous-time system matrix and `Δt` the
+ * interval between samples in seconds.
+ *
+ * @see KalmanAbsoluteAttitudeProcessor
+ * @see "Kalman attitude filter" documentation page (`kalman-attitude.adoc`),
+ * section "1. Prediction"
  */
 enum class PhiMatrixMethod {
     /**
-     * Precise method. Requires more computational power.
+     * Computes `Φ` with the matrix exponential of `A·Δt` (`PrecisePhiMatrixEstimator`). It is
+     * exact for an angular rate that is constant over the interval, at the cost of one matrix
+     * exponential per sample. It is the only method available.
      */
     PRECISE
 }

@@ -21,70 +21,99 @@ import com.irurueta.navigation.inertial.calibration.AccelerationTriad
 import com.irurueta.units.AccelerationUnit
 
 /**
- * Base class to estimate leveling of device (roll and pitch angle) in NED coordinates by using
- * estimated gravity vector.
+ * Base class of the processors that obtain the leveling of the device (roll and pitch angles)
+ * from the gravity component of the specific force.
  *
- * @property processorListener listener to notify new leveling measurements.
+ * At rest the accelerometer only senses the reaction to gravity, whose direction in the body
+ * frame depends on roll and pitch but not on yaw (Groves, section 5.6.2). A subclass implements
+ * [process] to turn that vector into [attitude]; this class keeps the last processed vector
+ * ([gx], [gy], [gz]) and the result. Yaw cannot be observed from gravity, so the attitude always
+ * has zero yaw.
+ *
+ * The gravity vector is expected in the body frame with NED axes (x forward, y right, z down), as
+ * produced by a [BaseGravityProcessor], and it is `-g` on the z axis when the device lies flat
+ * (Groves, eq. 5.100). Instances are not thread-safe.
+ *
+ * @property processorListener listener notified, on the calling thread, of each new leveled
+ * attitude, or `null` for none.
+ * @see LevelingProcessor
+ * @see "Leveling and geomagnetic attitude" documentation page (`leveling.adoc`),
+ * section "Roll and pitch"
  */
 abstract class BaseLevelingProcessor(var processorListener: OnProcessedListener?) {
 
     /**
-     * Instance to be reused containing estimated leveling attitude (roll and pitch angles) in NED
-     * coordinates.
+     * Last estimated leveling: body-to-navigation (NED) Hamilton quaternion built from the
+     * estimated roll and pitch with zero yaw. It is the identity until the first sample is
+     * processed and after [reset]. The same instance is updated in place by every call to
+     * [process], so it must be copied to keep a value across samples.
      */
     var attitude = Quaternion()
         protected set
 
     /**
-     * X-coordinate of last sensed gravity component of specific force expressed in NED coordinates
-     * and in meters per squared second (m/s^2).
+     * X-coordinate of the last processed gravity component of the specific force, in the body
+     * frame with NED axes, in meters per squared second (m/s^2). Zero until the first sample is
+     * processed and after [reset].
      */
     var gx: Double = 0.0
         protected set
 
     /**
-     * Y-coordinate of last sensed gravity component of specific force expressed in NED coordinates
-     * and in meters per squared second (m/s^2).
+     * Y-coordinate of the last processed gravity component of the specific force, in the body
+     * frame with NED axes, in meters per squared second (m/s^2). Zero until the first sample is
+     * processed and after [reset].
      */
     var gy: Double = 0.0
         protected set
 
     /**
-     * Z-coordinate of last sensed gravity component of specific force expressed in NED coordinates
-     * and in meters per squared second (m/s^2).
+     * Z-coordinate of the last processed gravity component of the specific force, in the body
+     * frame with NED axes, in meters per squared second (m/s^2). Zero until the first sample is
+     * processed and after [reset].
      */
     var gz: Double = 0.0
         protected set
 
     /**
-     * Gets a new triad containing gravity component of specific force expressed in NED coordinates
-     * and in meters per squared second (m/s^2).
+     * Last processed gravity component of the specific force ([gx], [gy], [gz]) as a triad, in
+     * the body frame with NED axes and in meters per squared second (m/s^2). A new instance is
+     * allocated on every read; use [getGravity] on per-sample paths.
      */
     val gravity: AccelerationTriad
         get() = AccelerationTriad(gx, gy, gz)
 
     /**
-     * Updates provided triad to contain gravity component of specific force expressed in NED
-     * coordinates and in meters per squared second (m/s^2).
+     * Copies the last processed gravity component of the specific force ([gx], [gy], [gz]) into
+     * the provided triad, in the body frame with NED axes, without allocating.
+     *
+     * @param result instance where the gravity is stored. Its unit is set to meters per squared
+     * second (m/s^2).
      */
     fun getGravity(result: AccelerationTriad) {
         result.setValueCoordinatesAndUnit(gx, gy, gz, AccelerationUnit.METERS_PER_SQUARED_SECOND)
     }
 
     /**
-     * Processes provided gravity components estimated using a [BaseGravityProcessor].
+     * Estimates roll and pitch from the gravity component of the specific force (for example the
+     * output of a [BaseGravityProcessor]), stores the result in [attitude] and the input in [gx],
+     * [gy], [gz], and notifies [processorListener].
      *
-     * @param gx x-coordinate of sensed specific force containing gravity component expressed in
-     * NED coordinates and meters per squared second (m/s^2).
-     * @param gy y-coordinate of sensed specific force containing gravity component expressed in
-     * NED coordinates and meters per squared second (m/s^2).
-     * @param gz z-coordinate of sensed specific force containing gravity component expressed in
-     * NED coordinates and meters per squared second (m/s^2).
+     * Only the direction of the vector matters, so its norm does not need to be adjusted. The
+     * vector must not be zero.
+     *
+     * @param gx x-coordinate of the gravity component of the specific force, in the body frame
+     * with NED axes and in meters per squared second (m/s^2).
+     * @param gy y-coordinate of the gravity component of the specific force, in the body frame
+     * with NED axes and in meters per squared second (m/s^2).
+     * @param gz z-coordinate of the gravity component of the specific force, in the body frame
+     * with NED axes and in meters per squared second (m/s^2).
      */
     abstract fun process(gx: Double, gy: Double, gz: Double)
 
     /**
-     * Resets this processor to its initial values.
+     * Resets this processor to its initial values: zero gravity and identity [attitude]. The
+     * listener is kept and it is not notified.
      */
     fun reset() {
         gx = 0.0
@@ -94,14 +123,15 @@ abstract class BaseLevelingProcessor(var processorListener: OnProcessedListener?
     }
 
     /**
-     * Interface to notify when a new leveled attitude has been processed.
+     * Listener notified each time a new leveled attitude has been estimated.
      */
     fun interface OnProcessedListener {
         /**
-         * Called when a new leveled attitude measurement is processed.
+         * Called, on the thread that called [process], when a new leveled attitude is estimated.
          *
          * @param processor processor that raised this event.
-         * @param attitude estimated leveled attitude.
+         * @param attitude estimated body-to-navigation (NED) attitude with zero yaw. The instance
+         * is reused by the processor, so it must be copied to be kept after this call returns.
          */
         fun onProcessed(
             processor: BaseLevelingProcessor,

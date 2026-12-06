@@ -41,6 +41,7 @@ import com.irurueta.units.Measurement
  * @param U Type of measurement unit.
  * @param M Type of measurement.
  * @param SM Type of sensor measurement.
+ * @see "Antora page 'Noise estimation' (noise-estimation.adoc)"
  */
 abstract class AccumulatedMeasurementProcessor<P : AccumulatedMeasurementProcessor<P, N, U, M, SM>,
         N : AccumulatedMeasurementNoiseEstimator<U, M, *, *>, U : Enum<*>, M : Measurement<U>,

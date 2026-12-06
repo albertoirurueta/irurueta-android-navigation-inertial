@@ -22,6 +22,14 @@ import com.irurueta.navigation.inertial.calibration.Triad
  * Indicates that implementing classes can be converted to a [Triad] instance.
  * This is useful when dealing with sensor measurements that can be represented as a triad of
  * values, such as accelerometer, gyroscope, or magnetometer measurements.
+ * The triad keeps the coordinate system of the measurement and is expressed in the unit of the
+ * measurement; any bias reported by an uncalibrated sensor is subtracted.
+ *
+ * @param T type of triad the implementing class converts to.
+ *
+ * @see "Sensor collectors" page (sensor-collectors.adoc, section "Measurements and converters") of
+ * the documentation site.
+ * @see "Conventions" page (conventions.adoc) of the documentation site.
  */
 interface TriadConvertible<T : Triad<*, *, T>> {
 

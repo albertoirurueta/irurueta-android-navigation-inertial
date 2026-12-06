@@ -24,6 +24,16 @@ import com.irurueta.android.navigation.inertial.collectors.measurements.SensorCo
 
 /**
  * Converts [android.hardware.SensorEvent] data into an [com.irurueta.android.navigation.inertial.collectors.measurements.GyroscopeSensorMeasurement].
+ * Values are copied exactly as reported by Android: in the device frame (ENU-based) and in
+ * radians per second (rad/s). Events of any other sensor type are rejected. The
+ * measurement keeps the event timestamp (nanoseconds, same time base as
+ * `SystemClock.elapsedRealtimeNanos`) and accuracy.
+ * For the uncalibrated sensor type, the bias estimated by Android is stored in its own
+ * fields and is not subtracted from the values; it is null for the calibrated type.
+ *
+ * @see "Sensor collectors" page (sensor-collectors.adoc, section "Measurements and converters") of
+ * the documentation site.
+ * @see "Conventions" page (conventions.adoc) of the documentation site.
  */
 object GyroscopeSensorEventMeasurementConverter {
 

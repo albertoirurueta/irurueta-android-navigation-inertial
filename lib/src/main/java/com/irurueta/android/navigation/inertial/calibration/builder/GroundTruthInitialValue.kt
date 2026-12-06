@@ -27,6 +27,7 @@ package com.irurueta.android.navigation.inertial.calibration.builder
  * @param value initial value, or null when it has neither been set nor seeded from the sensor.
  * @return the provided value.
  * @throws IllegalStateException if the value is missing.
+ * @see "Antora page 'Calibrators' (calibrators.adoc), section 'Builders'"
  */
 @Throws(IllegalStateException::class)
 internal fun requireGroundTruthInitialValue(value: Double?): Double {

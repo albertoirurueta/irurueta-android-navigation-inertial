@@ -19,9 +19,15 @@ package com.irurueta.android.navigation.inertial.collectors.measurements
 import android.hardware.SensorManager
 
 /**
- * Indicates the accuracy of a sensor.
+ * Indicates the accuracy of a sensor, as reported by Android with each sensor event and through
+ * accuracy change notifications (`SensorManager.SENSOR_STATUS_*`).
+ * It is a qualitative status decided by the device, mostly meaningful for the magnetometer and
+ * the sensors that depend on it; it is not a standard deviation.
  *
  * @property value numerical value representing sensor accuracy.
+ * @see "Sensor collectors" page (sensor-collectors.adoc, section "Measurements and converters") of
+ * the documentation site.
+ * @see "Conventions" page (conventions.adoc) of the documentation site.
  */
 enum class SensorAccuracy(val value: Int) {
     /**

@@ -60,6 +60,7 @@ import com.irurueta.units.Time
  * @property dynamicIntervalDetectedListener listener to notify when a new dynamic interval is
  * detected.
  * @property resetListener listener to notify when a reset occurs.
+ * @see "Antora page 'Static interval detection' (static-interval-detection.adoc)"
  */
 abstract class IntervalDetector<I : IntervalDetector<I, S, U, M, T, D, L>,
         S : SensorCollector<*, S>,
@@ -245,9 +246,12 @@ abstract class IntervalDetector<I : IntervalDetector<I, S, U, M, T, D, L>,
     }
 
     /**
-     * Gets sensor measurement base noise level that has been detected during initialization
-     * expressed in meters per squared second (m/s^2) for accelerometer, radians per second (rad/s)
-     * for gyroscope and Teslas (T) for magnetometer.
+     * Gets sensor measurement base noise level that has been detected during initialization.
+     * The raw value is variance based: it is the norm of the per-axis variances measured during the
+     * initialization period, so it is expressed in the squared unit of the sensor: (m/s^2)^2 for
+     * accelerometer, (rad/s)^2 for gyroscope or T^2 for magnetometer, and not in the unit of the
+     * sensor. The measurement variant of this value returns its square root, in the unit of the
+     * sensor.
      * This is only available once detector completes initialization.
      */
     val baseNoiseLevel
@@ -310,9 +314,11 @@ abstract class IntervalDetector<I : IntervalDetector<I, S, U, M, T, D, L>,
         }
 
     /**
-     * Gets estimated threshold to determine static/dynamic period changes expressed in meters per
-     * squared second (m/s^2) for accelerometer, radians per second (rad/s) for gyroscope or
-     * Teslas (T) for magnetometer.
+     * Gets estimated threshold to determine static/dynamic period changes.
+     * The raw value is variance based: it is the base noise level multiplied by the threshold
+     * factor, so it is expressed in the squared unit of the sensor: (m/s^2)^2 for accelerometer,
+     * (rad/s)^2 for gyroscope or T^2 for magnetometer, and not in the unit of the sensor. The
+     * measurement variant of this value returns its square root, in the unit of the sensor.
      * This is only available once detector completes initialization.
      */
     val threshold
@@ -984,9 +990,10 @@ abstract class IntervalDetector<I : IntervalDetector<I, S, U, M, T, D, L>,
          * estimated so that static and dynamic periods can be detected.
          *
          * @param detector detector that raised the event.
-         * @param baseNoiseLevel base measurement noise level expressed in meters per squared second
-         * (m/se^2) for accelerometer sensor, radians per second (rad/s) for gyroscope sensor and
-         * Teslas (T) for magnetometer sensor.
+         * @param baseNoiseLevel base noise level of the sensor measured during initialization. It
+         * is variance based (the norm of the per-axis variances), so it is expressed in the squared
+         * unit of the sensor: (m/s^2)^2 for accelerometer, (rad/s)^2 for gyroscope or T^2 for
+         * magnetometer.
          */
         fun onInitializationCompleted(detector: T, baseNoiseLevel: Double)
     }

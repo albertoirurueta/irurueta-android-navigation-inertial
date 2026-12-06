@@ -54,6 +54,15 @@ No release has been published to Maven Central yet under `com.irurueta:irurueta-
 - [SonarCloud dashboard](https://sonarcloud.io/summary/new_code?id=albertoirurueta_irurueta-android-navigation-inertial)
 - [Changelog](CHANGELOG.md)
 
+Pages of the documentation site worth reading first (sources under `docs/modules/ROOT/pages`):
+
+- [Conventions](docs/modules/ROOT/pages/conventions.adoc): frames (Android ENU to NED), quaternion direction,
+  specific-force sign, units and bias compensation.
+- [Measured performance and limits](docs/modules/ROOT/pages/performance-and-limits.adoc): every measured figure and
+  every known limit, with the test or page that records it.
+- [Migration](docs/modules/ROOT/pages/migration.adoc): classes removed while the library was simplified, and their
+  replacements.
+
 ## Installation
 
 The library will be distributed through Maven Central. **No version has been published yet**, so the snippet below
@@ -96,9 +105,11 @@ algorithm, and notifies results to a listener supplied by the application. Estim
 Euler angles) respect to NED.
 
 The library offers sensor collectors (single and synced), calibration and noise estimation, attitude estimators
-(leveling, relative gyroscope, geomagnetic, complementary and Kalman-filter based; the Kalman estimator gives absolute or relative attitude with `useMagnetometer`, and replaces the removed `KalmanRelativeAttitudeEstimator`), one 6DoF pose estimator (`LocalPoseEstimator`: pose relative
-to the start, with absolute NED/ECEF frames when an initial location is given), a drift filter for that pose (stationarity detection and zero-velocity updates in an error-state Kalman filter), and helper services (location, permissions, sensor
-availability). A sample app in `app/` runs the 3DoF attitude and 6DoF pose estimators on a device, records sensors and measures the effect of calibration.
+(leveling, relative gyroscope, geomagnetic, complementary and Kalman-filter based; the Kalman estimator gives absolute
+or relative attitude with `useMagnetometer`), one 6DoF pose estimator (`LocalPoseEstimator`: pose relative to the
+start, with absolute NED/ECEF frames when an initial location is given), a drift filter for that pose (stationarity
+detection and zero-velocity updates in an error-state Kalman filter), and helper services (location, permissions,
+sensor availability).
 
 ```kotlin
 val estimator = GeomagneticAttitudeEstimator(
@@ -113,6 +124,38 @@ estimator.start()
 // ...
 estimator.stop()
 ```
+
+## Sample app
+
+The app in `app/` has four screens behind its launcher:
+
+| Screen | What it shows |
+| --- | --- |
+| 3DoF attitude (`AttitudeActivity`) | The attitude as a rotating cube, from the Android rotation vector, the complementary filter or the Kalman filter, with the sample rate and the angle to the Android rotation vector (a distance to Android, not an error). |
+| 6DoF pose (`LocalPoseEstimatorActivity`) | The pose of `LocalPoseEstimator` as a world-fixed scene (floor grid and cubes) or a single cube, with position, velocity, stationarity, position standard deviation and time since reset. |
+| Sensor recorder (`SensorRecorderActivity`) | Records the raw sensor streams to CSV files that the library tests replay. |
+| Calibration experiment (`CalibrationExperimentActivity`) | Runs a calibrator and compares, on the same motion, Android calibrated sensors, the Android bias and the library calibration. |
+
+The attitude and pose screens can apply the calibration stored by the experiment screen.
+
+## Experimental status and measured limits
+
+**All the evidence is simulation; nothing has been validated on a device.** The figures below come from the
+ground-truth simulation tests with consumer-grade sensor errors and default settings at 50, 200 and 500 Hz; see
+[Measured performance and limits](docs/modules/ROOT/pages/performance-and-limits.adoc) for the scenarios and the
+complete list.
+
+- **3DoF attitude.** One complementary and one error-state Kalman estimator. Noise and lag against the Android
+  rotation vector are not measured on a device.
+- **6DoF pose.** Position from an IMU alone drifts within seconds. With the drift filter (on by default), a phone at
+  rest for 60 s drifts at most 1.1 cm (51 to 2499 m without it), and after a 0.5 m move and stop the position settles
+  with an error of 0.3 to 3.3 cm at 30 s (0.27 to 0.30 m with the complementary attitude source). The drift is only
+  corrected while the device is detected at rest; constant velocity cannot be detected with an IMU, slow moves can be
+  taken for rest, heading is not observable from zero-velocity updates, and every default is an unvalidated order of
+  magnitude.
+- **Calibration.** In simulation, applying a calibration result cuts the attitude error from about 5.9 to 0.7 degrees
+  and the 6DoF drift at rest to about a third. Whether it helps on a phone, whose sensors are factory calibrated, is
+  not measured.
 
 ## Contributing
 

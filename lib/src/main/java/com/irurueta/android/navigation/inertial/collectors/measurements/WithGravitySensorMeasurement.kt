@@ -18,11 +18,18 @@ package com.irurueta.android.navigation.inertial.collectors.measurements
 /**
  * Interface indicating that a [SyncedSensorMeasurement] contains a
  * [GravitySensorMeasurement].
+ * Processors and estimators that only need this sensor can accept any synced measurement
+ * implementing this interface, whatever other sensors it contains.
+ *
+ * @see "Sensor collectors" page (sensor-collectors.adoc, section "Measurements and converters") of
+ * the documentation site.
+ * @see "Conventions" page (conventions.adoc) of the documentation site.
  */
 interface WithGravitySensorMeasurement {
 
     /**
-     * Gravity measurement.
+     * Gravity measurement contained in the synced measurement, or null when it has not been
+     * set. Synced collectors reuse this instance between consecutive synced measurements.
      */
     var gravityMeasurement: GravitySensorMeasurement?
 }

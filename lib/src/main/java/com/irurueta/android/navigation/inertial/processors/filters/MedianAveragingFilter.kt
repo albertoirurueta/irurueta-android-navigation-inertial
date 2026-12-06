@@ -23,15 +23,30 @@ import kotlin.math.ceil
 import kotlin.math.min
 
 /**
- * Median averaging filter.
- * Computes median values using a filter with a length equal to:
- * ceil(1.0 / dt * timeConstant), where dt is the time interval between samples.
- * For typical default values:
- * dt = 0.02 (%0Hz) and timeConstant = 0.1.
- * Consequently FIR length is 5 samples.
+ * Moving median filter.
  *
- * @property timeConstant a constant relative to the period between consecutive samples to
- * determine the cut frequency of the low-pass filter. If not specified by default this is 0.1.
+ * The output is the median, computed independently for each axis, of the last `N` samples, where
+ * `N = ceil(timeConstant / dt)` and `dt` is the interval between the last two samples in seconds.
+ * The window length is recomputed on every sample, so the window always spans about
+ * `timeConstant` seconds whatever the sensor rate. The first filtered sample is returned
+ * unchanged, because a single sample has no median to compute.
+ *
+ * For the default values at 50 Hz (`dt` = 0.02 s, `timeConstant` = 0.1 s) the window has 5
+ * samples. Unlike a mean, the median rejects isolated spikes instead of spreading them over the
+ * window, at the cost of sorting the window on every sample. It is a non-linear filter, so it has
+ * no cutoff frequency.
+ *
+ * The filter keeps a copy of every sample in the window, so it allocates one triad per sample.
+ *
+ * @param U type of unit of the filtered triad (for example `AccelerationUnit`).
+ * @param M type of measurement of each coordinate of the triad (for example `Acceleration`).
+ * @param T type of triad being filtered (usually an `AccelerationTriad`).
+ * @param timeConstant duration of the median window, in seconds. Defaults to
+ * [AveragingFilter.DEFAULT_TIME_CONSTANT] (0.1 s).
+ * @throws IllegalArgumentException if provided time constant is zero, negative or NaN.
+ * @see AveragingFilter
+ * @see "Leveling and geomagnetic attitude" documentation page (`leveling.adoc`),
+ * section "Averaging filters"
  */
 class MedianAveragingFilter<U : Enum<*>, M : Measurement<U>, T : Triad<U, M, T>>(
     timeConstant: Double = DEFAULT_TIME_CONSTANT
@@ -53,7 +68,8 @@ class MedianAveragingFilter<U : Enum<*>, M : Measurement<U>, T : Triad<U, M, T>>
     private var windowedValues: DoubleArray? = null
 
     /**
-     * Copy constructor.
+     * Copy constructor: creates a filter with the time constant, previous timestamp and a copy of
+     * the samples of the window of the provided one.
      *
      * @param input filter instance to copy from.
      */
@@ -62,7 +78,8 @@ class MedianAveragingFilter<U : Enum<*>, M : Measurement<U>, T : Triad<U, M, T>>
     }
 
     /**
-     * Makes a deep copy from provided filter into this instance.
+     * Makes a deep copy from provided filter into this instance: time constant, previous
+     * timestamp and a copy of each sample of its window. The two filters share no state afterwards.
      *
      * @param input filter instance to copy from.
      */
@@ -76,7 +93,8 @@ class MedianAveragingFilter<U : Enum<*>, M : Measurement<U>, T : Triad<U, M, T>>
     }
 
     /**
-     * Makes a deep copy to provided filter from this instance.
+     * Makes a deep copy to provided filter from this instance: time constant, previous timestamp
+     * and a copy of each sample of the window. The two filters share no state afterwards.
      *
      * @param output filter instance to copy to.
      */
@@ -85,7 +103,8 @@ class MedianAveragingFilter<U : Enum<*>, M : Measurement<U>, T : Triad<U, M, T>>
     }
 
     /**
-     * Resets this filter to its initial state.
+     * Resets this filter to its initial state: the previous timestamp is forgotten and the window
+     * is emptied. The time constant is kept.
      */
     override fun reset() {
         super.reset()
@@ -94,13 +113,15 @@ class MedianAveragingFilter<U : Enum<*>, M : Measurement<U>, T : Triad<U, M, T>>
     }
 
     /**
-     * Internal method to be in charge of processing a single triad of measurements.
+     * Appends a copy of the sample to the window, drops the samples that exceed
+     * `ceil(timeConstant / intervalSeconds)` and stores the per-axis median of the remaining ones.
      *
-     * @param input input triad to be filtered.
-     * @param output triad containing result of filtering. This triad is used as previous filter
-     * state.
-     * @param intervalSeconds time interval between consecutive samples expressed in seconds.
-     * @return true if result is reliable, false otherwise.
+     * @param input sample to be filtered.
+     * @param output triad where the median is stored, with the unit of [input]. Its previous
+     * content is ignored. The stored samples are compared without unit conversion, so every sample
+     * must use the same unit.
+     * @param intervalSeconds time elapsed since the previous sample, in seconds.
+     * @return `true` if [output] was updated, `false` if [intervalSeconds] is not positive.
      */
     override fun process(input: T, output: T, intervalSeconds: Double): Boolean {
         if (intervalSeconds <= 0.0) {

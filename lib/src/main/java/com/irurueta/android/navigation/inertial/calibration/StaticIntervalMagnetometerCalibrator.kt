@@ -75,6 +75,9 @@ import java.util.Date
  * @property magnetometerQualityScoreMapper mapper to convert collected magnetometer measurements
  * into quality scores, based on the amount of standard deviation (the larger the variability, the
  * worse the score will be).
+ * @see "Antora page 'Calibrators' (calibrators.adoc),
+ * section 'StaticIntervalMagnetometerCalibrator'"
+ * @see "Antora page 'Calibration' (calibration.adoc)"
  */
 class StaticIntervalMagnetometerCalibrator private constructor(
     context: Context,
@@ -1162,7 +1165,8 @@ class StaticIntervalMagnetometerCalibrator private constructor(
      * Gets estimated covariance matrix for estimated magnetometer parameters or null if not
      * available.
      * When hard iron is known, diagonal elements of the covariance matrix contains variance for the
-     * following parameters (following indicated order): sx, sy, sz, mxy, mxz, myz, mzx, mzy.
+     * following parameters (following indicated order): sx, sy, sz, mxy, mxz, myx, myz, mzx,
+     * mzy.
      * When hard iron is not known, diagonal elements of the covariance matrix contains variance for
      * the following parameters (following indicated order): bx, by, bz, sx, sy, sz, mxy, mxz,
      * myx, myz, mzx, mzy.
@@ -1539,6 +1543,10 @@ class StaticIntervalMagnetometerCalibrator private constructor(
      * This is called when calibration occurs automatically when enough measurements are collected.
      * When calling [calibrate] method, pre-requisites are checked before calling this method.
      * This is executed on the solve executor and does not notify listeners.
+     *
+     * @throws NavigationException if the internal calibrator fails to solve, for instance because
+     * of numerical instability. The caller reports it as
+     * [CalibratorErrorReason.NUMERICAL_INSTABILITY_DURING_CALIBRATION].
      */
     @Throws(NavigationException::class)
     override fun internalCalibrate() {

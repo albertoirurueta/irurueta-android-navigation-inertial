@@ -72,6 +72,8 @@ import com.irurueta.units.MagneticFluxDensityUnit
  * @property generatedMagnetometerMeasurementListener listener to notify when a new magnetometer
  * calibration measurement is generated.
  * @property resetListener listener to notify when generator is restarted.
+ * @see "Antora page 'Static interval detection' (static-interval-detection.adoc),
+ * section 'From intervals to calibration measurements'"
  */
 class AccelerometerGyroscopeAndMagnetometerMeasurementGeneratorProcessor(
     var initializationStartedListener: OnInitializationStartedListener? = null,
@@ -305,8 +307,10 @@ class AccelerometerGyroscopeAndMagnetometerMeasurementGeneratorProcessor(
     }
 
     /**
-     * Gets accelerometer measurement base noise level that has been detected during initialization
-     * expressed in meters per squared second (m/s^2).
+     * Gets accelerometer measurement base noise level that has been detected during initialization.
+     * The raw value is variance based: it is the norm of the per-axis variances measured during the
+     * initialization period, so it is expressed in (m/s^2)^2, the squared unit of the sensor, and
+     * not in m/s^2. The measurement variant of this value returns its square root, in m/s^2.
      * This is only available once detector completes initialization.
      */
     override val accelerometerBaseNoiseLevel: Double?
@@ -366,8 +370,10 @@ class AccelerometerGyroscopeAndMagnetometerMeasurementGeneratorProcessor(
         }
 
     /**
-     * Gets estimated threshold to determine static/dynamic period changes expressed in meters per
-     * squared second (m/s^2).
+     * Gets estimated threshold to determine static/dynamic period changes.
+     * The raw value is variance based: it is the base noise level multiplied by the threshold
+     * factor, so it is expressed in (m/s^2)^2, the squared unit of the sensor, and not in m/s^2.
+     * The measurement variant of this value returns its square root, in m/s^2.
      * This is only available once detector completes initialization.
      */
     override val threshold: Double?
@@ -745,8 +751,9 @@ class AccelerometerGyroscopeAndMagnetometerMeasurementGeneratorProcessor(
          * level is estimated so that static and dynamic periods can be detected.
          *
          * @param processor processor that raised the event.
-         * @param baseNoiseLevel base measurement noise level expressed in meters per squared second
-         * (m/s^2).
+         * @param baseNoiseLevel accelerometer base noise level measured during initialization. It
+         * is variance based (the norm of the per-axis variances), so it is expressed in (m/s^2)^2,
+         * the squared unit of the sensor.
          */
         fun onInitializationCompleted(
             processor: AccelerometerGyroscopeAndMagnetometerMeasurementGeneratorProcessor,

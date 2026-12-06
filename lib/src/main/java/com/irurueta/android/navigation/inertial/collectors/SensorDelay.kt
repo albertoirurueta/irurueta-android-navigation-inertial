@@ -19,29 +19,38 @@ package com.irurueta.android.navigation.inertial.collectors
 import android.hardware.SensorManager
 
 /**
- * Defines the delay of a sensor between samples.
+ * Defines the delay of a sensor between samples, which selects its sampling rate.
+ *
+ * The values map to the `SensorManager.SENSOR_DELAY_*` constants. Android treats the delay as a
+ * hint: the actual rate depends on the device and can be faster or slower than requested, so
+ * algorithms must derive their time step from the timestamps of the measurements and never
+ * assume a rate.
  *
  * @property value numerical value representing sensor delay.
+ * @see "Sensor collectors" page (sensor-collectors.adoc) of the documentation site.
  */
 enum class SensorDelay(val value: Int) {
 
     /**
-     * Gets sensor data as fast as possible.
+     * Gets sensor data as fast as possible (up to about 500 Hz, depending on the device).
+     * Rates above 200 Hz require the `HIGH_SAMPLING_RATE_SENSORS` permission on SDK 31 or later.
      */
     FASTEST(SensorManager.SENSOR_DELAY_FASTEST),
 
     /**
-     * Gets sensor date at a rate suitable for games.
+     * Gets sensor data at a rate suitable for games (a requested delay of 20 ms, about 50 Hz).
      */
     GAME(SensorManager.SENSOR_DELAY_GAME),
 
     /**
-     * Gets sensor data at a rate suitable for the user interface.
+     * Gets sensor data at a rate suitable for the user interface (a requested delay of about
+     * 67 ms, about 15 Hz).
      */
     UI(SensorManager.SENSOR_DELAY_UI),
 
     /**
-     * Gets sensor data at default rate suitable for screen orientation changes.
+     * Gets sensor data at default rate suitable for screen orientation changes (a requested
+     * delay of 200 ms, about 5 Hz).
      */
     NORMAL(SensorManager.SENSOR_DELAY_NORMAL);
 

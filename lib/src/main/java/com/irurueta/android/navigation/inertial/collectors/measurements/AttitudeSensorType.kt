@@ -20,8 +20,13 @@ import android.hardware.Sensor
 
 /**
  * Indicates the attitude type supported by a rotation sensor.
+ * Both types are attitudes already fused by Android from the gyroscope and accelerometer; they
+ * differ in whether the magnetometer is used to fix the heading.
  *
  * @property value numerical value representing attitude sensor type.
+ * @see "Sensor collectors" page (sensor-collectors.adoc, section "Measurements and converters") of
+ * the documentation site.
+ * @see "Conventions" page (conventions.adoc) of the documentation site.
  */
 enum class AttitudeSensorType(val value: Int) {
     /**

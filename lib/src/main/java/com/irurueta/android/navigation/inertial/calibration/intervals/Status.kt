@@ -20,6 +20,14 @@ import com.irurueta.navigation.inertial.calibration.intervals.TriadStaticInterva
 
 /**
  * Interval detection status values.
+ *
+ * A detector goes from [IDLE] to [INITIALIZING] with its first sample, to
+ * [INITIALIZATION_COMPLETED] when the base noise level and the threshold are known, and then
+ * alternates between [STATIC_INTERVAL] and [DYNAMIC_INTERVAL] as the noise within the sliding
+ * window falls below or reaches the threshold. [FAILED] is terminal until the detector is started
+ * again.
+ *
+ * @see "Antora page 'Static interval detection' (static-interval-detection.adoc), section 'Status'"
  */
 enum class Status {
     /**
@@ -62,8 +70,11 @@ enum class Status {
     companion object {
         /**
          * Maps a [com.irurueta.navigation.inertial.calibration.intervals.TriadStaticIntervalDetector.Status] into a [Status].
+         * The upstream detector knows nothing about Android sensor accuracy, so the unreliable
+         * flag is provided separately and wins over the upstream status. A null upstream status
+         * maps to [IDLE].
          *
-         * @param status status to map from.
+         * @param status status to map from, or null when the internal detector has none yet.
          * @param unreliable when true, mapping result is always [Status.FAILED].
          * @return mapped status.
          */

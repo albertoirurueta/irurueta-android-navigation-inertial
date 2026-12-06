@@ -20,17 +20,26 @@ import com.irurueta.algebra.Matrix
 import com.irurueta.android.navigation.inertial.processors.attitude.ProcessNoiseCovarianceMethod
 
 /**
- * Better approximation to integrate continuous time process noise covariance matrix.
+ * Second order approximation of the discrete process noise covariance of the Kalman attitude
+ * filter.
  *
  * Approximates `Qd = integral(0..dt) e^(A*t) * Q * (e^(A*t))' dt` with a second order expansion
  * in `dt` (`Qd ~ Q*dt + (A*Q + Q*A')*dt^2/2`). It is cheaper than
  * [PreciseProcessNoiseCovarianceIntegrator] but only accurate for small `A*dt`; the precise method
  * (exact, Van Loan) is the default.
  *
- * @property q Continuous time process noise covariance matrix.
- * @property a Process equation matrix relating previous and predicted state in a time continuous
- * space.
+ * The approximation follows from `e^(A*t) ~ I + A*t`, dropping the `t^2` term of the integrand.
+ * Its error grows with `|A|*dt`, that is, with the angular rate and the sample interval. The
+ * instance reuses its working matrices, so it does not allocate per call and it is not
+ * thread-safe.
+ *
+ * @param q continuous time process noise covariance matrix `Q` (9x9, a power spectral density),
+ * or `null` to set it later through the property. The instance is kept, not copied.
+ * @param a continuous-time system matrix `A` (9x9, units per second), or `null` to set it later
+ * through the property. The instance is kept, not copied.
  * @throws IllegalArgumentException if provided q and a matrices are not 9x9.
+ * @see "Kalman attitude filter" documentation page (`kalman-attitude.adoc`),
+ * section "Process noise discretisation"
  */
 class BetterProcessNoiseCovarianceIntegrator(
     q: Matrix? = null,
@@ -58,18 +67,21 @@ class BetterProcessNoiseCovarianceIntegrator(
     private val qaTransposed: Matrix = Matrix(N_ROWS, N_COLUMNS)
 
     /**
-     * Gets method use to estimate process noise covariance.
+     * Method implemented by this integrator: always [ProcessNoiseCovarianceMethod.BETTER].
      */
     override val method: ProcessNoiseCovarianceMethod
         get() = ProcessNoiseCovarianceMethod.BETTER
 
     /**
-     * Computes process noise covariance as the integration of [a] and [q] during provided time
-     * interval.
+     * Computes the approximation `Qd ~ Q*dt + (A*Q + Q*A')*dt^2/2` of the discrete process noise
+     * covariance for the current [a] and [q].
      *
-     * @param timeIntervalSeconds time interval between current and last sample expressed in
-     * seconds.
-     * @param result instance where result of integration will be stored.
+     * @param timeIntervalSeconds time interval `dt` between the current and the previous sample,
+     * in seconds. Zero gives a zero matrix.
+     * @param result 9x9 instance where the discrete covariance is stored.
+     * @throws IllegalArgumentException if provided time interval is negative or result matrix is
+     * not 9x9.
+     * @throws IllegalStateException if [a] or [q] was not provided.
      */
     override fun integrate(
         timeIntervalSeconds: Double,

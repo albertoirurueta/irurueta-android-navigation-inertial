@@ -28,6 +28,17 @@ import androidx.core.content.ContextCompat
 /**
  * Service to check and request location permissions.
  *
+ * Checking a permission only needs a context. Requesting one shows a system dialog and needs an
+ * activity: the instance methods use the activity given at construction and throw
+ * [IllegalStateException] without it, while the companion functions accept any
+ * `ActivityResultCaller` (an activity or a fragment). A request registers an activity result
+ * launcher, which Android only allows before the caller is started, so requests must be made
+ * while the activity or fragment is being created.
+ *
+ * Fine location implies coarse location. Background location exists as a separate permission
+ * since SDK 29 and is requested together with a foreground one; on older versions it is
+ * considered granted whenever a foreground permission is.
+ *
  * @property activity activity where this service is instantiated from. Might not be available if
  * this is instantiated somewhere else, such as a service. When activity is available, actions
  * requiring a UI, such as requesting permission, can be used.
@@ -35,6 +46,9 @@ import androidx.core.content.ContextCompat
  * permissions only.
  * @property onLocationPermissionRequestResultListener listener to notify the result of a permission
  * request.
+ *
+ * @see LocationService
+ * @see "Getting started" page (installation.adoc, permissions) of the documentation site.
  */
 class LocationPermissionService private constructor(
     val context: Context,
@@ -96,6 +110,9 @@ class LocationPermissionService private constructor(
      * Background location permission is only supported for SDK 29 or greater.
      * For older Android versions, whenever fine or location permission is granted,
      * background location permission is also assumed to be granted as well.
+     *
+     * @return true if background location permission is available (or, before SDK 29, if fine or
+     * coarse location permission is), false otherwise.
      */
     fun hasBackgroundLocationPermission(): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -148,9 +165,11 @@ class LocationPermissionService private constructor(
      * background location permission is needed.
      * This is true if the user chooses not to be asked again about background location permission
      * and denies such permission.
+     * Before SDK 29, where background location is not a separate permission, this is true when
+     * neither fine nor coarse location permission is granted, and no activity is needed.
      *
      * @return true if a rationale should be displayed, false otherwise.
-     * @throws IllegalStateException if no activity has been provided.
+     * @throws IllegalStateException if no activity has been provided (SDK 29 or later only).
      */
     @Throws(IllegalStateException::class)
     fun shouldShowRequestBackgroundLocationPermissionRationale(): Boolean {
@@ -395,6 +414,8 @@ class LocationPermissionService private constructor(
 
     /**
      * Listener to notify the result of permission request.
+     * It is called once per request, on the main thread, when the user answers or dismisses the
+     * system permission dialog.
      */
     fun interface OnLocationPermissionRequestResultListener {
         /**

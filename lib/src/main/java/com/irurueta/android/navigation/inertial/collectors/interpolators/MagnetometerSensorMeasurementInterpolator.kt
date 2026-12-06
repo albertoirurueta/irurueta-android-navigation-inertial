@@ -19,7 +19,16 @@ package com.irurueta.android.navigation.inertial.collectors.interpolators
 import com.irurueta.android.navigation.inertial.collectors.measurements.MagnetometerSensorMeasurement
 
 /**
- * Interpolates magnetometer measurements.
+ * Interpolates magnetometer measurements at a target timestamp between two buffered samples.
+ *
+ * Each magnetic field component is interpolated linearly. The hard iron components reported by
+ * uncalibrated sensors are interpolated linearly too when both measurements have them, and are
+ * null otherwise.
+ * The accuracy, sensor type and coordinate system of the result are taken from the first
+ * measurement, and its timestamp is the target timestamp.
+ *
+ * @see "Sensor collectors" page (sensor-collectors.adoc, section "Interpolation of each sensor")
+ * of the documentation site.
  */
 class MagnetometerSensorMeasurementInterpolator() :
     SensorMeasurementInterpolator<MagnetometerSensorMeasurement>() {

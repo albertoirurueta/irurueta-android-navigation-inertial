@@ -30,10 +30,16 @@ import com.irurueta.navigation.frames.FrameType
 
 /**
  * Estimates absolute or relative attitude using Android rotation vector sensors.
- * When using an [AttitudeSensorType.ABSOLUTE_ATTITUDE], android combines accelerometer and
- * magnetometer measurements to obtain a leveled absolute attitude respect to Earth.
+ * When using an [AttitudeSensorType.ABSOLUTE_ATTITUDE], android combines accelerometer, gyroscope
+ * and magnetometer measurements to obtain a leveled absolute attitude respect to Earth.
  * When using an [AttitudeSensorType.RELATIVE_ATTITUDE], android does not use a magnetometer
  * and a leveled attitude is obtained with an arbitrary yaw angle respect to Earth.
+ *
+ * This estimator does no fusion of its own: the attitude is the one fused by Android. Each
+ * rotation vector sample is converted from the Android ENU convention to a body-to-navigation
+ * quaternion in NED coordinates (`AttitudeProcessor`) and notified, optionally together with its
+ * Euler angles and a coordinate transformation. It is the reference the other attitude
+ * estimators are compared against, and the one with the least configuration.
  *
  * Threading: estimators are driven by sensor collectors, which deliver events on their own
  * background thread, so listeners are notified on that thread and not on the main thread. Marshal
@@ -52,6 +58,8 @@ import com.irurueta.navigation.frames.FrameType
  * @property attitudeAvailableListener listener to notify when a new attitude measurement is
  * available.
  * @property accuracyChangedListener listener to notify changes in accuracy.
+ * @see "Attitude estimators" page (attitude-estimators.adoc) of the documentation site.
+ * @see "Conventions" page (conventions.adoc) of the documentation site.
  */
 class AttitudeEstimator(
     val context: Context,
@@ -112,7 +120,8 @@ class AttitudeEstimator(
     )
 
     /**
-     * Indicates whether this estimator is running or not.
+     * Indicates whether this estimator is running or not: true from a successful [start] until
+     * [stop] is called.
      */
     var running: Boolean = false
         private set
@@ -135,7 +144,8 @@ class AttitudeEstimator(
     }
 
     /**
-     * Stops this estimator.
+     * Stops this estimator and its sensor collector. It can be called when not running, and the
+     * estimator can be started again afterwards.
      */
     fun stop() {
         attitudeSensorCollector.stop()
@@ -147,7 +157,7 @@ class AttitudeEstimator(
      * Euler angles.
      *
      * @param timestamp time in nanoseconds at which the measurement was made. Each measurement
-     * wil be monotonically increasing using the same time base as
+     * will be monotonically increasing using the same time base as
      * [SystemClock.elapsedRealtimeNanos].
      * @param headingAccuracy heading accuracy expressed in radians or null if not available.
      */
@@ -189,24 +199,33 @@ class AttitudeEstimator(
 
     /**
      * Interface to notify when a new absolute or relative attitude measurement is available.
+     * It is called on the background thread of the sensor collector that drives the estimator,
+     * not on the main thread.
+     *
+     * @see "Attitude estimators" page (attitude-estimators.adoc) of the documentation site.
      */
     fun interface OnAttitudeAvailableListener {
         /**
          * Called when a new attitude measurement is available.
          *
          * @param estimator attitude estimator that raised this event.
-         * @param attitude attitude expressed in NED coordinates.
+         * @param attitude estimated attitude as a body-to-navigation quaternion expressed in NED
+         * coordinates. The instance is reused by the estimator: copy it to keep it.
          * @param timestamp time in nanoseconds at which the measurement was made. Each measurement
-         * wil be monotonically increasing using the same time base as
+         * will be monotonically increasing using the same time base as
          * [SystemClock.elapsedRealtimeNanos].
+         * @param headingAccuracy estimated heading accuracy expressed in radians as reported by
+         * Android (-1 when Android cannot estimate it), or null when the sensor does not report
+         * it.
          * @param roll roll angle expressed in radians respect to NED coordinate system. Only
          * available if [estimateEulerAngles] is true.
          * @param pitch pitch angle expressed in radians respect to NED coordinate system. Only
          * available if [estimateEulerAngles] is true.
          * @param yaw yaw angle expressed in radians respect to NED coordinate system. Only
          * available if [estimateEulerAngles] is true.
-         * @param coordinateTransformation coordinate transformation containing measured leveled
-         * geomagnetic attitude. Only available if [estimateCoordinateTransformation] is true.
+         * @param coordinateTransformation the same attitude as a body-to-navigation (NED)
+         * coordinate transformation. The instance is reused by the estimator. Only available if
+         * [estimateCoordinateTransformation] is true.
          */
         fun onAttitudeAvailable(
             estimator: AttitudeEstimator,
@@ -221,15 +240,19 @@ class AttitudeEstimator(
     }
 
     /**
-     * Interface to notify when sensor (either accelerometer, gravity or magnetometer) accuracy
-     * changes.
+     * Interface to notify when the accuracy of the rotation vector sensor in use changes.
+     * It is called on the background thread of the sensor collector that drives the estimator,
+     * not on the main thread.
+     *
+     * @see "Attitude estimators" page (attitude-estimators.adoc) of the documentation site.
      */
     fun interface OnAccuracyChangedListener {
         /**
          * Called when accuracy changes.
          *
-         * @param estimator leveled absolute attitude estimator that raised this event.
-         * @param sensorType sensor that has changed its accuracy.
+         * @param estimator attitude estimator that raised this event.
+         * @param sensorType sensor that has changed its accuracy: the absolute or relative
+         * attitude sensor selected by [attitudeSensorType].
          * @param accuracy new accuracy.
          */
         fun onAccuracyChanged(

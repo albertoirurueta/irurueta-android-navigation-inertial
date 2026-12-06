@@ -1,0 +1,430 @@
+= Pose mechanisation
+:stem: latexmath
+
+NOTE: This documentation was generated with the assistance of AI. Please report any inaccuracies.
+
+WARNING: The integration described here is exact for ideal data (see <<accuracy>>). With real sensor errors the
+position it gives is only useful for a few seconds (see <<drift>>), unless something corrects it: the zero-velocity
+updates of the xref:pose-error-state-filter.adoc[Pose error-state Kalman filter], or an external position. All the
+evidence is simulation; nothing has been measured on a device.
+
+== Problem
+
+Obtain the position and velocity of the device relative to where it started from the accelerometer alone, given the
+attitude of every sample. This is the _strapdown mechanisation_: the specific force measured in the body frame is
+rotated to a navigation frame, gravity is removed and the result is integrated twice.
+
+`LocalPoseProcessor` (package `processors.pose`) implements it in a local tangent plane. It has no sensor access and no
+attitude filter: the attitude of every sample is injected by the caller, which keeps the algorithm testable with a known
+attitude. `LocalPoseEstimator` wires it to the sensors and to an attitude source; see
+xref:pose-estimators.adoc[Pose estimators].
+
+This page covers the *pure mechanisation* (`filterSettings = null`, the default of the processor). When the processor is
+given a `PoseFilterSettings`, the same integration becomes the nominal state of an error-state Kalman filter corrected
+by zero updates; that part is on xref:pose-error-state-filter.adoc[Pose error-state Kalman filter] and
+xref:stationarity-zero-updates.adoc[Stationarity detection and zero updates].
+
+== Inputs and outputs
+
+The conventions (frames, quaternion direction, sign of the accelerometer, units, bias compensation) are those of
+xref:conventions.adoc[Conventions].
+
+[cols="2,4,2",options="header"]
+|===
+|Input
+|Meaning
+|Frame and units
+
+|`attitude`
+|Attitude of the device for the sample, a Hamilton body-to-navigation quaternion stem:[q] with rotation matrix
+stem:[C_b^n], which is what the attitude processors of this library output. It does not need to be normalised and it is
+not modified.
+|Body to NED.
+
+|`accelerometerMeasurement`
+|Specific force stem:[f_b] (`AccelerometerSensorMeasurement`). Its bias, when present, is subtracted. It is accepted in
+either convention and converted with `toNed`.
+|Device frame (ENU, as Android delivers it) or body frame (NED), m/s^2^.
+
+|`gyroscopeMeasurement`
+|Only in the four-argument `process`, and only used by the stationarity detector of the filtered mode. The pure
+mechanisation does not use it.
+|Device or body frame, rad/s.
+
+|`timestamp`
+|Time of the sample from a monotonic clock.
+|Nanoseconds.
+|===
+
+[cols="2,4,2",options="header"]
+|===
+|Output
+|Meaning
+|Frame and units
+
+|`poseTransformation`
+|Pose relative to the start: the rotation converts device coordinates into start-frame coordinates and the translation
+is the displacement from the start. The same `EuclideanTransformation3D` instance is reused by every call.
+|Start frame, ENU-style axes (z up), meters.
+
+|`getVelocity(result)`
+|Velocity of the device.
+|Start frame, ENU-style axes, m/s.
+
+|`getNedDisplacement(result)`
+|Displacement from the start position.
+|Local navigation frame (north, east, down), meters.
+
+|`getEcefFrame(result)`, `getNedFrame(result)`
+|Absolute position, velocity and attitude; only with an initial location (see <<absolute>>).
+|ECEF (meters, m/s); geodetic NED (latitude and longitude in radians, height in meters).
+
+|`timeIntervalSeconds`
+|Time between the last two processed samples; zero until two samples have been processed.
+|Seconds.
+
+|`gravityNorm`
+|Gravity norm stem:[g] used by the mechanisation (see <<gravity>>).
+|m/s^2^.
+|===
+
+`process` returns `true`, and notifies `processorListener`, when a new pose was computed. It returns `false` for the
+first sample, for a sample whose timestamp did not advance and for a sample that is not valid (see <<samples>>).
+
+== Data flow
+
+[mermaid]
+....
+flowchart TD
+    Q["Attitude q\nbody to NED, injected per sample"] --> R["Normalise\nrotation matrix C_b^n"]
+    F["Accelerometer measurement\nENU or NED"] --> N["toNed and bias compensation\nspecific force f_b"]
+    R --> A["a_n = C_b^n f_b + (0, 0, g)"]
+    N --> A
+    G["Gravity norm g\nWGS84 at the initial location\nor 9.80665 m/s2"] --> A
+    T["Timestamp"] --> D["dt from consecutive timestamps"]
+    A --> V["Velocity v\ntrapezoidal integration"]
+    D --> V
+    V --> P["Displacement d\ntrapezoidal integration"]
+    D --> P
+    R --> S["Start frame\nremove initial heading, NED to ENU axes"]
+    P --> S
+    S --> O["poseTransformation\ngetVelocity"]
+    P --> E["getNedDisplacement\ngetEcefFrame, getNedFrame"]
+....
+
+The first valid sample only initialises the state: it fixes the origin (zero displacement), sets the velocity to
+`initialVelocity`, extracts the initial heading (see <<start-frame>>) and stores its acceleration as the first end of
+the next integration interval. There is no stem:[\Delta t] yet, so `process` returns `false` and nothing is notified.
+
+== Frames
+
+[cols="1,4",options="header"]
+|===
+|Frame
+|Definition
+
+|Device
+|Android device frame: x to the right of the screen, y to its top, z out of the screen. Android reports the
+accelerometer in this frame.
+
+|Body stem:[b]
+|The device frame with NED-style axes (x and y swapped, z negated), as produced by
+`AccelerometerSensorMeasurement.toNed`. The processor accepts measurements in either convention and converts them.
+
+|Local navigation stem:[n]
+|North, East, Down axes whose origin is fixed at the position of the first processed sample (Groves section 2.1.3). It
+does not move with the device. Velocity and displacement are integrated in this frame; `getNedDisplacement` returns the
+displacement in it.
+
+|Start stem:[s]
+|Origin at the start position, gravity aligned, with its heading equal to the heading of the device at the first sample.
+The public pose (`poseTransformation`) and velocity (`getVelocity`) are expressed in this frame with ENU-style axes
+(z up), which is what a renderer expects. For a device that starts lying flat it is the device frame of the first
+sample.
+
+|Geodetic NED and ECEF
+|Absolute frames derived on request from the local state when an initial location is configured (`getNedFrame`,
+`getEcefFrame`); see <<absolute>>.
+|===
+
+== Equations
+
+=== Acceleration in the navigation frame
+
+The accelerometer measures the specific force stem:[f_b], not the acceleration: at rest it reads the reaction to gravity,
+so stem:[C_b^n f_b] is stem:[-g] on the down axis (Groves eq. 5.100). With stem:[g] the gravity norm, the acceleration of
+the device in the navigation frame is (Groves eq. 5.53 without the Earth-rotation and transport-rate terms):
+
+[stem]
+++++
+a_n = C_b^n (f_b - b_a) + \begin{bmatrix} 0 \\ 0 \\ g \end{bmatrix}
+++++
+
+which is zero at rest. stem:[b_a] is the accelerometer bias estimated by the filter; it is zero in the pure
+mechanisation. Before that, the measurement is compensated in one of two ways:
+
+* by default, the bias an uncalibrated accelerometer measurement carries is subtracted (Android defines
+  `uncalibrated = calibrated + bias`);
+* when `measurementCorrector` is set, the `MeasurementCorrector` replaces that bias with the calibrated bias, scale and
+  cross-coupling; see xref:calibration-application.adoc[Applying a calibration].
+
+=== Trapezoidal integration
+
+With stem:[\Delta t] the time between two consecutive samples (derived from the timestamps, never a constant),
+stem:[v] the velocity and stem:[d] the displacement from the start:
+
+[stem]
+++++
+v_k = v_{k-1} + \tfrac{1}{2}\,(a_{k-1} + a_k)\,\Delta t, \qquad
+d_k = d_{k-1} + \tfrac{1}{2}\,(v_{k-1} + v_k)\,\Delta t
+++++
+
+The velocity is never scaled or clamped: besides the integration, only the feedback of a Kalman update changes it. The
+trapezoidal rule uses the acceleration at both ends of the interval, so its error is second order in
+stem:[\Delta t]. The former processors used the rectangular rule, which lags by half a sample.
+
+The initial conditions are stem:[d_0 = 0] and stem:[v_0] equal to `initialVelocity` (north, east, down, m/s; zero by
+default). An error in stem:[v_0] grows linearly into the position.
+
+[#gravity]
+=== Gravity
+
+The gravity norm stem:[g] is evaluated once, when the processor is created:
+
+* with the WGS84 gravity model (`NEDGravityEstimator`, Groves eq. 2.134 to 2.139) at the latitude and height of the
+  initial location, when one is given;
+* otherwise the standard gravity 9.80665 m/s^2^.
+
+It always points along the down axis of the navigation frame and it is rotated by the attitude the processor already
+has. There is no low-pass gravity filter (which lagged behind the motion) and the gravity model is never evaluated at
+latitude 0 by default. The value is exposed as `gravityNorm`. Gravity varies by 0.5 % between the equator and the poles
+(9.780 to 9.832 m/s^2^); an error of 0.01 m/s^2^ in stem:[g] is a vertical error of 0.5 m after 10 s, so give a
+location when one is known.
+
+[#start-frame]
+=== Start frame: quaternion heading removal
+
+The pose is published relative to the heading the device had at the first sample. That heading is the _twist_ about the
+down axis of the first attitude stem:[q_0 = (a, b, c, d)] (swing-twist decomposition):
+
+[stem]
+++++
+q_h = \frac{(a,\, 0,\, 0,\, d)}{\sqrt{a^2 + d^2}}
+++++
+
+and the published pose is
+
+[stem]
+++++
+\text{rotation} = q_h^{-1} \otimes q, \qquad \text{translation} = R(q_h)^T\, d
+++++
+
+both converted from NED-style to ENU-style axes with `ENUtoNEDConverter`. The velocity is rotated the same way. At the
+first sample the rotation contains only the tilt of the device (no rotation about the vertical) and the translation is
+zero.
+
+*Singularity.* The twist is undefined when stem:[a^2 + d^2 = 0], which only happens when the device is exactly face down
+(a rotation of 180° about a horizontal axis). When stem:[a^2 + d^2 < 10^{-12}] the heading falls back to zero, so the
+start frame is aligned with north. Unlike the Euler angles used before, the decomposition is well defined with the phone
+upright (pitch of ±90°), which is the usual way of holding it.
+
+[#absolute]
+=== Absolute NED and ECEF frames
+
+When an initial location is configured, the local state is mapped to ECEF with the navigation-to-ECEF rotation
+stem:[C_n^e] evaluated at the start position (Groves eq. 2.150), with stem:[p_0^e] the ECEF position of the initial
+location:
+
+[stem]
+++++
+p^e = p_0^e + C_n^e\, d, \qquad v^e = C_n^e\, v, \qquad C_b^e = C_n^e\, C_b^n
+++++
+
+`getEcefFrame(result)` returns that frame. `getNedFrame(result)` converts it to a geodetic NED frame (latitude and
+longitude in radians, height in meters, velocity and attitude with respect to the north, east and down directions at
+the current position). Both return `false`, leaving the result untouched, when there is no initial location. Before any
+sample is processed the frame is at the initial location with `initialVelocity` and an identity body-to-navigation
+attitude. This is a derivation of the single local state, not a second navigation pipeline.
+
+The initial `Location` is copied at construction. It is never modified, later changes made to it by the caller have no
+effect, and the estimated (drifted) position is never written back into it.
+
+[#parameters]
+== Parameters
+
+Everything is set at construction except `measurementCorrector` and `processorListener`, which are properties.
+
+[cols="2,3,1,3,2",options="header"]
+|===
+|Parameter
+|Meaning
+|Default
+|Effect
+|Where it is set
+
+|`initialLocation`
+|Location of the device at the first sample.
+|`null`
+|Only used to evaluate gravity (WGS84 instead of standard gravity) and to derive the absolute frames. Copied.
+|Constructor.
+
+|`initialVelocity`
+|Velocity of the device at the first sample, in the local navigation frame (north, east, down), m/s.
+|Zero (`NEDVelocity()`)
+|Starting value of the velocity integration for every run. The instance is copied at construction. Leave it at zero
+unless the device is known to be moving when the estimation starts: an error here grows linearly into the position.
+|Constructor.
+
+|`processorListener`
+|`OnProcessedListener` notified with the new pose.
+|`null`
+|Called by `process`, on the calling thread, every time it returns `true`. The pose instance is reused.
+|Constructor or property.
+
+|`filterSettings`
+|`PoseFilterSettings` of the error-state filter and its zero updates.
+|`null`
+|`null` runs the pure mechanisation of this page; a value enables the filtered mode. See
+xref:pose-error-state-filter.adoc[Pose error-state Kalman filter].
+|Constructor.
+
+|`stationarityDetectorSettings`
+|Settings of the detector that triggers the zero updates.
+|`StationarityDetectorSettings()`
+|Only used with the filter. When they carry neither a gravity norm nor a location, their gravity norm is set to
+`gravityNorm`, so that the detector and the mechanisation agree on gravity. See
+xref:stationarity-zero-updates.adoc[Stationarity detection and zero updates].
+|Constructor.
+
+|`measurementCorrector`
+|`MeasurementCorrector` with the calibrated parameters of the accelerometer and the gyroscope.
+|`null`
+|`null` compensates only the bias Android reports. It takes effect from the next processed sample: set it before the
+first sample, or call `reset()` afterwards, so that a run does not mix both compensations.
+|Property.
+
+|`gyroscopeMeasurement`
+|Argument of the four-argument `process`.
+|None in the three-argument overload
+|Only used by the stationarity detector. Without it the filtered mode still propagates the covariance, but the sample
+counts as not stationary and no zero update is applied.
+|Per call.
+|===
+
+Two constants are not tunable: the standard gravity used without a location, 9.80665 m/s^2^, and the threshold
+10^-12^ on the squared norm below which an attitude is rejected and below which the initial heading is taken as
+undefined.
+
+[#samples]
+=== Invalid samples, gaps and reset
+
+* A sample whose timestamp is not greater than the previous one is ignored and leaves the state unchanged.
+* A sample whose attitude is not finite or has zero norm, or whose specific force is not finite, is ignored: `process`
+  returns `false` and the state is left unchanged, so one bad sample cannot turn the pose into NaN. If it is the first
+  sample, the processor waits for the next valid one to start.
+* There is no limit on stem:[\Delta t]: the next valid sample after a gap is integrated over the whole gap, with the
+  acceleration at both ends of it.
+* `reset()` discards the timestamp, the attitude, the initial heading, the velocity and the displacement, so the next
+  sample starts again at the configured initial location with `initialVelocity`; the pose becomes the identity. With the
+  filter it also restores the initial covariance, empties the detector window and discards the bias estimates and the
+  attitude correction.
+
+== Usage
+
+[source,kotlin]
+----
+// pure mechanisation
+val processor = LocalPoseProcessor(initialLocation = location)
+// for every sample; returns false for the first one and when the timestamp did not advance
+if (processor.process(nedAttitude, accelerometerMeasurement, timestampNanoseconds)) {
+    val pose = processor.poseTransformation
+}
+
+// with the drift filter: give the gyroscope measurement too, the stationarity detector needs it
+val filtered = LocalPoseProcessor(initialLocation = location, filterSettings = PoseFilterSettings())
+filtered.process(nedAttitude, accelerometerMeasurement, gyroscopeMeasurement, timestampNanoseconds)
+----
+
+`LocalPoseProcessor` is not thread-safe (call every method from the same thread) and allocates nothing per sample.
+
+[#accuracy]
+== Integration result for ideal data
+
+This section is the accuracy of the integration alone, on *ideal* simulated data, with the true attitude and without the
+filter. The drift with sensor errors, with and without the filter, is in
+xref:stationarity-zero-updates.adoc#drift[Measured drift (simulation)]; the result with the attitude of each fused
+source is in xref:pose-estimators.adoc#accuracy[Pose estimators].
+
+`PoseScenariosTest` (see xref:simulation-tests.adoc[Simulation tests]) runs the processor for 10 s at 50, 200 and 500 Hz
+on ideal simulated data from five start attitudes (flat, upright portrait, yaw 90°, upright and yaw 90°, and one with
+distinct yaw, pitch and roll), comparing the displacement with the truth at every sample in the local NED frame and in
+the start frame.
+
+* *True attitude.* The position error stays below 1 cm (the acceptance criterion of issue #16) at every sample, for every
+  start attitude and rate. The worst case is 0.111 mm, for a translation on three axes while the device rotates at 50 Hz
+  (0.007 mm at 200 Hz and 0.001 mm at 500 Hz, the second-order error of the trapezoidal rule). A static device stays
+  within 0.009 mm and a 1 m translation and return within 0.026 mm.
+* *Restart.* After drifting more than 1 m with an injected accelerometer bias, `reset()` returns the displacement to
+  exactly zero and `getNedFrame` to the configured latitude, longitude and height.
+
+These figures are simulation only; the integration is not measured on a device.
+
+[#drift]
+== Drift without a filter
+
+Position is a double integration, so every error grows with time:
+
+[cols="2,2,2",options="header"]
+|===
+|Error source
+|Position error
+|After 10 s
+
+|Tilt error stem:[\delta\theta]
+|stem:[\tfrac{1}{2}\, g \sin(\delta\theta)\, t^2]
+|0.85 m for 0.1°
+
+|Accelerometer bias stem:[b]
+|stem:[\tfrac{1}{2}\, b\, t^2]
+|2 m for 0.04 m/s^2^
+
+|Initial velocity error stem:[\delta v]
+|stem:[\delta v\, t]
+|1 m for 0.1 m/s
+|===
+
+The pure mechanisation has no way to observe these errors. In simulation with consumer-grade sensor errors
+(accelerometer bias 0.05 m/s^2^, gyroscope bias 0.5 °/s, noise), at 50, 200 and 500 Hz, the unfiltered position error
+is 51 to 2499 m after 60 s at rest and 5 to 373 m at 30 s for a 0.5 m move and stop; see
+xref:stationarity-zero-updates.adoc#drift[Measured drift (simulation)] for the same scenarios with the filter. On a
+device the drift is not measured.
+
+[#limits]
+== Assumptions and limits
+
+* *Flat earth.* The navigation frame is a tangent plane fixed at the start. Earth rotation (Coriolis) and transport rate
+  are ignored: about 10^-4^ m/s^2^ at walking speed, two orders of magnitude below the accelerometer bias of a phone. The
+  derived absolute frames use stem:[C_n^e] at the start, so the curvature of the Earth adds a height error of
+  stem:[d^2 / 2R] (0.8 mm at 100 m from the start). The pipeline is meant for displacements of tens of meters, not for
+  vehicle navigation.
+* *Constant gravity.* The norm is evaluated once and the direction is the down axis of the tangent plane.
+* *The attitude is trusted.* A tilt error stem:[\delta\theta] of the injected attitude leaks stem:[g \sin\delta\theta]
+  of gravity into the horizontal acceleration, which is then integrated twice (see <<drift>>). A heading error rotates
+  the measured acceleration and therefore the trajectory.
+* *No error is observed.* Bias, tilt and initial-velocity errors grow without bound; only the filtered mode corrects
+  them, and only while the device is detected at rest.
+* *Face down start.* The initial heading falls back to zero (see <<start-frame>>).
+* *Gaps.* A long gap between samples is integrated as one trapezoid, whatever happened in between.
+* *Not validated on a device.* Every number on this page comes from simulation.
+
+== References
+
+* P. D. Groves, _Principles of GNSS, Inertial, and Multisensor Integrated Navigation Systems_, 2nd ed.: section 2.1.3
+  (local navigation frame), section 2.5 (frame transformations, eq. 2.150 for stem:[C_n^e]), eq. 2.134 to 2.139 (gravity
+  model), sections 5.3 and 5.4 (navigation equations, eq. 5.53) and section 5.6.2 (eq. 5.100).
+* The swing-twist decomposition of a quaternion: P. Dobrowolski, "Swing-twist decomposition in Clifford algebra", 2015,
+  https://arxiv.org/abs/1506.05481.
+* xref:conventions.adoc[Conventions], xref:pose-estimators.adoc[Pose estimators],
+  xref:pose-error-state-filter.adoc[Pose error-state Kalman filter],
+  xref:stationarity-zero-updates.adoc[Stationarity detection and zero updates] and
+  xref:simulation-tests.adoc[Simulation tests].

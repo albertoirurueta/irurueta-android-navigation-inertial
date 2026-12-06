@@ -97,6 +97,8 @@ private fun zeroMatrix(): Matrix = Matrix(MATRIX_ROWS, MATRIX_ROWS)
  * uncalibrated type includes the bias Android removes in the calibrated type, so the parameters are
  * only valid for measurements of this same type (see [CalibrationResult.requireSensorTypes]).
  * @throws IllegalArgumentException if any value is not finite or `ma` is not 3x3.
+ * @see "Antora page 'Applying a calibration' (calibration-application.adoc)"
+ * @see "Antora page 'Calibration' (calibration.adoc), section 'Results'"
  */
 class AccelerometerCalibration(
     val biasX: Double = 0.0,
@@ -176,6 +178,8 @@ class AccelerometerCalibration(
  * uncalibrated type includes the bias Android removes in the calibrated type, so the parameters are
  * only valid for measurements of this same type (see [CalibrationResult.requireSensorTypes]).
  * @throws IllegalArgumentException if any value is not finite or a matrix is not 3x3.
+ * @see "Antora page 'Applying a calibration' (calibration-application.adoc)"
+ * @see "Antora page 'Calibration' (calibration.adoc), section 'Results'"
  */
 class GyroscopeCalibration(
     val biasX: Double = 0.0,
@@ -276,6 +280,8 @@ class GyroscopeCalibration(
  * uncalibrated type includes the bias Android removes in the calibrated type, so the parameters are
  * only valid for measurements of this same type (see [CalibrationResult.requireSensorTypes]).
  * @throws IllegalArgumentException if any value is not finite or `mm` is not 3x3.
+ * @see "Antora page 'Applying a calibration' (calibration-application.adoc)"
+ * @see "Antora page 'Calibration' (calibration.adoc), section 'Results'"
  */
 class MagnetometerCalibration(
     val hardIronX: Double = 0.0,
@@ -358,6 +364,8 @@ class MagnetometerCalibration(
  * be finite when present.
  * @property noise estimated sensor noise, if available.
  * @throws IllegalArgumentException if `temperatureCelsius` is not finite.
+ * @see "Antora page 'Applying a calibration' (calibration-application.adoc)"
+ * @see "Antora page 'Calibration' (calibration.adoc), section 'Results'"
  */
 data class CalibrationResult(
     val accelerometer: AccelerometerCalibration? = null,

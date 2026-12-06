@@ -100,6 +100,9 @@ import com.irurueta.android.navigation.inertial.calibration.noise.GyroscopeNoise
  * @property minimumDwellNanoseconds time during which every test must pass without interruption
  * before the stationary state is entered, in nanoseconds. Must not be negative.
  * @throws IllegalArgumentException if any value is out of the range stated above.
+ * @see StationarityDetector
+ * @see "Stationarity detection and zero updates" documentation page
+ * (`stationarity-zero-updates.adoc`), section "Settings and their effect"
  */
 data class StationarityDetectorSettings(
     val location: Location? = null,

@@ -17,21 +17,29 @@
 package com.irurueta.android.navigation.inertial.calibration.noise
 
 /**
- * Mode to use to stop the an estimator.
+ * Condition that completes a noise or norm estimation.
+ *
+ * It is checked after each processed sample. The duration is measured with the sensor timestamps
+ * (time elapsed between the first and the current sample), not with a clock, so an estimation
+ * whose sensor stops delivering samples never completes on its own and must be stopped.
+ *
+ * @see "Antora page 'Noise estimation' (noise-estimation.adoc), section 'Stopping: StopMode'"
  */
 enum class StopMode {
     /**
-     * Takes into account maximum number of samples to be processed only.
+     * Completes when the number of processed samples reaches the configured maximum number of
+     * samples; the maximum duration is ignored.
      */
     MAX_SAMPLES_ONLY,
 
     /**
-     * Takes into account maximum duration to take measurements only.
+     * Completes when the time elapsed between the first and the current sample reaches the
+     * configured maximum duration; the maximum number of samples is ignored.
      */
     MAX_DURATION_ONLY,
 
     /**
-     * Takes into account maximum number of samples to be processed or maximum duration,
+     * Completes when either the maximum number of samples or the maximum duration is reached,
      * whichever comes first.
      */
     MAX_SAMPLES_OR_DURATION

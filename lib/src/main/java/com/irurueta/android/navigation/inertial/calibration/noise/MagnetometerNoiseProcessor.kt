@@ -22,6 +22,30 @@ import com.irurueta.navigation.inertial.calibration.noise.AccumulatedMagneticFlu
 import com.irurueta.units.MagneticFluxDensity
 import com.irurueta.units.MagneticFluxDensityUnit
 
+/**
+ * Processes magnetometer noise.
+ * This processor takes a given number of magnetometer measurements during a given duration of time
+ * to estimate magnetometer measurements average, standard deviation and variance, as well as
+ * average time interval between measurements.
+ * To be able to measure magnetometer noise, device should remain static and away from changing
+ * magnetic fields so that average magnetometer measurements are constant and their standard
+ * deviations reflect actual sensor noise.
+ * Measurements are converted from device ENU coordinates to local plane NED coordinates before
+ * they are accumulated, so every x-y-z result refers to NED body coordinates, and values are
+ * expressed in Teslas (T).
+ * This processor does not access the sensor: it is fed with measurements and is the pure
+ * algorithm used by [MagnetometerNoiseEstimator].
+ *
+ * @param maxSamples Maximum number of samples to take into account before completion. This is
+ * only taken into account if using either [StopMode.MAX_SAMPLES_ONLY] or
+ * [StopMode.MAX_SAMPLES_OR_DURATION].
+ * @param maxDurationMillis Maximum duration expressed in milliseconds to take into account
+ * before completion. This is only taken into account if using either
+ * [StopMode.MAX_DURATION_ONLY] or [StopMode.MAX_SAMPLES_OR_DURATION].
+ * @param stopMode Determines when this processor will consider its estimation completed.
+ * @throws IllegalArgumentException when either [maxSamples] or [maxDurationMillis] is negative.
+ * @see "Antora page 'Noise estimation' (noise-estimation.adoc)"
+ */
 class MagnetometerNoiseProcessor(
     maxSamples: Int = DEFAULT_MAX_SAMPLES,
     maxDurationMillis: Long = DEFAULT_MAX_DURATION_MILLIS,

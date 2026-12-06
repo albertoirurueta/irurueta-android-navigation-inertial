@@ -76,7 +76,7 @@ import kotlin.math.sqrt
  * With `q` the body-to-navigation attitude (Hamilton quaternion, `C_b^n` as a matrix), `f_b` the
  * specific force measured by the accelerometer, `b_a` the estimated accelerometer bias (zero in
  * the pure mechanisation) and `g` the gravity norm, the acceleration in the navigation frame is
- * (Groves eq. 5.46 without the Earth-rotation and transport-rate terms)
+ * (Groves eq. 5.53 without the Earth-rotation and transport-rate terms)
  *
  * ```
  * a_n = C_b^n (f_b − b_a) + [0, 0, g]
@@ -234,7 +234,7 @@ import kotlin.math.sqrt
  * ## References
  *
  * P. D. Groves, *Principles of GNSS, Inertial, and Multisensor Integrated Navigation Systems*,
- * 2nd ed.: section 2.2 (frame transformations, eq. 2.150 for `C_n^e`), sections 5.3 and 5.4
+ * 2nd ed.: section 2.5 (frame transformations, eq. 2.150 for `C_n^e`), sections 5.3 and 5.4
  * (navigation equations in the Earth and local navigation frames), section 14.2 (error-state
  * system model, eq. 14.63 to 14.84) and section 15.3 (zero updates, eq. 15.26 to 15.33).
  *
@@ -252,6 +252,10 @@ import kotlin.math.sqrt
  * @property filterSettings tuning of the error-state Kalman filter and of its zero updates, or
  * `null` (the default) to run the pure mechanisation with no filter, no stationarity detection
  * and no corrections.
+ * @see "Pose mechanisation" documentation page (`pose-mechanisation.adoc`)
+ * @see "Pose error-state Kalman filter" documentation page (`pose-error-state-filter.adoc`)
+ * @see "Stationarity detection and zero updates" documentation page
+ * (`stationarity-zero-updates.adoc`)
  */
 class LocalPoseProcessor(
     initialLocation: Location? = null,
@@ -726,7 +730,8 @@ class LocalPoseProcessor(
      * Gets the gyroscope bias `b_g` estimated by the filter, in rad/s. For this processor it is
      * the drift rate of the injected attitude (see the class documentation): the gyroscope bias
      * when that attitude is the plain integration of the gyroscope, about zero on the observable
-     * axes for a fused attitude. The component about the vertical is weakly observable.
+     * axes for a fused attitude. The component about the vertical is not observable from
+     * zero-velocity updates, so it is not meaningful.
      *
      * The bias is resolved in the body frame with NED-style axes; in Android device axes it is
      * `(y, x, −z)` of the stored values. It is zero in the pure mechanisation and after [reset].
