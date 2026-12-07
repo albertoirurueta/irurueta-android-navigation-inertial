@@ -17,8 +17,9 @@ xref:migration.adoc[Migration]). The building blocks live in `processors.attitud
 * The nominal state is the body-to-NED Hamilton quaternion stem:[q] with rotation matrix stem:[C = C(q)]. Android reports
   sensors in the device frame with an ENU world frame; the library converts to NED (swap x and y, negate z).
 * The accelerometer measures specific force. At rest it reads the reaction to gravity, which is stem:[-g] on the NED down
-  axis (Groves, eq. 5.100), so the reference vector is stem:[[0, 0, -g]^T]. Some papers (Suh) model it as stem:[+g]; the sign
-  matters when porting formulas.
+  axis (Groves, eq. 5.100), so the reference vector is stem:[[0, 0, -g]^T]. Suh (2010), as implemented by Bisogni (see
+  <<sources>>), models it as stem:[+g]. Both give the same attitude correction, and the accelerometer-bias state has the
+  opposite sign (see <<deliberate-differences>>). The sign matters when porting formulas.
 * Timestamps are nanoseconds, acceleration m/s^2^, angular speed rad/s. Android reports the magnetometer in µT; the
   processor converts it to tesla at its input and the reference field (World Magnetic Model) is in tesla. A measurement in
   the wrong unit is rejected by the norm gate rather than used.
@@ -167,6 +168,7 @@ flowchart TD
     O --> LI["Listener"]
 ....
 
+[[prediction]]
 === 1. Prediction
 
 A gyroscope sample is a rotation of the body frame, so the increment multiplies on the *right* (Groves, eq. 5.7):
@@ -219,7 +221,8 @@ which makes the prediction behave the same at 50 Hz and at 500 Hz. `ProcessNoise
 stem:[M = \begin{bmatrix} -A & Q_c \\ 0 & A^T \end{bmatrix} \Delta t] is stem:[\begin{bmatrix} F_1 & G \\ 0 & F_2 \end{bmatrix}]
 with stem:[Q_d = F_2^T G]. One exponential per call, exact and well conditioned for the 1 ms to 10 ms intervals of
 100 Hz to 1 kHz sensors (the previous numerical quadrature with a relative stopping criterion was not). `BETTER`
-(`BetterProcessNoiseCovarianceIntegrator`) is a second order approximation, stem:[Q_d \approx Q_c \Delta t + \tfrac{1}{2}(A Q_c + Q_c A^T)\Delta t^2].
+(`BetterProcessNoiseCovarianceIntegrator`) is a second order approximation, stem:[Q_d \approx Q_c \Delta t + \tfrac{1}{2}(A Q_c + Q_c A^T)\Delta t^2]
+(eq. 16b; see <<deliberate-differences>> for its stem:[\Delta t^2] factor).
 The approximated phi and noise integrators of earlier versions were removed (see xref:migration.adoc[Migration]). A non positive or non finite stem:[\Delta t] makes the prediction a
 no-op.
 
@@ -246,6 +249,7 @@ Sabatini's (`SuhExternalAccelerationCovarianceMatrixEstimator`, `SabatiniExterna
 the gain drops while the device accelerates (`ZEROES` disables the estimation). The gain is stem:[K = P^- H_a^T S^{-1}], and the covariance is updated in Joseph
 form (valid for any gain) with the same scaled measurement covariance. The two factors of stem:[s] are described below.
 
+[[rate-scaling]]
 ==== Rate scaling of the measurement covariance
 
 [stem]
@@ -329,7 +333,8 @@ z_m = y_m - C \, m_n, \qquad H_m = \begin{bmatrix} 2 \left[ C m_n \right]_\times
   within the tolerance of the reference dip, otherwise the measurement is not used.
 * *Yaw-only gain* (`useYawOnlyMagnetometerGain`, the corrector's `yawOnlyGain`, default on): the measurement matrix is
   multiplied by stem:[r_3 r_3^T], with stem:[r_3 = C [0, 0, 1]^T] the NED down axis in body coordinates, so the magnetometer can
-  only rotate the attitude about the vertical and a magnetic disturbance can never tilt it.
+  only rotate the attitude about the vertical and a magnetic disturbance can never tilt it. Restricting stem:[H_m] instead of
+  projecting the gain is a deliberate difference from Suh (see <<deliberate-differences>>).
 * *Innovation gate with noise inflation.* A disturbance can keep the norm and the dip of the field and still rotate it
   horizontally, which the two gates above cannot see. As for the accelerometer, when the squared Mahalanobis distance of
   the residual, stem:[d^2 = r_m^T S_m^{-1} r_m] with stem:[S_m = H_m P H_m^T + R_m], exceeds 11.34 (chi-squared, 3 degrees
@@ -507,22 +512,182 @@ xref:simulation-tests.adoc[Simulation tests] for the benchmark against the other
 `AttitudeScenariosTest` adds the slow translation errors quoted in <<limits>> and the noise at rest with typical phone
 sensor errors, 0.03° to 0.24° depending on the mode and rate (limit 1°).
 
-== Sources and the Suh decision
+[[suh-equations]]
+== Equations of Suh (2010)
 
-The filter structure is Suh's indirect Kalman filter with adaptive estimation of external acceleration (the nominal quaternion,
-the 9 element error state, the Suh and Sabatini estimators of the external acceleration covariance). The magnetometer
-restriction to the heading (yaw-only gain), the stem:[Q_d = Q_c \Delta t] discretisation and the default noise values follow *Dang
-and Suh 2021* (Sensors 21(10), PMC8156317). *Suh's original paper (2010) was not consulted*, so neither the code nor this
-page cites its equation numbers: the method is implemented as restated by Dang and Suh, and the values that are not in
-Dang and Suh were chosen and validated by the simulation scenarios instead. Anything that is not in these references (the
-gates, the innovation inflation of both correctors, the rate scaling of the accelerometer covariance, the restriction of
-the gain and the covariance in relative mode, the conditioning of stem:[P], the bias priors and random walks, the leveling
-initialisation and its gate, the reset on timestamp gaps) is an engineering addition of this library.
+The filter structure is Suh's indirect Kalman filter with adaptive estimation of external acceleration. The table maps
+each step to its equation numbers in Suh (2010). The numbers are the ones L. Bisogni's open implementation cites in
+every step (see <<sources>>); the paper itself was not available, so they were taken from that implementation and not
+read from the paper. "post-9" means the unnumbered expression after eq. 9, and so on.
+
+[cols="3,2,3",options="header"]
+|===
+|Step |Suh (2010) eq. |Library class
+
+|Rotation matrix stem:[C] from the quaternion
+|1
+|all correctors
+
+|Gravity and magnetic references stem:[\tilde{g}], stem:[\tilde{m}]
+|post-3
+|`KalmanAccelerometerCorrector`, `KalmanMagnetometerCorrector`
+
+|Error quaternion stem:[[1; q_e\]], multiplicative injection
+|5, 6
+|`KalmanAbsoluteAttitudeProcessor` (injection)
+
+|System matrix stem:[A = [-[\omega\]_\times, -\tfrac{1}{2}I, 0; 0; 0\]]
+|post-9
+|`KalmanGyroscopePredictor`
+
+|Continuous process noise stem:[Q_c = \operatorname{blkdiag}(\tfrac{1}{4}R_g, Q_{bg}, Q_{ba})]
+|post-10 / pre-11
+|`KalmanGyroscopePredictor`
+
+|Exact stem:[\Phi] and stem:[Q_d] (matrix exponential and its integral)
+|post-15
+|`PrecisePhiMatrixEstimator`, `PreciseProcessNoiseCovarianceIntegrator` (both defaults)
+
+|Approximate stem:[\Phi = I + A\Delta t + \tfrac{1}{2}A^2\Delta t^2]
+|16a
+|Not offered: `PhiMatrixEstimator` creates only the exact estimator (`PhiMatrixMethod.PRECISE`)
+
+|Approximate stem:[Q_d]
+|16b
+|`BetterProcessNoiseCovarianceIntegrator` (only with `ProcessNoiseCovarianceMethod.BETTER`)
+
+|State and covariance prediction
+|17a, 17b
+|`KalmanGyroscopePredictor`
+
+|Third order quaternion integration
+|18
+|`SuhQuaternionStepIntegrator` of the upstream `irurueta-navigation-inertial` (`SUH`, not the default and not
+recommended, see <<prediction>>)
+
+|Accelerometer update (gain, residual, state, Joseph covariance, stem:[H_a], stem:[z_a])
+|19a–19e
+|`KalmanAccelerometerCorrector`
+
+|Attitude injection, normalisation, reset of stem:[q_e]
+|20a–20d
+|`KalmanAbsoluteAttitudeProcessor`
+
+|Magnetometer update (attitude block stem:[P_m], gain stem:[K_m], residual, Joseph covariance)
+|21a–21d
+|`KalmanMagnetometerCorrector`
+
+|Yaw-only stem:[r_3 = C [0, 0, 1\]^T], stem:[H_m], stem:[z_m]
+|22a–22c
+|`KalmanMagnetometerCorrector` (see <<deliberate-differences>>)
+
+|Residual covariance stem:[U], predicted stem:[\mu_i], mode test, stem:[\hat{Q}_{ab}]
+|30, post-32, pre-34, 34, 35
+|`SuhExternalAccelerationCovarianceMatrixEstimator`
+
+|stem:[M_1 = 3], stem:[M_2 = 2], stem:[\gamma = 0.1]
+|36
+|`SuhExternalAccelerationCovarianceMatrixEstimator` (companion constants)
+
+|Sabatini norm-based stem:[\hat{Q}_{ab}] (stem:[s = 10], stem:[\varepsilon = 0.25] m/s^2^)
+|37
+|`SabatiniExternalAccelerationCovarianceMatrixEstimator`
+|===
+
+The unit tests pin each of the four items checked in issue #32 to the cited equations:
+`KalmanAccelerometerCorrectorTest.correct_whenSuhPositiveGravityModel_givesSameAttitudeCorrection` (sign),
+`KalmanMagnetometerCorrectorTest.correct_whenYawOnly_matchesRestrictedObservationModel` and
+`correct_whenYawOnly_differsFromSuhGainProjection` (yaw-only update),
+`SuhExternalAccelerationCovarianceMatrixEstimatorTest.estimate_matchesEigenDecompositionReference` (external acceleration),
+and `KalmanGyroscopePredictorTest.continuousProcessNoise_matchesSuhPost10` with
+`BetterProcessNoiseCovarianceIntegratorTest.integrate_isFirstOrderIntegralOfPost15` (process noise).
+
+[[deliberate-differences]]
+== Deliberate differences
+
+None of the differences below is a bug in the library. Each one is either equivalent to the reference or a deliberate
+library choice.
+
+. *Yaw-only magnetometer update (eqs. 21b, 22a).* Suh projects the gain, stem:[K_m = (r_3 r_3^T \oplus 0) P_m H_m^T S_m^{-1}],
+  and keeps the unrestricted stem:[H_m] in stem:[S_m] and in the Joseph update. The library restricts the observation model
+  instead, stem:[H_m \leftarrow [2[C m_n\]_\times r_3 r_3^T, 0, 0\]], and uses that same stem:[H_m] in stem:[S_m], the residual
+  and the Joseph update. There are two reasons. First, stem:[K_m] stays the optimal gain for the model it is used with, so
+  the Joseph update is consistent. Second, Suh's projected gain is shrunk by the tilt terms of stem:[S_m], more so at high
+  magnetic dip, while the restricted model keeps the full yaw gain at any dip. In both forms the gain uses only the
+  attitude block of the covariance, stem:[P_m = [P_{aa}, 0; 0, 0\]]. With `yawOnlyGain = false` the update matches eq. 21
+  exactly.
++
+The effect depends on the case. In a single update (70° dip, 2° heading error) the library form corrects 0.01708 rad of
+the 0.01745 rad error (about 98 %), and Suh's projected gain corrects 0.00204 rad (about 12 %)
+(`KalmanMagnetometerCorrectorTest.correct_whenYawOnly_differsFromSuhGainProjection`). In the static high-dip scenario
+(70° dip, 20° initial heading offset, 60 s, `KalmanScenariosTest.staticHighDip_headingConvergesNoSlowerThanSuhGainProjection`)
+the advantage is small. Both forms reach 1° on the first update at every rate, because the initial covariance is large.
+The heading error at 1 s is:
++
+[cols="1,1,1",options="header"]
+|===
+|Rate |Library |Suh projection
+|50 Hz |0.01223° |0.01248°
+|200 Hz |0.00305° |0.00314°
+|500 Hz |0.00121° |0.00126°
+|===
++
+Both are about 6.8e-7° at 60 s. The scenario asserts only that the library form converges no slower.
+
+. *Accelerometer sign.* Suh's model reads stem:[+g] at rest, with reference stem:[\tilde{g} = [0, 0, +g\]^T] and
+  stem:[z'_a = y'_a - C\tilde{g}]. The library uses the specific force stem:[y_a = -y'_a] with reference
+  stem:[[0, 0, -g\]^T]. Negating both the measurement and the reference negates the residual, stem:[z'_a = -z_a], and the
+  attitude block of the observation matrix, while the bias block stays stem:[I]: stem:[H'_a = -H_a D] with
+  stem:[D = \operatorname{diag}(I, I, -I)]. For the state stem:[x' = D x] (accelerometer bias negated) the covariance is
+  stem:[P' = D P D], so stem:[S' = S] and stem:[K' = P' H'^T S^{-1} = -D K]. The correction is
+  stem:[K' z'_a = D K z_a]: the attitude and the gyroscope bias are corrected identically, and the accelerometer-bias state
+  has the opposite sign (it is the bias of the negated measurement).
+
+. *SVD instead of eigen-decomposition (eqs. 30–35).* `SuhExternalAccelerationCovarianceMatrixEstimator` decomposes the
+  residual covariance stem:[U] with an SVD, while Bisogni's implementation uses `eig`. stem:[U] is symmetric positive
+  semi-definite, so its singular values are its eigenvalues and its singular vectors are eigenvectors. Only their order
+  differs, and each stem:[\lambda_i] stays paired with its own stem:[u_i], so stem:[\hat{Q}_{ab}] and the mode test are the
+  same. Bisogni's synthetic data run at 200 Hz, so there stem:[M_1 = 3] and stem:[M_2 = 2] samples are 15 ms and 10 ms; this is
+  the implementation's reference rate. The paper's own rate is unknown. The library counts the windows in samples and scales stem:[R_a] and
+  stem:[Q_{ab}] with the rate (see <<rate-scaling>>).
+
+. *Noise defaults and stem:[Q_d].* The noise values are not taken from the paper: in Bisogni's implementation they are
+  per-dataset tuning as well. The library defaults (`gyroscopeNoisePsd` 1e-7 (rad/s)^2^/Hz,
+  `accelerometerNoiseStandardDeviation` 0.015 m/s^2^, `magnetometerNoiseStandardDeviation` 0.5 µT) are library choices
+  validated by the simulation scenarios. By default the filter uses the exact stem:[\Phi] and stem:[Q_d] of eq. post-15
+  (`PrecisePhiMatrixEstimator` and `PreciseProcessNoiseCovarianceIntegrator`). Eq. 16b is used only with
+  `ProcessNoiseCovarianceMethod.BETTER`, and the eq. 16a approximation of stem:[\Phi] is not offered. Bisogni writes
+  eq. 16b as stem:[Q \Delta t + \tfrac{1}{2} A Q + \tfrac{1}{2} Q A^T], which is dimensionally inconsistent: the last two
+  terms lack stem:[\Delta t^2]. `BetterProcessNoiseCovarianceIntegrator` uses
+  stem:[Q \Delta t + \tfrac{1}{2}(A Q + Q A^T)\Delta t^2], the first order integral of the post-15 expression. It converges
+  to the exact integral as stem:[\Delta t \to 0], with an absolute difference that falls as stem:[\Delta t^3]. The missing
+  factor is probably a typo in the reference implementation.
+
+. *Sign of the quaternion scalar part.* After injection Bisogni's implementation forces the scalar part to be non
+  negative. The library does not, since stem:[q] and stem:[-q] are the same rotation.
+
+The library also adds features that are in neither reference: the norm, dip and innovation gates and the innovation
+inflation of both correctors, the rate scaling of the accelerometer covariance, the restriction of the gain and the
+covariance in relative mode, the conditioning of stem:[P], the bias priors and random walks, the leveling initialisation
+and its gate, and the reset on timestamp gaps. They are described in the sections above.
+
+[[sources]]
+== Sources
+
+The structure of the filter (the nominal quaternion, the 9 element error state, the Suh and Sabatini estimators of the
+external acceleration covariance) is the one of Suh (2010). The 2010 paper is paywalled and was not available. The
+equation numbers in this page and in the KDoc are the ones cited by L. Bisogni's open MATLAB implementation
+(github.com/liviobisogni/quaternion-kalman-filter: `kalmanPredict.m`, `kalmanCorrect_acc.m`, `kalmanCorrect_mag.m` and
+`functions/*.m`). The model is also restated by Dang and Suh, Sensors 21(10), 2021 (PMC8156317). The cross-check of
+issue #32 compared the library with those two sources, not with the paper itself.
 
 == References
 
 * Y. S. Suh, "Orientation estimation using a quaternion-based indirect Kalman filter with adaptive estimation of external
-  acceleration", IEEE Trans. Instrumentation and Measurement 59(12), 2010 (not consulted, see above).
+  acceleration", IEEE Trans. Instrumentation and Measurement 59(12), 2010. Equation numbers as cited by Bisogni's
+  implementation (see <<sources>>).
+* L. Bisogni, "quaternion-kalman-filter", open MATLAB implementation of Suh (2010),
+  https://github.com/liviobisogni/quaternion-kalman-filter.
 * Dang and Suh, Sensors 21(10), 2021, PMC8156317.
 * A. M. Sabatini, "Quaternion-based extended Kalman filter for determining orientation by inertial and magnetic
   sensing", IEEE Trans. Biomed. Eng., 2006 (the norm test of `SabatiniExternalAccelerationCovarianceMatrixEstimator`).

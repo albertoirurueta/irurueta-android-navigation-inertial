@@ -17,8 +17,10 @@
 package com.irurueta.android.navigation.inertial.processors.attitude.kalman
 
 import com.irurueta.algebra.Matrix
+import com.irurueta.algebra.Utils
 import com.irurueta.android.navigation.inertial.processors.attitude.PhiMatrixMethod
 import com.irurueta.android.navigation.inertial.processors.attitude.ProcessNoiseCovarianceMethod
+import com.irurueta.android.testutils.getPrivateProperty
 import com.irurueta.geometry.Quaternion
 import com.irurueta.navigation.inertial.calibration.gyroscope.QuaternionStepIntegratorType
 import org.junit.Assert
@@ -190,6 +192,71 @@ class KalmanGyroscopePredictorTest {
         assertNoOp(Double.POSITIVE_INFINITY)
     }
 
+    /**
+     * Pins the continuous-time model of the prediction to Suh (2010) as transcribed by Bisogni's
+     * `kalmanPredict.m`: the system matrix (eq. post-9)
+     * `A = [-[ω×], -½I, 0; 0, 0, 0; 0, 0, 0]` and the continuous process noise (eq. post-10)
+     * `Q = blkdiag(¼·psd_g·I, psd_bg·I, psd_ba·I)`. Both are built here by hand, independently of
+     * the predictor, and the predicted covariance from a zero prior must equal the exact
+     * discretisation of that `A` and `Q` (eq. post-15).
+     */
+    @Test
+    fun continuousProcessNoise_matchesSuhPost10() {
+        val gyroscopePsd = 2e-6
+        val gyroscopeBiasPsd = 3e-8
+        val accelerometerBiasPsd = 7e-6
+        val predictor = KalmanGyroscopePredictor(
+            PhiMatrixMethod.PRECISE,
+            ProcessNoiseCovarianceMethod.PRECISE,
+            QuaternionStepIntegratorType.RUNGE_KUTTA,
+            gyroscopePsd,
+            gyroscopeBiasPsd,
+            accelerometerBiasPsd
+        )
+        val wx = 0.3
+        val wy = -0.7
+        val wz = 1.1
+        val dt = 0.01
+        predictor.nedBodyAngularSpeedTriad.setValueCoordinates(wx, wy, wz)
+        predictor.kalmanErrorCovPrePredicted = Matrix(9, 9)
+        predictor.timeIntervalSeconds = dt
+        predictor.predict()
+
+        // eq. post-10: Q = blkdiag(1/4 * psd_g * I, psd_bg * I, psd_ba * I)
+        val expectedQ = Matrix(9, 9)
+        for (i in 0 until 3) {
+            expectedQ.setElementAt(i, i, 0.25 * gyroscopePsd)
+            expectedQ.setElementAt(i + 3, i + 3, gyroscopeBiasPsd)
+            expectedQ.setElementAt(i + 6, i + 6, accelerometerBiasPsd)
+        }
+        assertMatrixEquals(expectedQ, predictor.q, 0.0)
+
+        // eq. post-9: A = [-[w x], -1/2 I, 0; 0; 0], with
+        // [w x] = [0, -wz, wy; wz, 0, -wx; -wy, wx, 0]
+        val expectedA = Matrix(9, 9)
+        expectedA.setElementAt(0, 1, wz)
+        expectedA.setElementAt(0, 2, -wy)
+        expectedA.setElementAt(1, 0, -wz)
+        expectedA.setElementAt(1, 2, wx)
+        expectedA.setElementAt(2, 0, wy)
+        expectedA.setElementAt(2, 1, -wx)
+        for (i in 0 until 3) {
+            expectedA.setElementAt(i, i + 3, -0.5)
+        }
+        val a: Matrix? = predictor.getPrivateProperty("a")
+        requireNotNull(a)
+        assertMatrixEquals(expectedA, a, 0.0)
+
+        // with a zero prior covariance, P- = Qd, the exact discretisation of A and Q (post-15)
+        val expectedQd = Matrix(9, 9)
+        PreciseProcessNoiseCovarianceIntegrator(expectedQ, expectedA).integrate(dt, expectedQd)
+        assertMatrixEquals(
+            expectedQd,
+            predictor.kalmanErrorCovPostPredicted,
+            1e-12 * Utils.normF(expectedQd)
+        )
+    }
+
     private fun assertNoOp(dt: Double) {
         val predictor = createPredictor()
         predictor.nedBodyAngularSpeedTriad.setValueCoordinates(0.1, 0.2, 0.3)
@@ -219,6 +286,21 @@ class KalmanGyroscopePredictorTest {
                 val v = predictor.kalmanErrorCovPostPredicted.getElementAt(i, j)
                 Assert.assertTrue(v.isFinite())
                 Assert.assertEquals(cov.getElementAt(i, j), v, 0.0)
+            }
+        }
+    }
+
+    private fun assertMatrixEquals(expected: Matrix, actual: Matrix, tolerance: Double) {
+        assertEquals(expected.rows, actual.rows)
+        assertEquals(expected.columns, actual.columns)
+        for (i in 0 until expected.rows) {
+            for (j in 0 until expected.columns) {
+                assertEquals(
+                    "element ($i, $j)",
+                    expected.getElementAt(i, j),
+                    actual.getElementAt(i, j),
+                    tolerance
+                )
             }
         }
     }

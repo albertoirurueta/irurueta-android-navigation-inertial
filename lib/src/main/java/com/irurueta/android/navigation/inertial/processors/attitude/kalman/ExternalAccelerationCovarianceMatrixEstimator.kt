@@ -26,7 +26,11 @@ import kotlin.math.pow
  *
  * `Qab` is the covariance that models the unknown external (non gravitational) acceleration and
  * is added to the accelerometer measurement noise, so that the Kalman gain decreases when the
- * accelerometer is not measuring pure gravity. Subclasses implement Suh's and Sabatini's methods.
+ * accelerometer is not measuring pure gravity. Subclasses implement Suh's and Sabatini's methods
+ * (Suh (2010) eqs. 30–36 and eq. 37 respectively).
+ * Equation numbers as cited by L. Bisogni's open implementation
+ * (github.com/liviobisogni/quaternion-kalman-filter) and the model as restated by Dang and Suh,
+ * Sensors 21(10), 2021 (PMC8156317).
  * Units: m/s^2 for the noise standard deviation and (m/s^2)^2 for the covariances.
  *
  * Usage, on every accelerometer correction: the owner (`KalmanAccelerometerCorrector`) sets the
@@ -133,6 +137,10 @@ abstract class ExternalAccelerationCovarianceMatrixEstimator(
         partialAccelerometerResidualCovarianceMatrix.add(ra)
     }
 
+    /**
+     * Constants of the external acceleration covariance matrix estimator: the default
+     * accelerometer noise standard deviation and the dynamic parameters of the Kalman filter state.
+     */
     companion object {
         /**
          * Default standard deviation of the accelerometer noise of one sample, in m/s^2

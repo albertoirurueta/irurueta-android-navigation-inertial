@@ -209,6 +209,73 @@ class BetterProcessNoiseCovarianceIntegratorTest {
         }
     }
 
+    /**
+     * Pins the approximate discretisation (Suh 2010, eq. 16b) to the first-order expansion of the
+     * exact integral of eq. post-15, `Qd = ∫₀^dt Φ(s)·Q·Φ(s)ᵀ ds` with `Φ(s) = exp(A·s)`:
+     *
+     * `Qd = Q·dt + ½(A·Q + Q·Aᵀ)·dt² + ⅙(A²·Q + 2·A·Q·Aᵀ + Q·(Aᵀ)²)·dt³ + O(dt⁴)`.
+     *
+     * The integrator must return the first two terms exactly (with the `dt²` factor that Bisogni's
+     * `kalmanPredict.m` omits). Its difference to [PreciseProcessNoiseCovarianceIntegrator] is
+     * then the `dt³` term: the absolute difference falls as `dt³` (8 times per halving of `dt`)
+     * and matches the analytic `dt³` coefficient. Since `Qd` itself is `O(dt)`, the relative
+     * difference falls as `dt²` (4 times per halving), not as `dt³`.
+     */
+    @Test
+    fun integrate_isFirstOrderIntegralOfPost15() {
+        val a = createProcessEquationMatrix(0.5, -1.0, 2.0)
+        val q = generateContinuousTimeProcessNoiseCovarianceMatrix()
+        val better = BetterProcessNoiseCovarianceIntegrator(q, a)
+        val precise = PreciseProcessNoiseCovarianceIntegrator(q, a)
+
+        val aTransposed = a.transposeAndReturnNew()
+        val firstOrder = a.multiplyAndReturnNew(q)
+        firstOrder.add(q.multiplyAndReturnNew(aTransposed))
+        firstOrder.multiplyByScalar(0.5)
+
+        // (A^2 Q + 2 A Q A' + Q A'^2) / 6
+        val secondOrder = a.multiplyAndReturnNew(a).multiplyAndReturnNew(q)
+        val aqat = a.multiplyAndReturnNew(q).multiplyAndReturnNew(aTransposed)
+        aqat.multiplyByScalar(2.0)
+        secondOrder.add(aqat)
+        secondOrder.add(q.multiplyAndReturnNew(aTransposed).multiplyAndReturnNew(aTransposed))
+        secondOrder.multiplyByScalar(1.0 / 6.0)
+
+        val timeIntervals = doubleArrayOf(0.04, 0.02, 0.01, 0.005)
+        val absoluteDifferences = DoubleArray(timeIntervals.size)
+        val relativeDifferences = DoubleArray(timeIntervals.size)
+        for ((k, dt) in timeIntervals.withIndex()) {
+            val result = Matrix(ROWS, COLUMNS)
+            better.integrate(dt, result)
+
+            // Qd = Q dt + 1/2 (A Q + Q A') dt^2
+            val expected = q.multiplyByScalarAndReturnNew(dt)
+            expected.add(firstOrder.multiplyByScalarAndReturnNew(dt * dt))
+            Assert.assertTrue(
+                expected.equals(result, 1e-14 * Utils.normF(expected))
+            )
+
+            val preciseResult = Matrix(ROWS, COLUMNS)
+            precise.integrate(dt, preciseResult)
+            val difference = preciseResult.subtractAndReturnNew(result)
+            absoluteDifferences[k] = Utils.normF(difference)
+            relativeDifferences[k] = absoluteDifferences[k] / Utils.normF(preciseResult)
+
+            // the difference is the dt^3 term of the series, up to O(dt^4)
+            val thirdOrderTerm = secondOrder.multiplyByScalarAndReturnNew(dt * dt * dt)
+            val residual = Utils.normF(difference.subtractAndReturnNew(thirdOrderTerm))
+            Assert.assertTrue(residual < 0.1 * Utils.normF(thirdOrderTerm))
+        }
+
+        for (k in 1 until timeIntervals.size) {
+            // halving dt divides the absolute difference by 2^3 and the relative one by 2^2
+            val absoluteRatio = absoluteDifferences[k - 1] / absoluteDifferences[k]
+            val relativeRatio = relativeDifferences[k - 1] / relativeDifferences[k]
+            Assert.assertEquals(8.0, absoluteRatio, 0.5)
+            Assert.assertEquals(4.0, relativeRatio, 0.25)
+        }
+    }
+
     @Test
     fun integrate_whenNoAMatrix_throwsIllegalStateException() {
         val q = generateContinuousTimeProcessNoiseCovarianceMatrix()
@@ -291,6 +358,10 @@ class BetterProcessNoiseCovarianceIntegratorTest {
             val wx = randomizer.nextDouble(MIN_ANGULAR_SPEED, MAX_ANGULAR_SPEED)
             val wy = randomizer.nextDouble(MIN_ANGULAR_SPEED, MAX_ANGULAR_SPEED)
             val wz = randomizer.nextDouble(MIN_ANGULAR_SPEED, MAX_ANGULAR_SPEED)
+            return createProcessEquationMatrix(wx, wy, wz)
+        }
+
+        fun createProcessEquationMatrix(wx: Double, wy: Double, wz: Double): Matrix {
             val angularSpeedTriad =
                 AngularSpeedTriad(AngularSpeedUnit.RADIANS_PER_SECOND, wx, wy, wz)
             val angularSpeedMatrix = angularSpeedTriad.valuesAsMatrix

@@ -49,8 +49,15 @@ import com.irurueta.navigation.inertial.calibration.gyroscope.YuanQuaternionStep
  * which is `Qc * dt` for small intervals, so the filter behaves the same at 50 Hz and at 500 Hz.
  * A zero, negative or non finite interval makes the prediction a no-op.
  *
- * The magnetometer restriction, the `Qd = Qc * dt` discretisation and the noise defaults follow
- * Dang and Suh, Sensors 21(10), 2021 (PMC8156317). Suh's original paper was not consulted.
+ * Time update of Suh (2010): system matrix `A` eq. post-9, continuous process noise `Qc` eq.
+ * post-10 / pre-11, exact `Phi` and `Qd` eq. post-15 (the defaults, [PhiMatrixMethod.PRECISE] and
+ * [ProcessNoiseCovarianceMethod.PRECISE]; the approximate `Qd` of eq. 16b is used only with
+ * [ProcessNoiseCovarianceMethod.BETTER]), state and covariance prediction eqs. 17a, 17b, and the
+ * third-order quaternion integration of eq. 18 when [quaternionStepIntegratorType] is `SUH`.
+ * Equation numbers as cited by L. Bisogni's open implementation
+ * (github.com/liviobisogni/quaternion-kalman-filter) and the model as restated by Dang and Suh,
+ * Sensors 21(10), 2021 (PMC8156317). The default noise values are library choices validated by
+ * the simulation scenarios; neither reference gives device-independent values.
  *
  * Usage, on every sample: the owner sets the inputs ([nedBodyAngularSpeedTriad],
  * [timeIntervalSeconds], [previousBodyQ], [kalmanStatePrePredicted] and
@@ -328,6 +335,9 @@ class KalmanGyroscopePredictor(
      * Predicts expected orientation, orientation error, gyroscope and accelerometer biases using
      * current gyroscope measurements and current orientation estimation.
      *
+     * State and covariance prediction, Suh (2010) eqs. 17a, 17b: `x <- Phi * x`,
+     * `P <- Phi * P * Phi' + Qd`.
+     *
      * The discrete-time process noise is obtained by integrating the continuous-time process
      * noise over [timeIntervalSeconds] (Q_d = Q_c * dt for the gyroscope noise PSD, so that the
      * orientation error covariance grows by 1/4 * [gyroscopeNoisePsd] * dt on each step).
@@ -398,7 +408,8 @@ class KalmanGyroscopePredictor(
 
     /**
      * Computes process equation matrix defining the differential equation system:
-     * d(x(f))/dt = A*x(t) + w
+     * d(x(f))/dt = A*x(t) + w, with `A = [-[w]x, -I/2, 0; 0, 0, 0; 0, 0, 0]` (Suh (2010) eq.
+     * post-9).
      */
     private fun computeProcessEquationMatrix() {
         nedBodyAngularSpeedTriad.getValuesAsMatrix(angularSpeedMatrix)
@@ -431,6 +442,8 @@ class KalmanGyroscopePredictor(
     /**
      * Computes the discrete-time process noise covariance matrix by integrating the
      * continuous-time process noise covariance [q] over the time interval.
+     * `Qc = diag(psd / 4 * I3, qbg * I3, qba * I3)` is Suh (2010) eq. post-10 / pre-11; the
+     * integration is eq. post-15 (exact, default) or eq. 16b (approximate).
      */
     private fun computeProcessNoiseCovarianceMatrix() {
         updateCovarianceMeasurementMatrix()
@@ -479,6 +492,10 @@ class KalmanGyroscopePredictor(
         }
     }
 
+    /**
+     * Constants of the gyroscope predictor: the dynamic parameters of the Kalman filter state and
+     * the default gyroscope and bias noise levels.
+     */
     companion object {
         /**
          * Kalman filter's number of dynamic parameters.

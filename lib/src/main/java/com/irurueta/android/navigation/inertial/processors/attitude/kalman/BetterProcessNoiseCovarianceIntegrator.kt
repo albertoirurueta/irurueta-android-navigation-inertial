@@ -33,6 +33,17 @@ import com.irurueta.android.navigation.inertial.processors.attitude.ProcessNoise
  * instance reuses its working matrices, so it does not allocate per call and it is not
  * thread-safe.
  *
+ * Approximate discrete process noise, Suh (2010) eq. 16b, the first order integral of the exact
+ * expression of eq. post-15. It is used only with [ProcessNoiseCovarianceMethod.BETTER]; the
+ * default is [ProcessNoiseCovarianceMethod.PRECISE]. Deliberate difference: Bisogni's
+ * implementation writes eq. 16b as `Q*dt + A*Q/2 + Q*A'/2`, which is dimensionally inconsistent
+ * (the last two terms lack `dt^2`, so they would not vanish as `dt -> 0`); this class keeps the
+ * `dt^2` factor, which is what integrating `(I + A*t) * Q * (I + A*t)'` to first order in `t`
+ * gives. The difference is most likely a typo in the reference implementation.
+ * Equation numbers as cited by L. Bisogni's open implementation
+ * (github.com/liviobisogni/quaternion-kalman-filter) and the model as restated by Dang and Suh,
+ * Sensors 21(10), 2021 (PMC8156317).
+ *
  * @param q continuous time process noise covariance matrix `Q` (9x9, a power spectral density),
  * or `null` to set it later through the property. The instance is kept, not copied.
  * @param a continuous-time system matrix `A` (9x9, units per second), or `null` to set it later

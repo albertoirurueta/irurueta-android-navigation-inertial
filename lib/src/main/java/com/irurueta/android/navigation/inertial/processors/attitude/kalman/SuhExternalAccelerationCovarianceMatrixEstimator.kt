@@ -37,12 +37,23 @@ import kotlin.math.max
  * rate at which the accelerometer corrects the attitude does not depend on them, because
  * [KalmanAccelerometerCorrector] scales the whole measurement covariance (this estimate included)
  * with the sample rate. The slow translation scenario of the simulation tests asserts the same
- * error bound at 50, 200 and 500 Hz.
+ * error bound at 50, 200 and 500 Hz. Bisogni's implementation runs its synthetic data at 200 Hz,
+ * where the windows last 15 ms ([SUH_M1]) and 10 ms ([SUH_M2]); that is the reference rate of the
+ * implementation, since the rate used in the paper itself is not known.
+ *
+ * Suh (2010) eqs. 30, post-32, pre-34, 34 and 35 (residual covariance `U`, predicted variance
+ * `μ_i`, mode test and `Qab`), with `M_1 = 3`, `M_2 = 2` and `γ = 0.1` of eq. 36. The structure is
+ * the same as Bisogni's `estimateExtAccCov_Suh.m` / `computeAccMode.m`, with one equivalent
+ * difference: this class takes the singular value decomposition of `U`, while Bisogni uses an
+ * eigen-decomposition (`eig`). `U` is symmetric positive semidefinite, so its singular values are
+ * its eigenvalues and its singular vectors are eigenvectors; only their order differs, and each
+ * `λ_i` stays paired with its own `u_i`, so `Qab` and the mode test are the same.
  *
  * Reference: Y. S. Suh, "Orientation estimation using a quaternion-based indirect Kalman filter
- * with adaptive estimation of external acceleration", IEEE Trans. Instrum. Meas., 2010
- * (not consulted; the method is implemented as restated by Dang and Suh, Sensors 21(10), 2021,
- * PMC8156317).
+ * with adaptive estimation of external acceleration", IEEE Trans. Instrum. Meas., 59(12), 2010.
+ * Equation numbers as cited by L. Bisogni's open implementation
+ * (github.com/liviobisogni/quaternion-kalman-filter) and the model as restated by Dang and Suh,
+ * Sensors 21(10), 2021 (PMC8156317).
  *
  * @param accelerometerNoiseStandardDeviation standard deviation of the accelerometer noise of
  * one sample, in m/s^2. Defaults to 0.015 m/s^2.
@@ -143,7 +154,8 @@ class SuhExternalAccelerationCovarianceMatrixEstimator(
      * `λ_i` and vectors `u_i`, compares each `λ_i` with the predicted variance
      * `μ_i = u_i'·(H_a·P⁻·H_a' + R_a)·u_i`, and, when `λ_i - μ_i` reaches the threshold for any
      * axis in the current or the two previous calls, sets
-     * `Qab = Σ max(λ_i - μ_i, 0)·u_i·u_i'`. Otherwise `Qab` is zero.
+     * `Qab = Σ max(λ_i - μ_i, 0)·u_i·u_i'`. Otherwise `Qab` is zero. Suh (2010) eqs. 30, post-32,
+     * pre-34, 34 and 35 (as cited by Bisogni's implementation).
      *
      * @throws com.irurueta.algebra.AlgebraException if there are numerical errors or instabilities.
      */
@@ -260,6 +272,10 @@ class SuhExternalAccelerationCovarianceMatrixEstimator(
         EXTERNAL_ACCELERATION_MODE
     }
 
+    /**
+     * Constants of the Suh external acceleration covariance estimator: the default accelerometer
+     * noise standard deviation and the parameters of Suh's adaptive method.
+     */
     companion object {
 
         /**
@@ -269,18 +285,18 @@ class SuhExternalAccelerationCovarianceMatrixEstimator(
         const val DEFAULT_ACCELEROMETER_NOISE_STANDARD_DEVIATION = 0.015
 
         /**
-         * Number of previous residuals being kept.
+         * Number of previous residuals being kept (`M_1` of Suh (2010) eq. 36).
          */
         private const val SUH_M1 = 3
 
         /**
-         * Number of previous residuals being kept minus one.
+         * Number of previous residuals being kept minus one (`M_2` of Suh (2010) eq. 36).
          */
         private const val SUH_M2 = 2
 
         /**
          * Threshold, in (m/s^2)^2, on the excess of a residual singular value over its predicted
-         * variance above which external acceleration is detected.
+         * variance above which external acceleration is detected (`γ` of Suh (2010) eq. 36).
          */
         private const val SUH_GAMMA = 0.1
     }

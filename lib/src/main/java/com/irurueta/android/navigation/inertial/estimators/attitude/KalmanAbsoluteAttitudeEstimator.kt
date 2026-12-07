@@ -49,9 +49,11 @@ import com.irurueta.navigation.frames.FrameType
  * processor, converts the magnetometer from microtesla to tesla (done by the processor), and exposes
  * the processor tuning ([gyroscopeNoisePsd], [accelerometerNoiseStandardDeviation],
  * [magnetometerNoiseStandardDeviation]). The filter design (error state, gating, discretisation of
- * the process noise, magnetometer restriction following Dang and Suh, Sensors 21(10), 2021,
- * PMC8156317; Suh's original paper was not consulted) is described in
- * [KalmanAbsoluteAttitudeProcessor]. Covariances are published when [estimateCovariances] is true.
+ * the process noise, magnetometer restriction, and the equations of Suh (2010) each step
+ * implements) is described in [KalmanAbsoluteAttitudeProcessor]. Equation numbers as cited by
+ * L. Bisogni's open implementation (github.com/liviobisogni/quaternion-kalman-filter) and the
+ * model as restated by Dang and Suh, Sensors 21(10), 2021 (PMC8156317). Covariances are published
+ * when [estimateCovariances] is true.
  *
  * Besides the attitude, the estimated gyroscope and accelerometer biases are published on every
  * notification.

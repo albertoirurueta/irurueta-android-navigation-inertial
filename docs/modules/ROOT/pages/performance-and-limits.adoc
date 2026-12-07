@@ -108,8 +108,10 @@ _Not measured on a device._ There are two ways to measure it, and neither has be
 
 === Limits of the attitude
 
-* The Kalman filter has not been checked against Suh's original paper (issue #32); it follows Dang and Suh 2021
-  (xref:kalman-attitude.adoc[Kalman attitude filter], section "Sources and the Suh decision").
+* The Kalman filter was cross-checked against Suh (2010) through L. Bisogni's open implementation and Dang and Suh 2021,
+  not against the paywalled paper itself (issue #32). The equation numbers come from that implementation, and the
+  differences found are deliberate or equivalent (xref:kalman-attitude.adoc#deliberate-differences[Kalman attitude
+  filter, Deliberate differences]).
 * Sustained linear acceleration is read as tilt by both fused filters, below their acceleration gates.
 * Without a magnetometer the heading is relative and drifts with the gyroscope bias about the vertical, which gravity
   cannot observe.

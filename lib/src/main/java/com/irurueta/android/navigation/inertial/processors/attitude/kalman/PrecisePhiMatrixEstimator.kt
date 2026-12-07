@@ -29,6 +29,11 @@ import com.irurueta.numerical.ExponentialMatrixEstimator
  * The instance reuses its working matrices, so it does not allocate per call and it is not
  * thread-safe.
  *
+ * Exact state transition matrix, Suh (2010) eq. post-15; it replaces the approximation of eq. 16a.
+ * Equation numbers as cited by L. Bisogni's open implementation
+ * (github.com/liviobisogni/quaternion-kalman-filter) and the model as restated by Dang and Suh,
+ * Sensors 21(10), 2021 (PMC8156317).
+ *
  * @param a continuous-time system matrix `A` (9x9, units per second) of the error state
  * `[q_e; b_g; b_a]`, or `null` to set it later through the property. The instance is kept, not
  * copied, so the owner can update it in place before each call.
