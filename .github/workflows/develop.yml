@@ -109,14 +109,14 @@ jobs:
             --xml lib/build/reports/coverage/test/report.xml || true
 
       - name: Upload lint SARIF results
-        if: (!cancelled())
+        if: (!cancelled()) && hashFiles('lib/build/reports/lint-results-debug.sarif') != ''
         uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: lib/build/reports/lint-results-debug.sarif
           category: android-lint-lib
 
       - name: Upload app lint SARIF results
-        if: (!cancelled())
+        if: (!cancelled()) && hashFiles('app/build/reports/lint-results-debug.sarif') != ''
         uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: app/build/reports/lint-results-debug.sarif
