@@ -96,8 +96,8 @@ sonar {
         property("sonar.libraries", libraries)
         property("sonar.java.libraries", libraries)
         property("sonar.java.test.libraries", libraries)
-        property("sonar.binaries", "build/intermediates/javac/debug/compileDebugJavaWithJavac/classes,build/tmp/kotlin-classes/debug")
-        property("sonar.java.binaries", "build/intermediates/javac/compileDebugJavaWithJavac/debug/classes,build/tmp/kotlin-classes/debug")
+        property("sonar.binaries", "build/intermediates/javac/debug/compileDebugJavaWithJavac/classes,build/intermediates/built_in_kotlinc/debug/compileDebugKotlin/classes")
+        property("sonar.java.binaries", "build/intermediates/javac/compileDebugJavaWithJavac/debug/classes,build/intermediates/built_in_kotlinc/debug/compileDebugKotlin/classes")
 
         property("sonar.coverage.jacoco.xmlReportPaths",
             listOf("build/reports/coverage/androidTest/debug/connected/report.xml",

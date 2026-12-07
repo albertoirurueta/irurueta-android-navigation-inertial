@@ -104,7 +104,7 @@ jobs:
           mkdir -p lib/build/reports/coverage/test || true
           java -jar "$JACOCO_CLI" report \
             lib/build/outputs/unit_test_code_coverage/debugUnitTest/testDebugUnitTest.exec \
-            --classfiles lib/build/tmp/kotlin-classes/debug \
+            --classfiles lib/build/intermediates/built_in_kotlinc/debug/compileDebugKotlin/classes \
             --sourcefiles lib/src/main/java \
             --xml lib/build/reports/coverage/test/report.xml || true
 
