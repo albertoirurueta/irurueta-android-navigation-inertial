@@ -58,7 +58,8 @@ import kotlin.math.sqrt
  * - the estimated gyroscope bias converges to the injected bias;
  * - with the magnetometer enabled the heading converges to the true heading (90 degree yaw);
  * - at a high magnetic dip (70 degrees) the heading converges from a 20 degree offset no slower
- *   with the library's restricted observation model than with Suh's gain projection;
+ *   with the library's restricted observation model than with Suh's gain projection, and a
+ *   2 degree heading step after 10 s of convergence is removed no slower;
  * - over a 10-minute run the state covariance stays symmetric and positive semi-definite, at
  *   50 and 500 Hz, with and without the magnetometer.
  *
@@ -333,6 +334,61 @@ class KalmanScenariosTest {
     }
 
     @Test
+    fun convergedHeadingStep_highDip_libraryRecoversNoSlowerThanSuhGainProjection() {
+        // the start-up scenario above cannot separate the two forms because the initial attitude
+        // covariance is large; here the filter first converges for 10 s, then the magnetometer
+        // sees the field rotated by STEP_HEADING_DEGREES about the vertical (gyroscope silent), so the
+        // heading error has to be removed with a small, converged covariance
+        val dip = Math.toRadians(HIGH_DIP_DEGREES)
+        val field = doubleArrayOf(
+            0.0,
+            HIGH_DIP_FIELD_NORM_MICRO_TESLA * cos(dip),
+            -HIGH_DIP_FIELD_NORM_MICRO_TESLA * sin(dip)
+        )
+        for (rate in ScenarioSupport.RATES_HZ) {
+            val before = simulate(
+                Trajectories.staticYaw(0.0, STEP_SECONDS),
+                rate,
+                magneticFieldEnuMicroTesla = field
+            )
+            val after = simulate(
+                Trajectories.staticYaw(STEP_HEADING_DEGREES, STEP_SECONDS),
+                rate,
+                magneticFieldEnuMicroTesla = field
+            )
+            val periodNs = before[1].timestampNs - before[0].timestampNs
+            val offsetNs = before.last().timestampNs + periodNs - after.first().timestampNs
+            val samples = before + after.map { it.copy(timestampNs = it.timestampNs + offsetNs) }
+            val stepNs = after.first().timestampNs + offsetNs
+
+            val library = KalmanAbsoluteAttitudeProcessor(useMagnetometer = true)
+            val libraryResult =
+                AttitudeRunner.run(samples, AttitudeRunner.kalmanAbsolute(library))
+            val suh = KalmanAbsoluteAttitudeProcessor(useMagnetometer = true)
+            useSuhGainProjection(suh)
+            val suhResult = AttitudeRunner.run(samples, AttitudeRunner.kalmanAbsolute(suh))
+
+            val threshold = Math.toRadians(0.1 * STEP_HEADING_DEGREES)
+            val libraryRecovery = recoveryTimeAfter(libraryResult, stepNs, threshold)
+            val suhRecovery = recoveryTimeAfter(suhResult, stepNs, threshold)
+            println(
+                "KALMAN_HIGH_DIP_STEP|$rate Hz|library recovery=$libraryRecovery s, " +
+                        "at 1 s=${errorAfterDeg(libraryResult, stepNs, 1.0)} deg|" +
+                        "suh recovery=$suhRecovery s, " +
+                        "at 1 s=${errorAfterDeg(suhResult, stepNs, 1.0)} deg"
+            )
+            assertNotNull("highDipStep $rate Hz: library form did not recover", libraryRecovery)
+            requireNotNull(libraryRecovery)
+            if (suhRecovery != null) {
+                assertTrue(
+                    "highDipStep $rate Hz: library $libraryRecovery s slower than Suh $suhRecovery s",
+                    libraryRecovery <= suhRecovery
+                )
+            }
+        }
+    }
+
+    @Test
     fun tenMinutes_covarianceStaysSymmetricPositiveSemiDefinite() {
         // lowest and highest rate, with the magnetometer (absolute) and without it (relative,
         // where the gain and the covariance are restricted to roll and pitch)
@@ -383,6 +439,29 @@ class KalmanScenariosTest {
     private fun errorAtDeg(result: AttitudeRunResult, seconds: Double): Double {
         val start = result.timestampsNs[0]
         val index = result.timestampsNs.indexOfFirst { (it - start) * 1e-9 >= seconds }
+        return Math.toDegrees(result.errorsRad[if (index < 0) result.size - 1 else index])
+    }
+
+    /**
+     * Time, in seconds after [stepNs], from which the attitude error stays below [thresholdRad]
+     * until the end of the run, or null if it never does.
+     */
+    private fun recoveryTimeAfter(
+        result: AttitudeRunResult,
+        stepNs: Long,
+        thresholdRad: Double
+    ): Double? {
+        val last = result.errorsRad.indexOfLast { it >= thresholdRad }
+        if (last == result.size - 1) return null
+        val index = if (last < 0) 0 else last + 1
+        return ((result.timestampsNs[index] - stepNs) * 1e-9).coerceAtLeast(0.0)
+    }
+
+    /**
+     * Attitude error, in degrees, of the first estimate at or after [seconds] after [stepNs].
+     */
+    private fun errorAfterDeg(result: AttitudeRunResult, stepNs: Long, seconds: Double): Double {
+        val index = result.timestampsNs.indexOfFirst { (it - stepNs) * 1e-9 >= seconds }
         return Math.toDegrees(result.errorsRad[if (index < 0) result.size - 1 else index])
     }
 
@@ -635,5 +714,15 @@ class KalmanScenariosTest {
          * Initial heading error of the high-dip scenario, in degrees.
          */
         const val HEADING_OFFSET_DEGREES = 20.0
+
+        /**
+         * Duration of each half of the converged heading step scenario, in seconds.
+         */
+        const val STEP_SECONDS = 10.0
+
+        /**
+         * Heading step of the converged heading step scenario, in degrees.
+         */
+        const val STEP_HEADING_DEGREES = 2.0
     }
 }

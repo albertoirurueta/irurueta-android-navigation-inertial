@@ -416,7 +416,7 @@ class KalmanAccelerometerCorrectorTest {
         gTilde.setElementAtIndex(2, gravity)
         val cg = c.multiplyAndReturnNew(gTilde)
 
-        // eq. 19e: H_a
+        // eq. 19d: H_a
         val skew = Utils.skewMatrix(cg)
         skew.multiplyByScalar(2.0)
         val h = Matrix(3, STATE_SIZE)
@@ -424,23 +424,23 @@ class KalmanAccelerometerCorrectorTest {
         h.setSubmatrix(0, 6, 2, 8, Matrix.identity(3, 3))
         val ht = h.transposeAndReturnNew()
 
-        // z_a
+        // eq. 19e: z_a
         val z = measurement.subtractAndReturnNew(cg)
 
-        // eq. 19a: S_a and K_a
+        // eq. 19a: S_a and K_a (gain)
         val r = Matrix.identity(3, 3).multiplyByScalarAndReturnNew(sigma * sigma)
         val s = h.multiplyAndReturnNew(covPrev).multiplyAndReturnNew(ht)
         s.add(r)
         val invS = Utils.inverse(s)
         val k = covPrev.multiplyAndReturnNew(ht).multiplyAndReturnNew(invS)
 
-        // eqs. 19b-19c: residual and state
+        // eq. 19b: residual and state
         val residual = z.subtractAndReturnNew(h.multiplyAndReturnNew(statePrev))
         val state = statePrev.addAndReturnNew(k.multiplyAndReturnNew(residual))
         val mahalanobis = residual.transposeAndReturnNew().multiplyAndReturnNew(invS)
             .multiplyAndReturnNew(residual).getElementAtIndex(0)
 
-        // eq. 19d: Joseph covariance
+        // eq. 19c: Joseph covariance
         val temp = Matrix.identity(STATE_SIZE, STATE_SIZE)
         temp.subtract(k.multiplyAndReturnNew(h))
         val cov = temp.multiplyAndReturnNew(covPrev).multiplyAndReturnNew(temp.transposeAndReturnNew())

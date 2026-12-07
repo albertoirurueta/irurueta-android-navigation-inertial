@@ -112,12 +112,16 @@ class KalmanMagnetometerCorrector {
      * while keeping the unrestricted `H_m` in the residual covariance `S_m` and in the Joseph
      * update. This class restricts the observation model instead,
      * `H_m <- [2 * skew(C_n_b * m_n) * r_3 * r_3', 0, 0]`, and uses that same `H_m` consistently in
-     * `S_m`, the residual and the Joseph update. The reasons: `K_m` stays the optimal gain for the
-     * model it is used with, so the Joseph update is consistent; and Suh's projected gain is shrunk
-     * by the tilt terms of `S_m`, more so at high magnetic dip, while the restricted model keeps the
-     * full yaw gain at any dip (in a 70° dip simulation the heading converges no slower than with
-     * Suh's form at 50, 200 and 500 Hz). In both forms the gain uses only the attitude block of the
-     * covariance (`P_m = [P_aa, 0; 0, 0]`).
+     * `S_m`, the residual and the Joseph update. The reasons: `K_m` is the optimal gain for the
+     * model it is used with, while Suh's projected gain is suboptimal for its model (its Joseph
+     * covariance is still correct, the Joseph form being valid for any gain); and Suh's projected
+     * gain is shrunk by the tilt terms of `S_m`, more so at high magnetic dip, while the restricted
+     * model is not, so its yaw gain does not fall with the dip as Suh's does (in a single update at
+     * 70° dip it corrects about 98% of a heading error against 12% for Suh's form; in the running
+     * filter the heading recovers only 1% to 4% faster, because a smaller gain leaves a larger
+     * covariance for the following updates). Near a 90° dip
+     * the horizontal field vanishes and neither form can observe the heading. In both forms the
+     * gain uses only the attitude block of the covariance (`P_m = [P_aa, 0; 0, 0]`).
      */
     var yawOnlyGain: Boolean = true
 
@@ -436,10 +440,11 @@ class KalmanMagnetometerCorrector {
         // H_m = [2 * skewSymmetric(C_hat_n_b * m_tilde), zeros(3), zeros(3)];
         hm.initialize(0.0)
         if (yawOnlyGain) {
-            // Suh's restriction: only the component of the attitude error along the
+            // Yaw-only restriction: only the component of the attitude error along the
             // vertical axis r_3 = C_n_b * [0, 0, 1]' is observed by the magnetometer, so that
             // H_m is replaced by H_m * (r_3 * r_3'). Restricting the observation model (instead
-            // of only post-multiplying the gain) keeps the full yaw gain for any magnetic dip.
+            // of projecting the gain as Suh does) keeps the yaw gain from being shrunk by the
+            // tilt terms of S_m at high magnetic dip (see yawOnlyGain).
             correctedNedRotationMatrix.multiply(one, r3)
             r3.transpose(r3Transposed)
             r3.multiply(r3Transposed, suhTmp)

@@ -52,7 +52,7 @@ class SuhExternalAccelerationCovarianceMatrixEstimatorTest {
         val m2: Int? = companion.getPrivateStaticProperty("SUH_M2")
         val gamma: Double? = companion.getPrivateStaticProperty("SUH_GAMMA")
 
-        // Suh 2010, eq. 36 (as restated by Dang and Suh 2021): M_1 = 3, M_2 = 2, gamma = 0.1
+        // Suh 2010, eq. 36 (as cited by Bisogni's implementation): M_1 = 3, M_2 = 2, gamma = 0.1
         Assert.assertEquals(3, m1)
         Assert.assertEquals(2, m2)
         Assert.assertEquals(0.1, requireNotNull(gamma), 0.0)
@@ -371,11 +371,11 @@ class SuhExternalAccelerationCovarianceMatrixEstimatorTest {
                 mu[k - 1].copyInto(mu[k])
             }
 
-            // post-32: U = sum lambda_i * u_i * u_i'
+            // eigen-decomposition U = sum lambda_i * u_i * u_i'
             val (values, vectors) = jacobiEigen(u)
             for (i in 0 until 3) {
                 lambda[0][i] = values[i]
-                // pre-34: mu_i = u_i' * S_a * u_i
+                // post-32: mu_i = u_i' * S_a * u_i
                 var sum = 0.0
                 for (r in 0 until 3) {
                     for (c in 0 until 3) {
@@ -385,13 +385,13 @@ class SuhExternalAccelerationCovarianceMatrixEstimatorTest {
                 mu[0][i] = sum
             }
 
-            // eq. 34: external acceleration if max_i (lambda_i - mu_i) >= gamma for any of the
+            // pre-34: external acceleration if max_i (lambda_i - mu_i) >= gamma for any of the
             // last M_2 + 1 samples
             external = (0..M2).any { k ->
                 (0 until 3).any { i -> lambda[k][i] - mu[k][i] >= GAMMA }
             }
 
-            // eq. 35: Qab = sum max(lambda_i - mu_i, 0) * u_i * u_i'
+            // eq. 35: Qab = sum max(lambda_i - mu_i, 0) * u_i * u_i' (eq. 34: zero otherwise)
             val qab = Array(3) { DoubleArray(3) }
             if (external) {
                 for (i in 0 until 3) {
@@ -413,9 +413,10 @@ class SuhExternalAccelerationCovarianceMatrixEstimatorTest {
         private fun jacobiEigen(m: Array<DoubleArray>): Pair<DoubleArray, Array<DoubleArray>> {
             val a = Array(3) { m[it].copyOf() }
             val v = Array(3) { i -> DoubleArray(3) { j -> if (i == j) 1.0 else 0.0 } }
-            repeat(MAX_JACOBI_SWEEPS) {
+            val scale = abs(a[0][0]) + abs(a[1][1]) + abs(a[2][2])
+            for (sweep in 0 until MAX_JACOBI_SWEEPS) {
                 val off = abs(a[0][1]) + abs(a[0][2]) + abs(a[1][2])
-                if (off == 0.0) return@repeat
+                if (off <= JACOBI_RELATIVE_TOLERANCE * scale) break
                 for (p in 0 until 2) {
                     for (q in p + 1 until 3) {
                         if (a[p][q] == 0.0) continue
@@ -459,6 +460,7 @@ class SuhExternalAccelerationCovarianceMatrixEstimatorTest {
         const val QUIET_SAMPLES = 6
         const val BURST_SAMPLES = 4
         const val MAX_JACOBI_SWEEPS = 50
+        const val JACOBI_RELATIVE_TOLERANCE = 1e-18
 
         /**
          * Tolerance on qab, relative to max(1, largest |qab| entry). An absolute 1e-12 cannot be

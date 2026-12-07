@@ -611,9 +611,11 @@ library choice.
 . *Yaw-only magnetometer update (eqs. 21b, 22a).* Suh projects the gain, stem:[K_m = (r_3 r_3^T \oplus 0) P_m H_m^T S_m^{-1}],
   and keeps the unrestricted stem:[H_m] in stem:[S_m] and in the Joseph update. The library restricts the observation model
   instead, stem:[H_m \leftarrow [2[C m_n\]_\times r_3 r_3^T, 0, 0\]], and uses that same stem:[H_m] in stem:[S_m], the residual
-  and the Joseph update. There are two reasons. First, stem:[K_m] stays the optimal gain for the model it is used with, so
-  the Joseph update is consistent. Second, Suh's projected gain is shrunk by the tilt terms of stem:[S_m], more so at high
-  magnetic dip, while the restricted model keeps the full yaw gain at any dip. In both forms the gain uses only the
+  and the Joseph update. There are two reasons. First, stem:[K_m] is the optimal gain for the model it is used with,
+  while Suh's projected gain is suboptimal for its model (its Joseph covariance is still correct, since the Joseph form is
+  valid for any gain). Second, Suh's projected gain is shrunk by the tilt terms of stem:[S_m], more so at high magnetic
+  dip, while the restricted model is not, so its yaw gain does not fall with the dip as Suh's does. Near a 90° dip the
+  horizontal field vanishes and neither form can observe the heading. In both forms the gain uses only the
   attitude block of the covariance, stem:[P_m = [P_{aa}, 0; 0, 0\]]. With `yawOnlyGain = false` the update matches eq. 21
   exactly.
 +
@@ -632,7 +634,22 @@ The heading error at 1 s is:
 |500 Hz |0.00121° |0.00126°
 |===
 +
-Both are about 6.8e-7° at 60 s. The scenario asserts only that the library form converges no slower.
+Both are about 6.8e-7° at 60 s. Because the start-up case cannot separate the two forms, a second scenario
+(`KalmanScenariosTest.convergedHeadingStep_highDip_libraryRecoversNoSlowerThanSuhGainProjection`) first lets the filter
+converge for 10 s and then rotates the field by 2° about the vertical, with the gyroscope silent. The time until the
+heading error stays below 0.2° is:
++
+[cols="1,1,1",options="header"]
+|===
+|Rate |Library |Suh projection
+|50 Hz |7.92 s |7.98 s
+|200 Hz |4.88 s |4.98 s
+|500 Hz |3.55 s |3.70 s
+|===
++
+So in the running filter the advantage is small, 1 % to 4 %: a smaller gain per update leaves a larger covariance, which
+raises the gain of the following updates. The large single-update difference above does not carry over. Both scenarios
+assert only that the library form is no slower; the main reasons for the form are the two given above, not speed.
 
 . *Accelerometer sign.* Suh's model reads stem:[+g] at rest, with reference stem:[\tilde{g} = [0, 0, +g\]^T] and
   stem:[z'_a = y'_a - C\tilde{g}]. The library uses the specific force stem:[y_a = -y'_a] with reference
