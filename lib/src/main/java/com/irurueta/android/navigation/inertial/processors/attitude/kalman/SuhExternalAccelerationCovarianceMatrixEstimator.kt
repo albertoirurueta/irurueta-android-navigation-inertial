@@ -95,12 +95,14 @@ class SuhExternalAccelerationCovarianceMatrixEstimator(
 
     // lambda
     /**
-     * Contains last [SUH_M2] singular values of [accelerometerU].
+     * Singular values of [accelerometerU] (one row per axis) of the current and the [SUH_M2]
+     * previous calls, most recent in the first column.
      */
     private val accelerometerLambda = Matrix(AccelerationTriad.COMPONENTS, SUH_M2 + 1)
 
     /**
-     * Contains last [SUH_M2] average values of accelerometer residuals.
+     * Predicted residual variances `μ_i` along each singular vector (one row per axis) of the
+     * current and the [SUH_M2] previous calls, most recent in the first column.
      */
     private val accelerometerMu = Matrix(AccelerationTriad.COMPONENTS, SUH_M2 + 1)
 
@@ -193,7 +195,9 @@ class SuhExternalAccelerationCovarianceMatrixEstimator(
          */
         computePartialAccelerometerResidualCovarianceMatrix()
 
-        for (i in 0 until SUH_M2 + 1) {
+        // one predicted variance per axis (singular vector), written in the first column; the
+        // loop runs over the axes, not over the SUH_M2 + 1 columns of the history
+        for (i in 0 until AccelerationTriad.COMPONENTS) {
             v.getSubmatrix(0, i, AccelerationTriad.COMPONENTS - 1, i, u)
             u.transpose(uTransposed)
 
