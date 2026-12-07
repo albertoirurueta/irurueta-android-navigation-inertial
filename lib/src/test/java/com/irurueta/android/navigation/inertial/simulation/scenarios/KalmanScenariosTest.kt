@@ -34,8 +34,11 @@ import com.irurueta.android.navigation.inertial.simulation.toSyncedAccelerometer
 import com.irurueta.android.testutils.getPrivateProperty
 import com.irurueta.android.testutils.setPrivateProperty
 import com.irurueta.geometry.Quaternion
+import io.mockk.clearMocks
 import io.mockk.every
 import io.mockk.spyk
+import io.mockk.unmockkAll
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -68,6 +71,13 @@ import kotlin.math.sqrt
  */
 @RunWith(RobolectricTestRunner::class)
 class KalmanScenariosTest {
+    @After
+    fun tearDown() {
+        // the Suh-projection spies of the high-dip scenarios must not outlive their test: MockK
+        // keeps every mock it creates, with its recorded calls, until it is unmocked
+        unmockkAll()
+    }
+
     @Test
     fun staticFaceUp_convergesToIdentity() {
         for (rate in ScenarioSupport.RATES_HZ) {
@@ -494,6 +504,16 @@ class KalmanScenariosTest {
                 spy.kalmanStateMagnetometerCorrected.copyFrom(result.state)
                 spy.kalmanErrorCovMagnetometerCorrected.copyFrom(result.covariance)
             }
+            // MockK records every call made on the spy (about 25 per sample, tens of thousands of
+            // samples per run); nothing verifies them, so drop them to keep the heap flat
+            clearMocks(
+                spy,
+                answers = false,
+                recordedCalls = true,
+                childMocks = false,
+                verificationMarks = false,
+                exclusionRules = false
+            )
         }
         processor.setPrivateProperty("magnetometerCorrector", spy)
     }
