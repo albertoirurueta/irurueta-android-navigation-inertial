@@ -36,6 +36,12 @@ import kotlin.math.abs
  * about 2.2 m/s^2 of horizontal acceleration), and a constant [s] does not depend on how large
  * the acceleration is. Unlike Suh's method it keeps no history, so it reacts on the same sample.
  *
+ * Suh (2010) eq. 37 states this method as the alternative to Suh's own, with `s = 10` and
+ * `ε = 0.25 m/s^2` (the defaults [DEFAULT_S] and [DEFAULT_EPSILON]).
+ * Equation numbers as cited by L. Bisogni's open implementation
+ * (github.com/liviobisogni/quaternion-kalman-filter) and the model as restated by Dang and Suh,
+ * Sensors 21(10), 2021 (PMC8156317).
+ *
  * Reference: A. M. Sabatini, "Quaternion-based extended Kalman filter for determining orientation
  * by inertial and magnetic sensing", IEEE Trans. Biomed. Eng., 2006.
  *
@@ -102,6 +108,7 @@ class SabatiniExternalAccelerationCovarianceMatrixEstimator(
     /**
      * Sets [qab] to zero when `| |f| - gravity | < epsilon` and to `s·I` otherwise, where `f` is
      * [bodyAccelerationMatrix]. Also updates the predicted residual covariance of the base class.
+     * Suh (2010) eq. 37 (as cited by Bisogni's implementation).
      *
      * @throws com.irurueta.algebra.AlgebraException if there are numerical errors or instabilities.
      */
@@ -117,6 +124,10 @@ class SabatiniExternalAccelerationCovarianceMatrixEstimator(
         }
     }
 
+    /**
+     * Constants of the Sabatini external acceleration covariance estimator: Earth gravity and the
+     * default epsilon and scale parameters of the method.
+     */
     companion object {
         /**
          * Average gravity at Earth's sea level expressed in m/s^2.

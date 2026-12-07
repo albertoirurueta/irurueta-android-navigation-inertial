@@ -139,8 +139,9 @@ tracked in the GitHub milestone "Fix and simplify inertial navigation". Read the
 before changing an area.
 
 - **3DoF.** Attitude fusion was fixed and reduced to one complementary and one error-state
-  Kalman estimator (#14, #15). The Kalman filter has not yet been checked against Suh's paper
-  (#32).
+  Kalman estimator (#14, #15). The Kalman filter was cross-checked against Suh (2010) through
+  Bisogni's implementation, not against the paper itself (#32); the yaw-only magnetometer update
+  keeps the restricted-H_m form as a documented deliberate difference.
 - **6DoF.** One local pipeline remains: `LocalPoseProcessor` and `LocalPoseEstimator` (#16).
   Given the true attitude it integrates a simulated trajectory to under 1 mm after 10 s. Since
   #17 it is the nominal state of a local 15-state error-state Kalman filter

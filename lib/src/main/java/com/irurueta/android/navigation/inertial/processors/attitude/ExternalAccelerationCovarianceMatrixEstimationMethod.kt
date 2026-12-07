@@ -23,6 +23,11 @@ package com.irurueta.android.navigation.inertial.processors.attitude
  * the larger it is the less the accelerometer corrects the attitude. Estimating it lets the filter
  * rely on the gyroscope while the device accelerates and on gravity while it does not.
  *
+ * The methods are those of Suh (2010) eqs. 30–36 ([SUH]) and eq. 37 ([SABATINI]).
+ * Equation numbers as cited by L. Bisogni's open implementation
+ * (github.com/liviobisogni/quaternion-kalman-filter) and the model as restated by Dang and Suh,
+ * Sensors 21(10), 2021 (PMC8156317).
+ *
  * @see KalmanAbsoluteAttitudeProcessor
  * @see "Kalman attitude filter" page (kalman-attitude.adoc, section "2. Accelerometer correction")
  * of the documentation site.

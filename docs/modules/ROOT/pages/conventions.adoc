@@ -124,7 +124,9 @@ For a phone lying flat with the screen up, Android reports about +9.81 m/s^2^ on
 -9.81 m/s^2^ on the body z axis after the conversion.
 
 WARNING: Some papers model the accelerometer at rest as stem:[+g] (for example Suh's indirect Kalman filter). Check the
-sign of every gravity term when porting a formula; a wrong sign does not fail, it turns the tilt upside down.
+sign of every gravity term when porting a formula; a wrong sign does not fail, it turns the tilt upside down. For Suh's
+filter the two models give the same attitude correction and an accelerometer-bias state of opposite sign (derivation in
+xref:kalman-attitude.adoc#deliberate-differences[Kalman attitude filter, Deliberate differences]).
 
 The Android gravity sensor follows the same convention as the accelerometer (it is the low-frequency part of the
 specific force), so `GravitySensorMeasurement` can replace the accelerometer for leveling.

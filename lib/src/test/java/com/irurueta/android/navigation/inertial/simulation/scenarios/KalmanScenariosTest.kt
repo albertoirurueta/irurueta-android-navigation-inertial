@@ -19,6 +19,8 @@ package com.irurueta.android.navigation.inertial.simulation.scenarios
 import com.irurueta.algebra.Matrix
 import com.irurueta.android.navigation.inertial.ENUtoNEDConverter
 import com.irurueta.android.navigation.inertial.processors.attitude.KalmanAbsoluteAttitudeProcessor
+import com.irurueta.android.navigation.inertial.processors.attitude.kalman.KalmanMagnetometerCorrector
+import com.irurueta.android.navigation.inertial.processors.attitude.kalman.MagnetometerUpdateReference
 import com.irurueta.android.navigation.inertial.simulation.AttitudeRunResult
 import com.irurueta.android.navigation.inertial.simulation.AttitudeRunner
 import com.irurueta.android.navigation.inertial.simulation.AttitudeRunnerAdapter
@@ -29,8 +31,16 @@ import com.irurueta.android.navigation.inertial.simulation.Trajectories
 import com.irurueta.android.navigation.inertial.simulation.Trajectory
 import com.irurueta.android.navigation.inertial.simulation.toSyncedAccelerometerGyroscope
 import com.irurueta.android.navigation.inertial.simulation.toSyncedAccelerometerGyroscopeMagnetometer
+import com.irurueta.android.testutils.getPrivateProperty
+import com.irurueta.android.testutils.setPrivateProperty
 import com.irurueta.geometry.Quaternion
+import io.mockk.clearMocks
+import io.mockk.every
+import io.mockk.spyk
+import io.mockk.unmockkAll
+import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -38,6 +48,8 @@ import org.robolectric.RobolectricTestRunner
 import kotlin.math.abs
 import kotlin.math.acos
 import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
@@ -48,6 +60,9 @@ import kotlin.math.sqrt
  *   roll and pitch, in relative mode (no magnetometer);
  * - the estimated gyroscope bias converges to the injected bias;
  * - with the magnetometer enabled the heading converges to the true heading (90 degree yaw);
+ * - at a high magnetic dip (70 degrees) the heading converges from a 20 degree offset no slower
+ *   with the library's restricted observation model than with Suh's gain projection, and a
+ *   2 degree heading step after 10 s of convergence is removed no slower;
  * - over a 10-minute run the state covariance stays symmetric and positive semi-definite, at
  *   50 and 500 Hz, with and without the magnetometer.
  *
@@ -56,6 +71,13 @@ import kotlin.math.sqrt
  */
 @RunWith(RobolectricTestRunner::class)
 class KalmanScenariosTest {
+    @After
+    fun tearDown() {
+        // the Suh-projection spies of the high-dip scenarios must not outlive their test: MockK
+        // keeps every mock it creates, with its recorded calls, until it is unmocked
+        unmockkAll()
+    }
+
     @Test
     fun staticFaceUp_convergesToIdentity() {
         for (rate in ScenarioSupport.RATES_HZ) {
@@ -258,6 +280,125 @@ class KalmanScenariosTest {
     }
 
     @Test
+    fun staticHighDip_headingConvergesNoSlowerThanSuhGainProjection() {
+        // dip of about 70 degrees, where Suh's projected gain (eqs. 21b, 22a) is shrunk the most
+        // by the tilt terms of S_m; the library restricts the observation model instead (#15)
+        val dip = Math.toRadians(HIGH_DIP_DEGREES)
+        val field = doubleArrayOf(
+            0.0,
+            HIGH_DIP_FIELD_NORM_MICRO_TESLA * cos(dip),
+            -HIGH_DIP_FIELD_NORM_MICRO_TESLA * sin(dip)
+        )
+        for (rate in ScenarioSupport.RATES_HZ) {
+            // the filter is leveled with a first sample taken at yaw 0, 20 degrees away from the
+            // truth; the magnetometer update must pull the heading to the true 20 degrees
+            val samples = withWrongFirstSample(
+                Trajectories.staticYaw(0.0, 1.0),
+                Trajectories.staticYaw(HEADING_OFFSET_DEGREES, 60.0),
+                rate,
+                magneticFieldEnuMicroTesla = field
+            )
+
+            val library = KalmanAbsoluteAttitudeProcessor(useMagnetometer = true)
+            val libraryResult =
+                AttitudeRunner.run(samples, AttitudeRunner.kalmanAbsolute(library))
+            ScenarioSupport.report("kalman-highDip-library", rate, "kalman", libraryResult)
+
+            val suh = KalmanAbsoluteAttitudeProcessor(useMagnetometer = true)
+            useSuhGainProjection(suh)
+            val suhResult = AttitudeRunner.run(samples, AttitudeRunner.kalmanAbsolute(suh))
+            ScenarioSupport.report("kalman-highDip-suh", rate, "kalman", suhResult)
+
+            val threshold = Math.toRadians(1.0)
+            val libraryConvergence = libraryResult.convergenceTime(threshold)
+            val suhConvergence = suhResult.convergenceTime(threshold)
+            println(
+                "KALMAN_HIGH_DIP|$rate Hz|first=${Math.toDegrees(libraryResult.errorsRad[0])} deg|" +
+                        "library: convergence=$libraryConvergence s, " +
+                        "at 1 s=${errorAtDeg(libraryResult, 1.0)} deg, " +
+                        "final=${finalErrorDeg(libraryResult)} deg|" +
+                        "suh: convergence=$suhConvergence s, " +
+                        "at 1 s=${errorAtDeg(suhResult, 1.0)} deg, " +
+                        "final=${finalErrorDeg(suhResult)} deg"
+            )
+            assertTrue(
+                "highDip $rate Hz: the start was not wrong (${Math.toDegrees(libraryResult.errorsRad[0])} deg)",
+                Math.toDegrees(libraryResult.errorsRad[0]) > 0.5 * HEADING_OFFSET_DEGREES
+            )
+            assertNotNull("highDip $rate Hz: library form did not converge", libraryConvergence)
+            if (suhConvergence != null && libraryConvergence != null) {
+                assertTrue(
+                    "highDip $rate Hz: library $libraryConvergence s slower than Suh $suhConvergence s",
+                    libraryConvergence <= suhConvergence
+                )
+            }
+            // with the large initial covariance both forms reach 1 degree after the first
+            // update, so the residual error after 1 s is compared as well
+            val libraryAt1s = errorAtDeg(libraryResult, 1.0)
+            val suhAt1s = errorAtDeg(suhResult, 1.0)
+            assertTrue(
+                "highDip $rate Hz: library error at 1 s $libraryAt1s deg > Suh $suhAt1s deg",
+                libraryAt1s <= suhAt1s
+            )
+        }
+    }
+
+    @Test
+    fun convergedHeadingStep_highDip_libraryRecoversNoSlowerThanSuhGainProjection() {
+        // the start-up scenario above cannot separate the two forms because the initial attitude
+        // covariance is large; here the filter first converges for 10 s, then the magnetometer
+        // sees the field rotated by STEP_HEADING_DEGREES about the vertical (gyroscope silent), so the
+        // heading error has to be removed with a small, converged covariance
+        val dip = Math.toRadians(HIGH_DIP_DEGREES)
+        val field = doubleArrayOf(
+            0.0,
+            HIGH_DIP_FIELD_NORM_MICRO_TESLA * cos(dip),
+            -HIGH_DIP_FIELD_NORM_MICRO_TESLA * sin(dip)
+        )
+        for (rate in ScenarioSupport.RATES_HZ) {
+            val before = simulate(
+                Trajectories.staticYaw(0.0, STEP_SECONDS),
+                rate,
+                magneticFieldEnuMicroTesla = field
+            )
+            val after = simulate(
+                Trajectories.staticYaw(STEP_HEADING_DEGREES, STEP_SECONDS),
+                rate,
+                magneticFieldEnuMicroTesla = field
+            )
+            val periodNs = before[1].timestampNs - before[0].timestampNs
+            val offsetNs = before.last().timestampNs + periodNs - after.first().timestampNs
+            val samples = before + after.map { it.copy(timestampNs = it.timestampNs + offsetNs) }
+            val stepNs = after.first().timestampNs + offsetNs
+
+            val library = KalmanAbsoluteAttitudeProcessor(useMagnetometer = true)
+            val libraryResult =
+                AttitudeRunner.run(samples, AttitudeRunner.kalmanAbsolute(library))
+            val suh = KalmanAbsoluteAttitudeProcessor(useMagnetometer = true)
+            useSuhGainProjection(suh)
+            val suhResult = AttitudeRunner.run(samples, AttitudeRunner.kalmanAbsolute(suh))
+
+            val threshold = Math.toRadians(0.1 * STEP_HEADING_DEGREES)
+            val libraryRecovery = recoveryTimeAfter(libraryResult, stepNs, threshold)
+            val suhRecovery = recoveryTimeAfter(suhResult, stepNs, threshold)
+            println(
+                "KALMAN_HIGH_DIP_STEP|$rate Hz|library recovery=$libraryRecovery s, " +
+                        "at 1 s=${errorAfterDeg(libraryResult, stepNs, 1.0)} deg|" +
+                        "suh recovery=$suhRecovery s, " +
+                        "at 1 s=${errorAfterDeg(suhResult, stepNs, 1.0)} deg"
+            )
+            assertNotNull("highDipStep $rate Hz: library form did not recover", libraryRecovery)
+            requireNotNull(libraryRecovery)
+            if (suhRecovery != null) {
+                assertTrue(
+                    "highDipStep $rate Hz: library $libraryRecovery s slower than Suh $suhRecovery s",
+                    libraryRecovery <= suhRecovery
+                )
+            }
+        }
+    }
+
+    @Test
     fun tenMinutes_covarianceStaysSymmetricPositiveSemiDefinite() {
         // lowest and highest rate, with the magnetometer (absolute) and without it (relative,
         // where the gain and the covariance are restricted to roll and pitch)
@@ -271,8 +412,9 @@ class KalmanScenariosTest {
     private fun simulate(
         trajectory: Trajectory,
         rateHz: Int,
-        errors: ImuErrorModel = ImuErrorModel.NONE
-    ) = SensorStreamSimulator.simulate(trajectory, rateHz, errors)
+        errors: ImuErrorModel = ImuErrorModel.NONE,
+        magneticFieldEnuMicroTesla: DoubleArray = SensorStreamSimulator.defaultField()
+    ) = SensorStreamSimulator.simulate(trajectory, rateHz, errors, magneticFieldEnuMicroTesla)
 
     private fun run(
         scenario: String,
@@ -302,6 +444,81 @@ class KalmanScenariosTest {
         Math.toDegrees(result.errorsRad[result.size - 1])
 
     /**
+     * Attitude error, in degrees, of the first estimate at or after [seconds] from the start.
+     */
+    private fun errorAtDeg(result: AttitudeRunResult, seconds: Double): Double {
+        val start = result.timestampsNs[0]
+        val index = result.timestampsNs.indexOfFirst { (it - start) * 1e-9 >= seconds }
+        return Math.toDegrees(result.errorsRad[if (index < 0) result.size - 1 else index])
+    }
+
+    /**
+     * Time, in seconds after [stepNs], from which the attitude error stays below [thresholdRad]
+     * until the end of the run, or null if it never does.
+     */
+    private fun recoveryTimeAfter(
+        result: AttitudeRunResult,
+        stepNs: Long,
+        thresholdRad: Double
+    ): Double? {
+        val last = result.errorsRad.indexOfLast { it >= thresholdRad }
+        if (last == result.size - 1) return null
+        val index = if (last < 0) 0 else last + 1
+        return ((result.timestampsNs[index] - stepNs) * 1e-9).coerceAtLeast(0.0)
+    }
+
+    /**
+     * Attitude error, in degrees, of the first estimate at or after [seconds] after [stepNs].
+     */
+    private fun errorAfterDeg(result: AttitudeRunResult, stepNs: Long, seconds: Double): Double {
+        val index = result.timestampsNs.indexOfFirst { (it - stepNs) * 1e-9 >= seconds }
+        return Math.toDegrees(result.errorsRad[if (index < 0) result.size - 1 else index])
+    }
+
+    /**
+     * Replaces the magnetometer corrector of [processor] with a test-only variant that applies
+     * Suh's gain projection (eqs. 21b and 22a, `K_m = (r_3 r_3' (+) 0) P_m H_m' S_m^-1` with the
+     * unrestricted `H_m` in `S_m`, the residual and the Joseph update) to the same inputs, with
+     * the same norm gate (run by the original correction) and innovation gate as the library.
+     */
+    private fun useSuhGainProjection(processor: KalmanAbsoluteAttitudeProcessor) {
+        val corrector: KalmanMagnetometerCorrector? =
+            processor.getPrivateProperty("magnetometerCorrector")
+        val spy = spyk(requireNotNull(corrector))
+        val reference = Matrix(3, 1)
+        val measured = Matrix(3, 1)
+        every { spy.correct() } answers {
+            callOriginal()
+            if (spy.isLastUpdateAccepted) {
+                spy.magneticFluxDensity.getValuesAsMatrix(reference)
+                spy.nedBodyMagneticFluxDensityTriad.getValuesAsMatrix(measured)
+                val result = MagnetometerUpdateReference.update(
+                    MagnetometerUpdateReference.Form.SUH_GAIN_PROJECTION,
+                    spy.correctedBodyQ,
+                    reference,
+                    measured,
+                    spy.kalmanStateAccelerometerCorrected,
+                    spy.kalmanErrorCovAccelerometerCorrected,
+                    spy.magnetometerNoiseStandardDeviation
+                )
+                spy.kalmanStateMagnetometerCorrected.copyFrom(result.state)
+                spy.kalmanErrorCovMagnetometerCorrected.copyFrom(result.covariance)
+            }
+            // MockK records every call made on the spy (about 25 per sample, tens of thousands of
+            // samples per run); nothing verifies them, so drop them to keep the heap flat
+            clearMocks(
+                spy,
+                answers = false,
+                recordedCalls = true,
+                childMocks = false,
+                verificationMarks = false,
+                exclusionRules = false
+            )
+        }
+        processor.setPrivateProperty("magnetometerCorrector", spy)
+    }
+
+    /**
      * Gyroscope bias estimated by the filter, expressed in the Android device frame (the filter
      * works in NED body axes: device x and y are swapped and z is negated).
      */
@@ -320,11 +537,13 @@ class KalmanScenariosTest {
         wrongStart: Trajectory,
         trajectory: Trajectory,
         rateHz: Int,
-        errors: ImuErrorModel = ImuErrorModel.NONE
+        errors: ImuErrorModel = ImuErrorModel.NONE,
+        magneticFieldEnuMicroTesla: DoubleArray = SensorStreamSimulator.defaultField()
     ): List<SimulatedSample> {
-        val right = simulate(trajectory, rateHz, errors)
+        val right = simulate(trajectory, rateHz, errors, magneticFieldEnuMicroTesla)
         // sensors of the wrong attitude, truth of the real one
-        val wrong = simulate(wrongStart, rateHz, errors).first().copy(truth = right.first().truth)
+        val wrong = simulate(wrongStart, rateHz, errors, magneticFieldEnuMicroTesla).first()
+            .copy(truth = right.first().truth)
         return listOf(wrong) + right.drop(1)
     }
 
@@ -498,5 +717,32 @@ class KalmanScenariosTest {
             }
         }
         return DoubleArray(n) { a[it][it] }
+    }
+
+    private companion object {
+        /**
+         * Magnetic dip of the high-dip scenario, in degrees.
+         */
+        const val HIGH_DIP_DEGREES = 70.0
+
+        /**
+         * Magnetic field norm of the high-dip scenario, in µT.
+         */
+        const val HIGH_DIP_FIELD_NORM_MICRO_TESLA = 50.0
+
+        /**
+         * Initial heading error of the high-dip scenario, in degrees.
+         */
+        const val HEADING_OFFSET_DEGREES = 20.0
+
+        /**
+         * Duration of each half of the converged heading step scenario, in seconds.
+         */
+        const val STEP_SECONDS = 10.0
+
+        /**
+         * Heading step of the converged heading step scenario, in degrees.
+         */
+        const val STEP_HEADING_DEGREES = 2.0
     }
 }

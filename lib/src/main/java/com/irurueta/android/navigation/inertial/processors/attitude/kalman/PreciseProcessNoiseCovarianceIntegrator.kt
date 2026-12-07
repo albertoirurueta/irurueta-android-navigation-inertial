@@ -37,6 +37,13 @@ import com.irurueta.numerical.ExponentialMatrixEstimator
  * The instance reuses its working matrices, so it does not allocate per call and it is not
  * thread-safe.
  *
+ * Exact discrete process noise, Suh (2010) eq. post-15 (the default,
+ * [ProcessNoiseCovarianceMethod.PRECISE]); it replaces the approximation of eq. 16b
+ * ([BetterProcessNoiseCovarianceIntegrator]).
+ * Equation numbers as cited by L. Bisogni's open implementation
+ * (github.com/liviobisogni/quaternion-kalman-filter) and the model as restated by Dang and Suh,
+ * Sensors 21(10), 2021 (PMC8156317).
+ *
  * @param q continuous time process noise covariance matrix `Q` (9x9, a power spectral density),
  * or `null` to set it later through the property. The instance is kept, not copied.
  * @param a continuous-time system matrix `A` (9x9, units per second), or `null` to set it later
@@ -152,6 +159,10 @@ class PreciseProcessNoiseCovarianceIntegrator(
         }
     }
 
+    /**
+     * Constants of the precise process noise covariance integrator, such as the size of the Van
+     * Loan block matrix.
+     */
     private companion object {
         /**
          * Size of Van Loan block matrix.

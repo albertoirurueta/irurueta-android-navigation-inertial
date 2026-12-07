@@ -41,8 +41,8 @@ import kotlin.math.pow
  * [maxRelativeNormDeviation] and [isLastUpdateAccepted].
  *
  * By default ([yawOnlyGain]) the gain is restricted to the heading component, so a magnetic
- * disturbance can never tilt the attitude; the restriction follows Dang and Suh, Sensors 21(10),
- * 2021 (PMC8156317). Suh's original paper was not consulted, so no equation of it is cited.
+ * disturbance can never tilt the attitude (Suh (2010) eqs. 22a–22c, implemented with a restricted
+ * observation model instead of Suh's projected gain, see [yawOnlyGain]).
  * A measurement is also rejected when its
  * norm differs from the reference by more than [maxRelativeNormDeviation] (default 50%).
  * A measurement that passes the norm gate but whose residual is larger than its covariance
@@ -60,8 +60,17 @@ import kotlin.math.pow
  * attitude error and not the biases; the covariance is updated in Joseph form. The matrices are
  * reused, so no allocation is done per sample and instances are not thread-safe.
  *
+ * Magnetometer measurement update, Suh (2010) eqs. 21a–21d (attitude block `P_m` of the
+ * covariance, gain `K_m`, residual and Joseph covariance) and 22a–22c (yaw-only `r_3`, `H_m` and
+ * `z_m`), with `C_n_b` of eq. 1 and the magnetic reference of eq. post-3. With
+ * [yawOnlyGain] false the update matches eq. 21 exactly. The norm gate and the innovation
+ * inflation are library additions.
+ *
  * References: Y. S. Suh, "Orientation estimation using a quaternion-based indirect Kalman filter
- * with adaptive estimation of external acceleration", IEEE Trans. Instrum. Meas., 2010 (not consulted).
+ * with adaptive estimation of external acceleration", IEEE Trans. Instrum. Meas., 59(12), 2010.
+ * Equation numbers as cited by L. Bisogni's open implementation
+ * (github.com/liviobisogni/quaternion-kalman-filter) and the model as restated by Dang and Suh,
+ * Sensors 21(10), 2021 (PMC8156317).
  *
  * @see "Kalman attitude filter" page (kalman-attitude.adoc, section "3. Magnetometer correction
  * (`useMagnetometer` only)") of the documentation site.
@@ -95,7 +104,24 @@ class KalmanMagnetometerCorrector {
      * body coordinates, so the magnetometer can only rotate the attitude around the vertical axis
      * and cannot disturb roll and pitch, which are observable from gravity. This is recommended
      * because magnetic disturbances then cannot tilt the attitude.
-     * When false, the magnetometer residual may also correct roll and pitch.
+     * When false, the magnetometer residual may also correct roll and pitch, and the update
+     * matches Suh (2010) eq. 21 exactly.
+     *
+     * Deliberate difference from Suh (2010) eqs. 21b and 22a (as cited by Bisogni's
+     * implementation): Suh projects the gain, `K_m = (r_3 * r_3' ⊕ 0) * P_m * H_m' * S_m^-1`,
+     * while keeping the unrestricted `H_m` in the residual covariance `S_m` and in the Joseph
+     * update. This class restricts the observation model instead,
+     * `H_m <- [2 * skew(C_n_b * m_n) * r_3 * r_3', 0, 0]`, and uses that same `H_m` consistently in
+     * `S_m`, the residual and the Joseph update. The reasons: `K_m` is the optimal gain for the
+     * model it is used with, while Suh's projected gain is suboptimal for its model (its Joseph
+     * covariance is still correct, the Joseph form being valid for any gain); and Suh's projected
+     * gain is shrunk by the tilt terms of `S_m`, more so at high magnetic dip, while the restricted
+     * model is not, so its yaw gain does not fall with the dip as Suh's does (in a single update at
+     * 70° dip it corrects about 98% of a heading error against 12% for Suh's form; in the running
+     * filter the heading recovers only 1% to 4% faster, because a smaller gain leaves a larger
+     * covariance for the following updates). Near a 90° dip
+     * the horizontal field vanishes and neither form can observe the heading. In both forms the
+     * gain uses only the attitude block of the covariance (`P_m = [P_aa, 0; 0, 0]`).
      */
     var yawOnlyGain: Boolean = true
 
@@ -371,7 +397,8 @@ class KalmanMagnetometerCorrector {
     }
 
     /**
-     * Computes magnetometer measurement correction.
+     * Computes magnetometer measurement correction, Suh (2010) eqs. 21a–21d and 22a–22c (as cited
+     * by Bisogni's implementation; see [yawOnlyGain] for the deliberate difference).
      *
      * Results are available at [kalmanStateMagnetometerCorrected] and
      * [kalmanErrorCovMagnetometerCorrected]. If the measurement is rejected by the norm gate
@@ -413,10 +440,11 @@ class KalmanMagnetometerCorrector {
         // H_m = [2 * skewSymmetric(C_hat_n_b * m_tilde), zeros(3), zeros(3)];
         hm.initialize(0.0)
         if (yawOnlyGain) {
-            // Suh's restriction: only the component of the attitude error along the
+            // Yaw-only restriction: only the component of the attitude error along the
             // vertical axis r_3 = C_n_b * [0, 0, 1]' is observed by the magnetometer, so that
             // H_m is replaced by H_m * (r_3 * r_3'). Restricting the observation model (instead
-            // of only post-multiplying the gain) keeps the full yaw gain for any magnetic dip.
+            // of projecting the gain as Suh does) keeps the yaw gain from being shrunk by the
+            // tilt terms of S_m at high magnetic dip (see yawOnlyGain).
             correctedNedRotationMatrix.multiply(one, r3)
             r3.transpose(r3Transposed)
             r3.multiply(r3Transposed, suhTmp)

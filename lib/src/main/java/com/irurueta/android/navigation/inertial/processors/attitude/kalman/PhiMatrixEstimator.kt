@@ -28,6 +28,14 @@ import com.irurueta.android.navigation.inertial.processors.attitude.PhiMatrixMet
  * accelerometer bias in m/s^2) and the interval `dt` between samples in seconds. `A` depends on
  * the angular rate, so the owner updates it before each call.
  *
+ * `Phi = exp(A * dt)` is the exact transition matrix of Suh (2010) eq. post-15, computed by
+ * [PrecisePhiMatrixEstimator], the only method offered ([PhiMatrixMethod.PRECISE]). The second
+ * order approximation `Phi ~ I + A * dt + A^2 * dt^2 / 2` of eq. 16a is not implemented: the
+ * exponential of a 9x9 matrix is cheap enough per sample and exact for a constant angular rate.
+ * Equation numbers as cited by L. Bisogni's open implementation
+ * (github.com/liviobisogni/quaternion-kalman-filter) and the model as restated by Dang and Suh,
+ * Sensors 21(10), 2021 (PMC8156317).
+ *
  * @param a continuous-time system matrix `A` (9x9, units per second) of the error state
  * `[q_e; b_g; b_a]`, or `null` to set it later through the property. The instance is kept, not
  * copied, so the owner can update it in place before each call.

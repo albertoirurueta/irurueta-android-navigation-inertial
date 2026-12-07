@@ -118,12 +118,26 @@ import kotlin.math.sqrt
  * not explained by the covariances, so the filter coasts on the gyroscope instead of learning a
  * gyroscope bias, but the attitude can still be disturbed by up to the apparent tilt `asin(a / g)`.
  *
- * # Source of the magnetometer restriction, discretisation and noise defaults
- * The restriction of the magnetometer correction to the heading (yaw) component, the discretisation
- * of the process noise as `Qd = Qc * dt` (continuous noise PSD integrated over the sampling
- * interval, never divided by `dt`) and the default noise values follow Dang and Suh, Sensors
- * 21(10), 2021 (PMC8156317). Suh's original 2010 paper was not consulted when these were
- * implemented, so none of its equations is cited.
+ * # Equations of Suh (2010)
+ * Each step maps to the equations of Suh (2010): system matrix `A` eq. post-9, continuous process
+ * noise `Qc` eq. post-10 / pre-11, exact `Phi` and `Qd` eq. post-15 (the default
+ * [PhiMatrixMethod.PRECISE] and [ProcessNoiseCovarianceMethod.PRECISE]; the approximate `Qd` of
+ * eq. 16b is used only with [ProcessNoiseCovarianceMethod.BETTER]), state and covariance prediction
+ * eqs. 17a, 17b, accelerometer update eqs. 19a–19e, attitude injection eqs. 20a–20d (and the error
+ * quaternion of eqs. 5, 6), magnetometer update eqs. 21a–21d and 22a–22c, and the external
+ * acceleration estimators eqs. 30–36 (Suh) and 37 (Sabatini). The process noise is a PSD
+ * integrated over the sampling interval, never divided by `dt`.
+ * Equation numbers as cited by L. Bisogni's open implementation
+ * (github.com/liviobisogni/quaternion-kalman-filter) and the model as restated by Dang and Suh,
+ * Sensors 21(10), 2021 (PMC8156317).
+ *
+ * Deliberate differences from those references: the magnetometer restriction to the heading
+ * restricts the observation model instead of projecting the gain (see
+ * [KalmanMagnetometerCorrector.yawOnlyGain]); the accelerometer uses the specific force with
+ * reference `[0, 0, -g]` instead of Suh's `+g` model, which gives the same attitude correction and
+ * an accelerometer-bias state of opposite sign; and the quaternion scalar part is not forced to be
+ * non negative after injection (the rotation is the same). The default noise values are library
+ * choices validated by the simulation scenarios, not values of the paper.
  *
  * # Default tuning
  * The initial covariance is `diag(0.2 x3, 1e-7 x3, 1e-3 x3)` (attitude error, gyroscope bias
@@ -865,13 +879,26 @@ class KalmanAbsoluteAttitudeProcessor(
      * Temporary quaternions used internally.
      */
     private val tmpQ = Quaternion()
+
+    /**
+     * Attitude error quaternion built from the error state injected into the body attitude.
+     */
     private val errorQ = Quaternion()
+
+    /**
+     * Quaternion of the rotation about the local NED down axis applied by [rotateAboutDown].
+     */
     private val yawQ = Quaternion()
 
     /**
      * Temporary vectors used internally.
      */
     private val bodyMagneticMatrix = Matrix(MagneticFluxDensityTriad.COMPONENTS, 1)
+
+    /**
+     * Magnetic flux density expressed in local NED coordinates, obtained by rotating the body
+     * measurement with the current attitude.
+     */
     private val nedMagneticMatrix = Matrix(MagneticFluxDensityTriad.COMPONENTS, 1)
 
     /**
@@ -1384,6 +1411,8 @@ class KalmanAbsoluteAttitudeProcessor(
 
     /**
      * Gets the norm of the measured specific force.
+     *
+     * @return norm of the measured specific force expressed in m/s^2.
      */
     private fun accelerationNorm(): Double {
         val fx = nedBodyAccelerationTriad.valueX
@@ -1514,6 +1543,11 @@ class KalmanAbsoluteAttitudeProcessor(
     /**
      * Injects the attitude error (first 3 elements of the state) into the attitude quaternion
      * `q <- q * [1; q_e] / |.|` and sets it to zero.
+     *
+     * Attitude injection, normalisation and reset of `q_e`, Suh (2010) eqs. 20a–20d, with the
+     * multiplicative error quaternion `[1; q_e]` of eqs. 5, 6 (as cited by Bisogni's
+     * implementation). Unlike Bisogni's implementation, the scalar part is not forced to be non
+     * negative; `q` and `-q` are the same rotation.
      *
      * @param state Kalman state containing the attitude error, which is reset to zero.
      */
@@ -1723,6 +1757,11 @@ class KalmanAbsoluteAttitudeProcessor(
         estimatePropertiesDependingOnLocation()
     }
 
+    /**
+     * Constants of the attitude processor: default noise levels of the sensors, default bias
+     * priors and gates, and the parameters of the Kalman filter and of the World Magnetic Model
+     * update.
+     */
     companion object {
         /**
          * Default variance of the gyroscope output per Hz (or variance at 1 Hz).
@@ -1932,6 +1971,9 @@ class KalmanAbsoluteAttitudeProcessor(
 
         /**
          * Indicates whether all coordinates of an acceleration triad are finite.
+         *
+         * @param triad acceleration triad to be checked.
+         * @return true if all coordinates are finite, false otherwise.
          */
         private fun areFinite(triad: AccelerationTriad): Boolean {
             return triad.valueX.isFinite() && triad.valueY.isFinite() && triad.valueZ.isFinite()
@@ -1939,6 +1981,9 @@ class KalmanAbsoluteAttitudeProcessor(
 
         /**
          * Indicates whether all coordinates of an angular speed triad are finite.
+         *
+         * @param triad angular speed triad to be checked.
+         * @return true if all coordinates are finite, false otherwise.
          */
         private fun areFinite(triad: AngularSpeedTriad): Boolean {
             return triad.valueX.isFinite() && triad.valueY.isFinite() && triad.valueZ.isFinite()
@@ -1946,6 +1991,9 @@ class KalmanAbsoluteAttitudeProcessor(
 
         /**
          * Indicates whether all coordinates of a magnetic flux density triad are finite.
+         *
+         * @param triad magnetic flux density triad to be checked.
+         * @return true if all coordinates are finite, false otherwise.
          */
         private fun areFinite(triad: MagneticFluxDensityTriad): Boolean {
             return triad.valueX.isFinite() && triad.valueY.isFinite() && triad.valueZ.isFinite()

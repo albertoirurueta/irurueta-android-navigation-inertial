@@ -53,8 +53,16 @@ import kotlin.math.sqrt
  * The norm gate on the specific force (0.3 g by default) is applied by the caller
  * ([com.irurueta.android.navigation.inertial.processors.attitude.KalmanAbsoluteAttitudeProcessor]).
  *
- * The noise defaults follow Dang and Suh, Sensors 21(10), 2021 (PMC8156317); Suh's original paper
- * was not consulted.
+ * Accelerometer measurement update, Suh (2010) eqs. 19a–19e (gain, residual, state, Joseph
+ * covariance, `H_a` and `z_a`), with `C` of eq. 1 and the gravity reference of eq. post-3. The
+ * injection that follows is eqs. 20a–20d. Equation numbers as cited by L. Bisogni's open
+ * implementation (github.com/liviobisogni/quaternion-kalman-filter) and the model as restated by
+ * Dang and Suh, Sensors 21(10), 2021 (PMC8156317). Deliberate difference: Suh (and Bisogni) use
+ * the reference `[0, 0, +g]` with a measurement of the opposite sign; negating both the
+ * measurement and the reference negates `z_a` and the attitude block of `H_a`, so the attitude
+ * correction is identical and only the accelerometer-bias state changes sign. The noise defaults
+ * are library choices validated by the simulation scenarios, not values of the paper; the gates,
+ * the innovation inflation, the rate scaling and the heading restriction are library additions.
  *
  * Usage, on every sample: the owner sets the inputs ([predictedBodyQ],
  * [nedBodyAccelerationTriad], [kalmanStatePostPredicted], [kalmanErrorCovPostPredicted],
@@ -437,6 +445,8 @@ class KalmanAccelerometerCorrector(
      * estimates the external acceleration covariance, applies the rate scaling and the
      * innovation gate to the measurement covariance, computes the gain, updates the error state
      * and its covariance (Joseph form) and injects the attitude error into [bodyQ].
+     * Suh (2010) eqs. 19a–19e, then 20a–20d for the injection (as cited by Bisogni's
+     * implementation).
      * The residual is `y_a - C * [0, 0, -g] - H_a * x`, which is zero when the predicted attitude
      * matches the true one and the reading is pure specific force.
      *
@@ -668,6 +678,13 @@ class KalmanAccelerometerCorrector(
         }
     }
 
+    /**
+     * Computes the factor by which the accelerometer measurement noise must be inflated so that
+     * the Mahalanobis distance of the residual `r_a' * S_a^-1 * r_a` does not exceed
+     * [INNOVATION_GATE].
+     *
+     * @return 1.0 when the residual is consistent with its covariance, a larger value otherwise.
+     */
     private fun computeNoiseScale(): Double {
         var mahalanobis = 0.0
         for (i in 0 until AccelerationTriad.COMPONENTS) {
@@ -761,6 +778,15 @@ class KalmanAccelerometerCorrector(
         }
     }
 
+    /**
+     * Estimates the covariance `Qab` of the external acceleration with the method selected by
+     * [externalAccelerationCovarianceMatrixEstimationMethod] and, from it, the accelerometer
+     * residual covariance `S_a = H_a * P * H_a' + R_a + Qab`.
+     *
+     * Suh's and Sabatini's methods estimate `Qab`, while [ExternalAccelerationCovarianceMatrixEstimationMethod.ZEROES]
+     * runs the Sabatini estimator only to obtain the residual covariance and forces `Qab` to zero.
+     * The results are copied to [qab], [sa] and [haTransposed].
+     */
     private fun estimateExternalAccelerationCovarianceMatrixAndAccelerometerResidualCovarianceMatrix() {
         when (externalAccelerationCovarianceMatrixEstimationMethod) {
             ExternalAccelerationCovarianceMatrixEstimationMethod.SUH -> {
@@ -813,6 +839,11 @@ class KalmanAccelerometerCorrector(
         sa.add(qab)
     }
 
+    /**
+     * Constants of the accelerometer corrector: default accelerometer noise, Earth gravity, the
+     * dynamic parameters of the Kalman filter state, the innovation gate and the reference sample
+     * interval used to scale the measurement covariance with the sample rate.
+     */
     companion object {
         /**
          * Average gravity at Earth's sea level expressed in m/s^2.
