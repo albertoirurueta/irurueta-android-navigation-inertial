@@ -39,6 +39,8 @@ import com.irurueta.android.navigation.inertial.calibration.intervals.measuremen
 import com.irurueta.android.navigation.inertial.calibration.intervals.measurements.CalibrationMeasurementGeneratorProcessor
 import com.irurueta.android.navigation.inertial.calibration.intervals.measurements.GyroscopeMeasurementGeneratorProcessor
 import com.irurueta.android.navigation.inertial.calibration.intervals.measurements.MagnetometerMeasurementGeneratorProcessor
+import com.irurueta.android.navigation.inertial.collectors.AccelerometerSensorCollector
+import com.irurueta.android.navigation.inertial.collectors.MagnetometerSensorCollector
 import com.irurueta.android.navigation.inertial.collectors.SensorCollector
 import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.GyroscopeSensorMeasurement
@@ -874,22 +876,22 @@ object CalibrationSimulationRunner {
             if (sink.collector.javaClass.simpleName.startsWith("Magnetometer")) {
                 val listener = sink.listener as SensorCollector.OnMeasurementListener<
                         MagnetometerSensorMeasurement, *>
-                invoke(listener, sink.collector, magnetometer(sample, bias))
+                invoke<MagnetometerSensorMeasurement, MagnetometerSensorCollector>(listener, sink.collector, magnetometer(sample, bias))
             } else {
                 val listener = sink.listener as SensorCollector.OnMeasurementListener<
                         AccelerometerSensorMeasurement, *>
-                invoke(listener, sink.collector, accelerometer(sample, bias))
+                invoke<AccelerometerSensorMeasurement, AccelerometerSensorCollector>(listener, sink.collector, accelerometer(sample, bias))
             }
         }
 
         @Suppress("UNCHECKED_CAST")
-        private fun <M : SensorMeasurement<M>> invoke(
+        private fun <M : SensorMeasurement<M>, C : SensorCollector<M, C>> invoke(
             listener: SensorCollector.OnMeasurementListener<M, *>,
             collector: Any,
             measurement: M
         ) {
-            (listener as SensorCollector.OnMeasurementListener<M, SensorCollector<M, *>>)
-                .onMeasurement(collector as SensorCollector<M, *>, measurement)
+            (listener as SensorCollector.OnMeasurementListener<M, C>)
+                .onMeasurement(collector as C, measurement)
         }
 
         private fun accelerometer(sample: SimulatedSample, bias: ReportedBias?): AccelerometerSensorMeasurement {

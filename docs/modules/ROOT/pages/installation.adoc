@@ -6,7 +6,7 @@ WARNING: The library is experimental. Pin an exact version and expect API change
 
 == Requirements
 
-* Android `minSdk` 26 (the library is compiled against `compileSdk` 36).
+* Android `minSdk` 26 (the library is compiled against `compileSdk` 37.1, with `targetSdk` 37 in the sample app).
 * Java/Kotlin JVM target 17.
 * A device with the sensors required by the estimator you use (at least an accelerometer; gyroscope and
   magnetometer for most attitude and pose estimators). `SensorAvailabilityService.hasSensor(SensorType)` can be used

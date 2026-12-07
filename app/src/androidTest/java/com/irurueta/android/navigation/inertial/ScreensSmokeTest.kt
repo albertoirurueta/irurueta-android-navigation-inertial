@@ -16,7 +16,9 @@
 
 package com.irurueta.android.navigation.inertial
 
+import android.Manifest
 import android.app.Activity
+import android.content.pm.PackageManager
 import android.os.SystemClock
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -37,6 +39,7 @@ import androidx.test.uiautomator.Until
 import com.irurueta.android.navigation.inertial.app.R
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -171,24 +174,37 @@ class ScreensSmokeTest {
      * Denies the system permission request that covers the screen, if one is shown.
      *
      * The request belongs to another application (the permission controller), so it is driven
-     * with UI Automator: this waits up to [PERMISSION_REQUEST_TIMEOUT_MILLIS] for its deny button,
-     * clicks it and waits for the screen to be resumed again. When no request appears (the
-     * permission was already granted or permanently denied) nothing is pressed.
+     * with UI Automator. When the fine location permission is already granted no request is made
+     * and nothing is done. Otherwise this waits up to [PERMISSION_REQUEST_TIMEOUT_MILLIS] for the
+     * deny button (the request can take several seconds to appear on a slow emulator), clicks it,
+     * and waits up to the same time until the request is gone and the screen is resumed again,
+     * failing with a clear message if it is not. When no request appears (the permission was
+     * permanently denied) nothing is pressed.
      *
      * @param A type of the activity under test.
      * @param scenario scenario of the launched screen.
      */
     private fun <A : Activity> dismissPermissionRequest(scenario: ActivityScenario<A>) {
-        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        if (instrumentation.targetContext.checkSelfPermission(
+                Manifest.permission.ACCESS_FINE_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+
+        val device = UiDevice.getInstance(instrumentation)
+        val denyButtonSelector = By.res(PERMISSION_DENY_BUTTON_PATTERN)
         val denyButton = device.wait(
-            Until.findObject(By.res(PERMISSION_DENY_BUTTON_PATTERN)),
+            Until.findObject(denyButtonSelector),
             PERMISSION_REQUEST_TIMEOUT_MILLIS
         ) ?: return
 
         denyButton.click()
-        waitUntil(PERMISSION_REQUEST_TIMEOUT_MILLIS) {
-            scenario.state == Lifecycle.State.RESUMED
+        val dismissed = waitUntil(PERMISSION_REQUEST_TIMEOUT_MILLIS) {
+            !device.hasObject(denyButtonSelector) && scenario.state == Lifecycle.State.RESUMED
         }
+        assertTrue("The screen was not resumed after denying the permission request", dismissed)
     }
 
     /**
@@ -227,7 +243,7 @@ class ScreensSmokeTest {
          * Maximum time waited for the permission request to appear or to go away, in
          * milliseconds.
          */
-        const val PERMISSION_REQUEST_TIMEOUT_MILLIS = 3000L
+        const val PERMISSION_REQUEST_TIMEOUT_MILLIS = 10000L
 
         /**
          * Interval between two checks of a polled condition, in milliseconds.
