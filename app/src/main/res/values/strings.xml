@@ -4,6 +4,9 @@
     <string name="pitch_degrees">Pitch: %1$.2f º</string>
     <string name="yaw_degrees">Yaw: %1$.2f º</string>
     <string name="heading_accuracy_degrees">Heading accuracy: %1$.2f º</string>
+    <string name="roll_degrees_margin">Roll: %1$.2f ± %2$.2f º</string>
+    <string name="pitch_degrees_margin">Pitch: %1$.2f ± %2$.2f º</string>
+    <string name="yaw_degrees_margin">Yaw: %1$.2f ± %2$.2f º</string>
     <string name="x_pos_meters">X: %1$.2f m</string>
     <string name="y_pos_meters">Y: %1$.2f m</string>
     <string name="z_pos_meters">Z: %1$.2f m</string>
@@ -13,6 +16,9 @@
     <string name="stationary_yes">Stationary: yes</string>
     <string name="stationary_no">Stationary: no</string>
     <string name="position_standard_deviation_meters">Position standard deviation: %1$.3f m</string>
+    <string name="position_margins_meters">Position margin (95%%): N ±%1$.3f, E ±%2$.3f, D ±%3$.3f m</string>
+    <string name="position_ellipse_meters">Horizontal ellipse (95%%): %1$.3f × %2$.3f m</string>
+    <string name="attitude_margins_degrees">Attitude margin (95%%): roll ±%1$.2f, pitch ±%2$.2f, yaw ±%3$.2f º</string>
     <string name="pose_cube_description">Cube fixed in the virtual scene, seen from the estimated pose</string>
     <string name="pose_scene_description">Virtual scene with a floor grid and a cube fixed in the world, seen from the estimated pose</string>
     <string name="sample_rate_hz">Sample rate: %1$.1f Hz</string>

@@ -120,6 +120,19 @@ moving median over the same window, which rejects isolated spikes.
 
 See the "Leveling and geomagnetic attitude" page (`leveling.adoc`) of the documentation site.
 
+# Package com.irurueta.android.navigation.inertial.processors.uncertainty
+
+Value classes and helpers that turn the covariance of an estimator into error margins. `AttitudeCovariance`
+holds an attitude quaternion with the 3x3 covariance of its small rotation error (full angle, in the body or
+NED frame) and derives the quaternion, Euler angle and rotation vector covariances with first-order Jacobians.
+`PositionCovariance` holds a 3x3 position covariance in the local NED, published pose, ECEF or geodetic frame
+and builds the error ellipse and ellipsoid on request. `ConfidenceFactor` converts a confidence level into the
+per-axis (normal) or joint (chi-square) standard deviation factor, and `CovarianceTransforms` has the
+allocation-free `J Σ Jᵀ` propagation and the frame Jacobians. Everything is pure code with no sensor access,
+and the instances are reused so nothing is allocated per sample.
+
+See the "Uncertainty of attitude and position" page (`uncertainty.adoc`) of the documentation site.
+
 # Package com.irurueta.android.navigation.inertial.processors.pose
 
 Pose processors that estimate position and orientation (6DoF) from IMU measurements, plus the

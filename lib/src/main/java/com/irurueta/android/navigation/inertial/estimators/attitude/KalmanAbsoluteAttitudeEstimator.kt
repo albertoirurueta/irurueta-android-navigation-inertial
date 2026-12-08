@@ -31,6 +31,8 @@ import com.irurueta.android.navigation.inertial.collectors.measurements.Magnetom
 import com.irurueta.android.navigation.inertial.collectors.measurements.SensorAccuracy
 import com.irurueta.android.navigation.inertial.collectors.measurements.SensorType
 import com.irurueta.android.navigation.inertial.processors.attitude.KalmanAbsoluteAttitudeProcessor
+import com.irurueta.android.navigation.inertial.processors.uncertainty.AttitudeCovariance
+import com.irurueta.android.navigation.inertial.processors.uncertainty.ConfidenceFactor
 import com.irurueta.geometry.Quaternion
 import com.irurueta.navigation.frames.CoordinateTransformation
 import com.irurueta.navigation.frames.FrameType
@@ -100,6 +102,7 @@ import com.irurueta.navigation.frames.FrameType
  * @see "Attitude estimators" page (attitude-estimators.adoc) of the documentation site.
  * @see "Kalman attitude filter" page (kalman-attitude.adoc) of the documentation site.
  * @see "Conventions" page (conventions.adoc) of the documentation site.
+ * @see "Uncertainty of attitude and position" page (uncertainty.adoc) of the documentation site.
  */
 class KalmanAbsoluteAttitudeEstimator(
     val context: Context,
@@ -166,6 +169,24 @@ class KalmanAbsoluteAttitudeEstimator(
     private val eulerAnglesCovariance = Matrix(Quaternion.N_ANGLES, Quaternion.N_ANGLES)
 
     /**
+     * Lock that protects the processor state, so that the getters of covariances and margins
+     * (that can be called from any thread) never read it while a sample is being processed.
+     */
+    private val lock = Any()
+
+    /**
+     * Scratch instance used to derive margins without allocating.
+     */
+    private val scratchCovariance = AttitudeCovariance()
+
+    /**
+     * Cached factor `k = Φ⁻¹((1 + c) / 2)` that multiplies a standard deviation to obtain the
+     * error margin of a single angle at the confidence [errorMarginConfidence].
+     */
+    @Volatile
+    private var cachedErrorMarginFactor = ConfidenceFactor.perAxis(ConfidenceFactor.DEFAULT_CONFIDENCE)
+
+    /**
      * Collector used when the magnetometer is used (absolute attitude), null otherwise.
      */
     private val absoluteCollector: AccelerometerGyroscopeAndMagnetometerSyncedSensorCollector? =
@@ -180,7 +201,7 @@ class KalmanAbsoluteAttitudeEstimator(
                 magnetometerSensorDelay = sensorDelay,
                 accuracyChangedListener = { _, type, accuracy -> notifyAccuracy(type, accuracy) },
                 measurementListener = { _, measurement ->
-                    if (processor.process(measurement)) {
+                    if (synchronized(lock) { processor.process(measurement) }) {
                         onProcessed(measurement.timestamp)
                     }
                 }
@@ -202,7 +223,7 @@ class KalmanAbsoluteAttitudeEstimator(
                 gyroscopeSensorDelay = sensorDelay,
                 accuracyChangedListener = { _, type, accuracy -> notifyAccuracy(type, accuracy) },
                 measurementListener = { _, measurement ->
-                    if (processor.process(measurement)) {
+                    if (synchronized(lock) { processor.process(measurement) }) {
                         onProcessed(measurement.timestamp)
                     }
                 }
@@ -269,6 +290,110 @@ class KalmanAbsoluteAttitudeEstimator(
             val corrector = value?.toMeasurementCorrector()
             processor.measurementCorrector = corrector
         }
+
+    /**
+     * Gets or sets the confidence level (probability, in the open range (0, 1)) of the error
+     * margins returned by [getEulerAnglesErrorMargins] and [getRotationVectorErrorMargins]. The
+     * margin of an angle is `errorMarginFactor · σ`. Default is
+     * [ConfidenceFactor.DEFAULT_CONFIDENCE] (95%).
+     *
+     * The factor is computed when the value is set, never per sample.
+     *
+     * @throws IllegalArgumentException if the value is not in the open range (0, 1) (NaN
+     * included).
+     */
+    var errorMarginConfidence: Double = ConfidenceFactor.DEFAULT_CONFIDENCE
+        @Throws(IllegalArgumentException::class)
+        set(value) {
+            cachedErrorMarginFactor = ConfidenceFactor.perAxis(value)
+            field = value
+        }
+
+    /**
+     * Factor `k = Φ⁻¹((1 + c) / 2)` that multiplies a standard deviation to obtain the error
+     * margin of a single angle at the confidence [errorMarginConfidence] (about 1.96 for 95%).
+     */
+    val errorMarginFactor: Double
+        get() = cachedErrorMarginFactor
+
+    /**
+     * Gets the covariance of the small rotation error of the current attitude (full angle in
+     * rad², resolved in the body frame, [com.irurueta.android.navigation.inertial.processors.uncertainty.AttitudeErrorFrame.BODY])
+     * together with a copy of the attitude. Quaternion, Euler angles and rotation vector
+     * covariances can be derived from the result.
+     *
+     * The attitude listener already receives the 4x4 quaternion and 3x3 Euler angles covariance
+     * matrices; this getter adds the frame-aware object and, together with
+     * [getEulerAnglesErrorMargins] and [getRotationVectorErrorMargins], the error margins. Nothing
+     * is allocated.
+     *
+     * @param result instance where the covariance will be stored. It is left untouched when this
+     * method returns false.
+     * @return true if result was stored, false if [estimateCovariances] is false or no attitude
+     * has been estimated yet.
+     */
+    fun getAttitudeCovariance(result: AttitudeCovariance): Boolean {
+        if (!estimateCovariances) {
+            return false
+        }
+        return synchronized(lock) {
+            processor.getAttitudeErrorCovariance(result)
+        }
+    }
+
+    /**
+     * Gets the error margins of the roll, pitch and yaw angles (in radians), computed as
+     * [errorMarginFactor] times the standard deviation of each angle, derived with a first order
+     * Jacobian from the attitude covariance. Nothing is allocated.
+     *
+     * @param result array of at least 3 elements where roll, pitch and yaw margins will be
+     * stored. It is left untouched when this method returns false.
+     * @return true if result was stored, false if [estimateCovariances] is false or no attitude
+     * has been estimated yet.
+     * @throws IllegalArgumentException if result has less than 3 elements.
+     */
+    @Throws(IllegalArgumentException::class)
+    fun getEulerAnglesErrorMargins(result: DoubleArray): Boolean {
+        require(result.size >= 3)
+        if (!estimateCovariances) {
+            return false
+        }
+        return synchronized(lock) {
+            if (processor.getAttitudeErrorCovariance(scratchCovariance)) {
+                scratchCovariance.getEulerAnglesMargins(cachedErrorMarginFactor, result)
+                true
+            } else {
+                false
+            }
+        }
+    }
+
+    /**
+     * Gets the error margins of the components of the rotation vector (axis times angle, in
+     * radians) of the current attitude, computed as [errorMarginFactor] times the standard
+     * deviation of each component. Nothing is allocated.
+     *
+     * @param result array of at least 3 elements where the margins will be stored. It is left
+     * untouched when this method returns false.
+     * @return true if result was stored, false if [estimateCovariances] is false or no attitude
+     * has been estimated yet.
+     * @throws IllegalArgumentException if result has less than 3 elements.
+     */
+    @Throws(IllegalArgumentException::class)
+    fun getRotationVectorErrorMargins(result: DoubleArray): Boolean {
+        require(result.size >= 3)
+        if (!estimateCovariances) {
+            return false
+        }
+        return synchronized(lock) {
+            if (processor.getAttitudeErrorCovariance(scratchCovariance)) {
+                scratchCovariance.getRotationVectorMargins(cachedErrorMarginFactor, result)
+                true
+            } else {
+                false
+            }
+        }
+    }
 
     /**
      * Starts this estimator.

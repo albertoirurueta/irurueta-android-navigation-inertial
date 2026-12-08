@@ -43,6 +43,10 @@ import com.irurueta.android.navigation.inertial.processors.pose.LocalPoseProcess
 import com.irurueta.android.navigation.inertial.processors.pose.PoseFilterSettings
 import com.irurueta.android.navigation.inertial.processors.pose.zupt.StationarityDetector
 import com.irurueta.android.navigation.inertial.processors.pose.zupt.StationarityDetectorSettings
+import com.irurueta.android.navigation.inertial.processors.uncertainty.AttitudeCovariance
+import com.irurueta.android.navigation.inertial.processors.uncertainty.ConfidenceFactor
+import com.irurueta.android.navigation.inertial.processors.uncertainty.PositionCovariance
+import com.irurueta.android.navigation.inertial.processors.uncertainty.PositionFrame
 import com.irurueta.android.navigation.inertial.toNEDPosition
 import com.irurueta.geometry.EuclideanTransformation3D
 import com.irurueta.geometry.Quaternion
@@ -311,6 +315,7 @@ private val DEFAULT_STATIONARITY_DETECTOR_SETTINGS = StationarityDetectorSetting
  * @see "Pose estimators" page (pose-estimators.adoc) of the documentation site.
  * @see "Pose mechanisation" page (pose-mechanisation.adoc) of the documentation site.
  * @see "Conventions" page (conventions.adoc) of the documentation site.
+ * @see "Uncertainty of attitude and position" page (uncertainty.adoc) of the documentation site.
  */
 class LocalPoseEstimator(
     val context: Context,
@@ -434,6 +439,101 @@ class LocalPoseEstimator(
         get() = synchronized(lock) { poseProcessor.filterFaultCount }
 
     /**
+     * Listener notified right after [poseAvailableListener] with the attitude and position
+     * covariances of the new pose, or `null` (default) to not be notified. The covariances are only
+     * computed when the corresponding flag ([estimateAttitudeCovariance],
+     * [estimatePositionCovariance]) is enabled and a listener is set or a getter is called.
+     */
+    @Volatile
+    var uncertaintyListener: OnUncertaintyAvailableListener? = null
+
+    /**
+     * Indicates whether the covariance of the attitude must be estimated (default `false`). It
+     * is only available with [AttitudeSource.KALMAN], the other sources have no statistical model
+     * for the attitude (the rotation vector one only reports [headingAccuracy]). Enabling it
+     * switches on the covariance computation of the Kalman attitude filter, so its cost is only
+     * paid when requested. Euler angles are derived from the covariance on request.
+     */
+    @Volatile
+    var estimateAttitudeCovariance: Boolean = false
+        set(value) {
+            synchronized(lock) {
+                field = value
+                kalmanProcessor?.computeCovariances = value
+            }
+        }
+
+    /**
+     * Indicates whether the covariance of the position must be estimated (default `false`). It
+     * is only available when the drift filter is enabled ([isFilterEnabled]).
+     */
+    @Volatile
+    var estimatePositionCovariance: Boolean = false
+
+    /**
+     * Confidence level (probability, in the open range (0, 1)) of the error margins returned by
+     * [getPositionErrorMargins] and [getAttitudeErrorMargins]. Default is
+     * [ConfidenceFactor.DEFAULT_CONFIDENCE] (95%). The factors derived from it
+     * ([errorMarginFactor], [errorMarginFactor2d] and [errorMarginFactor3d]) are computed when the
+     * value is set, never per sample.
+     *
+     * @throws IllegalArgumentException if the value is not in the open range (0, 1) (NaN
+     * included).
+     */
+    var errorMarginConfidence: Double = ConfidenceFactor.DEFAULT_CONFIDENCE
+        @Throws(IllegalArgumentException::class)
+        set(value) {
+            val perAxis = ConfidenceFactor.perAxis(value)
+            val joint2d = ConfidenceFactor.joint(value, 2)
+            val joint3d = ConfidenceFactor.joint(value, 3)
+            synchronized(lock) {
+                cachedErrorMarginFactor = perAxis
+                cachedErrorMarginFactor2d = joint2d
+                cachedErrorMarginFactor3d = joint3d
+                field = value
+            }
+        }
+
+    /**
+     * Factor `Φ⁻¹((1 + c) / 2)` that multiplies a standard deviation to obtain the margin of a
+     * single axis or angle at the confidence [errorMarginConfidence] (about 1.96 for 95%).
+     */
+    val errorMarginFactor: Double
+        get() = cachedErrorMarginFactor
+
+    /**
+     * Factor `sqrt(χ²₂⁻¹(c))` of the joint confidence ellipse (2 degrees of freedom) at the
+     * confidence [errorMarginConfidence] (about 2.448 for 95%), to be used with
+     * [PositionCovariance.toHorizontalAccuracy2D].
+     */
+    val errorMarginFactor2d: Double
+        get() = cachedErrorMarginFactor2d
+
+    /**
+     * Factor `sqrt(χ²₃⁻¹(c))` of the joint confidence ellipsoid (3 degrees of freedom) at the
+     * confidence [errorMarginConfidence] (about 2.795 for 95%), to be used with
+     * [PositionCovariance.toAccuracy3D].
+     */
+    val errorMarginFactor3d: Double
+        get() = cachedErrorMarginFactor3d
+
+    /**
+     * Estimated heading accuracy in radians of the last sample of the Android rotation vector
+     * (`values[4]` of `Sensor.TYPE_ROTATION_VECTOR`), or `null` when the attitude source is not
+     * [AttitudeSource.ROTATION_VECTOR], no sample has been received, or the sensor reports none
+     * (the game rotation vector, used when [useMagnetometer] is `false`, has no heading accuracy).
+     *
+     * The value is given as reported by Android: its documentation only states "estimated heading
+     * Accuracy (in radians) (-1 if unavailable)" and does not state which confidence level it
+     * represents (it is not documented as one standard deviation, unlike `Sensor.TYPE_HEADING`,
+     * which is documented at 68%), so it must not be mixed with the margins of this estimator.
+     * It is `-1` when Android reports it as unavailable.
+     */
+    @Volatile
+    var headingAccuracy: Float? = null
+        private set
+
+    /**
      * Indicates whether this estimator is running or not.
      */
     @Volatile
@@ -505,6 +605,36 @@ class LocalPoseEstimator(
      * sample and may be reset or read from other threads.
      */
     private val lock = Any()
+
+    /**
+     * Cached factor of the margin of a single axis, see [errorMarginFactor].
+     */
+    @Volatile
+    private var cachedErrorMarginFactor = ConfidenceFactor.perAxis(ConfidenceFactor.DEFAULT_CONFIDENCE)
+
+    /**
+     * Cached factor of the confidence ellipse, see [errorMarginFactor2d].
+     */
+    @Volatile
+    private var cachedErrorMarginFactor2d = ConfidenceFactor.joint(ConfidenceFactor.DEFAULT_CONFIDENCE, 2)
+
+    /**
+     * Cached factor of the confidence ellipsoid, see [errorMarginFactor3d].
+     */
+    @Volatile
+    private var cachedErrorMarginFactor3d = ConfidenceFactor.joint(ConfidenceFactor.DEFAULT_CONFIDENCE, 3)
+
+    /**
+     * Instance reused to deliver the attitude covariance to [uncertaintyListener] and to derive
+     * attitude margins.
+     */
+    private val attitudeCovariance = AttitudeCovariance()
+
+    /**
+     * Instance reused to deliver the position covariance to [uncertaintyListener] and to derive
+     * position margins.
+     */
+    private val positionCovariance = PositionCovariance()
 
     /**
      * Converts the Android rotation vector to NED. Only created for
@@ -595,7 +725,7 @@ class LocalPoseEstimator(
                 useMagnetometer = useMagnetometer,
                 computeExternalAcceleration = false,
                 computeEulerAngles = false,
-                computeCovariances = false,
+                computeCovariances = estimateAttitudeCovariance,
                 computeEulerAnglesCovariance = false
             )
             if (useMagnetometer) {
@@ -841,6 +971,117 @@ class LocalPoseEstimator(
     }
 
     /**
+     * Gets the covariance of the position of the current pose (m², or rad² and m² for
+     * [PositionFrame.GEODETIC]) in the given frame. Nothing is allocated.
+     *
+     * @param result instance where the covariance and its frame will be stored. It is left
+     * untouched when this method returns `false`.
+     * @param frame frame of the covariance.
+     * @return `true` if the covariance was stored, `false` if [estimatePositionCovariance] is
+     * `false`, the drift filter is disabled, or the frame needs an initial location that is
+     * missing.
+     * @see LocalPoseProcessor.getPositionCovariance
+     */
+    fun getPositionCovariance(
+        result: PositionCovariance,
+        frame: PositionFrame = PositionFrame.LOCAL_NED
+    ): Boolean {
+        if (!estimatePositionCovariance) {
+            return false
+        }
+        return synchronized(lock) { poseProcessor.getPositionCovariance(result, frame) }
+    }
+
+    /**
+     * Gets the error margins of the position of the current pose along the 3 axes of the given
+     * frame, computed as [errorMarginFactor] times the standard deviation of each axis (meters,
+     * or radians, radians and meters for [PositionFrame.GEODETIC]). For the joint ellipse or
+     * ellipsoid use [getPositionCovariance] with [errorMarginFactor2d] and [errorMarginFactor3d].
+     *
+     * @param result array of at least 3 elements where the margins will be stored. It is left
+     * untouched when this method returns `false`.
+     * @param frame frame of the margins.
+     * @return `true` if the margins were stored, `false` in the cases of [getPositionCovariance].
+     * @throws IllegalArgumentException if result has less than 3 elements.
+     */
+    @Throws(IllegalArgumentException::class)
+    fun getPositionErrorMargins(
+        result: DoubleArray,
+        frame: PositionFrame = PositionFrame.LOCAL_NED
+    ): Boolean {
+        require(result.size >= 3)
+        if (!estimatePositionCovariance) {
+            return false
+        }
+        return synchronized(lock) {
+            if (poseProcessor.getPositionCovariance(positionCovariance, frame)) {
+                positionCovariance.getMargins(cachedErrorMarginFactor, result)
+                true
+            } else {
+                false
+            }
+        }
+    }
+
+    /**
+     * Gets the covariance of the small rotation error of the attitude estimated by the Kalman
+     * filter (full angle in rad², resolved in the body frame) together with that attitude.
+     *
+     * @param result instance where the covariance will be stored. It is left untouched when this
+     * method returns `false`.
+     * @return `true` if the covariance was stored, `false` if [estimateAttitudeCovariance] is
+     * `false`, the attitude source is not [AttitudeSource.KALMAN], or there is no attitude yet.
+     */
+    fun getAttitudeCovariance(result: AttitudeCovariance): Boolean {
+        if (!estimateAttitudeCovariance) {
+            return false
+        }
+        return synchronized(lock) { kalmanProcessor?.getAttitudeErrorCovariance(result) ?: false }
+    }
+
+    /**
+     * Gets the error margins of the roll, pitch and yaw angles in radians of the attitude
+     * estimated by the Kalman filter, computed as [errorMarginFactor] times the standard
+     * deviation of each angle.
+     *
+     * @param result array of at least 3 elements where roll, pitch and yaw margins will be
+     * stored. It is left untouched when this method returns `false`.
+     * @return `true` if the margins were stored, `false` in the cases of
+     * [getAttitudeCovariance].
+     * @throws IllegalArgumentException if result has less than 3 elements.
+     */
+    @Throws(IllegalArgumentException::class)
+    fun getAttitudeErrorMargins(result: DoubleArray): Boolean {
+        require(result.size >= 3)
+        if (!estimateAttitudeCovariance) {
+            return false
+        }
+        return synchronized(lock) {
+            if (kalmanProcessor?.getAttitudeErrorCovariance(attitudeCovariance) == true) {
+                attitudeCovariance.getEulerAnglesMargins(cachedErrorMarginFactor, result)
+                true
+            } else {
+                false
+            }
+        }
+    }
+
+    /**
+     * Gets the covariance of the attitude block of the drift filter (full small rotation in rad²,
+     * resolved in NED), a diagnostic: its heading element is a consider state that is never
+     * corrected, so it is not a calibrated figure of the published attitude. It does not depend
+     * on [estimateAttitudeCovariance].
+     *
+     * @param result instance where the covariance will be stored. It is left untouched when this
+     * method returns `false`.
+     * @return `true` if the covariance was stored, `false` when the drift filter is disabled.
+     * @see LocalPoseProcessor.getFilterAttitudeCovariance
+     */
+    fun getFilterAttitudeCovariance(result: AttitudeCovariance): Boolean {
+        return synchronized(lock) { poseProcessor.getFilterAttitudeCovariance(result) }
+    }
+
+    /**
      * Creates a pose processor for the given initial state and settings. The stationarity
      * detector receives a copy of the initial location when its settings carry neither a gravity
      * norm nor a location, so that it evaluates gravity with the same model as the mechanisation.
@@ -927,6 +1168,7 @@ class LocalPoseEstimator(
     private fun reset() {
         synchronized(lock) {
             poseProcessor.reset()
+            headingAccuracy = null
             complementaryProcessor?.reset()
             kalmanProcessor?.reset()
         }
@@ -947,6 +1189,7 @@ class LocalPoseEstimator(
         val processor = rotationVectorProcessor ?: return
 
         synchronized(lock) {
+            headingAccuracy = attitudeMeasurement.headingAccuracy
             val magneticAttitude = processor.process(attitudeMeasurement)
             val declination = declinationRotation
             val attitude = if (declination != null) {
@@ -1075,7 +1318,33 @@ class LocalPoseEstimator(
                 timestamp,
                 poseProcessor.poseTransformation
             )
+            notifyUncertainty(timestamp)
         }
+    }
+
+    /**
+     * Notifies the covariances of the pose just processed, when a listener is set. Disabled or
+     * unavailable outputs are notified as `null`.
+     *
+     * @param timestamp time of the sample in nanoseconds.
+     */
+    private fun notifyUncertainty(timestamp: Long) {
+        val listener = uncertaintyListener ?: return
+        val attitude = if (estimateAttitudeCovariance &&
+            kalmanProcessor?.getAttitudeErrorCovariance(attitudeCovariance) == true
+        ) {
+            attitudeCovariance
+        } else {
+            null
+        }
+        val position = if (estimatePositionCovariance &&
+            poseProcessor.getPositionCovariance(positionCovariance, PositionFrame.LOCAL_NED)
+        ) {
+            positionCovariance
+        } else {
+            null
+        }
+        listener.onUncertaintyAvailable(this, timestamp, attitude, position)
     }
 
     /**
@@ -1136,6 +1405,37 @@ class LocalPoseEstimator(
             estimator: LocalPoseEstimator,
             timestamp: Long,
             poseTransformation: EuclideanTransformation3D
+        )
+    }
+
+    /**
+     * Listener notified right after [OnPoseAvailableListener] with the covariances of the pose.
+     * It is called on the background thread of the sensor collector that drives the estimator,
+     * not on the main thread.
+     *
+     * @see "Pose estimators" page (pose-estimators.adoc) of the documentation site.
+     */
+    fun interface OnUncertaintyAvailableListener {
+        /**
+         * Called on the thread of the sensor collector every time a new pose is available and
+         * [uncertaintyListener] is set.
+         *
+         * @param estimator pose estimator that raised this event.
+         * @param timestamp time in nanoseconds of the pose, as in
+         * [OnPoseAvailableListener.onPoseAvailable].
+         * @param attitudeCovariance covariance of the attitude (body frame) of the Kalman
+         * source, or `null` when [estimateAttitudeCovariance] is `false` or the source is not
+         * [AttitudeSource.KALMAN]. The instance is reused: copy it if it must outlive the call.
+         * @param positionCovariance covariance of the position in the local NED frame
+         * ([PositionFrame.LOCAL_NED]), or `null` when [estimatePositionCovariance] is `false` or
+         * the drift filter is disabled. The instance is reused: copy it if it must outlive the
+         * call. Other frames are available with [getPositionCovariance].
+         */
+        fun onUncertaintyAvailable(
+            estimator: LocalPoseEstimator,
+            timestamp: Long,
+            attitudeCovariance: AttitudeCovariance?,
+            positionCovariance: PositionCovariance?
         )
     }
 

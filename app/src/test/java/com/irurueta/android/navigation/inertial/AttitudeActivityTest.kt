@@ -1019,6 +1019,36 @@ class AttitudeActivityTest {
         temperatureCelsius = 30.5
     )
 
+    @Test
+    fun render_withMargins_showsEachAngleWithItsMargin() {
+        val activity = launch().get()
+
+        activity.render(
+            AttitudeActivity.AttitudeUiState(
+                rollDegrees = 1.0,
+                pitchDegrees = -2.0,
+                yawDegrees = 30.0,
+                marginsDegrees = listOf(0.25, 0.5, 1.75)
+            )
+        )
+
+        assertEquals("Roll: 1.00 ± 0.25 º", text(activity, R.id.roll))
+        assertEquals("Pitch: -2.00 ± 0.50 º", text(activity, R.id.pitch))
+        assertEquals("Yaw: 30.00 ± 1.75 º", text(activity, R.id.yaw))
+    }
+
+    @Test
+    fun render_withoutMargins_showsPlainAngles() {
+        val activity = launch().get()
+        activity.render(
+            AttitudeActivity.AttitudeUiState(marginsDegrees = listOf(0.25, 0.5, 1.75))
+        )
+
+        activity.render(AttitudeActivity.AttitudeUiState(rollDegrees = 1.0))
+
+        assertEquals("Roll: 1.00 º", text(activity, R.id.roll))
+    }
+
     private fun text(activity: AttitudeActivity, id: Int): String =
         activity.findViewById<TextView>(id).text.toString()
 

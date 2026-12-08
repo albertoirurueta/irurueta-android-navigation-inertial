@@ -22,6 +22,7 @@
 *** xref:noise-estimation.adoc[Noise estimation]
 *** xref:calibration-application.adoc[Applying a calibration]
 *** xref:calibration-experiment.adoc[Calibration experiment]
+** xref:uncertainty.adoc[Uncertainty of attitude and position]
 ** xref:simulation-tests.adoc[Simulation tests]
 * xref:performance-and-limits.adoc[Measured performance and limits]
 * xref:migration.adoc[Migration]

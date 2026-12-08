@@ -165,6 +165,12 @@ before changing an area.
   - with fused attitude sources the gyroscope-bias state is the drift of the injected attitude,
     not the gyroscope bias, so there is no zero-angular-rate update (evaluated and removed);
   - every default is an unvalidated order of magnitude.
+  - the reported covariances and margins (#51, `processors.uncertainty`) are consistent in simulation for roll, pitch
+    and the 6DoF position ellipsoid with the true and Kalman attitude (shares inside the 95% region of 0.83 to 1.000),
+    but not for the Kalman heading (0.000: error about 5.9 degrees against a reported sigma of about 0.12 degrees, the
+    filter models only white magnetometer noise), not for pitch under rotation, and not for the position with the
+    complementary attitude (the 0.27 to 0.30 m error is not in the covariance); a share of 1.000 shows only that the
+    region is not over-confident. The confidence level of Android's heading accuracy is undocumented.
 
   The filter is to be replaced by the upstream one (#35). The device figures of #17 are still
   to be measured (slot in `docs/modules/ROOT/pages/stationarity-zero-updates.adoc`).

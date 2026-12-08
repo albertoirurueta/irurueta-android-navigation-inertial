@@ -50,6 +50,11 @@ import com.irurueta.android.navigation.inertial.processors.attitude.KalmanAbsolu
 import com.irurueta.android.navigation.inertial.processors.pose.LocalPoseProcessor
 import com.irurueta.android.navigation.inertial.processors.pose.PoseFilterSettings
 import com.irurueta.android.navigation.inertial.processors.pose.zupt.StationarityDetectorSettings
+import com.irurueta.android.navigation.inertial.processors.uncertainty.AttitudeCovariance
+import com.irurueta.android.navigation.inertial.processors.uncertainty.AttitudeErrorFrame
+import com.irurueta.android.navigation.inertial.processors.uncertainty.ConfidenceFactor
+import com.irurueta.android.navigation.inertial.processors.uncertainty.PositionCovariance
+import com.irurueta.android.navigation.inertial.processors.uncertainty.PositionFrame
 import com.irurueta.android.navigation.inertial.simulation.SensorFrame
 import com.irurueta.android.testutils.getPrivateProperty
 import com.irurueta.android.testutils.setPrivateProperty
@@ -1858,6 +1863,390 @@ class LocalPoseEstimatorTest {
         }
     }
 
+    @Test
+    fun uncertaintyDefaults_whenCreated_areDisabled() {
+        val estimator = LocalPoseEstimator(context)
+
+        assertFalse(estimator.estimateAttitudeCovariance)
+        assertFalse(estimator.estimatePositionCovariance)
+        assertNull(estimator.uncertaintyListener)
+        assertNull(estimator.headingAccuracy)
+        assertEquals(ConfidenceFactor.DEFAULT_CONFIDENCE, estimator.errorMarginConfidence, 0.0)
+        assertEquals(1.959964, estimator.errorMarginFactor, 1e-5)
+        assertEquals(2.447747, estimator.errorMarginFactor2d, 1e-5)
+        assertEquals(2.795483, estimator.errorMarginFactor3d, 1e-5)
+        assertFalse(estimator.getPositionCovariance(PositionCovariance()))
+        assertFalse(estimator.getPositionErrorMargins(DoubleArray(3)))
+        assertFalse(estimator.getAttitudeCovariance(AttitudeCovariance()))
+        assertFalse(estimator.getAttitudeErrorMargins(DoubleArray(3)))
+        assertNull(estimator.kalmanProcessor())
+    }
+
+    @Test
+    fun getters_whenFlagsDisabled_returnFalseAfterSamples() {
+        for (source in AttitudeSource.entries) {
+            val estimator = LocalPoseEstimator(context, attitudeSource = source)
+            spyCollector(estimator, true)
+            assertTrue(estimator.start(START_TIMESTAMP))
+            feed(estimator, 0.0)
+
+            assertFalse(estimator.getPositionCovariance(PositionCovariance()))
+            assertFalse(estimator.getPositionErrorMargins(DoubleArray(3)))
+            assertFalse(estimator.getAttitudeCovariance(AttitudeCovariance()))
+            assertFalse(estimator.getAttitudeErrorMargins(DoubleArray(3)))
+            // diagnostic of the drift filter, independent of the flags
+            assertTrue(estimator.getFilterAttitudeCovariance(AttitudeCovariance()))
+            estimator.stop()
+        }
+    }
+
+    @Test
+    fun estimateAttitudeCovariance_whenChanged_togglesKalmanProcessor() {
+        val estimator = LocalPoseEstimator(context, attitudeSource = AttitudeSource.KALMAN)
+        val kalman = requireNotNull(estimator.kalmanProcessor())
+        assertFalse(kalman.computeCovariances)
+        assertFalse(kalman.computeEulerAnglesCovariance)
+
+        estimator.estimateAttitudeCovariance = true
+
+        assertTrue(estimator.estimateAttitudeCovariance)
+        assertTrue(kalman.computeCovariances)
+        assertFalse(kalman.computeEulerAnglesCovariance)
+
+        estimator.estimateAttitudeCovariance = false
+        assertFalse(kalman.computeCovariances)
+
+        // other sources have no Kalman processor and the flag is simply stored
+        val other = LocalPoseEstimator(context, attitudeSource = AttitudeSource.COMPLEMENTARY)
+        other.estimateAttitudeCovariance = true
+        assertTrue(other.estimateAttitudeCovariance)
+    }
+
+    @Test
+    fun positionCovariance_whenOnlyPositionEnabled_enablesOnlyPosition() {
+        for (source in AttitudeSource.entries) {
+            val estimator = LocalPoseEstimator(context, attitudeSource = source)
+            estimator.estimatePositionCovariance = true
+            spyCollector(estimator, true)
+            assertTrue(estimator.start(START_TIMESTAMP))
+            feed(estimator, 0.0)
+
+            val covariance = PositionCovariance()
+            assertTrue(estimator.getPositionCovariance(covariance))
+            assertEquals(PositionFrame.LOCAL_NED, covariance.frame)
+            val margins = DoubleArray(3)
+            assertTrue(estimator.getPositionErrorMargins(margins))
+            val deviations = DoubleArray(3)
+            assertTrue(estimator.getPositionStandardDeviations(deviations))
+            for (i in 0 until 3) {
+                assertTrue(margins[i] > 0.0)
+                assertEquals(estimator.errorMarginFactor * deviations[i], margins[i], 1e-9)
+            }
+            assertFalse(estimator.getAttitudeCovariance(AttitudeCovariance()))
+            assertFalse(estimator.getAttitudeErrorMargins(DoubleArray(3)))
+            // frames that need a location are unavailable without it
+            assertFalse(estimator.getPositionCovariance(covariance, PositionFrame.ECEF))
+            assertFalse(estimator.getPositionCovariance(covariance, PositionFrame.GEODETIC))
+            assertTrue(estimator.getPositionCovariance(covariance, PositionFrame.POSE))
+            estimator.stop()
+        }
+    }
+
+    @Test
+    fun positionCovariance_whenFilterDisabled_returnsFalse() {
+        val estimator = LocalPoseEstimator(
+            context,
+            attitudeSource = AttitudeSource.COMPLEMENTARY,
+            poseFilterSettings = null
+        )
+        estimator.estimatePositionCovariance = true
+        spyCollector(estimator, true)
+        assertTrue(estimator.start(START_TIMESTAMP))
+        feed(estimator, 0.0)
+
+        assertFalse(estimator.getPositionCovariance(PositionCovariance()))
+        assertFalse(estimator.getPositionErrorMargins(DoubleArray(3)))
+        assertFalse(estimator.getFilterAttitudeCovariance(AttitudeCovariance()))
+        estimator.stop()
+    }
+
+    @Test
+    fun attitudeCovariance_whenKalmanAndOnlyAttitudeEnabled_enablesOnlyAttitude() {
+        val estimator = LocalPoseEstimator(context, attitudeSource = AttitudeSource.KALMAN)
+        estimator.estimateAttitudeCovariance = true
+        spyCollector(estimator, true)
+        assertTrue(estimator.start(START_TIMESTAMP))
+        feed(estimator, 0.0)
+
+        val covariance = AttitudeCovariance()
+        assertTrue(estimator.getAttitudeCovariance(covariance))
+        assertEquals(AttitudeErrorFrame.BODY, covariance.frame)
+        assertTrue(trace(covariance) > 0.0)
+        val margins = DoubleArray(3)
+        assertTrue(estimator.getAttitudeErrorMargins(margins))
+        val expected = DoubleArray(3)
+        covariance.getEulerAnglesMargins(estimator.errorMarginFactor, expected)
+        assertArrayEquals(expected, margins, 1e-12)
+        assertFalse(estimator.getPositionCovariance(PositionCovariance()))
+        assertFalse(estimator.getPositionErrorMargins(DoubleArray(3)))
+        estimator.stop()
+    }
+
+    @Test
+    fun attitudeCovariance_whenKalmanConverges_traceShrinks() {
+        val estimator = LocalPoseEstimator(context, attitudeSource = AttitudeSource.KALMAN)
+        estimator.estimateAttitudeCovariance = true
+        spyCollector(estimator, true)
+        assertTrue(estimator.start(START_TIMESTAMP))
+        val measurements = fusedMeasurements(0.0)
+        val collector = requireNotNull(estimator.fusedCollector())
+        val listener = requireNotNull(collector.measurementListener)
+        val covariance = AttitudeCovariance()
+        var early = Double.NaN
+        for ((index, measurement) in measurements.withIndex()) {
+            listener.onMeasurement(collector, measurement)
+            if (early.isNaN() && estimator.getAttitudeCovariance(covariance)) {
+                early = trace(covariance)
+            }
+            if (index == measurements.size - 1) {
+                assertTrue(estimator.getAttitudeCovariance(covariance))
+            }
+        }
+
+        assertTrue(early > 0.0)
+        val late = trace(covariance)
+        assertTrue(late > 0.0)
+        assertTrue(late < early)
+        estimator.stop()
+    }
+
+    @Test
+    fun attitudeGetters_whenNotKalmanSource_returnFalse() {
+        for (source in listOf(AttitudeSource.COMPLEMENTARY, AttitudeSource.ROTATION_VECTOR)) {
+            val estimator = LocalPoseEstimator(context, attitudeSource = source)
+            estimator.estimateAttitudeCovariance = true
+            estimator.estimatePositionCovariance = true
+            spyCollector(estimator, true)
+            assertTrue(estimator.start(START_TIMESTAMP))
+            feed(estimator, 0.0)
+
+            assertFalse(estimator.getAttitudeCovariance(AttitudeCovariance()))
+            assertFalse(estimator.getAttitudeErrorMargins(DoubleArray(3)))
+            assertTrue(estimator.getPositionCovariance(PositionCovariance()))
+            estimator.stop()
+        }
+    }
+
+    @Test
+    fun getErrorMargins_whenResultTooSmall_throwsIllegalArgumentException() {
+        val estimator = LocalPoseEstimator(context)
+
+        assertThrows(IllegalArgumentException::class.java) {
+            estimator.getPositionErrorMargins(DoubleArray(2))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            estimator.getAttitudeErrorMargins(DoubleArray(2))
+        }
+    }
+
+    @Test
+    fun errorMarginConfidence_whenValid_scalesMarginsAndFactors() {
+        val estimator = LocalPoseEstimator(context, attitudeSource = AttitudeSource.COMPLEMENTARY)
+        estimator.estimatePositionCovariance = true
+        spyCollector(estimator, true)
+        assertTrue(estimator.start(START_TIMESTAMP))
+        feed(estimator, 0.0)
+        val reference = DoubleArray(3)
+        assertTrue(estimator.getPositionErrorMargins(reference))
+        val k95 = estimator.errorMarginFactor
+
+        estimator.errorMarginConfidence = 0.5
+
+        assertEquals(0.5, estimator.errorMarginConfidence, 0.0)
+        assertEquals(ConfidenceFactor.perAxis(0.5), estimator.errorMarginFactor, 0.0)
+        assertEquals(ConfidenceFactor.joint(0.5, 2), estimator.errorMarginFactor2d, 0.0)
+        assertEquals(ConfidenceFactor.joint(0.5, 3), estimator.errorMarginFactor3d, 0.0)
+        val scaled = DoubleArray(3)
+        assertTrue(estimator.getPositionErrorMargins(scaled))
+        for (i in 0 until 3) {
+            assertEquals(reference[i] * estimator.errorMarginFactor / k95, scaled[i], 1e-12)
+        }
+        estimator.stop()
+    }
+
+    @Test
+    fun errorMarginConfidence_whenInvalid_throwsAndKeepsValue() {
+        val estimator = LocalPoseEstimator(context)
+
+        for (value in listOf(0.0, 1.0, Double.NaN, -0.1, 1.5)) {
+            assertThrows(IllegalArgumentException::class.java) {
+                estimator.errorMarginConfidence = value
+            }
+        }
+
+        assertEquals(ConfidenceFactor.DEFAULT_CONFIDENCE, estimator.errorMarginConfidence, 0.0)
+        assertEquals(1.959964, estimator.errorMarginFactor, 1e-5)
+    }
+
+    @Test
+    fun uncertaintyListener_whenFlagsEnabled_receivesReusedInstances() {
+        val attitudes = ArrayList<AttitudeCovariance?>()
+        val positions = ArrayList<PositionCovariance?>()
+        val timestamps = ArrayList<Long>()
+        var poseEvents = 0
+        val order = ArrayList<String>()
+        val estimator = LocalPoseEstimator(
+            context,
+            attitudeSource = AttitudeSource.KALMAN,
+            poseAvailableListener = { _, _, _ ->
+                poseEvents++
+                order.add("pose")
+            }
+        )
+        estimator.estimateAttitudeCovariance = true
+        estimator.estimatePositionCovariance = true
+        estimator.uncertaintyListener =
+            LocalPoseEstimator.OnUncertaintyAvailableListener { e, timestamp, attitude, position ->
+                assertSame(estimator, e)
+                order.add("uncertainty")
+                timestamps.add(timestamp)
+                attitudes.add(attitude)
+                positions.add(position)
+            }
+        spyCollector(estimator, true)
+        assertTrue(estimator.start(START_TIMESTAMP))
+        feed(estimator, 0.0)
+
+        assertTrue(poseEvents > 1)
+        assertEquals(poseEvents, attitudes.size)
+        assertEquals(poseEvents, positions.size)
+        assertTrue(attitudes.all { it != null })
+        assertTrue(positions.all { it != null })
+        assertSame(attitudes.first(), attitudes.last())
+        assertSame(positions.first(), positions.last())
+        assertTrue(trace(requireNotNull(attitudes.last())) > 0.0)
+        assertEquals(PositionFrame.LOCAL_NED, requireNotNull(positions.last()).frame)
+        assertTrue(timestamps.zipWithNext().all { (a, b) -> b > a })
+        // each uncertainty event follows its pose event
+        for (i in order.indices step 2) {
+            assertEquals("pose", order[i])
+            assertEquals("uncertainty", order[i + 1])
+        }
+        estimator.stop()
+    }
+
+    @Test
+    fun uncertaintyListener_whenFlagsDisabled_receivesNulls() {
+        var events = 0
+        var attitudeNotNull = false
+        var positionNotNull = false
+        val estimator = LocalPoseEstimator(context, attitudeSource = AttitudeSource.KALMAN)
+        estimator.uncertaintyListener =
+            LocalPoseEstimator.OnUncertaintyAvailableListener { _, _, attitude, position ->
+                events++
+                attitudeNotNull = attitudeNotNull || attitude != null
+                positionNotNull = positionNotNull || position != null
+            }
+        spyCollector(estimator, true)
+        assertTrue(estimator.start(START_TIMESTAMP))
+        feed(estimator, 0.0)
+
+        assertTrue(events > 0)
+        assertFalse(attitudeNotNull)
+        assertFalse(positionNotNull)
+
+        // only the position is enabled
+        events = 0
+        estimator.estimatePositionCovariance = true
+        feed(estimator, 0.0, RESTART_TIMESTAMP)
+        assertTrue(events > 0)
+        assertFalse(attitudeNotNull)
+        assertTrue(positionNotNull)
+        estimator.stop()
+    }
+
+    @Test
+    fun uncertaintyListener_whenNotKalmanSource_receivesNullAttitude() {
+        var attitudeNotNull = false
+        var events = 0
+        val estimator = LocalPoseEstimator(context, attitudeSource = AttitudeSource.COMPLEMENTARY)
+        estimator.estimateAttitudeCovariance = true
+        estimator.estimatePositionCovariance = true
+        estimator.uncertaintyListener =
+            LocalPoseEstimator.OnUncertaintyAvailableListener { _, _, attitude, position ->
+                events++
+                attitudeNotNull = attitudeNotNull || attitude != null
+                assertNotNull(position)
+            }
+        spyCollector(estimator, true)
+        assertTrue(estimator.start(START_TIMESTAMP))
+        feed(estimator, 0.0)
+
+        assertTrue(events > 0)
+        assertFalse(attitudeNotNull)
+        estimator.stop()
+    }
+
+    @Test
+    fun headingAccuracy_whenFusedSource_isNull() {
+        for (source in listOf(AttitudeSource.COMPLEMENTARY, AttitudeSource.KALMAN)) {
+            val estimator = LocalPoseEstimator(context, attitudeSource = source)
+            spyCollector(estimator, true)
+            assertTrue(estimator.start(START_TIMESTAMP))
+            feed(estimator, 0.0)
+
+            assertNull(estimator.headingAccuracy)
+            estimator.stop()
+        }
+    }
+
+    @Test
+    fun headingAccuracy_whenRotationVector_followsMeasurementAndResets() {
+        val estimator = LocalPoseEstimator(context, attitudeSource = AttitudeSource.ROTATION_VECTOR)
+        spyCollector(estimator, true)
+        assertTrue(estimator.start(START_TIMESTAMP))
+        assertNull(estimator.headingAccuracy)
+
+        feedRotationVector(
+            estimator,
+            listOf(
+                rotationVectorMeasurement(
+                    timestamp(0), FLAT_ATTITUDE, flatForce(0.0), headingAccuracy = 0.05f
+                )
+            )
+        )
+        assertEquals(0.05f, estimator.headingAccuracy)
+
+        feedRotationVector(
+            estimator,
+            listOf(
+                rotationVectorMeasurement(
+                    timestamp(1), FLAT_ATTITUDE, flatForce(0.0), headingAccuracy = 0.1f
+                )
+            )
+        )
+        assertEquals(0.1f, estimator.headingAccuracy)
+
+        feedRotationVector(
+            estimator,
+            listOf(rotationVectorMeasurement(timestamp(2), FLAT_ATTITUDE, flatForce(0.0)))
+        )
+        assertNull(estimator.headingAccuracy)
+
+        feedRotationVector(
+            estimator,
+            listOf(
+                rotationVectorMeasurement(
+                    timestamp(3), FLAT_ATTITUDE, flatForce(0.0), headingAccuracy = 0.2f
+                )
+            )
+        )
+        estimator.stop()
+        assertTrue(estimator.start(RESTART_TIMESTAMP))
+        assertNull(estimator.headingAccuracy)
+        estimator.stop()
+    }
+
     private fun LocalPoseEstimator.poseProcessor(): LocalPoseProcessor =
         requireNotNull(getPrivateProperty("poseProcessor"))
 
@@ -2123,11 +2512,12 @@ class LocalPoseEstimatorTest {
         timestamp: Long,
         enuAttitude: Quaternion,
         force: DoubleArray,
-        angularSpeed: DoubleArray = doubleArrayOf(0.0, 0.0, 0.0)
+        angularSpeed: DoubleArray = doubleArrayOf(0.0, 0.0, 0.0),
+        headingAccuracy: Float? = null
     ) = AttitudeAccelerometerAndGyroscopeSyncedSensorMeasurement(
         AttitudeSensorMeasurement(
             Quaternion(enuAttitude.a, enuAttitude.b, enuAttitude.c, enuAttitude.d),
-            null,
+            headingAccuracy,
             timestamp,
             SensorAccuracy.HIGH
         ),
@@ -2186,6 +2576,9 @@ class LocalPoseEstimatorTest {
             assertArrayEquals(expected[i].translation, actual[i].translation, ABSOLUTE_ERROR)
         }
     }
+
+    private fun trace(covariance: AttitudeCovariance) =
+        covariance.covariance[0] + covariance.covariance[4] + covariance.covariance[8]
 
     private fun norm(values: DoubleArray) =
         sqrt(values[0] * values[0] + values[1] * values[1] + values[2] * values[2])

@@ -209,6 +209,8 @@ their units, defaults and effect are in xref:kalman-attitude.adoc[Kalman attitud
 with the noise estimators (xref:noise-estimation.adoc[Noise estimation]). Without magnetometer the estimator reports
 `SensorType.RELATIVE_ATTITUDE` and the reported yaw variance is not meaningful.
 
+Only the Kalman estimator has a statistical model, so it is the only one that reports uncertainty: `getAttitudeCovariance`, `getEulerAnglesErrorMargins` and `getRotationVectorErrorMargins`, with `errorMarginConfidence` (default 0.95). The other estimators report nothing rather than an invented figure. See xref:uncertainty.adoc[Uncertainty of attitude and position].
+
 To use a stored calibration together with its measured noise, build the estimator with the factory, which takes the
 noise values the profile has and the processor defaults for the rest:
 
@@ -244,5 +246,6 @@ then the game rotation vector, which does not use the magnetometer either.
 
 * Every fused estimator reads sustained linear acceleration as tilt, and an estimator without magnetometer has no
   absolute heading. The limits of each algorithm are on its page.
+* The Kalman error margins are over-confident for the heading in simulation (see xref:uncertainty.adoc[Uncertainty of attitude and position]), and no estimator has an uncertainty on a device.
 * None of the estimators has been validated on a device; see
   xref:performance-and-limits.adoc#attitude[Measured performance and limits].

@@ -409,7 +409,7 @@ covariance until then.
 `velocityStandardDeviation` (root sum square of the three axes, NaN without the filter),
 `getPositionStandardDeviations` and `getVelocityStandardDeviations` (per NED axis), `getAccelerometerBias` and
 `getGyroscopeBias`. The standard deviations are the filter's own estimate of the drift: as good as its tuning, not a
-measured error.
+measured error. `getPositionCovariance` returns the full 3x3 position block in the local NED, pose, ECEF or geodetic frame and `getFilterAttitudeCovariance` the 3x3 block of stem:[\delta\psi] (NED, a full angle; its heading element is a consider state, not a calibrated figure). The error ellipse and ellipsoid, the confidence factors and the measured consistency are in xref:uncertainty.adoc[Uncertainty of attitude and position]: in simulation the 95% position ellipsoid contains the true error at rest and after a 0.5 m move with the true and the Kalman attitude, but not with the complementary attitude, whose error (0.27 to 0.30 m) the covariance does not model.
 
 No method of the filter allocates. The class is not thread-safe.
 
