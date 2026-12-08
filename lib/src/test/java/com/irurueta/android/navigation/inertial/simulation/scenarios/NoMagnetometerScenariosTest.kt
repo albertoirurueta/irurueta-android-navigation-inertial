@@ -63,9 +63,12 @@ import kotlin.math.abs
  * error is the drift alone, 1.71 to 1.75 deg; with it, `complementaryHeading` reaches 22.9 deg and
  * `kalmanMagnetometer` 2.24 deg (50 Hz), 4.97 deg (200 Hz) and 9.28 deg (500 Hz), both back to
  * 2.4 deg or less at the end. The disturbance is chosen inside the magnetometer norm gate: a
- * stronger one (25 to 30 µT, run only while choosing it) is better rejected by the Kalman filter,
- * whose error at 50 Hz then falls below the drift without magnetometer, since with an undisturbed
- * magnetometer the heading error is only 0.2 to 0.4 deg.
+ * stronger one is better rejected by the Kalman filter, whose error at 50 Hz then falls below
+ * the drift without magnetometer, since with an undisturbed magnetometer the heading error is
+ * only 0.2 to 0.4 deg. The advantage therefore depends on the magnitude: at
+ * [STRONG_DISTURBANCE_MICRO_TESLA] µT the Kalman filter with magnetometer reaches 1.47 deg at
+ * 50 Hz (below the 1.75 deg without), 2.83 deg at 200 Hz and 4.92 deg at 500 Hz, recorded by
+ * [strongDisturbance_kalmanWithMagnetometerBeatsWithoutOnlyAtLowRate].
  */
 @RunWith(RobolectricTestRunner::class)
 class NoMagnetometerScenariosTest {
@@ -100,6 +103,50 @@ class NoMagnetometerScenariosTest {
         ) { AttitudeRunner.kalmanAbsolute() }
     }
 
+    /**
+     * Records that the advantage of the sources without magnetometer depends on the magnitude of
+     * the disturbance (measured bound, not a desired behaviour). With [STRONG_DISTURBANCE_MICRO_TESLA]
+     * µT the Kalman filter with magnetometer rejects more of the disturbed samples and, at 50 Hz,
+     * its maximum heading error (1.47 deg) falls below the drift without magnetometer (1.75 deg);
+     * at 200 and 500 Hz it stays above it (2.83 and 4.92 deg). The complementary filter with
+     * magnetometer is worse at every rate (36.6 deg).
+     */
+    @Test
+    fun strongDisturbance_kalmanWithMagnetometerBeatsWithoutOnlyAtLowRate() {
+        for (rate in ScenarioSupport.RATES_HZ) {
+            val samples = SensorStreamSimulator.simulate(
+                Trajectories.staticFlat(DISTURBANCE_SECONDS), rate,
+                disturbed(STRONG_DISTURBANCE_MICRO_TESLA), seed = SEED
+            )
+            val maxWithout = headingErrorsDeg(
+                samples, AttitudeRunner.kalmanRelative(headingOnly = true)
+            ).maxOf { abs(it) }
+            val maxKalman = headingErrorsDeg(samples, AttitudeRunner.kalmanAbsolute())
+                .maxOf { abs(it) }
+            val maxComplementary = headingErrorsDeg(
+                samples,
+                AttitudeRunner.complementary(
+                    ComplementaryAttitudeProcessor.Mode.TILT_AND_HEADING, useAccelerometer = true
+                )
+            ).maxOf { abs(it) }
+            println(
+                ("HEADING_STRONG_DISTURBANCE|%d Hz|%s max=%.3f deg|%s max=%.3f deg|" +
+                        "%s max=%.3f deg").format(
+                    rate, KALMAN_NO_MAGNETOMETER, maxWithout, KALMAN_MAGNETOMETER, maxKalman,
+                    COMPLEMENTARY_HEADING, maxComplementary
+                )
+            )
+            val message = "$rate Hz: without $maxWithout deg, Kalman with $maxKalman deg"
+            if (rate == ScenarioSupport.RATES_HZ.first()) {
+                assertTrue(message, maxKalman < maxWithout)
+            } else {
+                assertTrue(message, maxKalman > maxWithout)
+            }
+            assertTrue(message, maxKalman < STRONG_DISTURBANCE_KALMAN_BOUND_DEG)
+            assertTrue("$rate Hz: complementary $maxComplementary deg", maxComplementary > maxWithout)
+        }
+    }
+
     private fun complementaryTiltOnly() = AttitudeRunner.complementary(
         ComplementaryAttitudeProcessor.Mode.TILT_ONLY, useAccelerometer = true, headingOnly = true
     )
@@ -132,7 +179,8 @@ class NoMagnetometerScenariosTest {
     ) {
         for (rate in ScenarioSupport.RATES_HZ) {
             val samples = SensorStreamSimulator.simulate(
-                Trajectories.staticFlat(DISTURBANCE_SECONDS), rate, DISTURBED, seed = SEED
+                Trajectories.staticFlat(DISTURBANCE_SECONDS), rate,
+                disturbed(DISTURBANCE_MICRO_TESLA), seed = SEED
             )
             val errorsWithout = headingErrorsDeg(samples, without())
             val errorsWith = headingErrorsDeg(samples, with())
@@ -207,8 +255,20 @@ class NoMagnetometerScenariosTest {
         /** Magnitude of the offset on the device x axis, in µT (the field is about 44 µT). */
         const val DISTURBANCE_MICRO_TESLA = 15.0
 
-        /** [ImuErrorModel.TYPICAL_PHONE] without magnetometer errors but with the disturbance. */
-        val DISTURBED = ImuErrorModel.TYPICAL_PHONE.let {
+        /** Magnitude of the stronger disturbance, in µT, that Kalman rejects better. */
+        const val STRONG_DISTURBANCE_MICRO_TESLA = 30.0
+
+        /**
+         * Bound of the maximum heading error of the Kalman filter with magnetometer under the
+         * stronger disturbance, in degrees: measured 1.47 to 4.92 deg, plus a margin of about 20 %.
+         */
+        const val STRONG_DISTURBANCE_KALMAN_BOUND_DEG = 6.0
+
+        /**
+         * [ImuErrorModel.TYPICAL_PHONE] without magnetometer errors but with a disturbance of
+         * [microTesla] µT on the device x axis.
+         */
+        fun disturbed(microTesla: Double) = ImuErrorModel.TYPICAL_PHONE.let {
             ImuErrorModel(
                 accelerometerBias = it.accelerometerBias,
                 accelerometerScaleFactor = it.accelerometerScaleFactor,
@@ -221,7 +281,7 @@ class NoMagnetometerScenariosTest {
                 gyroscopeNoiseStd = it.gyroscopeNoiseStd,
                 gyroscopeBiasRandomWalk = it.gyroscopeBiasRandomWalk,
                 magnetometerNoiseStd = 0.15,
-                magnetometerDisturbance = doubleArrayOf(DISTURBANCE_MICRO_TESLA, 0.0, 0.0),
+                magnetometerDisturbance = doubleArrayOf(microTesla, 0.0, 0.0),
                 magnetometerDisturbanceStartSeconds = DISTURBANCE_START_SECONDS,
                 magnetometerDisturbanceEndSeconds = DISTURBANCE_END_SECONDS
             )

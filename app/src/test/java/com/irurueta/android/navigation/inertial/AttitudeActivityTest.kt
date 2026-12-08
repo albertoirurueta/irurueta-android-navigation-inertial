@@ -90,7 +90,7 @@ class AttitudeActivityTest {
 
         val switch = activity.findViewById<SwitchCompat>(R.id.use_magnetometer)
         assertTrue(switch.isChecked)
-        assertEquals("Use magnetometer", switch.contentDescription)
+        assertEquals("Use magnetometer", switch.text.toString())
         assertTrue(activity.magnetometerUsed())
         val estimator = activity.attitudeEstimator as AttitudeEstimator
         assertEquals(AttitudeSensorType.ABSOLUTE_ATTITUDE, estimator.attitudeSensorType)

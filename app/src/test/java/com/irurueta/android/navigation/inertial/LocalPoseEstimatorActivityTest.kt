@@ -91,7 +91,7 @@ class LocalPoseEstimatorActivityTest {
 
         val switch = activity.findViewById<SwitchCompat>(R.id.use_magnetometer)
         assertTrue(switch.isChecked)
-        assertEquals("Use magnetometer", switch.contentDescription)
+        assertEquals("Use magnetometer", switch.text.toString())
         assertEquals(View.VISIBLE, switch.visibility)
         assertTrue(checkNotNull(activity.poseEstimator).useMagnetometer)
         assertEquals(

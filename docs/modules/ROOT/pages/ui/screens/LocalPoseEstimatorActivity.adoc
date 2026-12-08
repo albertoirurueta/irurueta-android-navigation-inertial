@@ -35,8 +35,9 @@ of view of 60º, so the objects appear fixed in space while the device moves.
 
 |Pose text fields
 |Roll, pitch and yaw in degrees (NED convention, yaw relative to the heading at the start); x, y and z in meters, the
-displacement from the start in the start frame (z up); and, only when a location is available, latitude and longitude in
-degrees and height in meters, read from `LocalPoseEstimator.getNedFrame`.
+displacement from the start in the start frame (z up); and, only when a location is available and the magnetometer is
+used, latitude and longitude in degrees and height in meters, read from `LocalPoseEstimator.getNedFrame` (which has no
+absolute frame without the magnetometer, because the heading has no north reference).
 
 |Drift fields
 |*Stationary: yes/no*, whether the estimator detects the device at rest (`LocalPoseEstimator.isStationary`), which is
@@ -51,13 +52,18 @@ the filter); the screen always uses the default filter, so it is shown from the 
 the last complete second ("measuring" during the first second). *Time since reset*: seconds between the first pose of
 the current estimator and the shown one, from the sensor timestamps.
 
+|Magnetometer status
+|One line stating whether the magnetometer is used, from the *Use magnetometer* switch: "Magnetometer: on (heading from
+magnetic field)" or "Magnetometer: off (heading relative to start, drifts)".
+
 |Attitude-source selector
 |A `RadioGroup` with *Rotation vector* (default), *Complementary* and *Kalman*, mapped to
 `LocalPoseEstimator.AttitudeSource`.
 
 |Use magnetometer
 |A switch (default on, persisted in `SampleOptions` and shared with the other estimator screen). When off the estimator
-never requests the magnetometer and the heading drifts with the residual yaw gyroscope bias; see xref:pose-estimators.adoc#without-magnetometer[Pose estimators, without magnetometer].
+never requests the magnetometer and the heading drifts with the residual yaw gyroscope bias, and the latitude, longitude
+and height fields stay hidden even with a location; see xref:pose-estimators.adoc#without-magnetometer[Pose estimators, without magnetometer].
 
 |Use stored calibration
 |A switch, visible only when the xref:ui/screens/CalibrationExperimentScreen.adoc[calibration experiment screen] has
@@ -141,8 +147,8 @@ than the ones the estimator uses, the estimator rejects it, runs without it and 
 
 |location available
 |`Location`
-|A location arrives after the screen started. The absolute position fields become visible and the estimator is restarted
-with the location.
+|A location arrives after the screen started. The estimator is restarted with the location, and the absolute position
+fields become visible if the magnetometer is used.
 |===
 
 The estimator runs between `onResume` and `onPause`, with `SensorDelay.FASTEST` and the default
@@ -178,7 +184,8 @@ stored, so the switch is hidden.
 
 === Absolute
 
-A location is available: latitude, longitude and height are shown below the relative position.
+A location is available and the magnetometer is used: latitude, longitude and height are shown below the relative
+position.
 
 [cols="1h,2a,2a",options="header",frame=none,grid=none]
 |===

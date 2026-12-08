@@ -206,7 +206,6 @@
         android:minHeight="48dp"
         android:minWidth="48dp"
         android:checked="true"
-        android:contentDescription="@string/use_magnetometer"
         android:text="@string/use_magnetometer"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintBottom_toTopOf="@id/use_calibration"/>

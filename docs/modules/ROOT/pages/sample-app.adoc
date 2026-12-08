@@ -61,7 +61,9 @@ compares against the game rotation vector instead of the (magnetometer-based) ro
 unrelated arbitrary origins, so the field shows only the tilt difference (the angle between both gravity directions,
 `AttitudeDiagnostics.tiltAngleBetweenRadians`) and is labelled *Tilt difference to game rotation vector*; it is still a
 distance to Android, not an error, and it does not show heading drift. The heading is relative to the start and drifts; the comparison on a
-phone is the xref:pose-estimators.adoc#device-experiment[device experiment], which is not measured yet.
+phone is the xref:pose-estimators.adoc#device-experiment[device experiment], which is not measured yet. The pose screen shows the
+state of the switch in a status line and hides latitude, longitude and height while it is off, since the estimator then
+has no absolute frame.
 
 Both estimator screens have a *Use stored calibration* switch. It is visible only when the calibration experiment
 screen has saved a `CalibrationResult` (`CalibrationResultStore`, private storage of the app); when on, the result is
@@ -329,7 +331,7 @@ actually delivers.
 
 |Latitude, longitude, height
 |degrees, degrees, m
-|pose (with a location)
+|pose (with a location and the magnetometer)
 |`LocalPoseEstimator.getNedFrame`.
 |===
 

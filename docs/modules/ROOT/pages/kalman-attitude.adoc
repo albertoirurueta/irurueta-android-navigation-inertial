@@ -117,6 +117,8 @@ reference is derived from the first magnetometer sample, its norm must be betwee
 is 22 to 67 microteslas); this rejects wrong units and strong disturbances, but not a moderate one, so start away from
 magnets or provide a location. Once initialised, the derived reference is kept until `reset()`: changing `currentDate`,
 `location` or the World Magnetic Model settings only replaces it when a World Magnetic Model reference becomes available.
+With `useMagnetometer` false there is no north reference to keep, so the World Magnetic Model is not loaded (its
+coefficients are read from a file) whatever `useWorldMagneticModel` says; enabling the magnetometer loads it.
 
 The initial covariance is
 

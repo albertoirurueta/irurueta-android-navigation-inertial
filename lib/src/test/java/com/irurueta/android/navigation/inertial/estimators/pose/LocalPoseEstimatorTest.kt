@@ -1530,6 +1530,8 @@ class LocalPoseEstimatorTest {
         assertFalse(kalman.useWorldMagneticModel)
         assertNull(kalman.currentDate)
         assertNull(kalman.worldMagneticModel)
+        // the World Magnetic Model coefficients are never read in this mode
+        assertNull(kalman.getPrivateProperty<KalmanAbsoluteAttitudeProcessor, Any?>("wmmEstimator"))
     }
 
     @Test

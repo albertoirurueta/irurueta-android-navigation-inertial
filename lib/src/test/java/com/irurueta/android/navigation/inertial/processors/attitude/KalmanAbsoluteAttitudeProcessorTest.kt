@@ -23,6 +23,7 @@ import com.irurueta.algebra.Matrix
 import com.irurueta.algebra.Utils
 import com.irurueta.android.navigation.inertial.ENUtoNEDConverter
 import com.irurueta.android.navigation.inertial.simulation.AttitudeRunner
+import com.irurueta.android.testutils.getPrivateProperty
 import com.irurueta.android.navigation.inertial.simulation.ImuErrorModel
 import com.irurueta.android.navigation.inertial.simulation.Metrics
 import com.irurueta.android.navigation.inertial.simulation.SensorStreamSimulator
@@ -33,6 +34,7 @@ import com.irurueta.android.navigation.inertial.simulation.toSyncedAccelerometer
 import com.irurueta.android.navigation.inertial.simulation.scenarios.ScenarioSupport
 import com.irurueta.geometry.Quaternion
 import com.irurueta.navigation.inertial.calibration.AccelerationTriad
+import com.irurueta.navigation.inertial.wmm.WMMEarthMagneticFluxDensityEstimator
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -750,6 +752,33 @@ class KalmanAbsoluteAttitudeProcessorTest {
     }
 
     @Test
+    fun useMagnetometer_whenFalse_doesNotLoadWorldMagneticModel() {
+        val location = Location("test").apply {
+            latitude = 40.4
+            longitude = -3.7
+            altitude = 650.0
+        }
+        val processor = KalmanAbsoluteAttitudeProcessor(
+            location = location,
+            currentDate = Date(1_780_000_000_000L),
+            useMagnetometer = false
+        )
+
+        assertTrue(processor.useWorldMagneticModel)
+        assertNull(processor.wmmEstimator())
+        assertEquals(0.0, processor.magneticFluxDensity.norm, 0.0)
+        assertEquals(0.0, processor.magneticDeclination, 0.0)
+
+        processor.useMagnetometer = true
+        assertNotNull(processor.wmmEstimator())
+        assertTrue(processor.magneticFluxDensity.norm > 0.0)
+
+        processor.useMagnetometer = false
+        assertNull(processor.wmmEstimator())
+        assertEquals(0.0, processor.magneticFluxDensity.norm, 0.0)
+    }
+
+    @Test
     fun setters_whenInvalid_throwIllegalArgumentException() {
         val processor = KalmanAbsoluteAttitudeProcessor()
 
@@ -882,6 +911,9 @@ class KalmanAbsoluteAttitudeProcessorTest {
         }
         return errors.toDoubleArray()
     }
+
+    private fun KalmanAbsoluteAttitudeProcessor.wmmEstimator(): WMMEarthMagneticFluxDensityEstimator? =
+        getPrivateProperty("wmmEstimator")
 
     private fun maxAfter(errors: DoubleArray, from: Int) = errors.drop(from).maxOrNull() ?: Double.NaN
 

@@ -304,10 +304,13 @@ x axis from t = 5 s to 10 s in a 20 s run, field about 44 uT. Largest heading er
 |===
 
 Caveats. The heading of the sources without magnetometer is aligned to the true heading at the first estimate (heading
-only), so the comparison does not include an initial heading error. The error of the Kalman filter with magnetometer grows with the sample rate, which
-suggests a rate-dependent gain (gains should be derived from `dt`); this is an observation, not investigated. The
-comparison depends on the disturbance: with 25 to 30 uT the 50 Hz Kalman error falls below the drift without
-magnetometer.
+only), so the comparison does not include an initial heading error. The error of the Kalman filter with magnetometer
+grows with the sample rate, against the rule that gains are derived from `dt`: its magnetometer measurement covariance is
+per sample, while the accelerometer one is scaled with the sample rate. This is tracked in
+https://github.com/albertoirurueta/irurueta-android-navigation-inertial/issues/65[#65]. The comparison depends on the
+disturbance (`strongDisturbance_kalmanWithMagnetometerBeatsWithoutOnlyAtLowRate`): with 30 uT the Kalman filter rejects
+more of the disturbed samples and its largest error is 1.467 deg at 50 Hz, below the drift without magnetometer, but
+2.830 deg at 200 Hz and 4.917 deg at 500 Hz; the complementary filter reaches 36.6 deg.
 
 *Translation.* In the ideal-sensor translation scenarios of `PoseScenariosTest` (10 s), the position error without
 the magnetometer is the same as with it:
