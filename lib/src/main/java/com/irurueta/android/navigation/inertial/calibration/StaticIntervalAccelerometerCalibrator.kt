@@ -361,6 +361,8 @@ class StaticIntervalAccelerometerCalibrator private constructor(
     init {
         generator.initialBiasSeeder = initialBiasSeeder
         initialBiasSeeder.isLocked = { running }
+        // detect motion during the whole initialization (disabled upstream by default)
+        generator.baseNoiseLevelAbsoluteThreshold = DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD
     }
 
     /**

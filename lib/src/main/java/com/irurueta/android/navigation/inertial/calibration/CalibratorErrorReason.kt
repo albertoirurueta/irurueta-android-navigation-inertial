@@ -43,8 +43,10 @@ enum class CalibratorErrorReason {
 
     /**
      * The whole initialization period was too noisy: when it finished, the estimated base noise
-     * level exceeded `baseNoiseLevelAbsoluteThreshold`. With the default threshold (no limit) this
-     * reason is never raised.
+     * level exceeded `baseNoiseLevelAbsoluteThreshold`, typically because the device moved from the
+     * start of the initialization (motion the sudden-movement check cannot see). The calibrators
+     * enable this check by default; with the threshold set to `Double.MAX_VALUE` this reason is
+     * never raised. Keep the device still on a stable surface and start again.
      */
     OVERALL_EXCESSIVE_MOVEMENT_DETECTED_DURING_INITIALIZATION,
 

@@ -549,4 +549,18 @@ abstract class BaseStaticIntervalWithMeasurementGeneratorCalibrator<
         }
         notifyOnCallbackThread { stoppedListener?.onStopped(calibrator) }
     }
+
+    companion object {
+        /**
+         * Default overall absolute threshold of the noise level measured during the
+         * initialization at rest, in (m/s^2)^2: (0.1 m/s^2)^2. The calibrator compares the norm of
+         * the per-axis accelerometer variances, `sqrt(varX^2 + varY^2 + varZ^2)`, with it, so it is
+         * about 0.076 m/s^2 of standard deviation per axis. Phone accelerometers at rest read about
+         * 0.01 to 0.05 m/s^2 (0.017 m/s^2 for the typical phone noise of 0.01 m/s^2 per axis) and
+         * moving the device by hand reads 0.3 m/s^2 or more, so motion during the initialization
+         * fails with `OVERALL_EXCESSIVE_MOVEMENT_DETECTED_DURING_INITIALIZATION` and the calibrator
+         * stops collecting. It is an order of magnitude, still to be validated on devices.
+         */
+        const val DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD = 0.01
+    }
 }

@@ -255,7 +255,7 @@ class SingleSensorStaticIntervalAccelerometerCalibratorTest {
             0.0
         )
         assertEquals(
-            TriadStaticIntervalDetector.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD,
+            SingleSensorStaticIntervalAccelerometerCalibrator.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD,
             calibrator.baseNoiseLevelAbsoluteThreshold,
             0.0
         )
@@ -475,7 +475,7 @@ class SingleSensorStaticIntervalAccelerometerCalibratorTest {
             0.0
         )
         assertEquals(
-            TriadStaticIntervalDetector.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD,
+            SingleSensorStaticIntervalAccelerometerCalibrator.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD,
             calibrator.baseNoiseLevelAbsoluteThreshold,
             0.0
         )
@@ -942,7 +942,7 @@ class SingleSensorStaticIntervalAccelerometerCalibratorTest {
 
         // check default value
         assertEquals(
-            TriadStaticIntervalDetector.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD,
+            SingleSensorStaticIntervalAccelerometerCalibrator.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD,
             calibrator.baseNoiseLevelAbsoluteThreshold,
             0.0
         )
@@ -985,7 +985,7 @@ class SingleSensorStaticIntervalAccelerometerCalibratorTest {
         // check default value
         val value1 = calibrator.baseNoiseLevelAbsoluteThresholdAsMeasurement
         assertEquals(
-            sqrt(TriadStaticIntervalDetector.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD),
+            sqrt(SingleSensorStaticIntervalAccelerometerCalibrator.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD),
             value1.value.toDouble(),
             0.0
         )
@@ -1039,7 +1039,7 @@ class SingleSensorStaticIntervalAccelerometerCalibratorTest {
         calibrator.getBaseNoiseLevelAbsoluteThresholdAsMeasurement(value1)
 
         assertEquals(
-            sqrt(TriadStaticIntervalDetector.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD),
+            sqrt(SingleSensorStaticIntervalAccelerometerCalibrator.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD),
             value1.value.toDouble(),
             0.0
         )

@@ -281,6 +281,8 @@ class SingleSensorStaticIntervalAccelerometerCalibrator private constructor(
 
     init {
         intervalDetector.initialBiasSeeder = initialBiasSeeder
+        // detect motion during the whole initialization (disabled upstream by default)
+        intervalDetector.baseNoiseLevelAbsoluteThreshold = DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD
     }
 
     /**
@@ -1346,6 +1348,15 @@ class SingleSensorStaticIntervalAccelerometerCalibrator private constructor(
     }
 
     companion object {
+        /**
+         * Default overall absolute threshold of the accelerometer noise level measured during the
+         * initialization at rest, in (m/s^2)^2: (0.1 m/s^2)^2, the same as
+         * [BaseStaticIntervalWithMeasurementGeneratorCalibrator.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD].
+         * Phones at rest read about 0.01 to 0.05 m/s^2 and moving by hand 0.3 m/s^2 or more. It is an
+         * order of magnitude, still to be validated on devices.
+         */
+        const val DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD = 0.01
+
         /**
          * Number of unknowns when common z-axis is assumed for both the accelerometer and
          * gyroscope and bias is unknown.

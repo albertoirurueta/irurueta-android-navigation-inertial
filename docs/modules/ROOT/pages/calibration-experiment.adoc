@@ -94,14 +94,15 @@ the initialization the measured level includes the motion, and before issue #49 
 sudden-movement check compares each window with the noise accumulated so far, which already contains the motion, and the
 overall check (`baseNoiseLevelAbsoluteThreshold`) is disabled by default (`Double.MAX_VALUE`). Initialization then
 "completed", and the threshold derived from the motion was never crossed again, so no position was counted.
-`AndroidCalibrationRunner` therefore sets `baseNoiseLevelAbsoluteThreshold` to the square of
-`INITIALIZATION_NOISE_THRESHOLD` = 0.1 m/s² (the threshold compares the norm of the per-axis variances; 0.1 m/s² is about
-0.076 m/s² of standard deviation per axis). Phone accelerometers at rest read about 0.01 to 0.05 m/s² and moving by hand
+The library calibrators now enable that check by default:
+`BaseStaticIntervalWithMeasurementGeneratorCalibrator.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD` = (0.1 m/s²)² (the
+threshold compares the norm of the per-axis variances; 0.1 m/s² is about 0.076 m/s² of standard deviation per axis), and
+`AndroidCalibrationRunner` keeps it. Phone accelerometers at rest read about 0.01 to 0.05 m/s² and moving by hand
 0.3 m/s² or more; the value is an order of magnitude still to be validated on devices. Moving during initialization now
 fails with `OVERALL_EXCESSIVE_MOVEMENT_DETECTED_DURING_INITIALIZATION` ("The device moved during initialization…") when
 initialization ends, and the calibrator stops collecting. `CalibrationInitializationMotionSimulationTest` (library)
-reproduces both behaviours and checks that a still initialization at 50, 200 and 500 Hz still calibrates with the
-threshold set.
+checks this for every calibrator and that disabling the check (`Double.MAX_VALUE`) reproduces the silent failure; the
+calibrator simulation tests check that a still initialization at 50, 200 and 500 Hz still calibrates with the defaults.
 
 *Calibration result card.* When a result is in memory (just solved, or restored) and the calibrator is not running, a
 "Calibration result" card shows when it was solved, the device temperature, the sensor type it applies to, whether it is

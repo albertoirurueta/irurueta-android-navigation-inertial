@@ -15,9 +15,18 @@
  */
 package com.irurueta.android.navigation.inertial.simulation
 
+import com.irurueta.android.navigation.inertial.calibration.BaseStaticIntervalWithMeasurementGeneratorCalibrator
 import com.irurueta.android.navigation.inertial.calibration.CalibratorErrorReason
+import com.irurueta.android.navigation.inertial.calibration.SingleSensorStaticIntervalAccelerometerCalibrator
+import com.irurueta.android.navigation.inertial.calibration.SingleSensorStaticIntervalCalibrator
+import com.irurueta.android.navigation.inertial.calibration.SingleSensorStaticIntervalMagnetometerCalibrator
+import com.irurueta.android.navigation.inertial.calibration.StaticIntervalAccelerometerAndGyroscopeCalibrator
 import com.irurueta.android.navigation.inertial.calibration.StaticIntervalAccelerometerCalibrator
+import com.irurueta.android.navigation.inertial.calibration.StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator
+import com.irurueta.android.navigation.inertial.calibration.StaticIntervalGyroscopeCalibrator
+import com.irurueta.android.navigation.inertial.calibration.StaticIntervalMagnetometerCalibrator
 import com.irurueta.android.navigation.inertial.calibration.StaticIntervalWithMeasurementGeneratorCalibrator
+import com.irurueta.android.navigation.inertial.simulation.CalibrationSimulationRunner.CalibrationRunResult
 import com.irurueta.android.navigation.inertial.simulation.CalibrationSimulationRunner.RunOptions
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -31,12 +40,18 @@ import org.robolectric.RobolectricTestRunner
  * Simulated calibrations where the device moves during the initialization at rest (issue #49).
  *
  * The calibrator measures the noise level at rest during initialization and uses four times
- * that level as the threshold between still and moving. Two checks are meant to catch motion
- * during initialization: a sudden-movement check, which compares the noise of the current window
- * with the noise accumulated so far, and an overall check, which compares the final noise level
- * with `baseNoiseLevelAbsoluteThreshold`. The overall check is disabled by default
- * (`Double.MAX_VALUE`), and the sudden check cannot see motion that starts with the
- * initialization, because the accumulated noise already contains it.
+ * that level as the threshold between still and moving. Two checks catch motion during
+ * initialization: a sudden-movement check, which compares the noise of the current window with
+ * the noise accumulated so far, and an overall check, which compares the final noise level with
+ * `baseNoiseLevelAbsoluteThreshold`. The sudden check cannot see motion that starts with the
+ * initialization, because the accumulated noise already contains it. Upstream disables the
+ * overall check (`Double.MAX_VALUE`); the calibrators of this library enable it by default
+ * ([BaseStaticIntervalWithMeasurementGeneratorCalibrator.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD]
+ * and the single-sensor defaults), so the motion is reported and the calibrator stops collecting.
+ *
+ * Still initializations with the default threshold are covered by the calibrator simulation
+ * tests (`CalibrationSimulationRunnerTest` and the `*SimulationTest` classes), which all
+ * calibrate with their defaults at 50, 200 and 500 Hz.
  */
 @RunWith(RobolectricTestRunner::class)
 class CalibrationInitializationMotionSimulationTest {
@@ -45,56 +60,75 @@ class CalibrationInitializationMotionSimulationTest {
     private val location = CalibrationSimulationRunner.defaultLocation()
 
     @Test
-    fun motionFromTheStart_withDefaultThreshold_completesInitializationWithoutError() {
+    fun motionFromTheStart_withDefaults_failsAndStopsCollecting_forEveryCalibrator() {
         val simulation = movingFromTheStart()
-        val calibrator = movingCalibrator()
+        val runs = mapOf(
+            "accelerometer" to run(StaticIntervalAccelerometerCalibrator(context, location = location), simulation),
+            "gyroscope" to run(StaticIntervalGyroscopeCalibrator(context), simulation),
+            "magnetometer" to run(StaticIntervalMagnetometerCalibrator(context, location = location), simulation),
+            "accelerometer and gyroscope" to run(
+                StaticIntervalAccelerometerAndGyroscopeCalibrator(context, location = location), simulation
+            ),
+            "accelerometer, gyroscope and magnetometer" to run(
+                StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator(context, location = location),
+                simulation
+            ),
+            "single sensor accelerometer" to run(
+                SingleSensorStaticIntervalAccelerometerCalibrator(context, location = location), simulation
+            ),
+            "single sensor magnetometer" to run(
+                SingleSensorStaticIntervalMagnetometerCalibrator(context, location = location), simulation
+            )
+        )
+
+        for ((name, result) in runs) {
+            assertEquals(
+                name,
+                CalibratorErrorReason.OVERALL_EXCESSIVE_MOVEMENT_DETECTED_DURING_INITIALIZATION,
+                result.errorReason
+            )
+            // collection stopped at the end of the initialization, not at the end of the session
+            assertTrue(name, result.fedSamples < simulation.samples.size)
+            assertFalse(name, result.solved)
+        }
+    }
+
+    @Test
+    fun motionFromTheStart_withTheCheckDisabled_completesInitializationWithoutError() {
+        val simulation = movingFromTheStart()
+        val calibrator = StaticIntervalAccelerometerCalibrator(context, location = location)
+        calibrator.baseNoiseLevelAbsoluteThreshold = Double.MAX_VALUE
         var initialized = false
         calibrator.initializationCompletedListener =
             StaticIntervalWithMeasurementGeneratorCalibrator.OnInitializationCompletedListener { initialized = true }
 
-        val result = CalibrationSimulationRunner.run(calibrator, simulation, RunOptions(autoTune = false))
+        val result = run(calibrator, simulation)
 
-        // the failure reported on the device: no error, initialization "completes", and the
-        // calibration never gets the positions it needs
+        // the failure reported on the device before issue #49: no error, initialization
+        // "completes", and the calibration never gets the positions it needs
         assertNull(result.errorReason)
         assertTrue(initialized)
         assertFalse(result.solved)
     }
 
     @Test
-    fun motionFromTheStart_withAbsoluteThreshold_failsAndStopsCollecting() {
-        val simulation = movingFromTheStart()
-        val calibrator = movingCalibrator()
-        calibrator.baseNoiseLevelAbsoluteThreshold = THRESHOLD_M_S2 * THRESHOLD_M_S2
-        var initialized = false
-        calibrator.initializationCompletedListener =
-            StaticIntervalWithMeasurementGeneratorCalibrator.OnInitializationCompletedListener { initialized = true }
-
-        val result = CalibrationSimulationRunner.run(calibrator, simulation, RunOptions(autoTune = false))
-
+    fun defaults_areTheDocumentedThresholds() {
         assertEquals(
-            CalibratorErrorReason.OVERALL_EXCESSIVE_MOVEMENT_DETECTED_DURING_INITIALIZATION,
-            result.errorReason
+            0.1 * 0.1,
+            StaticIntervalAccelerometerCalibrator(context).baseNoiseLevelAbsoluteThreshold,
+            1e-15
         )
-        assertFalse(initialized)
-        assertFalse(calibrator.running)
-        // collection stopped at the end of the initialization, not at the end of the session
-        assertTrue(result.fedSamples < simulation.samples.size)
-        assertFalse(result.solved)
-    }
-
-    @Test
-    fun stillInitialization_withAbsoluteThreshold_stillCalibrates() {
-        for (rate in StaticIntervalSimulator.RATES_HZ) {
-            val simulation = StaticIntervalSimulator.simulate(rate, ImuErrorModel.TYPICAL_PHONE)
-            val calibrator = StaticIntervalAccelerometerCalibrator(context, location = location)
-            calibrator.baseNoiseLevelAbsoluteThreshold = THRESHOLD_M_S2 * THRESHOLD_M_S2
-
-            val result = CalibrationSimulationRunner.run(calibrator, simulation)
-
-            assertNull("rate $rate", result.errorReason)
-            assertTrue("rate $rate", result.solved)
-        }
+        assertEquals(
+            0.1 * 0.1,
+            SingleSensorStaticIntervalAccelerometerCalibrator(context).baseNoiseLevelAbsoluteThreshold,
+            1e-15
+        )
+        // tesla squared: (2 µT)^2
+        assertEquals(
+            2e-6 * 2e-6,
+            SingleSensorStaticIntervalMagnetometerCalibrator(context).baseNoiseLevelAbsoluteThreshold,
+            1e-24
+        )
     }
 
     private fun movingFromTheStart() = StaticIntervalSimulator.simulate(
@@ -105,11 +139,70 @@ class CalibrationInitializationMotionSimulationTest {
         initialStaticSeconds = INITIAL_STATIC_SECONDS
     )
 
-    private fun movingCalibrator(): StaticIntervalAccelerometerCalibrator {
-        val calibrator = StaticIntervalAccelerometerCalibrator(context, location = location)
+    private fun run(
+        calibrator: StaticIntervalAccelerometerCalibrator,
+        simulation: StaticIntervalSimulator.StaticIntervalSimulation
+    ): CalibrationRunResult {
+        tune(calibrator)
+        return CalibrationSimulationRunner.run(calibrator, simulation, NO_AUTO_TUNE)
+    }
+
+    private fun run(
+        calibrator: StaticIntervalGyroscopeCalibrator,
+        simulation: StaticIntervalSimulator.StaticIntervalSimulation
+    ): CalibrationRunResult {
+        tune(calibrator)
+        return CalibrationSimulationRunner.run(calibrator, simulation, NO_AUTO_TUNE)
+    }
+
+    private fun run(
+        calibrator: StaticIntervalMagnetometerCalibrator,
+        simulation: StaticIntervalSimulator.StaticIntervalSimulation
+    ): CalibrationRunResult {
+        tune(calibrator)
+        return CalibrationSimulationRunner.run(calibrator, simulation, NO_AUTO_TUNE)
+    }
+
+    private fun run(
+        calibrator: StaticIntervalAccelerometerAndGyroscopeCalibrator,
+        simulation: StaticIntervalSimulator.StaticIntervalSimulation
+    ): CalibrationRunResult {
+        tune(calibrator)
+        return CalibrationSimulationRunner.run(calibrator, simulation, NO_AUTO_TUNE)
+    }
+
+    private fun run(
+        calibrator: StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator,
+        simulation: StaticIntervalSimulator.StaticIntervalSimulation
+    ): CalibrationRunResult {
+        tune(calibrator)
+        return CalibrationSimulationRunner.run(calibrator, simulation, NO_AUTO_TUNE)
+    }
+
+    private fun run(
+        calibrator: SingleSensorStaticIntervalAccelerometerCalibrator,
+        simulation: StaticIntervalSimulator.StaticIntervalSimulation
+    ): CalibrationRunResult {
+        tune(calibrator)
+        return CalibrationSimulationRunner.run(calibrator, simulation, NO_AUTO_TUNE)
+    }
+
+    private fun run(
+        calibrator: SingleSensorStaticIntervalMagnetometerCalibrator,
+        simulation: StaticIntervalSimulator.StaticIntervalSimulation
+    ): CalibrationRunResult {
+        tune(calibrator)
+        return CalibrationSimulationRunner.run(calibrator, simulation, NO_AUTO_TUNE)
+    }
+
+    private fun tune(calibrator: StaticIntervalWithMeasurementGeneratorCalibrator<*, *>) {
         calibrator.windowSize = WINDOW_SIZE
         calibrator.initialStaticSamples = INITIAL_STATIC_SAMPLES
-        return calibrator
+    }
+
+    private fun tune(calibrator: SingleSensorStaticIntervalCalibrator<*, *, *, *, *, *>) {
+        calibrator.windowSize = WINDOW_SIZE
+        calibrator.initialStaticSamples = INITIAL_STATIC_SAMPLES
     }
 
     private companion object {
@@ -128,10 +221,7 @@ class CalibrationInitializationMotionSimulationTest {
         /** 7 s of initialization: two rotations and the rests between them. */
         const val INITIAL_STATIC_SAMPLES = 7 * RATE_HZ
 
-        /**
-         * Threshold of the sample app, in m/s² (square root of the variance-norm threshold).
-         * Phones at rest read about 0.01 to 0.05; moving by hand reads 0.3 or more.
-         */
-        const val THRESHOLD_M_S2 = 0.1
+        /** The detection parameters are set by [tune], not scaled by the runner. */
+        val NO_AUTO_TUNE = RunOptions(autoTune = false)
     }
 }

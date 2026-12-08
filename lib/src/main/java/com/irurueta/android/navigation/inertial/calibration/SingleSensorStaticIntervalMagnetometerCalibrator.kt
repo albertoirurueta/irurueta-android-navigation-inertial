@@ -242,6 +242,8 @@ class SingleSensorStaticIntervalMagnetometerCalibrator private constructor(
 
     init {
         intervalDetector.initialBiasSeeder = initialBiasSeeder
+        // detect motion during the whole initialization (disabled upstream by default)
+        intervalDetector.baseNoiseLevelAbsoluteThreshold = DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD
     }
 
     /**
@@ -1157,6 +1159,16 @@ class SingleSensorStaticIntervalMagnetometerCalibrator private constructor(
     }
 
     companion object {
+        /**
+         * Default overall absolute threshold of the magnetometer noise level measured during the
+         * initialization at rest, in T^2: (2 µT)^2. The norm of the per-axis variances is compared
+         * with it, about 1.5 µT of standard deviation per axis. Phone magnetometers at rest read
+         * about 0.2 to 0.8 µT (0.2 µT for the typical phone noise of 0.15 µT per axis), while
+         * rotating the device by hand changes the measured Earth field (25 to 65 µT) by tens of µT.
+         * It is an order of magnitude, still to be validated on devices.
+         */
+        const val DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD = 4.0e-12
+
         /**
          * Number of unknowns when common z-axis is assumed for the magnetometer and hard iron is
          * unknown.

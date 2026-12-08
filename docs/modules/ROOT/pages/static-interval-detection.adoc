@@ -300,7 +300,10 @@ Higher: movement during initialization is tolerated and inflates the base noise 
 |`baseNoiseLevelAbsoluteThreshold`
 |Upper bound stem:[\varsigma_{max}] of the base noise level, in the squared unit of the sensor.
 `baseNoiseLevelAbsoluteThresholdAsMeasurement` is its square root, in the unit of the sensor.
-|`Double.MAX_VALUE` (`DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD`), no limit
+|`Double.MAX_VALUE` (`DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD`), no limit, for the detectors. The calibrators set
+their own default: (0.1 m/s²)² when intervals are detected from the accelerometer (every generator-based calibrator and
+the single-sensor accelerometer calibrator) and (2 µT)² = 4·10⁻¹² T² for the single-sensor magnetometer calibrator, see
+xref:calibrators.adoc[Calibrators].
 |Lower it to reject an initialization done on a vibrating support or in a moving hand.
 |same
 
@@ -431,9 +434,9 @@ initialization.
 
 * *The device must be still during initialization.* Everything depends on the base noise level. A sudden movement is
 caught by the first test. A *steady* disturbance during the whole initialization (a hand held device, a vibrating
-table) is not: it only raises stem:[\varsigma_0], and with the default `baseNoiseLevelAbsoluteThreshold` (no limit)
-initialization succeeds with a threshold that is too high, so later slow movements are classified as static. Set the
-absolute threshold to detect this.
+table) is not: it only raises stem:[\varsigma_0], and with the default `baseNoiseLevelAbsoluteThreshold` of the
+detector (no limit) initialization succeeds with a threshold that is too high, so later movements are classified as
+static. Set the absolute threshold to detect this; the calibrators do so by default (issue #49).
 * *A movement in the very first samples is not tested* until the window is full, and by then it is part of both the
 window and the accumulated set, so the ratio test is weak at the start.
 * *Only changes are detected.* The statistic is a variance, so a constant value is static whatever it is: a constant

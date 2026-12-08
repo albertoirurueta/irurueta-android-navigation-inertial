@@ -21,6 +21,7 @@ import android.hardware.SensorManager
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import com.irurueta.android.navigation.inertial.app.R
+import com.irurueta.android.navigation.inertial.calibration.BaseStaticIntervalWithMeasurementGeneratorCalibrator
 import com.irurueta.android.navigation.inertial.calibration.CalibrationResult
 import com.irurueta.android.navigation.inertial.calibration.CalibratorErrorReason
 import com.irurueta.android.navigation.inertial.calibration.StaticIntervalAccelerometerCalibrator
@@ -155,12 +156,15 @@ class AndroidCalibrationRunnerTest {
     }
 
     @Test
-    fun createCalibrator_enablesTheOverallMovementCheckOfTheInitialization() {
+    fun createCalibrator_keepsTheLibraryOverallMovementCheckOfTheInitialization() {
         val calibrator = runner.createCalibrator(listener)
 
-        val threshold = AndroidCalibrationRunner.INITIALIZATION_NOISE_THRESHOLD
-        assertEquals(threshold * threshold, calibrator.baseNoiseLevelAbsoluteThreshold, 0.0)
-        assertEquals(threshold, calibrator.baseNoiseLevelAbsoluteThresholdAsMeasurement.value.toDouble(), 1e-12)
+        assertEquals(
+            BaseStaticIntervalWithMeasurementGeneratorCalibrator.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD,
+            calibrator.baseNoiseLevelAbsoluteThreshold,
+            0.0
+        )
+        assertEquals(0.1, calibrator.baseNoiseLevelAbsoluteThresholdAsMeasurement.value.toDouble(), 1e-12)
     }
 
     @Test
