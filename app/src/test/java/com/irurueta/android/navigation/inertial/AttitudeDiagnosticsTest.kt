@@ -151,6 +151,71 @@ class AttitudeDiagnosticsTest {
         assertTrue(AttitudeDiagnostics.angleBetweenRadians(identity, nan).isNaN())
     }
 
+    @Test
+    fun tiltAngleBetweenRadians_headingRotation_isZero() {
+        val random = Random(SEED)
+        val up = doubleArrayOf(0.0, 0.0, 1.0)
+        repeat(TIMES) {
+            val a = randomAttitude(random)
+            val heading = Math.toRadians(random.nextDouble(-180.0, 180.0))
+            // a rotation about the vertical axis of the navigation frame (on the left)
+            val b = product(rotation(up, heading), a)
+
+            assertEquals(0.0, AttitudeDiagnostics.tiltAngleBetweenRadians(a, b), ZERO_TOLERANCE)
+        }
+    }
+
+    @Test
+    fun tiltAngleBetweenRadians_knownTiltWithArbitraryHeadings_isThatTilt() {
+        val random = Random(SEED)
+        val up = doubleArrayOf(0.0, 0.0, 1.0)
+        val tilt = Math.toRadians(ANGLE_DEGREES)
+        repeat(TIMES) {
+            // b is a tilted by ANGLE_DEGREES about a horizontal axis, then both get unrelated
+            // headings
+            val axisAngle = random.nextDouble(0.0, 2.0 * Math.PI)
+            val horizontal = doubleArrayOf(cos(axisAngle), sin(axisAngle), 0.0)
+            val a = rotation(up, random.nextDouble(-Math.PI, Math.PI))
+            val b = product(
+                rotation(up, random.nextDouble(-Math.PI, Math.PI)),
+                rotation(horizontal, tilt)
+            )
+
+            assertEquals(tilt, AttitudeDiagnostics.tiltAngleBetweenRadians(a, b), TOLERANCE)
+            assertEquals(tilt, AttitudeDiagnostics.tiltAngleBetweenRadians(b, a), TOLERANCE)
+        }
+    }
+
+    @Test
+    fun tiltAngleBetweenRadians_nonNormalisedInputs_givesSameAngle() {
+        val random = Random(SEED)
+        val a = randomAttitude(random)
+        val b = randomAttitude(random)
+        val expected = AttitudeDiagnostics.tiltAngleBetweenRadians(a, b)
+        val scaledA = Quaternion(3.0 * a.a, 3.0 * a.b, 3.0 * a.c, 3.0 * a.d)
+        val scaledB = Quaternion(-0.5 * b.a, -0.5 * b.b, -0.5 * b.c, -0.5 * b.d)
+
+        assertEquals(
+            expected, AttitudeDiagnostics.tiltAngleBetweenRadians(scaledA, scaledB), TOLERANCE
+        )
+    }
+
+    @Test
+    fun tiltAngleBetweenRadians_zeroNormOrNonFiniteInput_isNaN() {
+        val identity = Quaternion(1.0, 0.0, 0.0, 0.0)
+
+        assertTrue(
+            AttitudeDiagnostics.tiltAngleBetweenRadians(
+                Quaternion(0.0, 0.0, 0.0, 0.0), identity
+            ).isNaN()
+        )
+        assertTrue(
+            AttitudeDiagnostics.tiltAngleBetweenRadians(
+                identity, Quaternion(Double.NaN, 0.0, 0.0, 0.0)
+            ).isNaN()
+        )
+    }
+
     private fun randomAxis(random: Random): DoubleArray {
         while (true) {
             val x = random.nextDouble(-1.0, 1.0)

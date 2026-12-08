@@ -21,6 +21,7 @@ import com.irurueta.android.navigation.inertial.ENUtoNEDConverter
 import com.irurueta.android.navigation.inertial.processors.attitude.ComplementaryAttitudeProcessor
 import com.irurueta.android.navigation.inertial.processors.attitude.KalmanAbsoluteAttitudeProcessor
 import com.irurueta.android.navigation.inertial.processors.pose.LocalPoseProcessor
+import com.irurueta.android.navigation.inertial.simulation.AttitudeRunner
 import com.irurueta.android.navigation.inertial.simulation.ImuErrorModel
 import com.irurueta.android.navigation.inertial.simulation.Metrics
 import com.irurueta.android.navigation.inertial.simulation.SensorStreamSimulator
@@ -61,6 +62,17 @@ import org.robolectric.RobolectricTestRunner
  *   it holds; elsewhere the measured bound is asserted, and it is a limit of the attitude source.
  * - **[KalmanAbsoluteAttitudeProcessor]** with magnetometer, through its body-to-NED
  *   `bodyAttitude`, in the same way (static and translation-and-return scenarios).
+ *
+ * The same complementary and Kalman scenarios are run without magnetometer (#50):
+ * `ComplementaryAttitudeProcessor` in `TILT_ONLY` mode and `KalmanAbsoluteAttitudeProcessor` with
+ * `useMagnetometer = false`, both through the accelerometer + gyroscope `process` overload. Their
+ * heading is arbitrary, so [AttitudeRunner] aligns only their heading (`headingOnly = true`) to
+ * the truth at the first estimate; their tilt is left as estimated. They meet the same bounds as
+ * the versions with magnetometer (translation and return: 1.97 to 1.99 m complementary, 1.28 to
+ * 1.29 m Kalman; translation with rotation: 3.64 to 3.68 m), so the comparison checks the tilt
+ * and the pose mechanisation, while heading drift is the subject of [NoMagnetometerScenariosTest].
+ * A full-rotation alignment would freeze the tilt error of the first estimate into the offset and
+ * re-inject it once the filter converged, which is not a property of the estimator.
  *
  * A restart scenario checks that [LocalPoseProcessor.reset] begins again from the configured
  * initial location after the position has drifted.
@@ -166,6 +178,50 @@ class PoseScenariosTest {
         checkAll(
             "translationAndReturn",
             KALMAN,
+            KALMAN_TRANSLATION_POSITION_BOUND,
+            KALMAN_TRANSLATION_VELOCITY_BOUND
+        ) { translationAndReturn(it) }
+    }
+
+    @Test
+    fun complementaryTiltOnly_static_positionAndSpeedStayBelowOneCentimeter() {
+        checkAll("static", COMPLEMENTARY_TILT_ONLY, POSITION_TOLERANCE, SPEED_TOLERANCE) { start ->
+            Trajectories.staticAt(start, DURATION_SECONDS)
+        }
+    }
+
+    @Test
+    fun complementaryTiltOnly_translationAndReturn_positionErrorStaysBelowMeasuredBound() {
+        checkAll(
+            "translationAndReturn",
+            COMPLEMENTARY_TILT_ONLY,
+            COMPLEMENTARY_TRANSLATION_POSITION_BOUND,
+            COMPLEMENTARY_TRANSLATION_VELOCITY_BOUND
+        ) { translationAndReturn(it) }
+    }
+
+    @Test
+    fun complementaryTiltOnly_translationWithRotation_positionErrorStaysBelowMeasuredBound() {
+        checkAll(
+            "translationWithRotation",
+            COMPLEMENTARY_TILT_ONLY,
+            COMPLEMENTARY_ROTATION_POSITION_BOUND,
+            COMPLEMENTARY_ROTATION_VELOCITY_BOUND
+        ) { translationWithRotation(it) }
+    }
+
+    @Test
+    fun kalmanWithoutMagnetometer_static_positionAndSpeedStayBelowOneCentimeter() {
+        checkAll("static", KALMAN_NO_MAGNETOMETER, POSITION_TOLERANCE, SPEED_TOLERANCE) {
+            Trajectories.staticAt(it, DURATION_SECONDS)
+        }
+    }
+
+    @Test
+    fun kalmanWithoutMagnetometer_translationAndReturn_positionErrorStaysBelowMeasuredBound() {
+        checkAll(
+            "translationAndReturn",
+            KALMAN_NO_MAGNETOMETER,
             KALMAN_TRANSLATION_POSITION_BOUND,
             KALMAN_TRANSLATION_VELOCITY_BOUND
         ) { translationAndReturn(it) }
@@ -353,6 +409,22 @@ class PoseScenariosTest {
         if (name == TRUE_ATTITUDE) {
             return { sample -> ENUtoNEDConverter.convertAndReturnNew(sample.truth.attitude) }
         }
+        if (name == COMPLEMENTARY_TILT_ONLY) {
+            // aligned to the truth heading at the first estimate, since without magnetometer the
+            // heading of the filter is arbitrary
+            val adapter = AttitudeRunner.complementary(
+                ComplementaryAttitudeProcessor.Mode.TILT_ONLY, useAccelerometer = true, headingOnly = true
+            )
+            return { sample ->
+                adapter.process(sample)?.let { ENUtoNEDConverter.convertAndReturnNew(it) }
+            }
+        }
+        if (name == KALMAN_NO_MAGNETOMETER) {
+            val adapter = AttitudeRunner.kalmanRelative(headingOnly = true)
+            return { sample ->
+                adapter.process(sample)?.let { ENUtoNEDConverter.convertAndReturnNew(it) }
+            }
+        }
         if (name == KALMAN) {
             val kalman = KalmanAbsoluteAttitudeProcessor(
                 computeExternalAcceleration = false,
@@ -484,6 +556,10 @@ class PoseScenariosTest {
         const val COMPLEMENTARY = "complementary"
 
         const val KALMAN = "kalman"
+
+        const val COMPLEMENTARY_TILT_ONLY = "complementaryTiltOnly"
+
+        const val KALMAN_NO_MAGNETOMETER = "kalmanNoMagnetometer"
 
         // Measured bounds of the Kalman attitude source (KalmanAbsoluteAttitudeProcessor with
         // magnetometer and default noise parameters) on ideal data, plus a margin of about 10 %.

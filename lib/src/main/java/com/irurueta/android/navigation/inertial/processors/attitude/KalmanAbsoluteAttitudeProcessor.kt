@@ -256,12 +256,14 @@ class KalmanAbsoluteAttitudeProcessor(
 
     /**
      * Indicates whether the magnetometer is used (absolute attitude) or not (relative attitude).
-     * Changing this value resets the filter.
+     * Changing this value resets the filter. Without the magnetometer the World Magnetic Model is
+     * not loaded (see [useWorldMagneticModel]).
      */
     var useMagnetometer: Boolean = useMagnetometer
         set(value) {
             field = value
             reset()
+            buildWMMEstimator()
         }
 
     /**
@@ -398,7 +400,9 @@ class KalmanAbsoluteAttitudeProcessor(
     /**
      * Indicates whether the World Magnetic Model is used (default true) to obtain the magnetic
      * reference (field, dip and declination angles) at [location], so that the attitude is
-     * referred to true north. It has no effect without a location.
+     * referred to true north. It has no effect without a location, and none while
+     * [useMagnetometer] is false: there is no north reference to correct then, so the model (whose
+     * coefficients are read from a file) is not loaded until the magnetometer is enabled.
      */
     var useWorldMagneticModel: Boolean = true
         set(value) {
@@ -1741,10 +1745,11 @@ class KalmanAbsoluteAttitudeProcessor(
     }
 
     /**
-     * Builds World Magnetic Model if needed.
+     * Builds the World Magnetic Model estimator if it is used: [useWorldMagneticModel] and
+     * [useMagnetometer] are both true. Otherwise it is released.
      */
     private fun buildWMMEstimator() {
-        wmmEstimator = if (useWorldMagneticModel) {
+        wmmEstimator = if (useWorldMagneticModel && useMagnetometer) {
             val model = worldMagneticModel
             if (model != null) {
                 WMMEarthMagneticFluxDensityEstimator(model)

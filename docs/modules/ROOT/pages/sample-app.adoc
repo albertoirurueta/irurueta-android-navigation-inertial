@@ -51,8 +51,19 @@ xref:calibration-experiment.adoc[Calibration experiment].
 The app used to have one screen per estimator configuration (36 launcher buttons). The leveling, geomagnetic, relative
 gyroscope and per-estimator attitude screens were removed from the app only: `LevelingEstimator`,
 `GeomagneticAttitudeEstimator` and `RelativeGyroscopeAttitudeEstimator` remain in the library. The single attitude
-screen no longer shows the gyroscope and accelerometer biases or the covariance of the Kalman estimator, and has no
-magnetometer switch.
+screen no longer shows the gyroscope and accelerometer biases or the covariance of the Kalman estimator.
+
+Both estimator screens have a *Use magnetometer* switch (`SampleOptions`, preference `use_magnetometer`, shared by the
+two screens and persisted). With it off, the estimator never requests the magnetometer: the rotation-vector source uses
+the game rotation vector, the complementary source `TILT_ONLY` and the Kalman source `useMagnetometer = false` (see
+xref:pose-estimators.adoc#without-magnetometer[Pose estimators, without magnetometer]). The attitude screen then
+compares against the game rotation vector instead of the (magnetometer-based) rotation vector. Both headings then have
+unrelated arbitrary origins, so the field shows only the tilt difference (the angle between both gravity directions,
+`AttitudeDiagnostics.tiltAngleBetweenRadians`) and is labelled *Tilt difference to game rotation vector*; it is still a
+distance to Android, not an error, and it does not show heading drift. The heading is relative to the start and drifts; the comparison on a
+phone is the xref:pose-estimators.adoc#device-experiment[device experiment], which is not measured yet. The pose screen shows the
+state of the switch in a status line and hides latitude, longitude and height while it is off, since the estimator then
+has no absolute frame.
 
 Both estimator screens have a *Use stored calibration* switch. It is visible only when the calibration experiment
 screen has saved a `CalibrationResult` (`CalibrationResultStore`, private storage of the app); when on, the result is
@@ -320,7 +331,7 @@ actually delivers.
 
 |Latitude, longitude, height
 |degrees, degrees, m
-|pose (with a location)
+|pose (with a location and the magnetometer)
 |`LocalPoseEstimator.getNedFrame`.
 |===
 

@@ -23,6 +23,11 @@
     <string name="render_mode_scene">Scene</string>
     <string name="render_mode_cube">Cube</string>
     <string name="reset_pose">Reset pose</string>
+    <string name="use_magnetometer">Use magnetometer</string>
+    <string name="magnetometer_status_on">Magnetometer: on (heading from magnetic field)</string>
+    <string name="magnetometer_status_off">Magnetometer: off (heading relative to start, drifts)</string>
+    <string name="angle_to_game_rotation_vector_degrees">Tilt difference to game rotation vector: %1$.2f º</string>
+    <string name="angle_to_game_rotation_vector_unknown">Tilt difference to game rotation vector: measuring</string>
     <string name="use_calibration">Use stored calibration</string>
     <string name="calibration_not_applicable">The stored calibration cannot be applied to these sensors</string>
     <string name="attitude_cube_description">Cube rotated with the estimated attitude of the device</string>

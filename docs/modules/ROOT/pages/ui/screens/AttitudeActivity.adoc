@@ -39,6 +39,10 @@ the Android rotation vector, shown only with a fused source ("measuring" until t
 |Attitude-source selector
 |A `RadioGroup` with *Rotation vector* (default), *Complementary* and *Kalman*.
 
+|Use magnetometer
+|A switch (default on, persisted in `SampleOptions` and shared with the other estimator screen). When off the estimator
+never requests the magnetometer and the heading drifts with the residual yaw gyroscope bias; the reference becomes the game rotation vector and the angle field shows only the tilt difference to it (*Tilt difference to game rotation vector*), since both headings have unrelated origins; see xref:pose-estimators.adoc#without-magnetometer[Pose estimators, without magnetometer].
+
 |Use stored calibration
 |A switch, visible only when the xref:ui/screens/CalibrationExperimentScreen.adoc[calibration experiment screen] has
 saved a `CalibrationResult`. While the rotation-vector source is selected it is disabled and turned off, because that

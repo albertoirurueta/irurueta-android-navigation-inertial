@@ -33,7 +33,8 @@ import kotlin.math.sqrt
  * - magnetic field: `B = Rᵀ B_enu` (µT).
  *
  * where `R` is the device-to-ENU rotation of the ground truth attitude. The [ImuErrorModel] is then
- * applied (`m = b + (I + S + C) x + n`). Timestamps are in nanoseconds, start at
+ * applied (`m = b + (I + S + C) x + n`, plus the optional localized magnetic disturbance of the
+ * model on the magnetometer while it is active). Timestamps are in nanoseconds, start at
  * [START_TIMESTAMP_NS], are spaced by `1e9 / rate` plus optional seeded jitter and are strictly
  * increasing. All randomness is seeded, so results are deterministic.
  */
@@ -171,7 +172,8 @@ object SensorStreamSimulator {
                     ),
                     corrupt(
                         ideal[2], magBias, errors.magnetometerScaleFactor,
-                        errors.magnetometerCrossCoupling, errors.magnetometerNoiseStd, noiseRandom
+                        errors.magnetometerCrossCoupling, errors.magnetometerNoiseStd, noiseRandom,
+                        if (errors.isMagnetometerDisturbed(t)) errors.magnetometerDisturbance else null
                     ),
                     corrupt(
                         gravityInDevice(truth.attitude), accBias, errors.accelerometerScaleFactor,
@@ -218,13 +220,17 @@ object SensorStreamSimulator {
         scale: DoubleArray,
         coupling: DoubleArray,
         noiseStd: Double,
-        random: Random
+        random: Random,
+        offset: DoubleArray? = null
     ): DoubleArray {
         val out = DoubleArray(3)
         for (i in 0 until 3) {
             var v = bias[i] + (1.0 + scale[i]) * x[i]
             for (j in 0 until 3) {
                 v += coupling[i * 3 + j] * x[j]
+            }
+            if (offset != null) {
+                v += offset[i]
             }
             if (noiseStd > 0.0) {
                 v += noiseStd * random.nextGaussian()

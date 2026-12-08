@@ -231,6 +231,15 @@ val estimator = AttitudeEstimator(
 estimator.start()
 ----
 
+=== Without magnetometer
+
+The attitude screen of the sample app has a *Use magnetometer* switch. With it off, the complementary estimator runs in
+`TILT_ONLY` mode, the Kalman estimator with `useMagnetometer = false`, and the rotation-vector source uses the game
+rotation vector (`AttitudeSensorType.RELATIVE_ATTITUDE`). Tilt stays absolute; the heading is relative to the start and
+drifts with the residual yaw gyroscope bias (about 5 degrees in 60 s in simulation, see
+xref:performance-and-limits.adoc#no-magnetometer[Heading without the magnetometer]). The reference of the screen is
+then the game rotation vector, which does not use the magnetometer either.
+
 == Limits
 
 * Every fused estimator reads sustained linear acceleration as tilt, and an estimator without magnetometer has no

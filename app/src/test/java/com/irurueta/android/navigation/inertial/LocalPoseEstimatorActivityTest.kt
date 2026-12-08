@@ -82,6 +82,59 @@ class LocalPoseEstimatorActivityTest {
     fun tearDown() {
         // the stored calibration must not leak into the next test
         calibrationStore().clear()
+        SampleOptions.setUseMagnetometer(RuntimeEnvironment.getApplication(), true)
+    }
+
+    @Test
+    fun useMagnetometerSwitch_isOnByDefaultAndReachesTheEstimator() {
+        val activity = launch().get()
+
+        val switch = activity.findViewById<SwitchCompat>(R.id.use_magnetometer)
+        assertTrue(switch.isChecked)
+        assertEquals("Use magnetometer", switch.text.toString())
+        assertEquals(View.VISIBLE, switch.visibility)
+        assertTrue(checkNotNull(activity.poseEstimator).useMagnetometer)
+        assertEquals(
+            "Magnetometer: on (heading from magnetic field)",
+            text(activity, R.id.magnetometer_status)
+        )
+    }
+
+    @Test
+    fun useMagnetometerSwitch_whenTurnedOff_persistsRestartsEstimatorAndShowsStatus() {
+        val activity = launch().get()
+        val first = checkNotNull(activity.poseEstimator)
+
+        activity.findViewById<SwitchCompat>(R.id.use_magnetometer).isChecked = false
+
+        val second = checkNotNull(activity.poseEstimator)
+        assertNotSame(first, second)
+        assertFalse(first.running)
+        assertFalse(second.useMagnetometer)
+        assertFalse(SampleOptions.useMagnetometer(activity))
+        assertEquals(
+            "Magnetometer: off (heading relative to start, drifts)",
+            text(activity, R.id.magnetometer_status)
+        )
+
+        activity.findViewById<SwitchCompat>(R.id.use_magnetometer).isChecked = true
+
+        assertTrue(checkNotNull(activity.poseEstimator).useMagnetometer)
+        assertTrue(SampleOptions.useMagnetometer(activity))
+    }
+
+    @Test
+    fun useMagnetometerSwitch_restoresPersistedValueOnLaunch() {
+        SampleOptions.setUseMagnetometer(RuntimeEnvironment.getApplication(), false)
+
+        val activity = launch().get()
+
+        assertFalse(activity.findViewById<SwitchCompat>(R.id.use_magnetometer).isChecked)
+        assertFalse(checkNotNull(activity.poseEstimator).useMagnetometer)
+        assertEquals(
+            "Magnetometer: off (heading relative to start, drifts)",
+            text(activity, R.id.magnetometer_status)
+        )
     }
 
     @Test

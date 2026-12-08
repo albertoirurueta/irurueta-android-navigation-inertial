@@ -14,6 +14,11 @@ lists every removed class with its replacement.
 
 ### Added
 
+- `useMagnetometer` option of `LocalPoseEstimator` (issue #50): a pose estimator that never requests the magnetometer
+  (game rotation vector, complementary `TILT_ONLY`, Kalman without magnetometer), a *Use magnetometer* switch on the
+  pose and attitude screens of the sample app, simulation scenarios of the heading drift (about 5 degrees in 60 s) and of
+  a magnetic disturbance, and a device experiment slot (not measured). Simulated translations have the same position
+  error with and without the magnetometer.
 - Documentation (issue #21): an explanation page for every algorithm that remains ("Conventions", "Leveling and
   geomagnetic attitude", "Gyroscope integration", "Noise estimation", "Static interval detection", "Calibrators" and
   "Pose mechanisation", besides the existing complementary, Kalman, pose filter and stationarity pages), each with

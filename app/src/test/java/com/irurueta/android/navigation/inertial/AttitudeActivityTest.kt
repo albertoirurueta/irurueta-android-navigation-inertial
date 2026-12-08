@@ -36,6 +36,7 @@ import com.irurueta.android.navigation.inertial.collectors.measurements.Attitude
 import com.irurueta.android.navigation.inertial.estimators.attitude.AttitudeEstimator
 import com.irurueta.android.navigation.inertial.estimators.attitude.ComplementaryAttitudeEstimator
 import com.irurueta.android.navigation.inertial.estimators.attitude.KalmanAbsoluteAttitudeEstimator
+import com.irurueta.android.navigation.inertial.processors.attitude.ComplementaryAttitudeProcessor
 import com.irurueta.geometry.Quaternion
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -80,6 +81,81 @@ class AttitudeActivityTest {
     fun tearDown() {
         // the stored calibration must not leak into the next test
         calibrationStore().clear()
+        SampleOptions.setUseMagnetometer(RuntimeEnvironment.getApplication(), true)
+    }
+
+    @Test
+    fun useMagnetometerSwitch_isOnByDefaultAndUsesTheRotationVector() {
+        val activity = launch().get()
+
+        val switch = activity.findViewById<SwitchCompat>(R.id.use_magnetometer)
+        assertTrue(switch.isChecked)
+        assertEquals("Use magnetometer", switch.text.toString())
+        assertTrue(activity.magnetometerUsed())
+        val estimator = activity.attitudeEstimator as AttitudeEstimator
+        assertEquals(AttitudeSensorType.ABSOLUTE_ATTITUDE, estimator.attitudeSensorType)
+    }
+
+    @Test
+    fun useMagnetometerSwitch_whenTurnedOff_persistsAndUsesTheGameRotationVector() {
+        val activity = launch().get()
+        val first = activity.attitudeEstimator as AttitudeEstimator
+
+        activity.findViewById<SwitchCompat>(R.id.use_magnetometer).isChecked = false
+
+        assertFalse(activity.magnetometerUsed())
+        assertFalse(SampleOptions.useMagnetometer(activity))
+        val second = activity.attitudeEstimator as AttitudeEstimator
+        assertNotSame(first, second)
+        assertFalse(first.running)
+        assertEquals(AttitudeSensorType.RELATIVE_ATTITUDE, second.attitudeSensorType)
+
+        activity.findViewById<SwitchCompat>(R.id.use_magnetometer).isChecked = true
+
+        assertTrue(SampleOptions.useMagnetometer(activity))
+        val third = activity.attitudeEstimator as AttitudeEstimator
+        assertEquals(AttitudeSensorType.ABSOLUTE_ATTITUDE, third.attitudeSensorType)
+    }
+
+    @Test
+    fun useMagnetometerSwitch_whenOff_fusedSourcesIgnoreMagnetometerAndCompareToGameRotationVector() {
+        SampleOptions.setUseMagnetometer(RuntimeEnvironment.getApplication(), false)
+        val activity = launch().get()
+        assertFalse(activity.findViewById<SwitchCompat>(R.id.use_magnetometer).isChecked)
+        val group = activity.findViewById<RadioGroup>(R.id.attitude_source)
+
+        group.check(R.id.attitude_source_complementary)
+
+        val complementary = activity.attitudeEstimator as ComplementaryAttitudeEstimator
+        assertEquals(ComplementaryAttitudeProcessor.Mode.TILT_ONLY, complementary.mode)
+        assertEquals(
+            AttitudeSensorType.RELATIVE_ATTITUDE,
+            checkNotNull(activity.referenceEstimator).attitudeSensorType
+        )
+        assertEquals(
+            "Tilt difference to game rotation vector: measuring",
+            text(activity, R.id.angle_to_rotation_vector)
+        )
+
+        group.check(R.id.attitude_source_kalman)
+
+        val kalman = activity.attitudeEstimator as KalmanAbsoluteAttitudeEstimator
+        assertFalse(kalman.useMagnetometer)
+
+        // turning it on again uses the magnetometer and the rotation vector
+        activity.findViewById<SwitchCompat>(R.id.use_magnetometer).isChecked = true
+
+        val kalmanOn = activity.attitudeEstimator as KalmanAbsoluteAttitudeEstimator
+        assertTrue(kalmanOn.useMagnetometer)
+        assertEquals(
+            AttitudeSensorType.ABSOLUTE_ATTITUDE,
+            checkNotNull(activity.referenceEstimator).attitudeSensorType
+        )
+        group.check(R.id.attitude_source_complementary)
+        assertEquals(
+            ComplementaryAttitudeProcessor.Mode.TILT_AND_HEADING,
+            (activity.attitudeEstimator as ComplementaryAttitudeEstimator).mode
+        )
     }
 
     @Test

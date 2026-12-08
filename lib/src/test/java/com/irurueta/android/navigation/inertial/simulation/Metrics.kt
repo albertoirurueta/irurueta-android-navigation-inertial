@@ -59,6 +59,42 @@ object Metrics {
     }
 
     /**
+     * Computes the heading (yaw) error between two device-to-world attitudes.
+     *
+     * The error rotation in the world frame is `q_err = q_est ⊗ q_true⁻¹`; the heading error is the
+     * signed rotation of its twist about the vertical (z, up in ENU) axis, `2 * atan2(d, a)` for
+     * `q_err = (a, b, c, d)`, wrapped into (-PI, PI]. A pure heading drift gives exactly the drift;
+     * a tilt error is ignored (up to second order). Positive means the estimate is rotated
+     * counter-clockwise (seen from above, in ENU) with respect to the truth.
+     *
+     * @param estimated estimated device-to-ENU attitude (rotation quaternion, Hamilton).
+     * @param truth true device-to-ENU attitude, in the same frames as [estimated].
+     * @return signed heading error in radians, in range (-PI, PI].
+     */
+    fun headingErrorRad(estimated: Quaternion, truth: Quaternion): Double {
+        val en = norm(estimated.a, estimated.b, estimated.c, estimated.d)
+        val tn = norm(truth.a, truth.b, truth.c, truth.d)
+        val ea = estimated.a / en
+        val eb = estimated.b / en
+        val ec = estimated.c / en
+        val ed = estimated.d / en
+        // conj(truth)
+        val ta = truth.a / tn
+        val tb = -truth.b / tn
+        val tc = -truth.c / tn
+        val td = -truth.d / tn
+        val a = ea * ta - eb * tb - ec * tc - ed * td
+        val d = ea * td + eb * tc - ec * tb + ed * ta
+        var angle = 2.0 * atan2(d, a)
+        if (angle > Math.PI) {
+            angle -= 2.0 * Math.PI
+        } else if (angle <= -Math.PI) {
+            angle += 2.0 * Math.PI
+        }
+        return angle
+    }
+
+    /**
      * Computes the Euclidean distance between two positions.
      *
      * @param estimated estimated position (x, y, z) in meters.

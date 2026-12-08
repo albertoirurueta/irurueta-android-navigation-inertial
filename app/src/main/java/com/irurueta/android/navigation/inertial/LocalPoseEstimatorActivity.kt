@@ -256,6 +256,15 @@ class LocalPoseEstimatorActivity : AppCompatActivity() {
      */
     private var useCalibrationSwitch: SwitchCompat? = null
 
+    /**
+     * Switch that selects whether the magnetometer steers the heading. Persisted in
+     * [SampleOptions].
+     */
+    private var useMagnetometerSwitch: SwitchCompat? = null
+
+    /** Text field that shows whether the magnetometer is used. */
+    private var magnetometerStatusView: AppCompatTextView? = null
+
     /** `true` between `onResume` and `onPause`, which is when the estimator runs. */
     private var resumed = false
 
@@ -324,6 +333,12 @@ class LocalPoseEstimatorActivity : AppCompatActivity() {
         renderModeGroup = findViewById(R.id.render_mode)
         resetButton = findViewById(R.id.reset)
         useCalibrationSwitch = findViewById(R.id.use_calibration)
+        useMagnetometerSwitch = findViewById(R.id.use_magnetometer)
+        magnetometerStatusView = findViewById(R.id.magnetometer_status)
+
+        // set before the listener is attached, so that reading it does not store it again
+        useMagnetometerSwitch?.isChecked = SampleOptions.useMagnetometer(this)
+        showMagnetometerStatus()
 
         render(PoseUiState())
 
@@ -335,6 +350,13 @@ class LocalPoseEstimatorActivity : AppCompatActivity() {
         // the renderer changes without restarting the estimator: the pose goes on
         renderModeGroup?.setOnCheckedChangeListener { _, _ -> applyRenderMode() }
         resetButton?.setOnClickListener {
+            if (resumed) {
+                restartEstimator()
+            }
+        }
+        useMagnetometerSwitch?.setOnCheckedChangeListener { _, checked ->
+            SampleOptions.setUseMagnetometer(this, checked)
+            showMagnetometerStatus()
             if (resumed) {
                 restartEstimator()
             }
@@ -738,6 +760,16 @@ class LocalPoseEstimatorActivity : AppCompatActivity() {
     }
 
     /**
+     * Shows in the status text whether the magnetometer is used, as chosen in its switch.
+     */
+    private fun showMagnetometerStatus() {
+        val used = useMagnetometerSwitch?.isChecked ?: true
+        magnetometerStatusView?.setText(
+            if (used) R.string.magnetometer_status_on else R.string.magnetometer_status_off
+        )
+    }
+
+    /**
      * Changes the calibration switch from code, without restarting the estimator.
      *
      * @param checked new state of the switch.
@@ -766,6 +798,7 @@ class LocalPoseEstimatorActivity : AppCompatActivity() {
             initialLocation = location,
             sensorDelay = SensorDelay.FASTEST,
             attitudeSource = selectedAttitudeSource(),
+            useMagnetometer = useMagnetometerSwitch?.isChecked ?: true,
             poseAvailableListener = { estimator, timestamp, poseTransformation ->
                 onPoseAvailable(estimator, timestamp, poseTransformation)
             }

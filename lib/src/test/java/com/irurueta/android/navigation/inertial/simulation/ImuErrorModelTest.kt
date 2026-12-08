@@ -20,13 +20,51 @@ import com.irurueta.algebra.Matrix
 import com.irurueta.navigation.inertial.calibration.IMUErrors
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ImuErrorModelTest {
 
     private fun matrix(vararg rowMajor: Double) = Matrix(3, 3).apply {
         for (i in 0 until 3) for (j in 0 until 3) setElementAt(i, j, rowMajor[i * 3 + j])
+    }
+
+    @Test
+    fun magnetometerDisturbance_isOffByDefault() {
+        val model = ImuErrorModel()
+
+        assertArrayEquals(doubleArrayOf(0.0, 0.0, 0.0), model.magnetometerDisturbance, 0.0)
+        assertFalse(model.isMagnetometerDisturbed(0.0))
+        assertFalse(model.isMagnetometerDisturbed(10.0))
+    }
+
+    @Test
+    fun isMagnetometerDisturbed_isTrueOnlyInTheHalfOpenWindow() {
+        val model = ImuErrorModel(
+            magnetometerDisturbance = doubleArrayOf(1.0, 2.0, 3.0),
+            magnetometerDisturbanceStartSeconds = 2.0,
+            magnetometerDisturbanceEndSeconds = 5.0
+        )
+
+        assertFalse(model.isMagnetometerDisturbed(1.999))
+        assertTrue(model.isMagnetometerDisturbed(2.0))
+        assertTrue(model.isMagnetometerDisturbed(4.999))
+        assertFalse(model.isMagnetometerDisturbed(5.0))
+    }
+
+    @Test
+    fun magnetometerDisturbance_whenInvalid_throws() {
+        assertThrows(IllegalArgumentException::class.java) {
+            ImuErrorModel(magnetometerDisturbance = doubleArrayOf(1.0, 2.0))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            ImuErrorModel(magnetometerDisturbanceStartSeconds = -1.0)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            ImuErrorModel(magnetometerDisturbanceEndSeconds = -1.0)
+        }
     }
 
     @Test

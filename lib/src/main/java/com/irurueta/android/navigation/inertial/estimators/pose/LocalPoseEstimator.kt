@@ -21,9 +21,11 @@ import android.location.Location
 import android.os.SystemClock
 import com.irurueta.android.navigation.inertial.calibration.CalibrationResult
 import com.irurueta.android.navigation.inertial.calibration.noise.SensorNoiseProfile
+import com.irurueta.android.navigation.inertial.collectors.AccelerometerAndGyroscopeSyncedSensorCollector
 import com.irurueta.android.navigation.inertial.collectors.AccelerometerGyroscopeAndMagnetometerSyncedSensorCollector
 import com.irurueta.android.navigation.inertial.collectors.AttitudeAccelerometerAndGyroscopeSyncedSensorCollector
 import com.irurueta.android.navigation.inertial.collectors.SensorDelay
+import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerAndGyroscopeSyncedSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerGyroscopeAndMagnetometerSyncedSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorType
@@ -157,6 +159,46 @@ private val DEFAULT_STATIONARITY_DETECTOR_SETTINGS = StationarityDetectorSetting
  * Only the collector and the attitude processor of the selected source are created, so only the
  * sensors that source needs are requested from the system.
  *
+ * ## Without magnetometer
+ *
+ * With `useMagnetometer = false` the magnetometer is never requested, for any source. The pose is
+ * relative to the start, so the magnetometer only steers the heading: tilt stays absolute
+ * (gravity) while the heading is no longer corrected and drifts with the residual yaw gyroscope
+ * bias (Android's own bias handling for the game rotation vector):
+ *
+ * - [AttitudeSource.ROTATION_VECTOR]: the game rotation vector ([AttitudeSensorType.RELATIVE_ATTITUDE]),
+ *   which does not use the magnetometer, with the accelerometer and the gyroscope.
+ * - [AttitudeSource.COMPLEMENTARY]: [ComplementaryAttitudeProcessor.Mode.TILT_ONLY], fed by an
+ *   [AccelerometerAndGyroscopeSyncedSensorCollector].
+ * - [AttitudeSource.KALMAN]: [KalmanAbsoluteAttitudeProcessor] with `useMagnetometer = false`, fed
+ *   by the same collector.
+ *
+ * The heading error of each source grows as the residual yaw gyroscope bias times the elapsed
+ * time, once the bias already removed by the source is subtracted:
+ *
+ * - [AttitudeSource.COMPLEMENTARY] and [AttitudeSource.KALMAN] integrate the gyroscope with the
+ *   Android bias of the uncalibrated type (or the calibration, see [calibration]) and nothing else
+ *   corrects the heading, so the residual yaw bias drifts it. In simulation with typical phone
+ *   errors a static flat device drifts about 5 degrees in 60 s (0.09 degrees per second).
+ * - [AttitudeSource.ROTATION_VECTOR] uses the game rotation vector, in which Android applies its
+ *   own gyroscope bias estimation; its drift is whatever remains after that and is not modelled
+ *   here.
+ *
+ * The tilt does not drift (gravity corrects it), and the position error is driven by the tilt,
+ * not by the heading, when the device is at rest. [getGyroscopeBias] still is not the gyroscope
+ * bias for the fused sources: it is the drift of the injected attitude (see the *Gyroscope bias* note of the drift filter).
+ *
+ * In simulated translations (ideal sensors, 10 s) the position error without magnetometer is the
+ * same as with it (1.97 to 1.99 m for the complementary filter, 1.28 to 1.29 m for the Kalman
+ * filter): both filters apply the magnetometer to the heading only, and the translation error comes
+ * from the tilt, which is estimated in the same way. Static, rest and move-and-stop scenarios keep
+ * the same bounds too.
+ *
+ * Without magnetometer there is no north reference: [magnetometerSensorType],
+ * [magnetometerNormTolerance], [worldMagneticModel], [useWorldMagneticModel], [timestamp] and
+ * [headingTimeConstant] are ignored, the location is not used to refer the heading to true north
+ * (it still gives gravity), and [getNedFrame] and [getEcefFrame] return `false`.
+ *
  * ## Output
  *
  * The pose is relative to the start: origin at the position of the first sample, z axis up, and
@@ -223,11 +265,17 @@ private val DEFAULT_STATIONARITY_DETECTOR_SETTINGS = StationarityDetectorSetting
  * estimated bias, which is subtracted from every measurement.
  * @property magnetometerSensorType magnetometer variant to sample. Uncalibrated types also provide
  * the estimated hard iron offset, which is subtracted from every measurement. Ignored when
- * [attitudeSource] is [AttitudeSource.ROTATION_VECTOR].
+ * [attitudeSource] is [AttitudeSource.ROTATION_VECTOR] or [useMagnetometer] is `false`.
+ * @property useMagnetometer `true` (default) to steer the heading with the magnetometer (the
+ * rotation vector of Android for [AttitudeSource.ROTATION_VECTOR]); `false` to never request the
+ * magnetometer (see *Without magnetometer*). When `false`, [magnetometerSensorType],
+ * [magnetometerNormTolerance], [worldMagneticModel], [useWorldMagneticModel], [timestamp],
+ * [headingTimeConstant] and the declination use of [initialLocation] are irrelevant, and
+ * [getNedFrame] and [getEcefFrame] return `false` because the heading has no north reference.
  * @property tiltTimeConstant time constant in seconds of the gravity (tilt) correction. Only used
  * when [attitudeSource] is [AttitudeSource.COMPLEMENTARY].
  * @property headingTimeConstant time constant in seconds of the magnetic heading correction. Only
- * used when [attitudeSource] is [AttitudeSource.COMPLEMENTARY].
+ * used when [attitudeSource] is [AttitudeSource.COMPLEMENTARY] and [useMagnetometer] is `true`.
  * @property stepType gyroscope integration scheme. Only used when [attitudeSource] is
  * [AttitudeSource.COMPLEMENTARY].
  * @property accelerationGate maximum difference in m/s² between the measured specific force norm
@@ -257,8 +305,9 @@ private val DEFAULT_STATIONARITY_DETECTOR_SETTINGS = StationarityDetectorSetting
  * @property poseAvailableListener listener notified when a new pose is available.
  * @property accuracyChangedListener listener notified when the accuracy of a sensor changes.
  * @throws IllegalArgumentException if [attitudeSource] is [AttitudeSource.COMPLEMENTARY] and
- * [tiltTimeConstant], [headingTimeConstant], [accelerationGate] or [magnetometerNormTolerance] is
- * not valid (zero, negative or not finite).
+ * [tiltTimeConstant], [accelerationGate], or (when [useMagnetometer] is `true`)
+ * [headingTimeConstant] or [magnetometerNormTolerance] is not valid (zero, negative or not
+ * finite).
  * @see "Pose estimators" page (pose-estimators.adoc) of the documentation site.
  * @see "Pose mechanisation" page (pose-mechanisation.adoc) of the documentation site.
  * @see "Conventions" page (conventions.adoc) of the documentation site.
@@ -274,6 +323,7 @@ class LocalPoseEstimator(
     val gyroscopeSensorType: GyroscopeSensorType = GyroscopeSensorType.GYROSCOPE_UNCALIBRATED,
     val magnetometerSensorType: MagnetometerSensorType =
         MagnetometerSensorType.MAGNETOMETER_UNCALIBRATED,
+    val useMagnetometer: Boolean = true,
     val tiltTimeConstant: Double = ComplementaryAttitudeProcessor.DEFAULT_TILT_TIME_CONSTANT,
     val headingTimeConstant: Double = ComplementaryAttitudeProcessor.DEFAULT_HEADING_TIME_CONSTANT,
     val stepType: ComplementaryAttitudeProcessor.StepType =
@@ -404,7 +454,8 @@ class LocalPoseEstimator(
      * Each sensor is corrected only when the result has a block for it; the others keep the
      * compensation Android reports. The result must have been solved with the sensor types this
      * estimator uses (see [CalibrationResult.requireSensorTypes]); the magnetometer is not checked
-     * with [AttitudeSource.ROTATION_VECTOR], which does not use it.
+     * with [AttitudeSource.ROTATION_VECTOR] or when [useMagnetometer] is `false`, which do not
+     * use it, and its block, if any, is never applied to the attitude processors then.
      *
      * @throws IllegalStateException if set while the estimator is [running].
      * @throws IllegalArgumentException if a calibrated sensor was solved with another sensor type.
@@ -416,7 +467,11 @@ class LocalPoseEstimator(
             value?.requireSensorTypes(
                 accelerometerSensorType,
                 gyroscopeSensorType,
-                if (attitudeSource == AttitudeSource.ROTATION_VECTOR) null else magnetometerSensorType
+                if (!useMagnetometer || attitudeSource == AttitudeSource.ROTATION_VECTOR) {
+                    null
+                } else {
+                    magnetometerSensorType
+                }
             )
             synchronized(lock) {
                 field = value
@@ -462,11 +517,11 @@ class LocalPoseEstimator(
      * Magnetic declination applied to the attitude of the rotation vector, in radians (positive
      * when magnetic north is east of true north). It is evaluated once with the World Magnetic
      * Model at the initial location, and it is zero for the other attitude sources, without an
-     * initial location or when [useWorldMagneticModel] is `false`.
+     * initial location, when [useWorldMagneticModel] is `false` or when [useMagnetometer] is `false`.
      */
     internal val rotationVectorDeclination: Double =
-        if (attitudeSource == AttitudeSource.ROTATION_VECTOR && useWorldMagneticModel &&
-            initialLocation != null
+        if (useMagnetometer && attitudeSource == AttitudeSource.ROTATION_VECTOR &&
+            useWorldMagneticModel && initialLocation != null
         ) {
             val position = initialLocation.toNEDPosition()
             val estimator = worldMagneticModel?.let { WMMEarthMagneticFluxDensityEstimator(it) }
@@ -505,17 +560,24 @@ class LocalPoseEstimator(
      */
     private val complementaryProcessor: ComplementaryAttitudeProcessor? =
         if (attitudeSource == AttitudeSource.COMPLEMENTARY) {
-            val processor =
-                ComplementaryAttitudeProcessor(ComplementaryAttitudeProcessor.Mode.TILT_AND_HEADING)
+            val processor = ComplementaryAttitudeProcessor(
+                if (useMagnetometer) {
+                    ComplementaryAttitudeProcessor.Mode.TILT_AND_HEADING
+                } else {
+                    ComplementaryAttitudeProcessor.Mode.TILT_ONLY
+                }
+            )
             processor.tiltTimeConstant = tiltTimeConstant
-            processor.headingTimeConstant = headingTimeConstant
             processor.stepType = stepType
             processor.accelerationGate = accelerationGate
-            processor.magnetometerNormTolerance = magnetometerNormTolerance
             processor.location = initialLocation?.let { Location(it) }
-            processor.currentDate = timestamp
-            processor.worldMagneticModel = worldMagneticModel
-            processor.useWorldMagneticModel = useWorldMagneticModel && initialLocation != null
+            if (useMagnetometer) {
+                processor.headingTimeConstant = headingTimeConstant
+                processor.magnetometerNormTolerance = magnetometerNormTolerance
+                processor.currentDate = timestamp
+                processor.worldMagneticModel = worldMagneticModel
+                processor.useWorldMagneticModel = useWorldMagneticModel && initialLocation != null
+            }
             processor
         } else {
             null
@@ -529,29 +591,39 @@ class LocalPoseEstimator(
         if (attitudeSource == AttitudeSource.KALMAN) {
             val processor = KalmanAbsoluteAttitudeProcessor(
                 location = initialLocation?.let { Location(it) },
-                currentDate = timestamp,
-                useMagnetometer = true,
+                currentDate = if (useMagnetometer) timestamp else null,
+                useMagnetometer = useMagnetometer,
                 computeExternalAcceleration = false,
                 computeEulerAngles = false,
                 computeCovariances = false,
                 computeEulerAnglesCovariance = false
             )
-            processor.worldMagneticModel = worldMagneticModel
-            processor.useWorldMagneticModel = useWorldMagneticModel && initialLocation != null
+            if (useMagnetometer) {
+                processor.worldMagneticModel = worldMagneticModel
+                processor.useWorldMagneticModel = useWorldMagneticModel && initialLocation != null
+            } else {
+                // no north reference: the declination is not needed (its default is on)
+                processor.useWorldMagneticModel = false
+            }
             processor
         } else {
             null
         }
 
     /**
-     * Collector of the Android rotation vector, the accelerometer and the gyroscope. Only created
-     * for [AttitudeSource.ROTATION_VECTOR].
+     * Collector of the Android rotation vector (the game rotation vector when [useMagnetometer] is
+     * `false`), the accelerometer and the gyroscope. Only created for
+     * [AttitudeSource.ROTATION_VECTOR].
      */
     private val rotationVectorCollector: AttitudeAccelerometerAndGyroscopeSyncedSensorCollector? =
         if (attitudeSource == AttitudeSource.ROTATION_VECTOR) {
             AttitudeAccelerometerAndGyroscopeSyncedSensorCollector(
                 context,
-                attitudeSensorType = AttitudeSensorType.ABSOLUTE_ATTITUDE,
+                attitudeSensorType = if (useMagnetometer) {
+                    AttitudeSensorType.ABSOLUTE_ATTITUDE
+                } else {
+                    AttitudeSensorType.RELATIVE_ATTITUDE
+                },
                 accelerometerSensorType = accelerometerSensorType,
                 gyroscopeSensorType = gyroscopeSensorType,
                 attitudeSensorDelay = sensorDelay,
@@ -566,10 +638,11 @@ class LocalPoseEstimator(
 
     /**
      * Collector of the accelerometer, the gyroscope and the magnetometer. Only created for the
-     * fused sources ([AttitudeSource.COMPLEMENTARY] and [AttitudeSource.KALMAN]).
+     * fused sources ([AttitudeSource.COMPLEMENTARY] and [AttitudeSource.KALMAN]) when
+     * [useMagnetometer] is `true`.
      */
     private val fusedCollector: AccelerometerGyroscopeAndMagnetometerSyncedSensorCollector? =
-        if (attitudeSource != AttitudeSource.ROTATION_VECTOR) {
+        if (useMagnetometer && attitudeSource != AttitudeSource.ROTATION_VECTOR) {
             AccelerometerGyroscopeAndMagnetometerSyncedSensorCollector(
                 context,
                 accelerometerSensorType = accelerometerSensorType,
@@ -580,6 +653,28 @@ class LocalPoseEstimator(
                 magnetometerSensorDelay = sensorDelay,
                 accuracyChangedListener = { _, type, accuracy -> notifyAccuracy(type, accuracy) },
                 measurementListener = { _, measurement -> processFused(measurement) }
+            )
+        } else {
+            null
+        }
+
+    /**
+     * Collector of the accelerometer and the gyroscope, which never requests the magnetometer.
+     * Only created for the fused sources ([AttitudeSource.COMPLEMENTARY] and
+     * [AttitudeSource.KALMAN]) when [useMagnetometer] is `false`.
+     */
+    private val fusedWithoutMagnetometerCollector: AccelerometerAndGyroscopeSyncedSensorCollector? =
+        if (!useMagnetometer && attitudeSource != AttitudeSource.ROTATION_VECTOR) {
+            AccelerometerAndGyroscopeSyncedSensorCollector(
+                context,
+                accelerometerSensorType = accelerometerSensorType,
+                gyroscopeSensorType = gyroscopeSensorType,
+                accelerometerSensorDelay = sensorDelay,
+                gyroscopeSensorDelay = sensorDelay,
+                accuracyChangedListener = { _, type, accuracy -> notifyAccuracy(type, accuracy) },
+                measurementListener = { _, measurement ->
+                    processFusedWithoutMagnetometer(measurement)
+                }
             )
         } else {
             null
@@ -606,7 +701,8 @@ class LocalPoseEstimator(
 
         reset()
         running = rotationVectorCollector?.start(startTimestamp)
-            ?: fusedCollector?.start(startTimestamp) ?: false
+            ?: fusedCollector?.start(startTimestamp)
+            ?: fusedWithoutMagnetometerCollector?.start(startTimestamp) ?: false
         return running
     }
 
@@ -616,6 +712,7 @@ class LocalPoseEstimator(
     fun stop() {
         rotationVectorCollector?.stop()
         fusedCollector?.stop()
+        fusedWithoutMagnetometerCollector?.stop()
         running = false
     }
 
@@ -633,25 +730,41 @@ class LocalPoseEstimator(
 
     /**
      * Gets the absolute position (latitude, longitude, height), velocity and attitude of the
-     * device as a geodetic NED frame. It requires an initial location.
+     * device as a geodetic NED frame. It requires an initial location and [useMagnetometer].
+     *
+     * Without magnetometer the heading has no north reference (it is relative to the heading of
+     * the device at start), so no absolute attitude exists and this method returns `false`.
+     * A heading referred to a map is tracked in issue #55.
      *
      * @param result instance where the frame will be stored. It is left untouched when this
      * method returns `false`.
-     * @return `true` if the frame was computed, `false` when there is no initial location.
+     * @return `true` if the frame was computed, `false` when there is no initial location or
+     * [useMagnetometer] is `false`.
      */
     fun getNedFrame(result: NEDFrame): Boolean {
+        if (!useMagnetometer) {
+            return false
+        }
         return synchronized(lock) { poseProcessor.getNedFrame(result) }
     }
 
     /**
      * Gets the absolute position, velocity and attitude of the device as an ECEF frame. It
-     * requires an initial location.
+     * requires an initial location and [useMagnetometer].
+     *
+     * Without magnetometer the heading has no north reference (it is relative to the heading of
+     * the device at start), so no absolute attitude exists and this method returns `false`.
+     * A heading referred to a map is tracked in issue #55.
      *
      * @param result instance where the frame will be stored. It is left untouched when this
      * method returns `false`.
-     * @return `true` if the frame was computed, `false` when there is no initial location.
+     * @return `true` if the frame was computed, `false` when there is no initial location or
+     * [useMagnetometer] is `false`.
      */
     fun getEcefFrame(result: ECEFFrame): Boolean {
+        if (!useMagnetometer) {
+            return false
+        }
         return synchronized(lock) { poseProcessor.getEcefFrame(result) }
     }
 
@@ -764,7 +877,8 @@ class LocalPoseEstimator(
      * Applies a calibration to the pose processor and to the attitude processors. The pose
      * processor is rebuilt with the filter and detector settings derived from the calibration
      * noise profile when those settings were left at their defaults, and the measurement
-     * corrector of every processor is set.
+     * corrector of every processor is set. When [useMagnetometer] is `false` the magnetometer block
+     * of the calibration is not applied: the corrector keeps accelerometer and gyroscope only.
      *
      * Must be called while holding [lock].
      *
@@ -789,6 +903,9 @@ class LocalPoseEstimator(
                 configuredDetectorSettings
             }
         val corrector = calibration?.toMeasurementCorrector()
+        if (!useMagnetometer) {
+            corrector?.resetMagnetometer()
+        }
         val current = poseProcessor
         val processor = createPoseProcessor(
             current.initialLocation,
@@ -861,24 +978,68 @@ class LocalPoseEstimator(
         measurement: AccelerometerGyroscopeAndMagnetometerSyncedSensorMeasurement
     ) {
         val accelerometerMeasurement = measurement.accelerometerMeasurement ?: return
+        processFusedSample(
+            accelerometerMeasurement,
+            measurement.gyroscopeMeasurement,
+            measurement.timestamp,
+            { it.process(measurement) },
+            { it.process(measurement) }
+        )
+    }
 
+    /**
+     * Processes a measurement of the collector that does not use the magnetometer: updates the
+     * complementary (tilt only) or Kalman (without magnetometer) attitude filter and, when it has
+     * an attitude, integrates the accelerometer with it. Like [processFused] otherwise.
+     *
+     * @param measurement synchronised accelerometer and gyroscope measurement delivered by the
+     * collector.
+     */
+    private fun processFusedWithoutMagnetometer(
+        measurement: AccelerometerAndGyroscopeSyncedSensorMeasurement
+    ) {
+        val accelerometerMeasurement = measurement.accelerometerMeasurement ?: return
+        processFusedSample(
+            accelerometerMeasurement,
+            measurement.gyroscopeMeasurement,
+            measurement.timestamp,
+            { it.process(measurement) },
+            { it.process(measurement) }
+        )
+    }
+
+    /**
+     * Updates the attitude filter of the selected fused source with a sample and, when it has an
+     * attitude, integrates the accelerometer with it. Shared by [processFused] and
+     * [processFusedWithoutMagnetometer], which only differ in the measurement type given to the
+     * attitude filters.
+     *
+     * @param accelerometerMeasurement accelerometer measurement of the sample.
+     * @param gyroscopeMeasurement gyroscope measurement of the sample, or `null`.
+     * @param timestamp time of the sample in nanoseconds.
+     * @param updateComplementary updates the complementary filter, returning `true` when it has a
+     * new attitude.
+     * @param updateKalman updates the Kalman filter, returning `true` when it has a new attitude.
+     */
+    private inline fun processFusedSample(
+        accelerometerMeasurement: AccelerometerSensorMeasurement,
+        gyroscopeMeasurement: GyroscopeSensorMeasurement?,
+        timestamp: Long,
+        updateComplementary: (ComplementaryAttitudeProcessor) -> Boolean,
+        updateKalman: (KalmanAbsoluteAttitudeProcessor) -> Boolean
+    ) {
         synchronized(lock) {
             val complementary = complementaryProcessor
             val kalman = kalmanProcessor
             val attitude = when {
-                complementary != null && complementary.process(measurement) ->
+                complementary != null && updateComplementary(complementary) ->
                     complementary.fusedAttitude
 
                 // bodyAttitude is body-to-NED; nedAttitude is its inverse
-                kalman != null && kalman.process(measurement) -> kalman.bodyAttitude
+                kalman != null && updateKalman(kalman) -> kalman.bodyAttitude
                 else -> return@synchronized
             }
-            processPose(
-                attitude,
-                accelerometerMeasurement,
-                measurement.gyroscopeMeasurement,
-                measurement.timestamp
-            )
+            processPose(attitude, accelerometerMeasurement, gyroscopeMeasurement, timestamp)
         }
     }
 

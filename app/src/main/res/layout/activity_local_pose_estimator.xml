@@ -147,6 +147,15 @@
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toBottomOf="@id/sample_rate"/>
 
+    <androidx.appcompat.widget.AppCompatTextView
+        android:id="@+id/magnetometer_status"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="24dp"
+        tools:text="@string/magnetometer_status_on"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/time_since_reset"/>
+
     <!-- Controls region, start side: attitude source -->
     <androidx.appcompat.widget.AppCompatTextView
         android:id="@+id/attitude_source_label"
@@ -188,7 +197,18 @@
             android:text="@string/attitude_source_kalman"/>
     </RadioGroup>
 
-    <!-- Controls region, end side: calibration, renderer and reset -->
+    <!-- Controls region, end side: magnetometer, calibration, renderer and reset -->
+    <androidx.appcompat.widget.SwitchCompat
+        android:id="@+id/use_magnetometer"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginEnd="24dp"
+        android:minHeight="48dp"
+        android:minWidth="48dp"
+        android:checked="true"
+        android:text="@string/use_magnetometer"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintBottom_toTopOf="@id/use_calibration"/>
     <androidx.appcompat.widget.SwitchCompat
         android:id="@+id/use_calibration"
         android:layout_width="wrap_content"

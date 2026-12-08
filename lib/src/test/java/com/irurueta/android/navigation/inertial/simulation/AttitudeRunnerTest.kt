@@ -108,6 +108,40 @@ class AttitudeRunnerTest {
         assertEquals(0.0, kalmanAbsolute.errorsRad[0], 1e-3)
     }
 
+    @Test
+    fun headingOnly_firstEstimateDuringAcceleration_doesNotFreezeTiltError() {
+        // the first estimate is levelled while the device accelerates, so its tilt is wrong; a
+        // full alignment freezes that error into the offset, a heading-only one does not
+        val samples = SensorStreamSimulator.simulate(
+            Trajectories.slowTranslationAndReturn(1.0, 10.0, rotZ(0.7)), 200
+        )
+
+        for ((full, headingOnly) in listOf(
+            AttitudeRunner.kalmanRelative() to AttitudeRunner.kalmanRelative(headingOnly = true),
+            AttitudeRunner.complementary(
+                ComplementaryAttitudeProcessor.Mode.TILT_ONLY, useAccelerometer = true
+            ) to AttitudeRunner.complementary(
+                ComplementaryAttitudeProcessor.Mode.TILT_ONLY,
+                useAccelerometer = true,
+                headingOnly = true
+            )
+        )) {
+            val fullRun = AttitudeRunner.run(samples, full)
+            val headingOnlyRun = AttitudeRunner.run(samples, headingOnly)
+
+            // the full alignment hides the tilt error of the first estimate...
+            assertEquals(0.0, fullRun.errorsRad[0], 1e-9)
+            assertTrue(headingOnlyRun.errorsRad[0] > 1e-3)
+            // ...and re-injects it once the filter converges, so its mean error is larger
+            val fullMean = fullRun.errorsRad.average()
+            val headingOnlyMean = headingOnlyRun.errorsRad.average()
+            assertTrue(
+                "heading-only $headingOnlyMean rad, full $fullMean rad",
+                headingOnlyMean < fullMean
+            )
+        }
+    }
+
     @Test(expected = IllegalStateException::class)
     fun kalmanRelative_withMagnetometerEnabled_throws() {
         AttitudeRunner.kalmanRelative(KalmanAbsoluteAttitudeProcessor(useMagnetometer = true))
