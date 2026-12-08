@@ -432,7 +432,7 @@ class PoseDriftScenariosTest {
         RELATIVE_GYROSCOPE -> AttitudeRunner.relativeGyroscope()
         COMPLEMENTARY -> AttitudeRunner.complementary(useAccelerometer = true)
         COMPLEMENTARY_TILT_ONLY -> AttitudeRunner.complementary(
-            ComplementaryAttitudeProcessor.Mode.TILT_ONLY, useAccelerometer = true
+            ComplementaryAttitudeProcessor.Mode.TILT_ONLY, useAccelerometer = true, headingOnly = true
         )
         KALMAN_ABSOLUTE -> AttitudeRunner.kalmanAbsolute()
         KALMAN_RELATIVE -> AttitudeRunner.kalmanRelative()

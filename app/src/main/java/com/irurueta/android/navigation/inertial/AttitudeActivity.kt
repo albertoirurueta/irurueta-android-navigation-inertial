@@ -77,7 +77,9 @@ import java.util.concurrent.atomic.AtomicReference
  * heading is steered by the magnetometer. When it is off the rotation-vector source and the
  * reference use the game rotation vector ([AttitudeSensorType.RELATIVE_ATTITUDE]), the
  * complementary filter runs in `TILT_ONLY` mode and the Kalman filter with
- * `useMagnetometer = false`; the angle is then labelled as the angle to the game rotation vector.
+ * `useMagnetometer = false`. Both headings then have unrelated arbitrary origins, so only the tilt is
+ * compared ([AttitudeDiagnostics.tiltAngleBetweenRadians]) and the field is labelled as the tilt
+ * difference to the game rotation vector.
  *
  * ## Calibration
  *
@@ -461,9 +463,14 @@ class AttitudeActivity : AppCompatActivity() {
         val fused = session.reference != null
         val referenceAttitude = session.referenceAttitude
         val angleDegrees = if (fused && referenceAttitude != null) {
-            // NaN when either quaternion is not an attitude: shown as unknown
-            Math.toDegrees(AttitudeDiagnostics.angleBetweenRadians(attitude, referenceAttitude))
-                .takeUnless { it.isNaN() }
+            // without magnetometer both headings have unrelated arbitrary origins, so only the
+            // tilt is compared; NaN when either quaternion is not an attitude: shown as unknown
+            val angle = if (session.tiltOnly) {
+                AttitudeDiagnostics.tiltAngleBetweenRadians(attitude, referenceAttitude)
+            } else {
+                AttitudeDiagnostics.angleBetweenRadians(attitude, referenceAttitude)
+            }
+            Math.toDegrees(angle).takeUnless { it.isNaN() }
         } else {
             null
         }
@@ -593,7 +600,8 @@ class AttitudeActivity : AppCompatActivity() {
                     estimator,
                     createReferenceEstimator(),
                     { estimator.start() },
-                    { estimator.stop() }
+                    { estimator.stop() },
+                    tiltOnly = !magnetometerUsed()
                 )
             }
 
@@ -612,7 +620,8 @@ class AttitudeActivity : AppCompatActivity() {
                     estimator,
                     createReferenceEstimator(),
                     { estimator.start() },
-                    { estimator.stop() }
+                    { estimator.stop() },
+                    tiltOnly = !magnetometerUsed()
                 )
             }
         }
@@ -832,12 +841,17 @@ class AttitudeActivity : AppCompatActivity() {
      * `null` when the selected source is the rotation vector itself.
      * @property startEstimator starts [estimator].
      * @property stopEstimator stops [estimator].
+     * @property tiltOnly `true` when the magnetometer is not used, so the selected estimator and
+     * the game rotation vector have unrelated headings and only their tilt is compared
+     * ([AttitudeDiagnostics.tiltAngleBetweenRadians]). Fixed for the run, so the collector thread
+     * never reads the switch.
      */
     private class AttitudeSession(
         val estimator: Any,
         val reference: AttitudeEstimator?,
         val startEstimator: () -> Unit,
-        val stopEstimator: () -> Unit
+        val stopEstimator: () -> Unit,
+        val tiltOnly: Boolean = false
     ) {
 
         /**

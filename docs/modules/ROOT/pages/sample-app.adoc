@@ -57,8 +57,10 @@ Both estimator screens have a *Use magnetometer* switch (`SampleOptions`, prefer
 two screens and persisted). With it off, the estimator never requests the magnetometer: the rotation-vector source uses
 the game rotation vector, the complementary source `TILT_ONLY` and the Kalman source `useMagnetometer = false` (see
 xref:pose-estimators.adoc#without-magnetometer[Pose estimators, without magnetometer]). The attitude screen then
-compares against the game rotation vector instead of the (magnetometer-based) rotation vector, so the angle shown
-remains a distance to Android, not an error. The heading is relative to the start and drifts; the comparison on a
+compares against the game rotation vector instead of the (magnetometer-based) rotation vector. Both headings then have
+unrelated arbitrary origins, so the field shows only the tilt difference (the angle between both gravity directions,
+`AttitudeDiagnostics.tiltAngleBetweenRadians`) and is labelled *Tilt difference to game rotation vector*; it is still a
+distance to Android, not an error, and it does not show heading drift. The heading is relative to the start and drifts; the comparison on a
 phone is the xref:pose-estimators.adoc#device-experiment[device experiment], which is not measured yet.
 
 Both estimator screens have a *Use stored calibration* switch. It is visible only when the calibration experiment

@@ -359,9 +359,9 @@ on ideal simulated data from five start attitudes, comparing the displacement wi
   (which needs a device) are not covered by a scenario.
 
 * *Without magnetometer, translations.* In the ideal-sensor translation scenarios of `PoseScenariosTest`, the position
-  error without the magnetometer is 4 to 8 times larger than with it (see
-  xref:performance-and-limits.adoc#no-magnetometer[Heading without the magnetometer]); this is recorded as `@Ignore`d
-  tests. Static, rest and move-and-stop scenarios keep the same bounds.
+  error without the magnetometer is the same as with it (see
+  xref:performance-and-limits.adoc#no-magnetometer[Heading without the magnetometer]): the magnetometer corrects the
+  heading only. Static, rest and move-and-stop scenarios keep the same bounds.
 
 [#device-experiment]
 == Device experiment: magnetometer on and off

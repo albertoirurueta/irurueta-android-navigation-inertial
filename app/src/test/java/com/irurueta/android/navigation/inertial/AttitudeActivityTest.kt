@@ -133,7 +133,7 @@ class AttitudeActivityTest {
             checkNotNull(activity.referenceEstimator).attitudeSensorType
         )
         assertEquals(
-            "Angle to game rotation vector: measuring",
+            "Tilt difference to game rotation vector: measuring",
             text(activity, R.id.angle_to_rotation_vector)
         )
 

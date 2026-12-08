@@ -19,6 +19,7 @@ package com.irurueta.android.navigation.inertial
 import com.irurueta.geometry.Quaternion
 import kotlin.math.abs
 import kotlin.math.acos
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
 
@@ -80,5 +81,60 @@ internal object AttitudeDiagnostics {
         )
         val dot = (aa * ba + ab * bb + ac * bc + ad * bd) / normProduct
         return 2.0 * acos(min(1.0, abs(dot)))
+    }
+
+    /**
+     * Angle between the gravity directions of attitudes [a] and [b], in radians: how much their
+     * tilt (roll and pitch) differs, ignoring their heading.
+     *
+     * Use it to compare attitudes whose headings have unrelated arbitrary origins (for example a
+     * filter without magnetometer and the Android game rotation vector), where
+     * [angleBetweenRadians] would be dominated by a constant heading offset.
+     *
+     * For a unit body-to-navigation quaternion `q = (w, x, y, z)` whose navigation frame has its
+     * vertical axis on z (NED or ENU), the vertical axis expressed in the body frame is the third
+     * row of the rotation matrix,
+     *
+     * ```
+     * v = (2·(x·z − w·y), 2·(y·z + w·x), 1 − 2·(x² + y²))
+     * ```
+     *
+     * and the tilt difference is `acos(v_a · v_b)`, clamped to `[−1, 1]`. A rotation of either
+     * attitude about the vertical axis does not change `v`, so the result does not depend on the
+     * headings.
+     *
+     * Limits: as with [angleBetweenRadians], `acos` does not resolve angles below about `1e-7`
+     * radians.
+     *
+     * @param a first attitude, body to navigation, of any non-zero norm.
+     * @param b second attitude, body to navigation, of any non-zero norm, with the same vertical
+     * axis as [a].
+     * @return tilt difference in radians, in `[0, π]`; `NaN` when either quaternion has zero norm
+     * or a non-finite component.
+     */
+    fun tiltAngleBetweenRadians(a: Quaternion, b: Quaternion): Double {
+        val na = sqrt(a.a * a.a + a.b * a.b + a.c * a.c + a.d * a.d)
+        val nb = sqrt(b.a * b.a + b.b * b.b + b.c * b.c + b.d * b.d)
+        if (na == 0.0 || nb == 0.0 || !na.isFinite() || !nb.isFinite()) {
+            return Double.NaN
+        }
+        val aw = a.a / na
+        val ax = a.b / na
+        val ay = a.c / na
+        val az = a.d / na
+        val bw = b.a / nb
+        val bx = b.b / nb
+        val by = b.c / nb
+        val bz = b.d / nb
+
+        val va0 = 2.0 * (ax * az - aw * ay)
+        val va1 = 2.0 * (ay * az + aw * ax)
+        val va2 = 1.0 - 2.0 * (ax * ax + ay * ay)
+        val vb0 = 2.0 * (bx * bz - bw * by)
+        val vb1 = 2.0 * (by * bz + bw * bx)
+        val vb2 = 1.0 - 2.0 * (bx * bx + by * by)
+
+        val dot = va0 * vb0 + va1 * vb1 + va2 * vb2
+        return acos(max(-1.0, min(1.0, dot)))
     }
 }

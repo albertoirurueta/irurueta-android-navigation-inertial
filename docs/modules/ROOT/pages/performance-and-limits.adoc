@@ -303,14 +303,14 @@ x axis from t = 5 s to 10 s in a 20 s run, field about 44 uT. Largest heading er
 |9.280 deg
 |===
 
-Caveats. The sources without magnetometer are aligned to the true heading at the first estimate, so the comparison does
-not include an initial heading error. The error of the Kalman filter with magnetometer grows with the sample rate, which
+Caveats. The heading of the sources without magnetometer is aligned to the true heading at the first estimate (heading
+only), so the comparison does not include an initial heading error. The error of the Kalman filter with magnetometer grows with the sample rate, which
 suggests a rate-dependent gain (gains should be derived from `dt`); this is an observation, not investigated. The
 comparison depends on the disturbance: with 25 to 30 uT the 50 Hz Kalman error falls below the drift without
 magnetometer.
 
-*Known limit: translation.* In the ideal-sensor translation scenarios of `PoseScenariosTest` (10 s), the position error
-without the magnetometer is 4 to 8 times larger than with it:
+*Translation.* In the ideal-sensor translation scenarios of `PoseScenariosTest` (10 s), the position error without
+the magnetometer is the same as with it:
 
 [cols="3,2,2",options="header"]
 |===
@@ -318,24 +318,25 @@ without the magnetometer is 4 to 8 times larger than with it:
 |Without magnetometer
 |With magnetometer
 
-|Complementary `TILT_ONLY`, translation and return
-|7.99 to 8.01 m (1.92 m/s)
+|Complementary, translation and return
+|1.97 to 1.99 m
 |1.97 to 1.99 m
 
-|Complementary `TILT_ONLY`, translation with rotation
-|16.7 to 16.8 m
+|Complementary, translation with rotation
+|3.64 to 3.68 m
 |3.64 to 3.68 m
 
-|Kalman without magnetometer, translation and return
-|10.46 to 10.48 m
+|Kalman, translation and return
+|1.28 to 1.29 m
 |1.28 to 1.29 m
 |===
 
-Static, rest and move-and-stop scenarios hold the same bounds. The attitude error itself is similar (2.1 to 2.5 deg), so
-the cause is not established; an unverified explanation is that the magnetometer limits the corruption of the tilt by
-linear acceleration. The `@Ignore`d tests in `PoseScenariosTest`, `complementaryTiltOnly_*_positionErrorStaysBelowBoundWithMagnetometer`
-and `kalmanWithoutMagnetometer_translationAndReturn_positionErrorStaysBelowBoundWithMagnetometer`, assert the bound with
-the magnetometer; the `*_positionErrorStaysBelowMeasuredBound` tests assert the measured one.
+Both filters apply the magnetometer to the heading only, and the translation error comes from the tilt, which is
+estimated in the same way with or without it. The sources without magnetometer have an arbitrary heading, so the
+scenarios align only their heading to the truth at the first estimate (`AttitudeRunner`, `headingOnly = true`). An earlier
+version of these scenarios aligned the whole first estimate; that froze the tilt error of the first estimate into the
+offset and re-injected it once the filter converged, which produced a 4 to 8 times larger error that does not belong to
+the estimator. Static, rest and move-and-stop scenarios hold the same bounds.
 
 [#calibration]
 == Calibration

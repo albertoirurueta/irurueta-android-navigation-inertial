@@ -44,7 +44,10 @@ fun interface AttitudeRunnerAdapter {
  * [ENUtoNEDConverter], so estimates and truth are compared in the same frames. Relative
  * processors have an arbitrary heading, so their adapters align them once, at the first estimate,
  * with a constant world rotation `q_align = q_truth ⊗ q_est⁻¹` applied on the left; any error
- * afterwards is drift or a wrong integration, not a heading offset.
+ * afterwards is drift or a wrong integration, not a heading offset. With `headingOnly` the
+ * alignment keeps only the rotation about the vertical (up) axis of `q_align` (its swing-twist
+ * twist), so a tilt error of the first estimate is not frozen into the offset: use it when the
+ * tilt of the processor is absolute (gravity) and only its heading is arbitrary.
  *
  * Processors log through `android.util.Log`, so tests that run them need Robolectric.
  */
@@ -124,14 +127,17 @@ object AttitudeRunner {
      * to the truth at the first estimate, since its heading is arbitrary.
      *
      * @param processor processor to wrap; configure it before the run.
+     * @param headingOnly true to align only the heading (rotation about the vertical axis),
+     * false (default) to align the whole first estimate.
      * @return adapter.
      */
     fun kalmanRelative(
         processor: KalmanAbsoluteAttitudeProcessor =
-            KalmanAbsoluteAttitudeProcessor(useMagnetometer = false)
+            KalmanAbsoluteAttitudeProcessor(useMagnetometer = false),
+        headingOnly: Boolean = false
     ): AttitudeRunnerAdapter {
         check(!processor.useMagnetometer) { "processor must have the magnetometer disabled" }
-        val aligner = Aligner()
+        val aligner = Aligner(headingOnly)
         return AttitudeRunnerAdapter { sample ->
             if (processor.process(sample.toSyncedAccelerometerGyroscope())) {
                 aligner.align(nedToEnu(processor.bodyAttitude), sample)
@@ -171,14 +177,18 @@ object AttitudeRunner {
      * @param mode filter mode, used only when [processor] is not provided.
      * @param processor processor to wrap; configure it before the run.
      * @param useAccelerometer true to feed the raw accelerometer, false to feed the gravity sensor.
+     * @param headingOnly true to align only the heading (rotation about the vertical axis) in
+     * [ComplementaryAttitudeProcessor.Mode.TILT_ONLY], false (default) to align the whole first
+     * estimate.
      * @return adapter.
      */
     fun complementary(
         mode: ComplementaryAttitudeProcessor.Mode = ComplementaryAttitudeProcessor.Mode.TILT_AND_HEADING,
         processor: ComplementaryAttitudeProcessor = ComplementaryAttitudeProcessor(mode),
-        useAccelerometer: Boolean = false
+        useAccelerometer: Boolean = false,
+        headingOnly: Boolean = false
     ): AttitudeRunnerAdapter {
-        val aligner = Aligner()
+        val aligner = Aligner(headingOnly)
         val heading = processor.mode == ComplementaryAttitudeProcessor.Mode.TILT_AND_HEADING
         return AttitudeRunnerAdapter { sample ->
             val processed = if (heading) {
@@ -211,8 +221,11 @@ object AttitudeRunner {
 
     /**
      * Computes the constant left rotation that aligns the first estimate with the truth.
+     *
+     * @param headingOnly true to keep only the twist of the alignment about the vertical axis
+     * (ENU z), so that a tilt error of the first estimate is not frozen into the offset.
      */
-    private class Aligner {
+    private class Aligner(private val headingOnly: Boolean = false) {
         private var offset: Quaternion? = null
 
         fun align(estimate: Quaternion, sample: SimulatedSample): Quaternion {
@@ -220,6 +233,11 @@ object AttitudeRunner {
                 val inverse = estimate.inverseAndReturnNew()
                 val o = Quaternion()
                 Quaternion.product(sample.truth.attitude, inverse, o)
+                if (headingOnly) {
+                    // swing-twist decomposition: the twist about z keeps the scalar and z parts
+                    o.b = 0.0
+                    o.c = 0.0
+                }
                 o.normalize()
                 offset = o
                 o

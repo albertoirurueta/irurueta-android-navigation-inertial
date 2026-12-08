@@ -188,9 +188,11 @@ private val DEFAULT_STATIONARITY_DETECTOR_SETTINGS = StationarityDetectorSetting
  * not by the heading, when the device is at rest. [getGyroscopeBias] still is not the gyroscope
  * bias for the fused sources: it is the drift of the injected attitude (see the *Gyroscope bias* note of the drift filter).
  *
- * Known limit: in simulated translations (ideal sensors, 10 s) the position error without
- * magnetometer is 4 to 8 times larger than with it (about 8 m against 2 m for the complementary
- * filter), while static, rest and move-and-stop scenarios keep the same bounds.
+ * In simulated translations (ideal sensors, 10 s) the position error without magnetometer is the
+ * same as with it (1.97 to 1.99 m for the complementary filter, 1.28 to 1.29 m for the Kalman
+ * filter): both filters apply the magnetometer to the heading only, and the translation error comes
+ * from the tilt, which is estimated in the same way. Static, rest and move-and-stop scenarios keep
+ * the same bounds too.
  *
  * Without magnetometer there is no north reference: [magnetometerSensorType],
  * [magnetometerNormTolerance], [worldMagneticModel], [useWorldMagneticModel], [timestamp] and

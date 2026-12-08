@@ -77,7 +77,7 @@ class NoMagnetometerScenariosTest {
 
     @Test
     fun headingDrift_kalmanNoMagnetometer_staysWithinMeasuredBound() {
-        checkDrift(KALMAN_NO_MAGNETOMETER) { AttitudeRunner.kalmanRelative() }
+        checkDrift(KALMAN_NO_MAGNETOMETER) { AttitudeRunner.kalmanRelative(headingOnly = true) }
     }
 
     @Test
@@ -95,13 +95,13 @@ class NoMagnetometerScenariosTest {
     @Test
     fun disturbance_kalman_headingErrorWithoutMagnetometerStaysBelowWithMagnetometer() {
         checkDisturbance(
-            KALMAN_NO_MAGNETOMETER, { AttitudeRunner.kalmanRelative() },
+            KALMAN_NO_MAGNETOMETER, { AttitudeRunner.kalmanRelative(headingOnly = true) },
             KALMAN_MAGNETOMETER
         ) { AttitudeRunner.kalmanAbsolute() }
     }
 
     private fun complementaryTiltOnly() = AttitudeRunner.complementary(
-        ComplementaryAttitudeProcessor.Mode.TILT_ONLY, useAccelerometer = true
+        ComplementaryAttitudeProcessor.Mode.TILT_ONLY, useAccelerometer = true, headingOnly = true
     )
 
     private fun checkDrift(name: String, adapter: () -> AttitudeRunnerAdapter) {

@@ -36,7 +36,6 @@ import com.irurueta.navigation.frames.NEDVelocity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
-import org.junit.Ignore
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -66,14 +65,14 @@ import org.robolectric.RobolectricTestRunner
  *
  * The same complementary and Kalman scenarios are run without magnetometer (#50):
  * `ComplementaryAttitudeProcessor` in `TILT_ONLY` mode and `KalmanAbsoluteAttitudeProcessor` with
- * `useMagnetometer = false`, both through the accelerometer + gyroscope `process` overload. At
- * rest they meet the same 1 cm bound. In the translation scenarios they do NOT meet the bounds of
- * the magnetometer versions (the position error is 4 to 8 times larger: 8.0, 10.5 and 16.8 m
- * instead of 1.97, 1.29 and 3.64 m): that is recorded as `@Ignore`d tests asserting the correct
- * bounds, next to tests asserting the measured ones. Their heading is arbitrary, so
- * [AttitudeRunner] aligns it to the truth at the first estimate; the comparison therefore checks
- * the tilt and the pose mechanisation, while heading drift is the subject of
- * [NoMagnetometerScenariosTest].
+ * `useMagnetometer = false`, both through the accelerometer + gyroscope `process` overload. Their
+ * heading is arbitrary, so [AttitudeRunner] aligns only their heading (`headingOnly = true`) to
+ * the truth at the first estimate; their tilt is left as estimated. They meet the same bounds as
+ * the versions with magnetometer (translation and return: 1.97 to 1.99 m complementary, 1.28 to
+ * 1.29 m Kalman; translation with rotation: 3.64 to 3.68 m), so the comparison checks the tilt
+ * and the pose mechanisation, while heading drift is the subject of [NoMagnetometerScenariosTest].
+ * A full-rotation alignment would freeze the tilt error of the first estimate into the offset and
+ * re-inject it once the filter converged, which is not a property of the estimator.
  *
  * A restart scenario checks that [LocalPoseProcessor.reset] begins again from the configured
  * initial location after the position has drifted.
@@ -191,17 +190,8 @@ class PoseScenariosTest {
         }
     }
 
-    /**
-     * Known limit without magnetometer (#50), not met today: asserts the bound of the version with
-     * magnetometer. Measured 7.99 to 8.01 m (maximum, reached at 10 s).
-     */
-    @Ignore(
-        "Known limit (#50): without magnetometer the complementary tilt-only source reads the " +
-                "linear acceleration of the translation as tilt with no magnetic reference to " +
-                "limit it: 8.0 m instead of the 1.97 m of the version with magnetometer"
-    )
     @Test
-    fun complementaryTiltOnly_translationAndReturn_positionErrorStaysBelowBoundWithMagnetometer() {
+    fun complementaryTiltOnly_translationAndReturn_positionErrorStaysBelowMeasuredBound() {
         checkAll(
             "translationAndReturn",
             COMPLEMENTARY_TILT_ONLY,
@@ -211,41 +201,12 @@ class PoseScenariosTest {
     }
 
     @Test
-    fun complementaryTiltOnly_translationAndReturn_positionErrorStaysBelowMeasuredBound() {
-        checkAll(
-            "translationAndReturn",
-            COMPLEMENTARY_TILT_ONLY,
-            TILT_ONLY_TRANSLATION_POSITION_BOUND,
-            TILT_ONLY_TRANSLATION_VELOCITY_BOUND
-        ) { translationAndReturn(it) }
-    }
-
-    /**
-     * Known limit without magnetometer (#50), not met today: asserts the bound of the version with
-     * magnetometer. Measured 16.7 to 16.8 m (maximum, reached at 10 s).
-     */
-    @Ignore(
-        "Known limit (#50): without magnetometer the complementary tilt-only source reads the " +
-                "linear acceleration of the translation as tilt with no magnetic reference to " +
-                "limit it: 16.8 m instead of the 3.64 m of the version with magnetometer"
-    )
-    @Test
-    fun complementaryTiltOnly_translationWithRotation_positionErrorStaysBelowBoundWithMagnetometer() {
+    fun complementaryTiltOnly_translationWithRotation_positionErrorStaysBelowMeasuredBound() {
         checkAll(
             "translationWithRotation",
             COMPLEMENTARY_TILT_ONLY,
             COMPLEMENTARY_ROTATION_POSITION_BOUND,
             COMPLEMENTARY_ROTATION_VELOCITY_BOUND
-        ) { translationWithRotation(it) }
-    }
-
-    @Test
-    fun complementaryTiltOnly_translationWithRotation_positionErrorStaysBelowMeasuredBound() {
-        checkAll(
-            "translationWithRotation",
-            COMPLEMENTARY_TILT_ONLY,
-            TILT_ONLY_ROTATION_POSITION_BOUND,
-            TILT_ONLY_ROTATION_VELOCITY_BOUND
         ) { translationWithRotation(it) }
     }
 
@@ -256,32 +217,13 @@ class PoseScenariosTest {
         }
     }
 
-    /**
-     * Known limit without magnetometer (#50), not met today: asserts the bound of the version with
-     * magnetometer. Measured 10.46 to 10.48 m (maximum, reached at 10 s).
-     */
-    @Ignore(
-        "Known limit (#50): without magnetometer the Kalman source reads the linear " +
-                "acceleration of the translation as tilt with no magnetic reference to limit " +
-                "it: 10.5 m instead of the 1.29 m of the version with magnetometer"
-    )
-    @Test
-    fun kalmanWithoutMagnetometer_translationAndReturn_positionErrorStaysBelowBoundWithMagnetometer() {
-        checkAll(
-            "translationAndReturn",
-            KALMAN_NO_MAGNETOMETER,
-            KALMAN_TRANSLATION_POSITION_BOUND,
-            KALMAN_TRANSLATION_VELOCITY_BOUND
-        ) { translationAndReturn(it) }
-    }
-
     @Test
     fun kalmanWithoutMagnetometer_translationAndReturn_positionErrorStaysBelowMeasuredBound() {
         checkAll(
             "translationAndReturn",
             KALMAN_NO_MAGNETOMETER,
-            KALMAN_NO_MAGNETOMETER_TRANSLATION_POSITION_BOUND,
-            KALMAN_NO_MAGNETOMETER_TRANSLATION_VELOCITY_BOUND
+            KALMAN_TRANSLATION_POSITION_BOUND,
+            KALMAN_TRANSLATION_VELOCITY_BOUND
         ) { translationAndReturn(it) }
     }
 
@@ -471,14 +413,14 @@ class PoseScenariosTest {
             // aligned to the truth heading at the first estimate, since without magnetometer the
             // heading of the filter is arbitrary
             val adapter = AttitudeRunner.complementary(
-                ComplementaryAttitudeProcessor.Mode.TILT_ONLY, useAccelerometer = true
+                ComplementaryAttitudeProcessor.Mode.TILT_ONLY, useAccelerometer = true, headingOnly = true
             )
             return { sample ->
                 adapter.process(sample)?.let { ENUtoNEDConverter.convertAndReturnNew(it) }
             }
         }
         if (name == KALMAN_NO_MAGNETOMETER) {
-            val adapter = AttitudeRunner.kalmanRelative()
+            val adapter = AttitudeRunner.kalmanRelative(headingOnly = true)
             return { sample ->
                 adapter.process(sample)?.let { ENUtoNEDConverter.convertAndReturnNew(it) }
             }
@@ -650,30 +592,6 @@ class PoseScenariosTest {
 
         /** Translation with rotation: measured 0.618 to 0.629 m/s. */
         const val COMPLEMENTARY_ROTATION_VELOCITY_BOUND = 0.7
-
-        // Measured bounds without magnetometer (#50, worst case over the five start attitudes and
-        // the three rates, plus a margin of about 10 %). The tilt error is similar to the one with
-        // magnetometer (about 2 to 2.5 degrees at most), but without the magnetic reference its
-        // mean does not average out, so the position error is 4 to 8 times larger. The correct
-        // (magnetometer) bounds are asserted by the ignored tests.
-
-        /** Complementary tilt-only, translation and return: measured 7.99 to 8.01 m. */
-        const val TILT_ONLY_TRANSLATION_POSITION_BOUND = 8.8
-
-        /** Complementary tilt-only, translation and return: measured 1.922 to 1.923 m/s. */
-        const val TILT_ONLY_TRANSLATION_VELOCITY_BOUND = 2.1
-
-        /** Complementary tilt-only, translation with rotation: measured 16.7 to 16.8 m. */
-        const val TILT_ONLY_ROTATION_POSITION_BOUND = 18.5
-
-        /** Complementary tilt-only, translation with rotation: measured 3.887 to 3.889 m/s. */
-        const val TILT_ONLY_ROTATION_VELOCITY_BOUND = 4.3
-
-        /** Kalman without magnetometer, translation and return: measured 10.46 to 10.48 m. */
-        const val KALMAN_NO_MAGNETOMETER_TRANSLATION_POSITION_BOUND = 11.6
-
-        /** Kalman without magnetometer, translation and return: measured 2.59 to 2.60 m/s. */
-        const val KALMAN_NO_MAGNETOMETER_TRANSLATION_VELOCITY_BOUND = 2.9
 
         const val LATITUDE_DEGREES = 40.0
         const val LONGITUDE_DEGREES = -3.0
