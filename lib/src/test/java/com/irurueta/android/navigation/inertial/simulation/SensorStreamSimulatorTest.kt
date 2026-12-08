@@ -32,6 +32,50 @@ class SensorStreamSimulatorTest {
     private val field = SensorStreamSimulator.defaultField()
 
     @Test
+    fun magnetometerDisturbance_isAddedOnlyBetweenStartAndEnd() {
+        val offset = doubleArrayOf(10.0, -20.0, 5.0)
+        val errors = ImuErrorModel(
+            magnetometerDisturbance = offset,
+            magnetometerDisturbanceStartSeconds = 0.5,
+            magnetometerDisturbanceEndSeconds = 1.0
+        )
+
+        val samples = SensorStreamSimulator.simulate(Trajectories.staticFlat(2.0), 50, errors)
+
+        for ((k, s) in samples.withIndex()) {
+            val t = k / 50.0
+            val expected = if (t >= 0.5 && t < 1.0) {
+                DoubleArray(3) { field[it] + offset[it] }
+            } else {
+                field
+            }
+            assertArrayEquals("t=$t", expected, s.magnetometer, 1e-9)
+            // the other sensors are untouched
+            assertArrayEquals(doubleArrayOf(0.0, 0.0, g), s.accelerometer, 1e-12)
+            assertArrayEquals(doubleArrayOf(0.0, 0.0, 0.0), s.gyroscope, 1e-12)
+        }
+    }
+
+    @Test
+    fun magnetometerDisturbance_whenOff_leavesTheStreamsUnchanged() {
+        val reference = SensorStreamSimulator.simulate(
+            Trajectories.staticFlat(1.0), 50, ImuErrorModel.TYPICAL_PHONE
+        )
+        // an offset without a time window is off
+        val withOffsetOnly = SensorStreamSimulator.simulate(
+            Trajectories.staticFlat(1.0), 50,
+            ImuErrorModel(
+                magnetometerDisturbance = doubleArrayOf(10.0, 10.0, 10.0),
+                magnetometerDisturbanceStartSeconds = 0.5
+            )
+        )
+        for (s in withOffsetOnly) {
+            assertArrayEquals(field, s.magnetometer, 1e-9)
+        }
+        assertEquals(reference.size, withOffsetOnly.size)
+    }
+
+    @Test
     fun staticFlat_readsGravityOnZAndFieldInEnu() {
         val samples = SensorStreamSimulator.simulate(Trajectories.staticFlat(1.0), 50)
 

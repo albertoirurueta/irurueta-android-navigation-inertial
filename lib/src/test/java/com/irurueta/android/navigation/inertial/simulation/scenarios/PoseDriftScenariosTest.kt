@@ -17,6 +17,7 @@
 package com.irurueta.android.navigation.inertial.simulation.scenarios
 
 import com.irurueta.android.navigation.inertial.ENUtoNEDConverter
+import com.irurueta.android.navigation.inertial.processors.attitude.ComplementaryAttitudeProcessor
 import com.irurueta.android.navigation.inertial.processors.pose.LocalPoseProcessor
 import com.irurueta.android.navigation.inertial.processors.pose.PoseFilterSettings
 import com.irurueta.android.navigation.inertial.processors.pose.zupt.StationarityDetectorSettings
@@ -66,6 +67,9 @@ import kotlin.math.sqrt
  * - `relativeGyroscope`: plain integration of the biased gyroscope, which drifts 0.5 °/s.
  * - `complementary`: `ComplementaryAttitudeProcessor` in `TILT_AND_HEADING` mode with the
  *   accelerometer, as `LocalPoseEstimator` uses it.
+ * - `complementaryTiltOnly`: the same filter in `TILT_ONLY` mode, without magnetometer, as
+ *   `LocalPoseEstimator` uses it with `useMagnetometer = false` (#50). Its heading is aligned to
+ *   the truth at the first estimate.
  * - `kalmanAbsolute`: `KalmanAbsoluteAttitudeProcessor` with magnetometer, as
  *   `LocalPoseEstimator` uses it.
  * - `kalmanRelative`: the same filter without magnetometer.
@@ -160,7 +164,7 @@ class PoseDriftScenariosTest {
     @Test
     fun moveAndStop_sourcesOtherThanComplementary_errorAtThirtySecondsStaysBelowTenCentimetres() {
         for (rate in ScenarioSupport.RATES_HZ) {
-            for (source in SOURCES.filter { it != COMPLEMENTARY }) {
+            for (source in SOURCES.filter { it !in COMPLEMENTARY_SOURCES }) {
                 assertFinalErrorBounded(
                     "move and stop, $rate Hz, $source", drift(MOVE_AND_STOP, rate, source, true)
                 )
@@ -181,10 +185,12 @@ class PoseDriftScenariosTest {
     @Test
     fun moveAndStop_complementary_errorAtThirtySecondsStaysBelowTenCentimetres() {
         for (rate in ScenarioSupport.RATES_HZ) {
-            assertFinalErrorBounded(
-                "move and stop, $rate Hz, $COMPLEMENTARY",
-                drift(MOVE_AND_STOP, rate, COMPLEMENTARY, true)
-            )
+            for (source in COMPLEMENTARY_SOURCES) {
+                assertFinalErrorBounded(
+                    "move and stop, $rate Hz, $source",
+                    drift(MOVE_AND_STOP, rate, source, true)
+                )
+            }
         }
     }
 
@@ -193,18 +199,21 @@ class PoseDriftScenariosTest {
         // records what the complementary source achieves today; the acceptance bound is the one
         // of the ignored test above, not this one
         for (rate in ScenarioSupport.RATES_HZ) {
-            val label = "move and stop, $rate Hz, $COMPLEMENTARY"
-            val filtered = drift(MOVE_AND_STOP, rate, COMPLEMENTARY, true)
-            assertTrue(
-                "$label: the 10 cm bound now holds (${filtered.finalError} m): remove the " +
-                        "@Ignore of the test above and delete this one",
-                filtered.finalError >= FINAL_ERROR_BOUND
-            )
-            // it does not run away: the error stays below the length of the move and no longer
-            // changes (the settle change is asserted for every source in its own test)
-            assertTrue(
-                "$label: maximum error ${filtered.maxError} m", filtered.maxError < MOVE_DISTANCE
-            )
+            for (source in COMPLEMENTARY_SOURCES) {
+                val label = "move and stop, $rate Hz, $source"
+                val filtered = drift(MOVE_AND_STOP, rate, source, true)
+                assertTrue(
+                    "$label: the 10 cm bound now holds (${filtered.finalError} m): remove the " +
+                            "@Ignore of the test above and delete this one",
+                    filtered.finalError >= FINAL_ERROR_BOUND
+                )
+                // it does not run away: the error stays below the length of the move and no
+                // longer changes (the settle change is asserted for every source in its own test)
+                assertTrue(
+                    "$label: maximum error ${filtered.maxError} m",
+                    filtered.maxError < MOVE_DISTANCE
+                )
+            }
         }
     }
 
@@ -222,7 +231,7 @@ class PoseDriftScenariosTest {
                     filtered.settleChange < SETTLE_BOUND
                 )
                 // the complementary source has its own ignored test for this bound
-                if (source != COMPLEMENTARY) {
+                if (source !in COMPLEMENTARY_SOURCES) {
                     assertFinalErrorBounded(label, filtered)
                 }
 
@@ -287,7 +296,7 @@ class PoseDriftScenariosTest {
                             "$label, $scenario: ${held.finalError} m",
                             held.finalError < POSITION_HOLD_KALMAN_BOUND
                         )
-                    } else if (source != COMPLEMENTARY) {
+                    } else if (source !in COMPLEMENTARY_SOURCES) {
                         assertFinalErrorBounded("$label, $scenario", held)
                     }
                 }
@@ -422,6 +431,9 @@ class PoseDriftScenariosTest {
         TRUE_ATTITUDE -> AttitudeRunnerAdapter { it.truth.attitude }
         RELATIVE_GYROSCOPE -> AttitudeRunner.relativeGyroscope()
         COMPLEMENTARY -> AttitudeRunner.complementary(useAccelerometer = true)
+        COMPLEMENTARY_TILT_ONLY -> AttitudeRunner.complementary(
+            ComplementaryAttitudeProcessor.Mode.TILT_ONLY, useAccelerometer = true
+        )
         KALMAN_ABSOLUTE -> AttitudeRunner.kalmanAbsolute()
         KALMAN_RELATIVE -> AttitudeRunner.kalmanRelative()
         else -> AttitudeRunner.geomagnetic()
@@ -541,14 +553,18 @@ class PoseDriftScenariosTest {
         const val TRUE_ATTITUDE = "trueAttitude"
         const val RELATIVE_GYROSCOPE = "relativeGyroscope"
         const val COMPLEMENTARY = "complementary"
+        const val COMPLEMENTARY_TILT_ONLY = "complementaryTiltOnly"
         const val KALMAN_ABSOLUTE = "kalmanAbsolute"
         const val KALMAN_RELATIVE = "kalmanRelative"
         const val GEOMAGNETIC = "geomagnetic"
 
         val SOURCES = listOf(
-            TRUE_ATTITUDE, RELATIVE_GYROSCOPE, COMPLEMENTARY, KALMAN_ABSOLUTE, KALMAN_RELATIVE,
-            GEOMAGNETIC
+            TRUE_ATTITUDE, RELATIVE_GYROSCOPE, COMPLEMENTARY, COMPLEMENTARY_TILT_ONLY,
+            KALMAN_ABSOLUTE, KALMAN_RELATIVE, GEOMAGNETIC
         )
+
+        /** Complementary sources, with and without magnetometer: same known limit (#17, #50). */
+        val COMPLEMENTARY_SOURCES = listOf(COMPLEMENTARY, COMPLEMENTARY_TILT_ONLY)
 
         /** Seed of the sensor noise and of the hand tremor. */
         const val SEED = 17L

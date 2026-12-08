@@ -55,6 +55,10 @@ the current estimator and the shown one, from the sensor timestamps.
 |A `RadioGroup` with *Rotation vector* (default), *Complementary* and *Kalman*, mapped to
 `LocalPoseEstimator.AttitudeSource`.
 
+|Use magnetometer
+|A switch (default on, persisted in `SampleOptions` and shared with the other estimator screen). When off the estimator
+never requests the magnetometer and the heading drifts with the residual yaw gyroscope bias; see xref:pose-estimators.adoc#without-magnetometer[Pose estimators, without magnetometer].
+
 |Use stored calibration
 |A switch, visible only when the xref:ui/screens/CalibrationExperimentScreen.adoc[calibration experiment screen] has
 saved a `CalibrationResult` (read through `CalibrationResultStore` when the screen is resumed). When on, the result is

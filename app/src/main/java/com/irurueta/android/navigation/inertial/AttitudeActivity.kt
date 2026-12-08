@@ -32,6 +32,7 @@ import com.irurueta.android.navigation.inertial.collectors.measurements.Attitude
 import com.irurueta.android.navigation.inertial.estimators.attitude.AttitudeEstimator
 import com.irurueta.android.navigation.inertial.estimators.attitude.ComplementaryAttitudeEstimator
 import com.irurueta.android.navigation.inertial.estimators.attitude.KalmanAbsoluteAttitudeEstimator
+import com.irurueta.android.navigation.inertial.processors.attitude.ComplementaryAttitudeProcessor
 import com.irurueta.geometry.PinholeCamera
 import com.irurueta.geometry.PinholeCameraIntrinsicParameters
 import com.irurueta.geometry.Point3D
@@ -69,6 +70,14 @@ import java.util.concurrent.atomic.AtomicReference
  * and the screen shows the angle `θ = 2·acos(|q̂_selected · q̂_reference|)` between both
  * attitudes ([AttitudeDiagnostics.angleBetweenRadians]). The Android rotation vector is not
  * ground truth: the angle says how far the library is from Android, not which one is right.
+ *
+ * ## Magnetometer
+ *
+ * The "use magnetometer" switch (default on, persisted in [SampleOptions]) chooses whether the
+ * heading is steered by the magnetometer. When it is off the rotation-vector source and the
+ * reference use the game rotation vector ([AttitudeSensorType.RELATIVE_ATTITUDE]), the
+ * complementary filter runs in `TILT_ONLY` mode and the Kalman filter with
+ * `useMagnetometer = false`; the angle is then labelled as the angle to the game rotation vector.
  *
  * ## Calibration
  *
@@ -191,6 +200,13 @@ class AttitudeActivity : AppCompatActivity() {
      */
     private var useCalibrationSwitch: SwitchCompat? = null
 
+    /**
+     * Switch that selects whether the magnetometer steers the heading. Persisted in
+     * [SampleOptions]. When it is off the Android reference is the game rotation vector
+     * ([AttitudeSensorType.RELATIVE_ATTITUDE]) instead of the rotation vector.
+     */
+    private var useMagnetometerSwitch: SwitchCompat? = null
+
     /** `true` between `onResume` and `onPause`, which is when the estimators run. */
     private var resumed = false
 
@@ -224,11 +240,23 @@ class AttitudeActivity : AppCompatActivity() {
         angleToRotationVectorView = findViewById(R.id.angle_to_rotation_vector)
         sourceGroup = findViewById(R.id.attitude_source)
         useCalibrationSwitch = findViewById(R.id.use_calibration)
+        useMagnetometerSwitch = findViewById(R.id.use_magnetometer)
+
+        // set before the listener is attached, so that reading it does not store it again
+        useMagnetometerSwitch?.isChecked = SampleOptions.useMagnetometer(this)
 
         render(initialState())
 
         sourceGroup?.setOnCheckedChangeListener { _, _ ->
             updateCalibrationSwitchEnabled()
+            if (resumed) {
+                restartEstimator()
+            } else {
+                render(initialState())
+            }
+        }
+        useMagnetometerSwitch?.setOnCheckedChangeListener { _, checked ->
+            SampleOptions.setUseMagnetometer(this, checked)
             if (resumed) {
                 restartEstimator()
             } else {
@@ -371,12 +399,33 @@ class AttitudeActivity : AppCompatActivity() {
 
         angleToRotationVectorView?.visibility = if (state.fused) View.VISIBLE else View.GONE
         val angleDegrees = state.angleToRotationVectorDegrees
+        val game = !magnetometerUsed()
         angleToRotationVectorView?.text = if (angleDegrees != null) {
-            getString(R.string.angle_to_rotation_vector_degrees, angleDegrees)
+            getString(
+                if (game) {
+                    R.string.angle_to_game_rotation_vector_degrees
+                } else {
+                    R.string.angle_to_rotation_vector_degrees
+                },
+                angleDegrees
+            )
         } else {
-            getString(R.string.angle_to_rotation_vector_unknown)
+            getString(
+                if (game) {
+                    R.string.angle_to_game_rotation_vector_unknown
+                } else {
+                    R.string.angle_to_rotation_vector_unknown
+                }
+            )
         }
     }
+
+    /**
+     * Whether the magnetometer is used, as chosen in its switch.
+     *
+     * @return `true` (default) when the magnetometer steers the heading.
+     */
+    internal fun magnetometerUsed(): Boolean = useMagnetometerSwitch?.isChecked ?: true
 
     /**
      * Values shown before the estimator notifies its first attitude: everything at zero or
@@ -530,6 +579,11 @@ class AttitudeActivity : AppCompatActivity() {
                 val estimator = ComplementaryAttitudeEstimator(
                     this,
                     sensorDelay = SensorDelay.GAME,
+                    mode = if (magnetometerUsed()) {
+                        ComplementaryAttitudeProcessor.Mode.TILT_AND_HEADING
+                    } else {
+                        ComplementaryAttitudeProcessor.Mode.TILT_ONLY
+                    },
                     attitudeAvailableListener = { estimator, attitude, timestamp, _, _, _, _ ->
                         onAttitudeAvailable(estimator, timestamp, attitude)
                     }
@@ -547,6 +601,7 @@ class AttitudeActivity : AppCompatActivity() {
                 val estimator = KalmanAbsoluteAttitudeEstimator(
                     this,
                     sensorDelay = SensorDelay.GAME,
+                    useMagnetometer = magnetometerUsed(),
                     attitudeAvailableListener = { estimator, attitude, timestamp,
                         _, _, _, _, _, _, _, _ ->
                         onAttitudeAvailable(estimator, timestamp, attitude)
@@ -606,7 +661,11 @@ class AttitudeActivity : AppCompatActivity() {
     ): AttitudeEstimator = AttitudeEstimator(
         this,
         sensorDelay = SensorDelay.GAME,
-        attitudeSensorType = AttitudeSensorType.ABSOLUTE_ATTITUDE,
+        attitudeSensorType = if (magnetometerUsed()) {
+            AttitudeSensorType.ABSOLUTE_ATTITUDE
+        } else {
+            AttitudeSensorType.RELATIVE_ATTITUDE
+        },
         attitudeAvailableListener = { estimator, attitude, timestamp, headingAccuracy,
             _, _, _, _ ->
             listener(estimator, timestamp, attitude, headingAccuracy)

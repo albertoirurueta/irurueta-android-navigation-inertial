@@ -51,8 +51,15 @@ xref:calibration-experiment.adoc[Calibration experiment].
 The app used to have one screen per estimator configuration (36 launcher buttons). The leveling, geomagnetic, relative
 gyroscope and per-estimator attitude screens were removed from the app only: `LevelingEstimator`,
 `GeomagneticAttitudeEstimator` and `RelativeGyroscopeAttitudeEstimator` remain in the library. The single attitude
-screen no longer shows the gyroscope and accelerometer biases or the covariance of the Kalman estimator, and has no
-magnetometer switch.
+screen no longer shows the gyroscope and accelerometer biases or the covariance of the Kalman estimator.
+
+Both estimator screens have a *Use magnetometer* switch (`SampleOptions`, preference `use_magnetometer`, shared by the
+two screens and persisted). With it off, the estimator never requests the magnetometer: the rotation-vector source uses
+the game rotation vector, the complementary source `TILT_ONLY` and the Kalman source `useMagnetometer = false` (see
+xref:pose-estimators.adoc#without-magnetometer[Pose estimators, without magnetometer]). The attitude screen then
+compares against the game rotation vector instead of the (magnetometer-based) rotation vector, so the angle shown
+remains a distance to Android, not an error. The heading is relative to the start and drifts; the comparison on a
+phone is the xref:pose-estimators.adoc#device-experiment[device experiment], which is not measured yet.
 
 Both estimator screens have a *Use stored calibration* switch. It is visible only when the calibration experiment
 screen has saved a `CalibrationResult` (`CalibrationResultStore`, private storage of the app); when on, the result is

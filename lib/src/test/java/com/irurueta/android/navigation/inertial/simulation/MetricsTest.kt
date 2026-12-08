@@ -32,6 +32,33 @@ class MetricsTest {
     private fun rotZ(angle: Double) = Quaternion(cos(angle / 2), 0.0, 0.0, sin(angle / 2))
 
     @Test
+    fun headingErrorRad_pureYaw_returnsSignedDifference() {
+        assertEquals(0.5, Metrics.headingErrorRad(rotZ(0.6), rotZ(0.1)), 1e-12)
+        assertEquals(-0.5, Metrics.headingErrorRad(rotZ(0.1), rotZ(0.6)), 1e-12)
+        assertEquals(0.0, Metrics.headingErrorRad(rotZ(0.3), rotZ(0.3)), 1e-12)
+    }
+
+    @Test
+    fun headingErrorRad_wrapsAndIgnoresSignFlip() {
+        // 3.0 rad - (-3.0 rad) = 6 rad wraps to 6 - 2 * PI
+        assertEquals(6.0 - 2.0 * PI, Metrics.headingErrorRad(rotZ(3.0), rotZ(-3.0)), 1e-12)
+        val q = rotZ(1.2)
+        val flipped = Quaternion(-q.a, -q.b, -q.c, -q.d)
+        assertEquals(0.0, Metrics.headingErrorRad(q, flipped), 1e-12)
+    }
+
+    @Test
+    fun headingErrorRad_withTilt_isTheDriftAboutTheVertical() {
+        // a tilted attitude with an added world yaw drift gives exactly that drift
+        val tilt = Quaternion(cos(0.2), sin(0.2), 0.0, 0.0)
+        val drift = 0.05
+        val estimated = Quaternion()
+        Quaternion.product(rotZ(drift), tilt, estimated)
+
+        assertEquals(drift, Metrics.headingErrorRad(estimated, tilt), 1e-12)
+    }
+
+    @Test
     fun attitudeErrorRad_identical_returnsZero() {
         assertEquals(0.0, Metrics.attitudeErrorRad(rotZ(0.3), rotZ(0.3)), 1e-12)
     }

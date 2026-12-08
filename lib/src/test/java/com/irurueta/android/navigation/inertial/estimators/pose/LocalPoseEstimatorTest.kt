@@ -18,14 +18,20 @@ package com.irurueta.android.navigation.inertial.estimators.pose
 
 import android.content.Context
 import android.location.Location
+import android.hardware.Sensor
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.os.Handler
 import android.os.SystemClock
 import com.irurueta.android.navigation.inertial.calibration.AccelerometerCalibration
 import com.irurueta.android.navigation.inertial.calibration.CalibrationResult
 import com.irurueta.android.navigation.inertial.calibration.MagnetometerCalibration
 import com.irurueta.android.navigation.inertial.calibration.noise.SensorNoiseProfile
+import com.irurueta.android.navigation.inertial.collectors.AccelerometerAndGyroscopeSyncedSensorCollector
 import com.irurueta.android.navigation.inertial.collectors.AccelerometerGyroscopeAndMagnetometerSyncedSensorCollector
 import com.irurueta.android.navigation.inertial.collectors.AttitudeAccelerometerAndGyroscopeSyncedSensorCollector
 import com.irurueta.android.navigation.inertial.collectors.SensorDelay
+import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerAndGyroscopeSyncedSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerGyroscopeAndMagnetometerSyncedSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorType
@@ -58,12 +64,14 @@ import com.irurueta.navigation.inertial.wmm.WorldMagneticModel
 import io.mockk.every
 import io.mockk.impl.annotations.MockK
 import io.mockk.junit4.MockKRule
+import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.spyk
 import io.mockk.verify
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
@@ -1452,6 +1460,402 @@ class LocalPoseEstimatorTest {
         assertNotNull(estimator.poseProcessor().measurementCorrector)
     }
 
+    @Test
+    fun constructor_whenEveryAttitudeSourceAndMagnetometerSetting_createsExpectedCollector() {
+        for (source in AttitudeSource.entries) {
+            val on = LocalPoseEstimator(context, attitudeSource = source)
+            assertTrue(on.useMagnetometer)
+            val off = LocalPoseEstimator(context, attitudeSource = source, useMagnetometer = false)
+            assertFalse(off.useMagnetometer)
+
+            assertNull(on.fusedWithoutMagnetometerCollector())
+            assertNull(off.fusedCollector())
+            if (source == AttitudeSource.ROTATION_VECTOR) {
+                assertEquals(
+                    AttitudeSensorType.ABSOLUTE_ATTITUDE,
+                    requireNotNull(on.rotationVectorCollector()).attitudeSensorType
+                )
+                assertEquals(
+                    AttitudeSensorType.RELATIVE_ATTITUDE,
+                    requireNotNull(off.rotationVectorCollector()).attitudeSensorType
+                )
+                assertNull(on.fusedCollector())
+                assertNull(off.fusedWithoutMagnetometerCollector())
+            } else {
+                assertNull(on.rotationVectorCollector())
+                assertNull(off.rotationVectorCollector())
+                assertNotNull(on.fusedCollector())
+                val collector = requireNotNull(off.fusedWithoutMagnetometerCollector())
+                assertEquals(
+                    AccelerometerSensorType.ACCELEROMETER_UNCALIBRATED,
+                    collector.accelerometerSensorType
+                )
+                assertEquals(
+                    GyroscopeSensorType.GYROSCOPE_UNCALIBRATED,
+                    collector.gyroscopeSensorType
+                )
+                assertEquals(SensorDelay.FASTEST, collector.accelerometerSensorDelay)
+                assertEquals(SensorDelay.FASTEST, collector.gyroscopeSensorDelay)
+                assertNotNull(collector.measurementListener)
+                assertNotNull(collector.accuracyChangedListener)
+            }
+        }
+    }
+
+    @Test
+    fun constructor_whenMagnetometerDisabled_configuresAttitudeProcessorsWithoutMagnetometer() {
+        val complementary = LocalPoseEstimator(
+            context,
+            createLocation(),
+            attitudeSource = AttitudeSource.COMPLEMENTARY,
+            useMagnetometer = false,
+            timestamp = Date(WMM_TIME_MILLIS)
+        ).complementaryProcessor()
+        assertEquals(
+            ComplementaryAttitudeProcessor.Mode.TILT_ONLY,
+            requireNotNull(complementary).mode
+        )
+        assertFalse(complementary.useWorldMagneticModel)
+        assertNull(complementary.currentDate)
+        assertNull(complementary.worldMagneticModel)
+
+        val kalman = LocalPoseEstimator(
+            context,
+            createLocation(),
+            attitudeSource = AttitudeSource.KALMAN,
+            useMagnetometer = false,
+            timestamp = Date(WMM_TIME_MILLIS)
+        ).kalmanProcessor()
+        assertFalse(requireNotNull(kalman).useMagnetometer)
+        assertFalse(kalman.useWorldMagneticModel)
+        assertNull(kalman.currentDate)
+        assertNull(kalman.worldMagneticModel)
+    }
+
+    @Test
+    fun constructor_whenMagnetometerDisabledAndInvalidHeadingTuning_ignoresIt() {
+        val estimator = LocalPoseEstimator(
+            context,
+            attitudeSource = AttitudeSource.COMPLEMENTARY,
+            useMagnetometer = false,
+            headingTimeConstant = -1.0,
+            magnetometerNormTolerance = -1.0
+        )
+
+        assertNotNull(estimator.complementaryProcessor())
+    }
+
+    @Test
+    fun constructor_whenMagnetometerDisabledAndLocation_hasNoDeclination() {
+        val date = Date(WMM_TIME_MILLIS)
+
+        val withMagnetometer = LocalPoseEstimator(context, createLocation(), timestamp = date)
+        assertTrue(abs(withMagnetometer.rotationVectorDeclination) > 0.0)
+
+        val estimator = LocalPoseEstimator(
+            context, createLocation(), timestamp = date, useMagnetometer = false
+        )
+        assertEquals(0.0, estimator.rotationVectorDeclination, 0.0)
+        assertNull(estimator.getPrivateProperty<LocalPoseEstimator, Quaternion?>("declinationRotation"))
+    }
+
+    @Test
+    fun start_whenMagnetometerDisabled_neverRegistersMagnetometer() {
+        for (source in AttitudeSource.entries) {
+            val registered = startWithMockedSensors(source, false)
+
+            assertFalse(registered.contains(Sensor.TYPE_MAGNETIC_FIELD))
+            assertFalse(registered.contains(Sensor.TYPE_MAGNETIC_FIELD_UNCALIBRATED))
+            assertFalse(registered.contains(Sensor.TYPE_ROTATION_VECTOR))
+            if (source == AttitudeSource.ROTATION_VECTOR) {
+                assertTrue(registered.contains(Sensor.TYPE_GAME_ROTATION_VECTOR))
+            }
+            assertTrue(registered.contains(Sensor.TYPE_ACCELEROMETER_UNCALIBRATED))
+            assertTrue(registered.contains(Sensor.TYPE_GYROSCOPE_UNCALIBRATED))
+        }
+    }
+
+    @Test
+    fun start_whenMagnetometerEnabled_registersExpectedSensors() {
+        for (source in AttitudeSource.entries) {
+            val registered = startWithMockedSensors(source, true)
+
+            if (source == AttitudeSource.ROTATION_VECTOR) {
+                assertTrue(registered.contains(Sensor.TYPE_ROTATION_VECTOR))
+                assertFalse(registered.contains(Sensor.TYPE_GAME_ROTATION_VECTOR))
+            } else {
+                assertTrue(registered.contains(Sensor.TYPE_MAGNETIC_FIELD_UNCALIBRATED))
+            }
+        }
+    }
+
+    @Test
+    fun start_whenMagnetometerDisabled_startsAndStopsCollectorWithoutMagnetometer() {
+        for (source in listOf(AttitudeSource.COMPLEMENTARY, AttitudeSource.KALMAN)) {
+            val estimator =
+                LocalPoseEstimator(context, attitudeSource = source, useMagnetometer = false)
+            val spy = spyk(requireNotNull(estimator.fusedWithoutMagnetometerCollector()))
+            every { spy.start(any()) }.returns(true)
+            every { spy.stop() }.returns(Unit)
+            estimator.setPrivateProperty("fusedWithoutMagnetometerCollector", spy)
+
+            assertTrue(estimator.start(START_TIMESTAMP))
+            assertTrue(estimator.running)
+            verify(exactly = 1) { spy.start(START_TIMESTAMP) }
+
+            estimator.stop()
+            assertFalse(estimator.running)
+            verify(exactly = 1) { spy.stop() }
+        }
+    }
+
+    @Test
+    fun accuracyChanged_whenMagnetometerDisabled_forwardsSensorTypeAndAccuracy() {
+        for (source in listOf(AttitudeSource.COMPLEMENTARY, AttitudeSource.KALMAN)) {
+            val notified = ArrayList<Pair<SensorType, SensorAccuracy?>>()
+            val estimator = LocalPoseEstimator(
+                context,
+                attitudeSource = source,
+                useMagnetometer = false,
+                accuracyChangedListener = { _, type, accuracy -> notified.add(type to accuracy) }
+            )
+            val collector = requireNotNull(estimator.fusedWithoutMagnetometerCollector())
+
+            requireNotNull(collector.accuracyChangedListener).onAccuracyChanged(
+                collector, SensorType.GYROSCOPE, SensorAccuracy.HIGH
+            )
+
+            assertEquals(
+                listOf<Pair<SensorType, SensorAccuracy?>>(
+                    SensorType.GYROSCOPE to SensorAccuracy.HIGH
+                ),
+                notified
+            )
+        }
+    }
+
+    @Test
+    fun measurement_whenMagnetometerDisabledAndComplementary_integratesWithTiltOnlyAttitude() {
+        val poses = ArrayList<Pose>()
+        val estimator = LocalPoseEstimator(
+            context,
+            attitudeSource = AttitudeSource.COMPLEMENTARY,
+            useMagnetometer = false,
+            poseAvailableListener = { _, timestamp, transformation ->
+                poses.add(Pose(timestamp, transformation))
+            }
+        )
+        val measurements = accelerometerGyroscopeMeasurements(ACCELERATION)
+
+        feedWithoutMagnetometer(estimator, measurements)
+
+        val attitudeProcessor =
+            ComplementaryAttitudeProcessor(ComplementaryAttitudeProcessor.Mode.TILT_ONLY)
+        val poseProcessor = LocalPoseProcessor(filterSettings = PoseFilterSettings())
+        val expected = ArrayList<Pose>()
+        for (measurement in measurements) {
+            if (!attitudeProcessor.process(measurement)) {
+                continue
+            }
+            if (poseProcessor.process(
+                    attitudeProcessor.fusedAttitude,
+                    requireNotNull(measurement.accelerometerMeasurement),
+                    requireNotNull(measurement.gyroscopeMeasurement),
+                    measurement.timestamp
+                )
+            ) {
+                expected.add(Pose(measurement.timestamp, poseProcessor.poseTransformation))
+            }
+        }
+
+        assertTrue(poses.isNotEmpty())
+        assertPosesEqual(expected, poses)
+    }
+
+    @Test
+    fun measurement_whenMagnetometerDisabledAndKalman_integratesWithKalmanAttitude() {
+        val poses = ArrayList<Pose>()
+        val estimator = LocalPoseEstimator(
+            context,
+            attitudeSource = AttitudeSource.KALMAN,
+            useMagnetometer = false,
+            poseAvailableListener = { _, timestamp, transformation ->
+                poses.add(Pose(timestamp, transformation))
+            }
+        )
+        val measurements = accelerometerGyroscopeMeasurements(ACCELERATION)
+
+        feedWithoutMagnetometer(estimator, measurements)
+
+        val attitudeProcessor = KalmanAbsoluteAttitudeProcessor(
+            useMagnetometer = false,
+            computeExternalAcceleration = false,
+            computeEulerAngles = false,
+            computeCovariances = false,
+            computeEulerAnglesCovariance = false
+        )
+        attitudeProcessor.useWorldMagneticModel = false
+        val poseProcessor = LocalPoseProcessor(filterSettings = PoseFilterSettings())
+        val expected = ArrayList<Pose>()
+        for (measurement in measurements) {
+            if (!attitudeProcessor.process(measurement)) {
+                continue
+            }
+            if (poseProcessor.process(
+                    attitudeProcessor.bodyAttitude,
+                    requireNotNull(measurement.accelerometerMeasurement),
+                    requireNotNull(measurement.gyroscopeMeasurement),
+                    measurement.timestamp
+                )
+            ) {
+                expected.add(Pose(measurement.timestamp, poseProcessor.poseTransformation))
+            }
+        }
+
+        assertTrue(poses.isNotEmpty())
+        assertPosesEqual(expected, poses)
+    }
+
+    @Test
+    fun measurement_whenMagnetometerDisabledAndNoAccelerometer_isIgnored() {
+        val poses = ArrayList<Pose>()
+        val estimator = LocalPoseEstimator(
+            context,
+            attitudeSource = AttitudeSource.COMPLEMENTARY,
+            useMagnetometer = false,
+            poseAvailableListener = { _, timestamp, transformation ->
+                poses.add(Pose(timestamp, transformation))
+            }
+        )
+        val measurements = accelerometerGyroscopeMeasurements(ACCELERATION).map {
+            AccelerometerAndGyroscopeSyncedSensorMeasurement(
+                null, it.gyroscopeMeasurement, it.timestamp
+            )
+        }
+
+        feedWithoutMagnetometer(estimator, measurements)
+
+        assertTrue(poses.isEmpty())
+    }
+
+    @Test
+    fun measurement_whenMagnetometerDisabledAndRotationVector_usesGameRotationVectorWithoutDeclination() {
+        val poses = ArrayList<Pose>()
+        val estimator = LocalPoseEstimator(
+            context,
+            createLocation(),
+            useMagnetometer = false,
+            timestamp = Date(WMM_TIME_MILLIS),
+            poseAvailableListener = { _, timestamp, transformation ->
+                poses.add(Pose(timestamp, transformation))
+            }
+        )
+
+        feed(estimator, ACCELERATION)
+
+        assertEquals(0.0, estimator.rotationVectorDeclination, 0.0)
+        assertTrue(poses.isNotEmpty())
+    }
+
+    @Test
+    fun calibration_whenMagnetometerDisabled_acceptsMagnetometerSolvedWithAnotherType() {
+        val calibration = CalibrationResult(
+            accelerometer = AccelerometerCalibration(biasX = 0.1),
+            magnetometer = MagnetometerCalibration(sensorType = MagnetometerSensorType.MAGNETOMETER)
+        )
+        for (source in AttitudeSource.entries) {
+            val enabled = LocalPoseEstimator(context, attitudeSource = source)
+            if (source != AttitudeSource.ROTATION_VECTOR) {
+                assertThrows(IllegalArgumentException::class.java) {
+                    enabled.calibration = calibration
+                }
+                assertNull(enabled.calibration)
+            }
+
+            val disabled =
+                LocalPoseEstimator(context, attitudeSource = source, useMagnetometer = false)
+            disabled.calibration = calibration
+
+            assertSame(calibration, disabled.calibration)
+            assertTrue(requireNotNull(disabled.poseProcessor().measurementCorrector).hasAccelerometer)
+            assertFalse(requireNotNull(disabled.poseProcessor().measurementCorrector).hasMagnetometer)
+        }
+    }
+
+    @Test
+    fun calibration_whenMagnetometerDisabled_doesNotApplyMagnetometerToAttitudeProcessors() {
+        val calibration = CalibrationResult(
+            accelerometer = AccelerometerCalibration(biasX = 0.1),
+            magnetometer = MagnetometerCalibration(sensorType = MagnetometerSensorType.MAGNETOMETER_UNCALIBRATED)
+        )
+        for (source in listOf(AttitudeSource.COMPLEMENTARY, AttitudeSource.KALMAN)) {
+            val enabled = LocalPoseEstimator(context, attitudeSource = source)
+            val disabled =
+                LocalPoseEstimator(context, attitudeSource = source, useMagnetometer = false)
+            enabled.calibration = calibration
+            disabled.calibration = calibration
+
+            val enabledCorrector = if (source == AttitudeSource.COMPLEMENTARY) {
+                requireNotNull(enabled.complementaryProcessor()).measurementCorrector
+            } else {
+                requireNotNull(enabled.kalmanProcessor()).measurementCorrector
+            }
+            val disabledCorrector = if (source == AttitudeSource.COMPLEMENTARY) {
+                requireNotNull(disabled.complementaryProcessor()).measurementCorrector
+            } else {
+                requireNotNull(disabled.kalmanProcessor()).measurementCorrector
+            }
+            assertTrue(requireNotNull(enabledCorrector).hasMagnetometer)
+            assertTrue(requireNotNull(disabledCorrector).hasAccelerometer)
+            assertFalse(disabledCorrector.hasMagnetometer)
+        }
+    }
+
+    @Test
+    fun getNedFrame_whenMagnetometerDisabled_returnsFalseAndLeavesResultUntouched() {
+        for (source in AttitudeSource.entries) {
+            val estimator = LocalPoseEstimator(
+                context, createLocation(), attitudeSource = source, useMagnetometer = false
+            )
+            val frame = NEDFrame()
+
+            assertFalse(estimator.getNedFrame(frame))
+
+            assertEquals(NEDFrame(), frame)
+        }
+    }
+
+    @Test
+    fun getEcefFrame_whenMagnetometerDisabled_returnsFalseAndLeavesResultUntouched() {
+        for (source in AttitudeSource.entries) {
+            val estimator = LocalPoseEstimator(
+                context, createLocation(), attitudeSource = source, useMagnetometer = false
+            )
+            val frame = ECEFFrame()
+
+            assertFalse(estimator.getEcefFrame(frame))
+
+            assertEquals(ECEFFrame(), frame)
+        }
+    }
+
+    @Test
+    fun getFrames_whenMagnetometerEnabledAndLocation_returnTrue() {
+        for (source in AttitudeSource.entries) {
+            val estimator = LocalPoseEstimator(
+                context, createLocation(), attitudeSource = source, useMagnetometer = true
+            )
+            val ned = NEDFrame()
+            val ecef = ECEFFrame()
+
+            assertTrue(estimator.getNedFrame(ned))
+            assertTrue(estimator.getEcefFrame(ecef))
+
+            assertEquals(Math.toRadians(LATITUDE_DEGREES), ned.latitude, ANGLE_ERROR)
+            assertNotEquals(ECEFFrame(), ecef)
+        }
+    }
+
     private fun LocalPoseEstimator.poseProcessor(): LocalPoseProcessor =
         requireNotNull(getPrivateProperty("poseProcessor"))
 
@@ -1471,6 +1875,10 @@ class LocalPoseEstimatorTest {
     private fun LocalPoseEstimator.fusedCollector():
             AccelerometerGyroscopeAndMagnetometerSyncedSensorCollector? =
         getPrivateProperty("fusedCollector")
+
+    private fun LocalPoseEstimator.fusedWithoutMagnetometerCollector():
+            AccelerometerAndGyroscopeSyncedSensorCollector? =
+        getPrivateProperty("fusedWithoutMagnetometerCollector")
 
     private fun LocalPoseEstimator.notifyAccuracy(type: SensorType, accuracy: SensorAccuracy) {
         val rotationVector = rotationVectorCollector()
@@ -1607,6 +2015,68 @@ class LocalPoseEstimatorTest {
         }
         return reference
     }
+
+    /**
+     * Starts a real estimator on a mocked [SensorManager] that offers every sensor, and returns
+     * the types of the sensors that were registered. The estimator is stopped afterwards.
+     */
+    private fun startWithMockedSensors(source: AttitudeSource, useMagnetometer: Boolean): List<Int> {
+        val sensorManager = mockk<SensorManager>()
+        val sensors = HashMap<Int, Sensor>()
+        val registered = ArrayList<Int>()
+        every { context.getSystemService(Context.SENSOR_SERVICE) }.returns(sensorManager)
+        every { sensorManager.getDefaultSensor(any<Int>()) } answers {
+            val type = firstArg<Int>()
+            sensors.getOrPut(type) {
+                mockk<Sensor>().also { every { it.type }.returns(type) }
+            }
+        }
+        every {
+            sensorManager.registerListener(
+                any<SensorEventListener>(), any<Sensor>(), any<Int>(), any<Handler>()
+            )
+        } answers {
+            registered.add(secondArg<Sensor>().type)
+            true
+        }
+        every { sensorManager.unregisterListener(any<SensorEventListener>(), any<Sensor>()) }
+            .returns(Unit)
+        every { sensorManager.unregisterListener(any<SensorEventListener>()) }.returns(Unit)
+
+        val estimator = LocalPoseEstimator(
+            context, attitudeSource = source, useMagnetometer = useMagnetometer
+        )
+        try {
+            assertTrue(estimator.start(START_TIMESTAMP))
+        } finally {
+            estimator.stop()
+        }
+        return registered
+    }
+
+    private fun feedWithoutMagnetometer(
+        estimator: LocalPoseEstimator,
+        measurements: List<AccelerometerAndGyroscopeSyncedSensorMeasurement>
+    ) {
+        val collector = requireNotNull(estimator.fusedWithoutMagnetometerCollector())
+        val listener = requireNotNull(collector.measurementListener)
+        for (measurement in measurements) {
+            listener.onMeasurement(collector, measurement)
+        }
+    }
+
+    /**
+     * Same samples as [fusedMeasurements], without the magnetometer.
+     */
+    private fun accelerometerGyroscopeMeasurements(acceleration: Double) =
+        (0 until SAMPLES).map {
+            SensorFrame(
+                timestamp(it),
+                flatForce(if (it < STATIC_SAMPLES) 0.0 else acceleration),
+                doubleArrayOf(0.0, 0.0, 0.0),
+                doubleArrayOf(0.0, 25.0, -40.0)
+            ).toAccelerometerGyroscope()
+        }
 
     private fun feedRotationVector(
         estimator: LocalPoseEstimator,

@@ -97,6 +97,42 @@ xref:kalman-attitude.adoc[Kalman attitude filter].
 |The same as `COMPLEMENTARY`.
 |===
 
+[#without-magnetometer]
+=== Without magnetometer
+
+`useMagnetometer = false` (default `true`) never requests the magnetometer, for any source. The pose is relative to the
+start, so the magnetometer only steers the heading; tilt stays absolute because gravity corrects it. The heading is no
+longer corrected and drifts with the residual yaw gyroscope bias.
+
+[cols="1,3,2",options="header"]
+|===
+|Source
+|Attitude without magnetometer
+|Sensors
+
+|`ROTATION_VECTOR`
+|The game rotation vector (`AttitudeSensorType.RELATIVE_ATTITUDE`), which does not use the magnetometer. Android
+applies its own gyroscope bias estimation to it.
+|Game rotation vector, accelerometer, gyroscope.
+
+|`COMPLEMENTARY`
+|`ComplementaryAttitudeProcessor` in `TILT_ONLY` mode.
+|Accelerometer, gyroscope (`AccelerometerAndGyroscopeSyncedSensorCollector`).
+
+|`KALMAN`
+|`KalmanAbsoluteAttitudeProcessor` with `useMagnetometer = false`.
+|Accelerometer, gyroscope.
+|===
+
+Without a north reference `magnetometerSensorType`, `magnetometerNormTolerance`, `worldMagneticModel`,
+`useWorldMagneticModel`, `timestamp` and `headingTimeConstant` are ignored, the location is not used to refer the
+heading to true north (it still gives gravity), and `getNedFrame` and `getEcefFrame` return `false`.
+`getGyroscopeBias` still is not the gyroscope bias for the fused sources: it is the drift of the injected attitude.
+
+The heading error grows as the residual yaw gyroscope bias times the elapsed time. Measured results (simulation, not
+a device) are in xref:performance-and-limits.adoc#no-magnetometer[Heading without the magnetometer], including a known
+limit of the translation scenarios. To compare on a phone, see <<device-experiment>>.
+
 The pose can only be as good as the attitude: a tilt error stem:[\delta\theta] leaks stem:[g \sin\delta\theta] of gravity
 into the horizontal acceleration, which is then integrated twice (see <<limits>>). `LocalPoseProcessor` can also be used
 directly with any other attitude, as the tests do with the true one.
@@ -321,6 +357,46 @@ on ideal simulated data from five start attitudes, comparing the displacement wi
   and return the error is 1.28 m to 1.29 m (asserted bounds 1.45 m and 0.72 m/s), for the same reason: the filter takes
   part of the linear acceleration for a change of tilt. The translation with rotation and the `ROTATION_VECTOR` source
   (which needs a device) are not covered by a scenario.
+
+* *Without magnetometer, translations.* In the ideal-sensor translation scenarios of `PoseScenariosTest`, the position
+  error without the magnetometer is 4 to 8 times larger than with it (see
+  xref:performance-and-limits.adoc#no-magnetometer[Heading without the magnetometer]); this is recorded as `@Ignore`d
+  tests. Static, rest and move-and-stop scenarios keep the same bounds.
+
+[#device-experiment]
+== Device experiment: magnetometer on and off
+
+Not measured on a device. Procedure, on the pose screen of the sample app:
+
+. Put the phone flat and still on a table away from metal. With *Use magnetometer* on, press reset and note the heading
+  (yaw) after 60 s. Repeat with the switch off. The heading change with it off is the drift without the magnetometer.
+. Repeat both runs with the phone next to a steel structure or a laptop (a magnetic disturbance), noting the largest
+  heading deviation from the undisturbed heading.
+. For each attitude source (rotation vector, complementary, Kalman), note the position drift after a 0.5 m move and stop.
+. Record the device model, Android version, sensor delay and the sample rate shown on screen.
+
+[cols="3,2,2,2",options="header"]
+|===
+|Measurement (per source)
+|Magnetometer on
+|Magnetometer off
+|Simulation (off)
+
+|Heading drift over 60 s, phone flat and still, away from metal
+|not measured
+|not measured
+|about 5 degrees (complementary, Kalman)
+
+|Largest heading error near a steel structure or laptop
+|not measured
+|not measured
+|about 1.7 degrees (15 uT disturbance)
+
+|Position error after a 0.5 m move and stop
+|not measured
+|not measured
+|same bound as with magnetometer
+|===
 
 [#limits]
 == Assumptions and limits

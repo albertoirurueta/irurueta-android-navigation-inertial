@@ -247,6 +247,96 @@ after 10 s and an accelerometer bias of 0.04 m/s^2^ is 2 m after 10 s
 (xref:pose-mechanisation.adoc#drift[Drift without a filter]), so the position is expected to drift by meters within
 seconds whenever the device is not detected at rest.
 
+[#no-magnetometer]
+=== Heading without the magnetometer
+
+With `useMagnetometer = false` the heading has no reference and drifts with the residual yaw gyroscope bias; tilt does not
+drift. Simulation only (`NoMagnetometerScenariosTest`, `TYPICAL_PHONE` errors, seed 17); not measured on a device.
+
+*Heading drift over 60 s* (`headingDrift_complementaryTiltOnly_staysWithinMeasuredBound`,
+`headingDrift_kalmanNoMagnetometer_staysWithinMeasuredBound`), flat static phone:
+
+[cols="3,1,1,1",options="header"]
+|===
+|Source
+|50 Hz
+|200 Hz
+|500 Hz
+
+|Complementary `TILT_ONLY`
+|5.313 deg (0.0886 deg/s)
+|4.971 deg
+|4.987 deg
+
+|Kalman without magnetometer
+|5.314 deg
+|4.972 deg
+|4.988 deg
+|===
+
+The yaw gyroscope bias of 0.0015 rad/s alone gives 5.2 deg in 60 s. The tests assert 4.0 to 6.0 deg.
+
+*Magnetic disturbance* (`disturbance_complementary_headingErrorWithoutMagnetometerStaysBelowWithMagnetometer`,
+`disturbance_kalman_headingErrorWithoutMagnetometerStaysBelowWithMagnetometer`): a 15 uT hard-iron offset on the device
+x axis from t = 5 s to 10 s in a 20 s run, field about 44 uT. Largest heading error:
+
+[cols="3,1,1,1",options="header"]
+|===
+|Source
+|50 Hz
+|200 Hz
+|500 Hz
+
+|Without magnetometer
+|1.754 deg
+|1.723 deg
+|1.710 deg
+
+|Complementary `TILT_AND_HEADING`
+|22.91 deg
+|22.91 deg
+|22.89 deg
+
+|Kalman with magnetometer
+|2.239 deg
+|4.967 deg
+|9.280 deg
+|===
+
+Caveats. The sources without magnetometer are aligned to the true heading at the first estimate, so the comparison does
+not include an initial heading error. The error of the Kalman filter with magnetometer grows with the sample rate, which
+suggests a rate-dependent gain (gains should be derived from `dt`); this is an observation, not investigated. The
+comparison depends on the disturbance: with 25 to 30 uT the 50 Hz Kalman error falls below the drift without
+magnetometer.
+
+*Known limit: translation.* In the ideal-sensor translation scenarios of `PoseScenariosTest` (10 s), the position error
+without the magnetometer is 4 to 8 times larger than with it:
+
+[cols="3,2,2",options="header"]
+|===
+|Scenario
+|Without magnetometer
+|With magnetometer
+
+|Complementary `TILT_ONLY`, translation and return
+|7.99 to 8.01 m (1.92 m/s)
+|1.97 to 1.99 m
+
+|Complementary `TILT_ONLY`, translation with rotation
+|16.7 to 16.8 m
+|3.64 to 3.68 m
+
+|Kalman without magnetometer, translation and return
+|10.46 to 10.48 m
+|1.28 to 1.29 m
+|===
+
+Static, rest and move-and-stop scenarios hold the same bounds. The attitude error itself is similar (2.1 to 2.5 deg), so
+the cause is not established; an unverified explanation is that the magnetometer limits the corruption of the tilt by
+linear acceleration. The `@Ignore`d tests in `PoseScenariosTest`, `complementaryTiltOnly_*_positionErrorStaysBelowBoundWithMagnetometer`
+and `kalmanWithoutMagnetometer_translationAndReturn_positionErrorStaysBelowBoundWithMagnetometer`, assert the bound with
+the magnetometer; the `*_positionErrorStaysBelowMeasuredBound` tests assert the measured one.
+
 [#calibration]
 == Calibration
 
@@ -317,6 +407,9 @@ removed if they show no measurable gain. The removal is deferred to a follow-up 
 
 |Benefit of calibration, per sensor, cold and warm
 |xref:calibration-experiment.adoc[Calibration experiment], on at least two devices.
+
+|Heading drift and disturbance without the magnetometer
+|xref:pose-estimators.adoc#device-experiment[Device experiment: magnetometer on and off].
 
 |Sample app rendering and smoke tests
 |The instrumented tests under `app/src/androidTest` are compiled but have not been run

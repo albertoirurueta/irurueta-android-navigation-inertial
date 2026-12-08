@@ -52,6 +52,13 @@ import com.irurueta.navigation.inertial.calibration.IMUErrors
  * @property magnetometerCrossCoupling row-major 3x3 magnetometer cross-coupling (unitless).
  * @property magnetometerNoiseStd magnetometer white-noise standard deviation per sample, in µT.
  * @property magnetometerBiasRandomWalk magnetometer bias random walk, in µT/√s.
+ * @property magnetometerDisturbance localized magnetic disturbance, a hard-iron-like offset in the
+ * device frame added to the magnetometer (after the scale and cross-coupling terms) only while
+ * `magnetometerDisturbanceStartSeconds <= t < magnetometerDisturbanceEndSeconds`, in µT. It models
+ * the device passing next to a magnet or a steel object. Off by default.
+ * @property magnetometerDisturbanceStartSeconds time at which the disturbance starts, in seconds.
+ * @property magnetometerDisturbanceEndSeconds time at which the disturbance ends (exclusive), in
+ * seconds. The disturbance is off when it is not greater than the start, which is the default.
  */
 class ImuErrorModel(
     val accelerometerBias: DoubleArray = ZERO3.copyOf(),
@@ -68,7 +75,10 @@ class ImuErrorModel(
     val magnetometerScaleFactor: DoubleArray = ZERO3.copyOf(),
     val magnetometerCrossCoupling: DoubleArray = DoubleArray(9),
     val magnetometerNoiseStd: Double = 0.0,
-    val magnetometerBiasRandomWalk: Double = 0.0
+    val magnetometerBiasRandomWalk: Double = 0.0,
+    val magnetometerDisturbance: DoubleArray = ZERO3.copyOf(),
+    val magnetometerDisturbanceStartSeconds: Double = 0.0,
+    val magnetometerDisturbanceEndSeconds: Double = 0.0
 ) {
     init {
         require(accelerometerBias.size == 3 && gyroscopeBias.size == 3 && magnetometerBias.size == 3) {
@@ -82,12 +92,27 @@ class ImuErrorModel(
             accelerometerCrossCoupling.size == 9 && gyroscopeCrossCoupling.size == 9 &&
                     magnetometerCrossCoupling.size == 9
         ) { "cross-coupling matrices must have 9 elements" }
+        require(magnetometerDisturbance.size == 3) { "magnetometer disturbance must have 3 elements" }
+        require(magnetometerDisturbanceStartSeconds >= 0.0 && magnetometerDisturbanceEndSeconds >= 0.0) {
+            "disturbance times must not be negative"
+        }
         require(
             accelerometerNoiseStd >= 0.0 && gyroscopeNoiseStd >= 0.0 && magnetometerNoiseStd >= 0.0 &&
                     accelerometerBiasRandomWalk >= 0.0 && gyroscopeBiasRandomWalk >= 0.0 &&
                     magnetometerBiasRandomWalk >= 0.0
         ) { "noise and random walk magnitudes must not be negative" }
     }
+
+    /**
+     * Gets whether the magnetic disturbance is active at a time.
+     *
+     * @param timeSeconds time since the start of the trajectory, in seconds.
+     * @return true if `start <= t < end` and the disturbance is not zero.
+     */
+    fun isMagnetometerDisturbed(timeSeconds: Double) =
+        magnetometerDisturbanceEndSeconds > magnetometerDisturbanceStartSeconds &&
+                timeSeconds >= magnetometerDisturbanceStartSeconds &&
+                timeSeconds < magnetometerDisturbanceEndSeconds
 
     companion object {
         private val ZERO3 = doubleArrayOf(0.0, 0.0, 0.0)
