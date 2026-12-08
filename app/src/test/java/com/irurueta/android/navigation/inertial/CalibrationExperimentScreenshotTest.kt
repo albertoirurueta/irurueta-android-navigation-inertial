@@ -33,7 +33,8 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * Captures [CalibrationExperimentScreen] in every state (default, running, empty, error) with
+ * Captures [CalibrationExperimentScreen] in every state (default, running, empty, error and the
+ * calibrating steps initializing, still and solving) with
  * minimal (1 variant), typical (3) and many (12) variants, in LTR/RTL and light/dark, as
  * `.ui-screenshots/screen/CalibrationExperimentScreen/<state>--<direction>--<theme>--<size>.png`.
  * One test instance per combination, because a single compose activity can only be captured once
@@ -86,7 +87,7 @@ class CalibrationExperimentScreenshotTest(
          */
         @JvmStatic
         @ParameterizedRobolectricTestRunner.Parameters(name = "{0}-{1}-rtl={2}-dark={3}")
-        fun parameters(): List<Array<Any>> = ExperimentFixtures.STATES.flatMap { state ->
+        fun parameters(): List<Array<Any>> = ExperimentFixtures.SCREEN_STATES.flatMap { state ->
             ExperimentFixtures.SIZES.flatMap { size ->
                 listOf(false, true).flatMap { rtl ->
                     listOf(false, true).map { dark -> arrayOf<Any>(state, size, rtl, dark) }

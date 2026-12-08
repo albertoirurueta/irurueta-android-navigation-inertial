@@ -287,8 +287,10 @@ class LocalPoseEstimatorActivity : AppCompatActivity() {
     }
 
     /**
-     * Inflates the layout, binds the views, connects the controls and requests the fine location
-     * permission when it has not been granted yet.
+     * Inflates the layout, pads it by the system-bar insets (see [SystemBarInsets]) so that the
+     * title bar and the navigation bar do not cover the diagnostics and the controls, binds the
+     * views, connects the controls and requests the fine location permission when it has not been
+     * granted yet.
      *
      * @param savedInstanceState previously saved state, or `null` when the activity is created
      * for the first time.
@@ -297,6 +299,7 @@ class LocalPoseEstimatorActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
 
         setContentView(R.layout.activity_local_pose_estimator)
+        SystemBarInsets.apply(this)
         sceneView = findViewById(R.id.scene)
         cubeView = findViewById(R.id.cube)
         rollView = findViewById(R.id.roll)

@@ -17,8 +17,9 @@ two different devices.
 
 . Let the device rest for 10 minutes so that it is at a stable temperature; note the battery temperature that the report
   records as a warm-device proxy.
-. *Calibrate*: press Start calibration, hold the device still in several poses for a few seconds each until the
-  calibrator is done, then Save result.
+. *Calibrate*: press Start calibration, keep the device completely still on a steady surface until initialization
+  completes, then move it into 13 different still positions, holding each for about 2 seconds, until the calibrator is
+  done; then Save result. The steps are described in <<calibration-steps>>.
 . Put the device on a table and run the three variants at the same time, which share the same motion: Android calibrated
   sensor types, uncalibrated sensor types with the Android bias, and the library calibration.
 .. Rest, attitude: 300 s.
@@ -28,6 +29,59 @@ two different devices.
 . Repeat after the device has warmed up (for example after 10 minutes of use) to measure warm repeatability: the same
   calibration applied to the same protocol.
 . Repeat with several delays (50 to 500 Hz) when the device allows it.
+
+[#calibration-steps]
+== Calibration steps
+
+The *Calibrate* region runs a `StaticIntervalAccelerometerCalibrator` with its default settings
+(`AndroidCalibrationRunner`, see xref:calibrators.adoc[Calibrators] and
+xref:static-interval-detection.adoc[Static interval detection]). A run goes through three steps, and the screen tells
+the user what to do in each one.
+
+[cols="1,3,3",options="header"]
+|===
+|Step
+|What the calibrator does
+|What the screen shows
+
+|Initialization
+|Measures the accelerometer noise at rest over `initialStaticSamples` samples (5000 by default, about 10 to 25 s at the
+fastest rate). The device must stay completely still, ideally on a flat, steady surface: a sudden or overall excessive
+movement fails the run (`SUDDEN_EXCESSIVE_MOVEMENT_DETECTED_DURING_INITIALIZATION`,
+`OVERALL_EXCESSIVE_MOVEMENT_DETECTED_DURING_INITIALIZATION`), and the screen then asks to start again.
+|A warning with an icon, "Keep the device completely still", and a determinate progress bar
+"Initializing: n %" (processed samples over `initialStaticSamples`). Positions are not mentioned yet.
+
+|Positions
+|Detects still and moving intervals from the noise level measured at initialization. With the default model (general
+scale and cross-coupling, unknown bias) 13 positions are required (`minimumRequiredMeasurements`). A still interval
+must last at least `minStaticSamples` samples (2 × 101 = 202, about 0.4 to 1 s depending on the rate). A position is
+counted when the device *moves away* from it, not while it is held, and the initialization position counts as the
+first one. A still interval shorter than `minStaticSamples` is reported as skipped and not counted.
+|After initialization, "Initialization complete. Now move the device to a different position and hold it still", with
+face up, face down and each edge as examples. Then a *Still* or *Moving* chip (text and icon, not colour alone) with
+the matching instruction, "Position n recorded" after each counted position, a progress bar "Positions recorded: n of
+13" and, when the last hold was too short, a note that it was not counted.
+
+|Solve
+|When the required count is reached the calibrator stops collecting (`solveCalibrationWhenEnoughMeasurements`) and
+solves the bias and the scale and cross-coupling matrix on a background executor.
+|"All positions recorded. Solving the calibration…" with an indeterminate progress bar, then the result (or a readable
+error) in the status text.
+|===
+
+The progress item is shown only while a run is in progress and is a polite live region, so TalkBack announces the step
+changes and the count. Errors are shown as text mapped from `CalibratorErrorReason` (moved during initialization,
+unreliable sensor, solve failed, no result), not as enum names.
+
+*Threading.* The calibrator raises the initialization, still, moving, skipped, recorded-position and generator error
+events on the sensor collector thread; `AndroidCalibrationRunner` posts each of them to the main looper. Solving
+started, the result and solve errors already arrive on the calibrator's `callbackHandler`, the main thread. Every event
+therefore reaches `CalibrationRunner.Listener` and the Compose state of `CalibrationExperimentViewModel` on the main
+thread. Events of a run that was stopped or replaced are dropped (a run counter), and the view model ignores any event
+unless a calibration is running. The calibrator raises no event per sample, so while initializing the runner reads
+`numberOfProcessedAccelerometerMeasurements` every 500 ms on the main thread; that counter is written on the sensor
+thread and is read only for display.
 
 == Results
 

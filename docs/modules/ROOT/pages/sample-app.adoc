@@ -62,6 +62,45 @@ estimator uses is rejected, and the switch goes back to off. In the attitude scr
 rotation-vector source, because `AttitudeEstimator` has no `calibration` property: Android computes that attitude from
 its own sensor compensation.
 
+[#edge-to-edge]
+== Edge-to-edge and system bars
+
+The app targets SDK 37. On Android 15 (API 35) and later the system therefore draws every window edge to edge, behind
+the status bar and the navigation bar, and the opt-out attribute (`windowOptOutEdgeToEdgeEnforcement`) is ignored since
+target SDK 36. Before issue #49 no screen handled window insets, so the title bar covered the top of every screen (on the
+launcher it hid almost all of the first button) and the navigation bar covered the controls at the bottom.
+
+The screens keep the AppCompat action bar of the theme (`Theme.MaterialComponents.DayNight.DarkActionBar`). Under edge
+to edge, AppCompat 1.7.0 (`ActionBarOverlayLayout`) does not move the content below the action bar: it adds the action
+bar height to the top inset it dispatches to the content view. One padding of the content therefore clears the status
+bar and the title bar together.
+
+`SystemBarInsets.apply(activity)` is called right after `setContentView` in the `onCreate` of all five activities
+(`MainActivity`, `AttitudeActivity`, `LocalPoseEstimatorActivity`, `SensorRecorderActivity`,
+`CalibrationExperimentActivity`). It sets a `ViewCompat.setOnApplyWindowInsetsListener` on `android.R.id.content` that:
+
+. takes the union of the system-bar, display-cutout and keyboard (IME) insets,
+  `WindowInsetsCompat.Type.systemBars() or displayCutout() or ime()`;
+. pads the content view by them, so the top padding is the status bar plus the action bar and the bottom padding is the
+  navigation bar, or the keyboard when it is shown (which keeps the file-name field of the sensor recorder visible);
+. returns `WindowInsetsCompat.CONSUMED`, so no child applies the insets a second time.
+
+It then calls `ViewCompat.requestApplyInsets` so the padding is applied at once, and every later dispatch (rotation,
+keyboard shown or hidden) replaces it.
+
+* Below API 35 the decor view already fits the system windows, the dispatched insets are zero and the padding stays
+  zero: nothing changes on those devices.
+* The OpenGL views of the attitude and pose screens now stop at the bars instead of filling the whole window. Their
+  cameras are built from the actual view size (`PoseCamera.fromView(width, height)` on the pose screen, the camera
+  created on `onSurfaceChanged` on the attitude screen), so the smaller view is not
+  distorted: the intrinsic matrix stem:[K] follows the view, not the screen.
+* The Compose screens (sensor recorder, calibration experiment) are hosted in a `ComposeView` set as the content view,
+  so the same padding applies to them; they do not use `windowInsetsPadding` themselves.
+
+The padding is checked by Robolectric tests that dispatch synthetic insets (`SystemBarInsetsTest` and the
+`*ActivityTest` classes), and the launcher check of `ScreensSmokeTest` asserts on a device that the first button is
+completely displayed below the action bar; that instrumented test has been compiled but not run.
+
 [#pose-to-view]
 == From the pose to the view of the scene
 

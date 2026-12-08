@@ -20,14 +20,18 @@ import android.Manifest
 import android.app.Activity
 import android.content.pm.PackageManager
 import android.os.SystemClock
+import android.view.View
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.espresso.Espresso.onView
 import androidx.test.espresso.assertion.ViewAssertions.matches
 import androidx.test.espresso.matcher.ViewMatchers.Visibility
+import androidx.test.espresso.matcher.ViewMatchers.isCompletelyDisplayed
 import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
 import androidx.test.espresso.matcher.ViewMatchers.withEffectiveVisibility
 import androidx.test.espresso.matcher.ViewMatchers.withId
@@ -70,12 +74,31 @@ class ScreensSmokeTest {
     val composeRule = createEmptyComposeRule()
 
     /**
-     * The launcher screen shows the buttons that open the other four screens.
+     * The launcher screen shows the buttons that open the other four screens, and the first one
+     * is completely displayed below the title bar.
+     *
+     * The second part reproduces issue #49 on API 35 and later, where the app (target SDK 37) is
+     * drawn edge to edge: without the inset padding of [SystemBarInsets] the action bar covers
+     * almost all of the attitude button. The top of the button on screen must be at or below the
+     * bottom of the action bar, i.e. the status bar inset plus the action bar height. Below API 35
+     * the window already fits the system windows and the check holds with or without the padding.
      */
     @Test
     fun mainActivity_whenLaunched_showsLauncherButtons() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            onView(withId(R.id.attitude_button)).check(matches(isDisplayed()))
+            onView(withId(R.id.attitude_button)).check(matches(isCompletelyDisplayed()))
+            scenario.onActivity { activity ->
+                val actionBarHeight = checkNotNull(activity.supportActionBar).height
+                val statusBarTop = ViewCompat.getRootWindowInsets(activity.window.decorView)
+                    ?.getInsets(WindowInsetsCompat.Type.statusBars())?.top ?: 0
+                val location = IntArray(2)
+                activity.findViewById<View>(R.id.attitude_button).getLocationOnScreen(location)
+                assertTrue(
+                    "The attitude button (top ${location[1]}) is covered by the action bar " +
+                            "(bottom ${statusBarTop + actionBarHeight})",
+                    location[1] >= statusBarTop + actionBarHeight
+                )
+            }
             onView(withId(R.id.local_pose_estimator_button)).check(matches(isDisplayed()))
             onView(withId(R.id.sensor_recorder_button)).check(matches(isDisplayed()))
             onView(withId(R.id.calibration_experiment_button)).check(matches(isDisplayed()))

@@ -29,6 +29,13 @@ object ExperimentFixtures {
     val STATES = listOf("default", "running", "empty", "error")
 
     /**
+     * Visual states of the screen: [STATES] plus the steps of a running calibration
+     * (initializing at 40 %, still with 3 of 13 positions recorded, solving). The rows have no
+     * calibration states of their own, so these are not part of [STATES].
+     */
+    val SCREEN_STATES = STATES + listOf("calibrating-initializing", "calibrating-still", "calibrating-solving")
+
+    /**
      * State of a row.
      *
      * @param state one of [STATES].
@@ -57,7 +64,7 @@ object ExperimentFixtures {
     /**
      * State of the screen.
      *
-     * @param state one of [STATES].
+     * @param state one of [SCREEN_STATES].
      * @param size one of [SIZES]: 1, 3 or 12 variants rows.
      * @return screen state.
      */
@@ -67,8 +74,9 @@ object ExperimentFixtures {
             "typical" -> 3
             else -> 12
         }
+        val rowState = if (state.startsWith("calibrating")) "empty" else state
         val rows = (0 until count).map {
-            val base = row(state, if (size == "many") "typical" else size)
+            val base = row(rowState, if (size == "many") "typical" else size)
             base.copy(id = "variant-$it", name = if (count > 3) "${base.name} ${it + 1}" else base.name)
         }
         return when (state) {
@@ -83,6 +91,24 @@ object ExperimentFixtures {
             )
 
             "empty" -> CalibrationExperimentUiState(variants = rows)
+            "calibrating-initializing" -> CalibrationExperimentUiState(
+                calibratorPhase = CalibratorPhase.RUNNING,
+                calibrationStep = CalibrationStep.INITIALIZING, initializationProgress = 0.4f,
+                variants = rows
+            )
+
+            "calibrating-still" -> CalibrationExperimentUiState(
+                calibratorPhase = CalibratorPhase.RUNNING, calibrationStep = CalibrationStep.STILL,
+                initializationProgress = 1f, measurementsFound = 3, measurementsRequired = 13,
+                variants = rows
+            )
+
+            "calibrating-solving" -> CalibrationExperimentUiState(
+                calibratorPhase = CalibratorPhase.RUNNING, calibrationStep = CalibrationStep.SOLVING,
+                initializationProgress = 1f, measurementsFound = 13, measurementsRequired = 13,
+                variants = rows
+            )
+
             else -> CalibrationExperimentUiState(
                 calibratorPhase = CalibratorPhase.ERROR, calibratorError = "UNRELIABLE_SENSOR",
                 storageError = "There is no saved result", variants = rows

@@ -186,6 +186,148 @@ class CalibrationExperimentViewModelTest {
     }
 
     @Test
+    fun calibrationProgress_fullSequence_updatesTheStateAfterEachStep() {
+        viewModel.startCalibration()
+        val listener = requireNotNull(runner.listener)
+        assertProgress(CalibrationStep.INITIALIZING, 0f, 0, 0, false)
+
+        listener.onInitializing()
+        assertProgress(CalibrationStep.INITIALIZING, 0f, 0, 0, false)
+
+        listener.onInitializationProgress(50, 200)
+        assertProgress(CalibrationStep.INITIALIZING, 0.25f, 0, 0, false)
+
+        listener.onInitialized()
+        assertProgress(CalibrationStep.WAITING_FOR_POSITION, 1f, 0, 0, false)
+
+        listener.onStill()
+        assertProgress(CalibrationStep.STILL, 1f, 0, 0, false)
+
+        listener.onPositionRecorded(1, REQUIRED)
+        assertProgress(CalibrationStep.WAITING_FOR_POSITION, 1f, 1, REQUIRED, false)
+
+        listener.onMoving()
+        assertProgress(CalibrationStep.MOVING, 1f, 1, REQUIRED, false)
+
+        listener.onStill()
+        assertProgress(CalibrationStep.STILL, 1f, 1, REQUIRED, false)
+
+        listener.onPositionSkipped()
+        assertProgress(CalibrationStep.STILL, 1f, 1, REQUIRED, true)
+
+        listener.onMoving()
+        assertProgress(CalibrationStep.MOVING, 1f, 1, REQUIRED, true)
+
+        listener.onStill()
+        assertProgress(CalibrationStep.STILL, 1f, 1, REQUIRED, false)
+
+        for (found in 2..REQUIRED) {
+            listener.onPositionRecorded(found, REQUIRED)
+            assertProgress(CalibrationStep.WAITING_FOR_POSITION, 1f, found, REQUIRED, false)
+            listener.onMoving()
+            assertProgress(CalibrationStep.MOVING, 1f, found, REQUIRED, false)
+            listener.onStill()
+            assertProgress(CalibrationStep.STILL, 1f, found, REQUIRED, false)
+        }
+
+        listener.onSolving()
+        assertProgress(CalibrationStep.SOLVING, 1f, REQUIRED, REQUIRED, false)
+
+        listener.onMoving()
+        assertProgress(CalibrationStep.SOLVING, 1f, REQUIRED, REQUIRED, false)
+
+        listener.onCompleted(result)
+        assertEquals(CalibratorPhase.DONE, viewModel.state.calibratorPhase)
+        assertProgress(CalibrationStep.SOLVING, 1f, REQUIRED, REQUIRED, false)
+    }
+
+    @Test
+    fun calibrationProgress_waitingForPosition_isReachedOnlyOnInitialized() {
+        viewModel.startCalibration()
+        val listener = requireNotNull(runner.listener)
+
+        listener.onInitializing()
+        listener.onInitializationProgress(199, 200)
+        listener.onMoving()
+        listener.onPositionSkipped()
+        assertEquals(CalibrationStep.INITIALIZING, viewModel.state.calibrationStep)
+
+        listener.onInitialized()
+        assertEquals(CalibrationStep.WAITING_FOR_POSITION, viewModel.state.calibrationStep)
+    }
+
+    @Test
+    fun calibrationProgress_eventsAfterStop_areIgnored() {
+        viewModel.startCalibration()
+        val listener = requireNotNull(runner.listener)
+        listener.onInitialized()
+        listener.onPositionRecorded(3, REQUIRED)
+        viewModel.stopCalibration()
+        val stopped = viewModel.state
+        assertEquals(CalibratorPhase.IDLE, stopped.calibratorPhase)
+        assertEquals(3, stopped.measurementsFound)
+        assertEquals(REQUIRED, stopped.measurementsRequired)
+
+        listener.onInitializing()
+        listener.onInitializationProgress(1, 2)
+        listener.onInitialized()
+        listener.onStill()
+        listener.onMoving()
+        listener.onPositionSkipped()
+        listener.onPositionRecorded(4, REQUIRED)
+        listener.onSolving()
+
+        assertEquals(stopped, viewModel.state)
+    }
+
+    @Test
+    fun calibrationProgress_errorKeepsTheCounts() {
+        viewModel.startCalibration()
+        val listener = requireNotNull(runner.listener)
+        listener.onInitialized()
+        listener.onPositionRecorded(2, REQUIRED)
+
+        listener.onError("UNRELIABLE_SENSOR")
+
+        assertEquals(CalibratorPhase.ERROR, viewModel.state.calibratorPhase)
+        assertProgress(CalibrationStep.WAITING_FOR_POSITION, 1f, 2, REQUIRED, false)
+    }
+
+    @Test
+    fun startCalibration_resetsTheProgress() {
+        viewModel.startCalibration()
+        val listener = requireNotNull(runner.listener)
+        listener.onInitialized()
+        listener.onStill()
+        listener.onPositionSkipped()
+        listener.onPositionRecorded(5, REQUIRED)
+        listener.onSolving()
+        viewModel.stopCalibration()
+
+        viewModel.startCalibration()
+
+        assertEquals(CalibratorPhase.RUNNING, viewModel.state.calibratorPhase)
+        assertProgress(CalibrationStep.INITIALIZING, 0f, 0, 0, false)
+    }
+
+    @Test
+    fun initializationProgress_isClamped_andNonPositiveTotalIsIgnored() {
+        viewModel.startCalibration()
+        val listener = requireNotNull(runner.listener)
+
+        listener.onInitializationProgress(300, 200)
+        assertEquals(1f, viewModel.state.initializationProgress, 0f)
+
+        listener.onInitializationProgress(-5, 200)
+        assertEquals(0f, viewModel.state.initializationProgress, 0f)
+
+        listener.onInitializationProgress(100, 200)
+        listener.onInitializationProgress(10, 0)
+        listener.onInitializationProgress(10, -1)
+        assertEquals(0.5f, viewModel.state.initializationProgress, 0f)
+    }
+
+    @Test
     fun saveAndRestore_roundTripsTheResult() {
         viewModel.startCalibration()
         runner.listener?.onCompleted(result)
@@ -403,6 +545,21 @@ class CalibrationExperimentViewModelTest {
         deviceInfo = { DEVICE }
     )
 
+    private fun assertProgress(
+        step: CalibrationStep,
+        progress: Float,
+        found: Int,
+        required: Int,
+        skipped: Boolean
+    ) {
+        val state = viewModel.state
+        assertEquals(step, state.calibrationStep)
+        assertEquals(progress, state.initializationProgress, 0f)
+        assertEquals(found, state.measurementsFound)
+        assertEquals(required, state.measurementsRequired)
+        assertEquals(skipped, state.lastPositionSkipped)
+    }
+
     private fun sample(variant: ExperimentVariant, timestamp: Long, yawDegrees: Double, y: Double) {
         val half = Math.toRadians(yawDegrees) / 2.0
         viewModel.onSample(
@@ -413,5 +570,6 @@ class CalibrationExperimentViewModelTest {
 
     private companion object {
         val DEVICE = DeviceInfo("model", "15 (API 35)", 1L, 30.0)
+        const val REQUIRED = 13
     }
 }

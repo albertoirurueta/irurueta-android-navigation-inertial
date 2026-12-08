@@ -24,6 +24,9 @@ import android.widget.RadioButton
 import android.widget.RadioGroup
 import android.widget.TextView
 import androidx.appcompat.widget.SwitchCompat
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.irurueta.android.gl.cube.CubeTextureView
 import com.irurueta.android.glutils.CameraToOpenGlHelper
 import com.irurueta.android.navigation.inertial.app.R
@@ -744,6 +747,27 @@ class LocalPoseEstimatorActivityTest {
             DisplayRotation.radians(activity),
             activity.displayRotationRadians,
             0.0
+        )
+    }
+
+    @Test
+    fun content_paddingFollowsDispatchedSystemBarInsets() {
+        val activity = launch().get()
+        val content = activity.findViewById<View>(android.R.id.content)
+
+        ViewCompat.dispatchApplyWindowInsets(
+            content,
+            WindowInsetsCompat.Builder()
+                .setInsets(WindowInsetsCompat.Type.systemBars(), Insets.of(30, 120, 30, 60))
+                .build()
+        )
+
+        assertEquals(
+            listOf(30, 120, 30, 60),
+            listOf(
+                content.paddingLeft, content.paddingTop, content.paddingRight,
+                content.paddingBottom
+            )
         )
     }
 

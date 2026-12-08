@@ -18,6 +18,11 @@ and displays its output as text and as a cube rendered with `irurueta-android-gl
 whenever the attitude source changes or a location becomes available. `SensorRecorderActivity`
 writes raw sensor samples through `SensorRecordingWriter`, with file names built by `SensorRecordingFiles`.
 
+Every screen calls `SystemBarInsets.apply` once, right after `setContentView`. It pads the content by
+the system bars, the display cutout and the on-screen keyboard: the app targets SDK 37, so from
+Android 15 the screens are drawn edge to edge, behind the title and navigation bars, and would be
+covered without that padding.
+
 The calibration experiment is also in this package. `CalibrationExperimentActivity` hosts
 `CalibrationExperimentScreen`, whose logic is in `CalibrationExperimentViewModel`. The view model runs
 a `CalibrationRunner` (`AndroidCalibrationRunner`, an accelerometer calibrator from `lib`) and stores

@@ -21,10 +21,15 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -133,6 +138,99 @@ class CalibrationExperimentScreenTest {
     }
 
     @Test
+    fun calibratingInitializing_showsKeepStillWarningAndProgress_withoutPositions() {
+        show(ExperimentFixtures.screen("calibrating-initializing", "minimal"))
+
+        composeRule.onNodeWithText("Calibrating.").assertIsDisplayed()
+        assertOnlyStepTexts(INITIALIZING, INITIALIZATION_PROGRESS_40)
+        assertAbsent(POSITIONS_PREFIX)
+        assertProgress(0.4f)
+    }
+
+    @Test
+    fun calibratingWaiting_beforeMeasurement_showsInitializationComplete() {
+        show(
+            CalibrationExperimentUiState(
+                calibratorPhase = CalibratorPhase.RUNNING,
+                calibrationStep = CalibrationStep.WAITING_FOR_POSITION,
+                initializationProgress = 1f
+            )
+        )
+
+        assertOnlyStepTexts(INITIALIZED)
+        assertAbsent(POSITIONS_PREFIX)
+    }
+
+    @Test
+    fun calibratingWaiting_afterMeasurement_showsPositionRecordedAndCount() {
+        show(
+            CalibrationExperimentUiState(
+                calibratorPhase = CalibratorPhase.RUNNING,
+                calibrationStep = CalibrationStep.WAITING_FOR_POSITION,
+                initializationProgress = 1f, measurementsFound = 3, measurementsRequired = 13
+            )
+        )
+
+        assertOnlyStepTexts(RECORDED_3)
+        composeRule.onNodeWithText(POSITIONS_3_OF_13).assertIsDisplayed()
+    }
+
+    @Test
+    fun calibratingMoving_showsMovingChipAndStep() {
+        show(
+            CalibrationExperimentUiState(
+                calibratorPhase = CalibratorPhase.RUNNING, calibrationStep = CalibrationStep.MOVING,
+                initializationProgress = 1f, measurementsFound = 3, measurementsRequired = 13
+            )
+        )
+
+        assertOnlyStepTexts(MOVING_CHIP, MOVING_STEP)
+        composeRule.onNodeWithText(POSITIONS_3_OF_13).assertIsDisplayed()
+    }
+
+    @Test
+    fun calibratingStill_showsStillChipStepAndPositionsProgress() {
+        show(ExperimentFixtures.screen("calibrating-still", "minimal"))
+
+        assertOnlyStepTexts(STILL_CHIP, STILL_STEP)
+        composeRule.onNodeWithText(POSITIONS_3_OF_13).assertIsDisplayed()
+        assertProgress(3f / 13f)
+    }
+
+    @Test
+    fun calibratingSkipped_showsSkippedNote() {
+        show(
+            CalibrationExperimentUiState(
+                calibratorPhase = CalibratorPhase.RUNNING, calibrationStep = CalibrationStep.MOVING,
+                initializationProgress = 1f, measurementsFound = 3, measurementsRequired = 13,
+                lastPositionSkipped = true
+            )
+        )
+
+        assertOnlyStepTexts(MOVING_CHIP, MOVING_STEP, SKIPPED)
+    }
+
+    @Test
+    fun calibratingSolving_showsSolvingAndIndeterminateProgress() {
+        show(ExperimentFixtures.screen("calibrating-solving", "minimal"))
+
+        assertOnlyStepTexts(SOLVING)
+        composeRule.onNode(
+            SemanticsMatcher.expectValue(
+                SemanticsProperties.ProgressBarRangeInfo, ProgressBarRangeInfo.Indeterminate
+            ),
+            useUnmergedTree = true
+        ).assertExists()
+    }
+
+    @Test
+    fun notCalibrating_showsNoStepTexts() {
+        show(ExperimentFixtures.screen("default", "minimal"))
+
+        assertOnlyStepTexts()
+    }
+
+    @Test
     fun error_showsCalibratorAndStorageErrors() {
         show(ExperimentFixtures.screen("error", "minimal"))
 
@@ -165,7 +263,7 @@ class CalibrationExperimentScreenTest {
     @Test
     fun accessibility_report() {
         // report level: findings are printed, never failing
-        for (state in ExperimentFixtures.STATES) for (size in ExperimentFixtures.SIZES) {
+        for (state in ExperimentFixtures.SCREEN_STATES) for (size in ExperimentFixtures.SIZES) {
             show(ExperimentFixtures.screen(state, size))
             val density = RuntimeEnvironment.getApplication().resources.displayMetrics.density
             UiAccessibility.check(
@@ -173,6 +271,29 @@ class CalibrationExperimentScreenTest {
                 "CalibrationExperimentScreen|$state-$size"
             )
         }
+    }
+
+    private fun assertOnlyStepTexts(vararg expected: String) {
+        for (text in expected) {
+            composeRule.onNodeWithText(text, substring = text !in CHIP_TEXTS).assertIsDisplayed()
+        }
+        for (text in STEP_TEXTS - expected.toSet()) {
+            assertAbsent(text)
+        }
+    }
+
+    private fun assertAbsent(text: String) {
+        composeRule.onAllNodesWithText(text, substring = text !in CHIP_TEXTS, useUnmergedTree = true)
+            .assertCountEquals(0)
+    }
+
+    private fun assertProgress(current: Float) {
+        composeRule.onNode(
+            SemanticsMatcher.expectValue(
+                SemanticsProperties.ProgressBarRangeInfo, ProgressBarRangeInfo(current, 0f..1f)
+            ),
+            useUnmergedTree = true
+        ).assertExists()
     }
 
     private fun show(
@@ -203,5 +324,29 @@ class CalibrationExperimentScreenTest {
             }
         }
         composeRule.waitForIdle()
+    }
+
+    private companion object {
+        const val INITIALIZING = "Keep the device completely still. Place it on a flat"
+        const val INITIALIZATION_PROGRESS_40 = "Initializing: 40%"
+        const val INITIALIZED = "Initialization complete."
+        const val RECORDED_3 = "Position 3 recorded."
+        const val MOVING_CHIP = "Moving"
+        const val MOVING_STEP = "Moving. Place the device in a new position"
+        const val STILL_CHIP = "Still"
+        const val STILL_STEP = "Still. Hold this position"
+        const val SKIPPED = "The last position was not held long enough"
+        const val SOLVING = "All positions recorded. Solving the calibration"
+        const val POSITIONS_PREFIX = "Positions recorded:"
+        const val POSITIONS_3_OF_13 = "Positions recorded: 3 of 13"
+
+        /** Chip texts, matched exactly because the step texts start with them. */
+        val CHIP_TEXTS = setOf(MOVING_CHIP, STILL_CHIP)
+
+        /** Texts that belong to one calibration step each. */
+        val STEP_TEXTS = setOf(
+            INITIALIZING, INITIALIZATION_PROGRESS_40, INITIALIZED, RECORDED_3, MOVING_CHIP,
+            MOVING_STEP, STILL_CHIP, STILL_STEP, SKIPPED, SOLVING
+        )
     }
 }

@@ -20,8 +20,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -29,6 +31,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
@@ -37,6 +41,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -77,7 +83,8 @@ data class CalibrationExperimentEvents(
  *
  * Screen › regions:
  *
- * - "Calibrate": start or stop the calibrator, its status text, save and restore of the result,
+ * - "Calibrate": start or stop the calibrator, its status text, the guidance and progress of the
+ *   running calibration ([CalibrationProgress]), save and restore of the result,
  * - "Experiment": protocol selector, start or stop, elapsed time, share buttons and one
  *   [VariantMetricsRow] per variant. The rows are a lazy list keyed by variant id.
  *
@@ -112,6 +119,11 @@ fun CalibrationExperimentScreen(
                     text = calibratorText(state),
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
                 )
+            }
+            if (calibrating) {
+                item(key = "calibrate-progress", contentType = "progress") {
+                    CalibrationProgress(state)
+                }
             }
             item(key = "calibrate-controls", contentType = "controls") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -237,6 +249,178 @@ private fun calibratorText(state: CalibrationExperimentUiState): String = when (
     CalibratorPhase.RUNNING -> stringResource(R.string.calibrator_running)
     CalibratorPhase.DONE -> stringResource(R.string.calibrator_done)
     CalibratorPhase.ERROR -> stringResource(R.string.calibrator_error, state.calibratorError.orEmpty())
+}
+
+/**
+ * Guidance and progress of a running calibration, shown below the "Calibrate" status text while
+ * the calibrator phase is [CalibratorPhase.RUNNING].
+ *
+ * What is shown depends on [CalibrationExperimentUiState.calibrationStep]:
+ *
+ * - [CalibrationStep.INITIALIZING]: a warning (icon and text, not colour alone) to keep the
+ *   device completely still, and a determinate progress bar with the initialization percentage.
+ *   Positions are not mentioned, because moving now makes initialization fail.
+ * - [CalibrationStep.WAITING_FOR_POSITION]: before any position is recorded, that
+ *   initialization completed and the device must be moved into different orientations; after
+ *   that, which position was just recorded.
+ * - [CalibrationStep.MOVING] and [CalibrationStep.STILL]: a chip with an icon and the state
+ *   name, and what to do in that state.
+ * - [CalibrationStep.SOLVING]: that every position was recorded, with an indeterminate progress
+ *   bar while the calibrator solves.
+ *
+ * Except while initializing, when the number of required positions is known a determinate
+ * progress bar and the "Positions recorded: n of N" text are shown, plus a note when the last
+ * still interval was too short to be counted. The whole block is a polite live region, so
+ * accessibility services announce step changes and the count.
+ *
+ * @param state state of the screen; reads the calibration step, initialization progress,
+ * positions found and required, and whether the last position was skipped.
+ */
+@Composable
+private fun CalibrationProgress(state: CalibrationExperimentUiState) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics { liveRegion = LiveRegionMode.Polite },
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        when (state.calibrationStep) {
+            CalibrationStep.INITIALIZING -> InitializationProgress(state.initializationProgress)
+            CalibrationStep.WAITING_FOR_POSITION -> Text(
+                text = if (state.measurementsFound == 0) {
+                    stringResource(R.string.calibration_step_initialized)
+                } else {
+                    stringResource(R.string.calibration_position_recorded, state.measurementsFound)
+                }
+            )
+
+            CalibrationStep.MOVING -> {
+                StateChip(R.drawable.ic_calibration_moving, R.string.calibration_state_moving, moving = true)
+                Text(text = stringResource(R.string.calibration_step_moving))
+            }
+
+            CalibrationStep.STILL -> {
+                StateChip(R.drawable.ic_calibration_still, R.string.calibration_state_still, moving = false)
+                Text(text = stringResource(R.string.calibration_step_still))
+            }
+
+            CalibrationStep.SOLVING -> {
+                Text(text = stringResource(R.string.calibration_step_solving))
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+        }
+        if (state.calibrationStep != CalibrationStep.INITIALIZING) {
+            PositionsProgress(state)
+        }
+    }
+}
+
+/**
+ * Keep-still warning and determinate progress of the initialization at rest.
+ *
+ * @param progress fraction of the initialization completed, from 0 to 1.
+ */
+@Composable
+private fun InitializationProgress(progress: Float) {
+    val color = MaterialTheme.colorScheme.error
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(
+            painter = painterResource(R.drawable.ic_calibration_warning),
+            contentDescription = null,
+            tint = color,
+            modifier = Modifier.size(24.dp)
+        )
+        Text(
+            text = stringResource(R.string.calibration_step_initializing),
+            color = color,
+            style = MaterialTheme.typography.titleSmall,
+            modifier = Modifier.padding(start = 8.dp)
+        )
+    }
+    val fraction = progress.coerceIn(0f, 1f)
+    val text = stringResource(R.string.calibration_initialization_progress, (fraction * 100f).toInt())
+    Column(
+        modifier = Modifier.semantics(mergeDescendants = true) {},
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Text(text = text)
+        LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
+    }
+}
+
+/**
+ * Non-interactive chip naming whether the device is still or moving, with an icon so the state
+ * does not rely on colour alone.
+ *
+ * @param iconRes drawable resource of the icon.
+ * @param textRes string resource of the state name.
+ * @param moving true to use the tertiary container colours, false for the secondary ones.
+ */
+@Composable
+private fun StateChip(iconRes: Int, textRes: Int, moving: Boolean) {
+    val container = if (moving) {
+        MaterialTheme.colorScheme.tertiaryContainer
+    } else {
+        MaterialTheme.colorScheme.secondaryContainer
+    }
+    val content: Color = if (moving) {
+        MaterialTheme.colorScheme.onTertiaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSecondaryContainer
+    }
+    Surface(
+        shape = MaterialTheme.shapes.small,
+        color = container,
+        contentColor = content,
+        modifier = Modifier.wrapContentWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                painter = painterResource(iconRes),
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = stringResource(textRes),
+                style = MaterialTheme.typography.labelLarge,
+                modifier = Modifier.padding(start = 8.dp)
+            )
+        }
+    }
+}
+
+/**
+ * Determinate progress of the recorded positions and the note about a skipped position. Shows
+ * nothing about the count while the number of required positions is unknown (zero).
+ *
+ * @param state state of the screen; reads positions found and required and whether the last
+ * position was skipped.
+ */
+@Composable
+private fun PositionsProgress(state: CalibrationExperimentUiState) {
+    val required = state.measurementsRequired
+    if (required > 0) {
+        val found = state.measurementsFound.coerceIn(0, required)
+        Column(
+            modifier = Modifier.semantics(mergeDescendants = true) {},
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(text = stringResource(R.string.calibration_positions_progress, found, required))
+            LinearProgressIndicator(
+                progress = { found.toFloat() / required },
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+    }
+    if (state.lastPositionSkipped) {
+        Text(
+            text = stringResource(R.string.calibration_position_skipped),
+            color = MaterialTheme.colorScheme.error
+        )
+    }
 }
 
 /**

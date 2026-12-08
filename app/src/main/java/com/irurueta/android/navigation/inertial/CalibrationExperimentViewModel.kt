@@ -135,8 +135,12 @@ class CalibrationExperimentViewModel(
     private var reportCalibrationTimestamp: Long? = null
 
     /**
-     * Listener given to [calibrationRunner]: stores the solved result and moves the calibrator
-     * phase to done or error. It changes [state], so it must be called on the UI thread.
+     * Listener given to [calibrationRunner]: follows the progress of the running calibration
+     * (initialization at rest, still and moving intervals, recorded positions, solving), stores
+     * the solved result and moves the calibrator phase to done or error. It changes [state], so it
+     * must be called on the UI thread. The progress events are ignored unless the calibrator phase
+     * is [CalibratorPhase.RUNNING], so a late event after [stopCalibration] changes nothing; the
+     * progress counts are kept when the calibration completes, fails or is stopped.
      */
     private val calibrationListener = object : CalibrationRunner.Listener {
         /**
@@ -161,16 +165,129 @@ class CalibrationExperimentViewModel(
         override fun onError(reason: String) {
             state = state.copy(calibratorPhase = CalibratorPhase.ERROR, calibratorError = reason)
         }
+
+        /**
+         * Moves to the initialization at rest with no progress.
+         */
+        override fun onInitializing() {
+            updateRunning {
+                it.copy(calibrationStep = CalibrationStep.INITIALIZING, initializationProgress = 0f)
+            }
+        }
+
+        /**
+         * Updates the fraction of the initialization at rest completed, clamped to 0..1.
+         * Ignored when [total] is not positive.
+         *
+         * @param processed number of samples processed so far.
+         * @param total number of samples needed to finish the initialization.
+         */
+        override fun onInitializationProgress(processed: Int, total: Int) {
+            if (total <= 0) {
+                return
+            }
+            val progress = (processed.toFloat() / total).coerceIn(0f, 1f)
+            updateRunning { it.copy(initializationProgress = progress) }
+        }
+
+        /**
+         * Completes the initialization and waits for the device to be held in a position.
+         */
+        override fun onInitialized() {
+            updateRunning {
+                it.copy(
+                    calibrationStep = CalibrationStep.WAITING_FOR_POSITION,
+                    initializationProgress = 1f
+                )
+            }
+        }
+
+        /**
+         * Marks the device as still and clears the skipped-position warning.
+         */
+        override fun onStill() {
+            updateRunning {
+                it.copy(calibrationStep = CalibrationStep.STILL, lastPositionSkipped = false)
+            }
+        }
+
+        /**
+         * Marks the device as moving, only when it was still or waiting for a position, so the
+         * step never goes back from initialization or solving.
+         */
+        override fun onMoving() {
+            updateRunning {
+                if (it.calibrationStep == CalibrationStep.STILL ||
+                    it.calibrationStep == CalibrationStep.WAITING_FOR_POSITION
+                ) {
+                    it.copy(calibrationStep = CalibrationStep.MOVING)
+                } else {
+                    it
+                }
+            }
+        }
+
+        /**
+         * Warns that the last still interval was too short to be counted as a position.
+         */
+        override fun onPositionSkipped() {
+            updateRunning { it.copy(lastPositionSkipped = true) }
+        }
+
+        /**
+         * Updates the recorded positions and waits for the next one.
+         *
+         * @param found number of positions recorded so far.
+         * @param required number of positions required to solve the calibration.
+         */
+        override fun onPositionRecorded(found: Int, required: Int) {
+            updateRunning {
+                it.copy(
+                    calibrationStep = CalibrationStep.WAITING_FOR_POSITION,
+                    measurementsFound = found,
+                    measurementsRequired = required
+                )
+            }
+        }
+
+        /**
+         * Moves to solving the calibration.
+         */
+        override fun onSolving() {
+            updateRunning { it.copy(calibrationStep = CalibrationStep.SOLVING) }
+        }
+
+        /**
+         * Applies [update] to [state] only while the calibrator is running.
+         *
+         * @param update builds the new state from the current one.
+         */
+        private inline fun updateRunning(
+            update: (CalibrationExperimentUiState) -> CalibrationExperimentUiState
+        ) {
+            if (state.calibratorPhase == CalibratorPhase.RUNNING) {
+                state = update(state)
+            }
+        }
     }
 
     /**
-     * Starts the calibrator. Ignored while the calibrator or the experiment is running.
+     * Starts the calibrator, resetting the progress of the previous calibration. Ignored while the
+     * calibrator or the experiment is running.
      */
     fun startCalibration() {
         if (state.calibratorPhase == CalibratorPhase.RUNNING || state.running) {
             return
         }
-        state = state.copy(calibratorPhase = CalibratorPhase.RUNNING, calibratorError = null)
+        state = state.copy(
+            calibratorPhase = CalibratorPhase.RUNNING,
+            calibratorError = null,
+            calibrationStep = CalibrationStep.INITIALIZING,
+            initializationProgress = 0f,
+            measurementsFound = 0,
+            measurementsRequired = 0,
+            lastPositionSkipped = false
+        )
         val started = try {
             calibrationRunner.start(calibrationListener)
         } catch (e: IllegalStateException) {
@@ -189,7 +306,8 @@ class CalibrationExperimentViewModel(
     }
 
     /**
-     * Stops the calibrator, keeping any result that was already solved.
+     * Stops the calibrator, keeping any result that was already solved and the progress counts,
+     * so the last progress stays visible.
      */
     fun stopCalibration() {
         if (state.calibratorPhase != CalibratorPhase.RUNNING) {

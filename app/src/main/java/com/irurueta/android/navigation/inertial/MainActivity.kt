@@ -39,7 +39,9 @@ import com.irurueta.android.navigation.inertial.app.R
 class MainActivity : AppCompatActivity() {
 
     /**
-     * Inflates the launcher layout and binds each button to the screen it starts.
+     * Inflates the launcher layout, pads it by the system-bar insets (see [SystemBarInsets]) so
+     * that the title bar does not cover the first button, and binds each button to the screen it
+     * starts.
      *
      * @param savedInstanceState state saved by a previous instance, or `null`. The launcher keeps
      * no state of its own.
@@ -47,6 +49,7 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+        SystemBarInsets.apply(this)
 
         bind(R.id.attitude_button, AttitudeActivity::class.java)
         bind(R.id.local_pose_estimator_button, LocalPoseEstimatorActivity::class.java)

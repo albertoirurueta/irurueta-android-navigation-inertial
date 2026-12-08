@@ -50,15 +50,48 @@ import java.util.Locale
  */
 class SensorRecorderActivity : AppCompatActivity(), SensorEventListener {
 
+    /**
+     * State rendered by [SensorRecorderScreen]: phase, selected rate, file name, sample count and
+     * the error of a recording that could not start. Read and written on the main thread only.
+     */
     private var state by mutableStateOf(RecorderUiState())
 
+    /**
+     * Background thread that receives the sensor events and writes the file, or `null` when no
+     * recording is running. It is quit by [stop] once the writer is closed.
+     */
     private var thread: HandlerThread? = null
+
+    /**
+     * Handler bound to [thread], used to register the sensor listeners and to post the events
+     * that flush and close the file, or `null` when no recording is running.
+     */
     private var handler: Handler? = null
+
+    /**
+     * Writer of the recording in progress, or `null` when the screen is not recording. Set by
+     * [start] and cleared by [stop] on the main thread, and read on the recorder thread to drop
+     * the events that arrive after a stop.
+     */
     // written on the main thread, read on the recorder thread
     @Volatile
     private var writer: SensorRecordingWriter? = null
+
+    /**
+     * Handler bound to the main looper, used to refresh the sample count shown on screen every
+     * [STATUS_PERIOD_MS] while recording.
+     */
     private val mainHandler = Handler(Looper.getMainLooper())
 
+    /**
+     * Sets the Compose content of [SensorRecorderScreen] with a default file name and pads it by
+     * the system-bar and keyboard insets (see [SystemBarInsets]) so that the title bar, the
+     * navigation bar and the keyboard do not cover it, in particular the file-name field while
+     * it is edited.
+     *
+     * @param savedInstanceState previously saved state, not used: the screen starts idle with a
+     * new default file name.
+     */
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         state = state.copy(fileName = defaultFileName())
@@ -76,13 +109,27 @@ class SensorRecorderActivity : AppCompatActivity(), SensorEventListener {
                 }
             }
         )
+        SystemBarInsets.apply(this)
     }
 
+    /**
+     * Stops an ongoing recording, so that the file is flushed and closed when the screen is
+     * paused.
+     */
     override fun onPause() {
         stop()
         super.onPause()
     }
 
+    /**
+     * Starts a recording: resolves the output file in `recordings/` from the typed name (the
+     * default name is used when it is blank), opens its writer, starts the recorder thread and
+     * registers a listener for each available sensor of [SENSOR_TYPES] at the selected rate. The
+     * rate is converted into a sampling period in microseconds, which is what Android expects.
+     *
+     * When the name is not valid (a path separator, control characters) or the file cannot be
+     * created, nothing is started: the screen stays idle and shows the reason as its error.
+     */
     private fun start() {
         val sensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
         val rate = state.rateHz
@@ -123,6 +170,11 @@ class SensorRecorderActivity : AppCompatActivity(), SensorEventListener {
         scheduleStatusUpdate()
     }
 
+    /**
+     * Stops the recording, if any: unregisters the sensor listeners and, on the recorder thread
+     * and after the events already queued, flushes and closes the file, then quits that thread.
+     * The final sample count is shown once the file is closed. Does nothing when not recording.
+     */
     private fun stop() {
         val currentWriter = writer ?: return
         val currentThread = thread
@@ -142,6 +194,10 @@ class SensorRecorderActivity : AppCompatActivity(), SensorEventListener {
         state = state.copy(phase = RecorderPhase.STOPPED)
     }
 
+    /**
+     * Posts the next refresh of the sample count shown on screen, every [STATUS_PERIOD_MS], for as
+     * long as a recording is running. The chain ends when [stop] clears the writer.
+     */
     private fun scheduleStatusUpdate() {
         mainHandler.postDelayed({
             writer?.let {
@@ -151,6 +207,15 @@ class SensorRecorderActivity : AppCompatActivity(), SensorEventListener {
         }, STATUS_PERIOD_MS)
     }
 
+    /**
+     * Writes a sensor event to the file. It runs on the recorder thread. Only the sensors of
+     * [SENSOR_TYPES] are written, under their label in the file; the first three values of the
+     * event are copied, as the accelerometer, gyroscope, magnetometer and gravity have three
+     * components and the rotation vector is recorded with its first three components. An event
+     * whose timestamp does not increase is dropped.
+     *
+     * @param event sensor event delivered by Android.
+     */
     override fun onSensorChanged(event: SensorEvent) {
         val currentWriter = writer ?: return
         val type = SENSOR_TYPES[event.sensor.type] ?: return
@@ -161,10 +226,21 @@ class SensorRecorderActivity : AppCompatActivity(), SensorEventListener {
         }
     }
 
+    /**
+     * Accuracy changes are not recorded, so nothing is done.
+     *
+     * @param sensor sensor whose accuracy changed.
+     * @param accuracy new accuracy of the sensor, as defined by [SensorManager].
+     */
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {
         // not needed
     }
 
+    /**
+     * Builds the default name of a recording from the current local time, as `yyyyMMdd-HHmmss.csv`.
+     *
+     * @return default file name, without folder.
+     */
     private fun defaultFileName() =
         SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date()) + ".csv"
 
@@ -174,8 +250,14 @@ class SensorRecorderActivity : AppCompatActivity(), SensorEventListener {
          */
         val RATES_HZ = intArrayOf(50, 100, 200, 500)
 
+        /**
+         * Period, in milliseconds, of the refresh of the sample count while recording.
+         */
         private const val STATUS_PERIOD_MS = 500L
 
+        /**
+         * Sensor types recorded, mapped to the label each one has in the file.
+         */
         private val SENSOR_TYPES = mapOf(
             Sensor.TYPE_ACCELEROMETER to "ACCELEROMETER",
             Sensor.TYPE_GYROSCOPE to "GYROSCOPE",
