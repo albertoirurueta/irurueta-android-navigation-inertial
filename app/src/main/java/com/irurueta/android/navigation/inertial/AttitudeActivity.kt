@@ -496,7 +496,8 @@ class AttitudeActivity : AppCompatActivity() {
             rollDegrees = Math.toDegrees(eulerAngles[0]),
             pitchDegrees = Math.toDegrees(eulerAngles[1]),
             yawDegrees = Math.toDegrees(eulerAngles[2]),
-            headingAccuracyDegrees = headingAccuracy?.let { Math.toDegrees(it.toDouble()) },
+            // Android reports -1 when it cannot estimate it: hidden instead of shown as -57.3º
+            headingAccuracyDegrees = UncertaintyReadout.headingAccuracyDegrees(headingAccuracy),
             marginsDegrees = marginsDegrees,
             // the meter gives NaN until its first window is complete
             sampleRateHz = session.meter.rateHz.takeUnless { it.isNaN() },

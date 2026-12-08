@@ -26,6 +26,17 @@ import com.irurueta.android.navigation.inertial.processors.uncertainty.PositionC
 internal object UncertaintyReadout {
 
     /**
+     * Converts the heading accuracy reported by Android (`values[4]` of the rotation vector, in
+     * radians) into degrees for display. Android reports `-1` when it cannot estimate it, so any
+     * negative or non-finite value is treated as missing.
+     *
+     * @param headingAccuracy heading accuracy in radians as reported by Android, or `null`.
+     * @return heading accuracy in degrees, or `null` when there is none or it is unavailable.
+     */
+    fun headingAccuracyDegrees(headingAccuracy: Float?): Double? =
+        headingAccuracy?.takeIf { it.isFinite() && it >= 0.0f }?.let { Math.toDegrees(it.toDouble()) }
+
+    /**
      * Gets the semi-axes of the horizontal error ellipse of a position covariance.
      *
      * The 2x2 block of the first two axes (north and east for the local NED frame) is converted

@@ -187,12 +187,12 @@ class CovarianceTransformsTest {
     }
 
     @Test
-    fun nedToPoseSmallRotationJacobian_isProperRotation() {
+    fun nedToPoseJacobian_isProperRotation() {
         val random = Random(3)
         val m = DoubleArray(9)
         repeat(20) {
             val heading = (random.nextDouble() - 0.5) * 2.0 * Math.PI
-            CovarianceTransforms.nedToPoseSmallRotationJacobian(cos(heading), sin(heading), m)
+            CovarianceTransforms.nedToPoseJacobian(cos(heading), sin(heading), m)
 
             val det = m[0] * (m[4] * m[8] - m[5] * m[7]) -
                     m[1] * (m[3] * m[8] - m[5] * m[6]) +

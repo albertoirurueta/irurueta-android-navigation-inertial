@@ -999,14 +999,16 @@ class KalmanAbsoluteAttitudeProcessor(
      * `q_e` is half the angle), resolved in the body frame, together with a copy of
      * [bodyAttitude]. Nothing is allocated.
      * Quaternion, Euler angles and rotation vector covariances can be derived from the result.
-     * This is only available if [computeCovariances] is true and an attitude has been estimated.
+     * It is available as soon as an attitude has been estimated, whatever [computeCovariances]
+     * (which only controls the per-sample quaternion and Euler angles covariances), because the
+     * filter keeps its error covariance anyway.
      *
      * @param result instance where result will be stored (frame is set to
      * [AttitudeErrorFrame.BODY]).
      * @return true if result was stored, false otherwise.
      */
     fun getAttitudeErrorCovariance(result: AttitudeCovariance): Boolean {
-        if (!computeCovariances || !isInitialized) {
+        if (!isInitialized) {
             return false
         }
 
@@ -1632,13 +1634,16 @@ class KalmanAbsoluteAttitudeProcessor(
             internalAttitudeCovariance.setAttitude(bodyQ)
             internalAttitudeCovariance.setCovariance(kalmanErrorCovCorrected, 4.0)
             internalAttitudeCovariance.frame = AttitudeErrorFrame.BODY
-            internalAttitudeCovariance.getQuaternionCovariance(internalNedQCovariance)
-            symmetrize(internalNedQCovariance)
-
             if (computeEulerCovariance) {
-                internalAttitudeCovariance.getEulerAnglesCovariance(internalEulerCovariance)
+                internalAttitudeCovariance.getQuaternionAndEulerAnglesCovariance(
+                    internalNedQCovariance,
+                    internalEulerCovariance
+                )
                 symmetrize(internalEulerCovariance)
+            } else {
+                internalAttitudeCovariance.getQuaternionCovariance(internalNedQCovariance)
             }
+            symmetrize(internalNedQCovariance)
         }
 
         if (computeEulerAngles || computeEulerCovariance) {

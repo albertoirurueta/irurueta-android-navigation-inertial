@@ -54,8 +54,10 @@ enum class AttitudeErrorFrame {
  *   scaling is needed and [frame] is [AttitudeErrorFrame.NED].
  *
  * Instances are mutable and meant to be reused: setters and conversions copy data into
- * preallocated storage and never allocate on the sample path, except where documented
- * (the rotation vector Jacobian is allocated by the upstream quaternion implementation).
+ * preallocated storage. The quaternion covariance and the frame conversion never allocate; the
+ * Euler angles and rotation vector conversions call irurueta-geometry
+ * `Quaternion.toEulerAngles(angles, jacobian)` and `Quaternion.toRotationVector(result, jacobian)`,
+ * which allocate a few small arrays and matrices per call.
  * Instances are not thread safe.
  *
  * Singularities: Euler angles have gimbal lock at pitch ±90°, and the rotation vector is
@@ -235,6 +237,25 @@ class AttitudeCovariance {
     }
 
     /**
+     * Gets both the 4x4 quaternion covariance and the 3x3 Euler angles covariance, computing the
+     * quaternion covariance only once (cheaper than calling [getQuaternionCovariance] and
+     * [getEulerAnglesCovariance] one after the other).
+     *
+     * @param quaternionResult 4x4 matrix where the quaternion covariance is stored.
+     * @param eulerResult 3x3 matrix where the Euler angles covariance is stored.
+     * @throws IllegalArgumentException if a result matrix does not have the expected size.
+     */
+    @Throws(IllegalArgumentException::class)
+    fun getQuaternionAndEulerAnglesCovariance(quaternionResult: Matrix, eulerResult: Matrix) {
+        require(quaternionResult.rows == Q_SIZE && quaternionResult.columns == Q_SIZE)
+        require(eulerResult.rows == 3 && eulerResult.columns == 3)
+        computeQuaternionCovariance()
+        copyToMatrix(quaternionCov, Q_SIZE, Q_SIZE, quaternionResult)
+        propagateQuaternionToEuler()
+        copyToMatrix(angleCov, 3, 3, eulerResult)
+    }
+
+    /**
      * Gets the 3x3 covariance of the rotation vector (axis times angle, rad²) of [attitude],
      * using `Quaternion.toRotationVector(result, jacobian)`. Meaningless near a half turn. The
      * upstream implementation allocates its Jacobian.
@@ -326,6 +347,10 @@ class AttitudeCovariance {
 
     private fun computeEulerCovariance() {
         computeQuaternionCovariance()
+        propagateQuaternionToEuler()
+    }
+
+    private fun propagateQuaternionToEuler() {
         attitude.toEulerAngles(euler, eulerJacobian)
         matrixToArray(eulerJacobian, 3, Q_SIZE, eulerJacobianArray)
         CovarianceTransforms.propagate(

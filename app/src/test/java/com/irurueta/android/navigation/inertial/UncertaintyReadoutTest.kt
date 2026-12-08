@@ -29,6 +29,25 @@ import org.junit.Test
 class UncertaintyReadoutTest {
 
     @Test
+    fun headingAccuracyDegrees_validValue_isConvertedToDegrees() {
+        val degrees = UncertaintyReadout.headingAccuracyDegrees(0.1f)
+
+        assertNotNull(degrees)
+        assertEquals(Math.toDegrees(0.1f.toDouble()), requireNotNull(degrees), 1e-12)
+        assertEquals(0.0, requireNotNull(UncertaintyReadout.headingAccuracyDegrees(0.0f)), 0.0)
+    }
+
+    @Test
+    fun headingAccuracyDegrees_unavailableOrMissing_isNull() {
+        // Android reports -1 when it cannot estimate the heading accuracy
+        assertNull(UncertaintyReadout.headingAccuracyDegrees(-1.0f))
+        assertNull(UncertaintyReadout.headingAccuracyDegrees(-0.5f))
+        assertNull(UncertaintyReadout.headingAccuracyDegrees(Float.NaN))
+        assertNull(UncertaintyReadout.headingAccuracyDegrees(Float.POSITIVE_INFINITY))
+        assertNull(UncertaintyReadout.headingAccuracyDegrees(null))
+    }
+
+    @Test
     fun horizontalSemiAxes_diagonalCovariance_isFactorTimesStandardDeviations() {
         // north variance 4e-4 m² (σ = 2 cm), east variance 1e-4 m² (σ = 1 cm)
         val covariance = covariance(4e-4, 0.0, 0.0, 1e-4, 9e-4)

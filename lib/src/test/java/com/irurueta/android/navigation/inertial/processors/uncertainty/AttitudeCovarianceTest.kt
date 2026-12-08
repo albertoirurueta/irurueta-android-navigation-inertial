@@ -247,6 +247,36 @@ class AttitudeCovarianceTest {
     }
 
     @Test
+    fun getQuaternionAndEulerAnglesCovariance_matchesSeparateGetters() {
+        for (frame in AttitudeErrorFrame.values()) {
+            val covariance = randomCovariance(Random(8), unitQuaternion(0.9, 0.2, -0.3, 0.1))
+            covariance.frame = frame
+            val quaternion = Matrix(4, 4)
+            val euler = Matrix(3, 3)
+            covariance.getQuaternionAndEulerAnglesCovariance(quaternion, euler)
+
+            val expectedQuaternion = Matrix(4, 4)
+            val expectedEuler = Matrix(3, 3)
+            covariance.getQuaternionCovariance(expectedQuaternion)
+            covariance.getEulerAnglesCovariance(expectedEuler)
+
+            assertMatricesClose(expectedQuaternion, quaternion, 0.0)
+            assertMatricesClose(expectedEuler, euler, 0.0)
+        }
+    }
+
+    @Test
+    fun getQuaternionAndEulerAnglesCovariance_withWrongSize_throws() {
+        val covariance = AttitudeCovariance()
+        assertThrows(IllegalArgumentException::class.java) {
+            covariance.getQuaternionAndEulerAnglesCovariance(Matrix(3, 3), Matrix(3, 3))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            covariance.getQuaternionAndEulerAnglesCovariance(Matrix(4, 4), Matrix(4, 4))
+        }
+    }
+
+    @Test
     fun getRotationVectorCovariance_matchesFiniteDifferences() {
         val covariance = randomCovariance(Random(7), unitQuaternion(0.9, 0.2, -0.3, 0.1))
         val result = Matrix(3, 3)
@@ -417,12 +447,14 @@ class AttitudeCovarianceTest {
     }
 
     private fun assertMatricesClose(expected: Matrix, actual: Matrix, relTol: Double) {
+        assertEquals(expected.rows, actual.rows)
+        assertEquals(expected.columns, actual.columns)
         var scale = 0.0
-        for (i in 0 until 3) {
+        for (i in 0 until expected.rows) {
             scale = maxOf(scale, abs(expected.getElementAt(i, i)))
         }
-        for (i in 0 until 3) {
-            for (j in 0 until 3) {
+        for (i in 0 until expected.rows) {
+            for (j in 0 until expected.columns) {
                 assertEquals(
                     expected.getElementAt(i, j), actual.getElementAt(i, j), relTol * scale
                 )

@@ -105,6 +105,10 @@ object CovarianceTransforms {
      * translation published by `LocalPoseProcessor`: `x = -s·dn + c·de`, `y = c·dn + s·de`,
      * `z = -dd`, where `c` and `s` are the cosine and sine of the start heading.
      *
+     * Its determinant is +1 (`(-s·s - c·c)·(-1) = 1`), so it is a proper rotation of the frame: a
+     * small rotation vector resolved in local NED is mapped to the pose frame by the same matrix,
+     * without the extra sign a reflection would require for an axial vector.
+     *
      * @param cosHeading cosine of the start heading.
      * @param sinHeading sine of the start heading.
      * @param result array of at least 9 elements where the row-major Jacobian is stored.
@@ -122,29 +126,6 @@ object CovarianceTransforms {
         result[6] = 0.0
         result[7] = 0.0
         result[8] = -1.0
-    }
-
-    /**
-     * Gets the 3x3 matrix that maps a small rotation vector resolved in local NED to the same
-     * rotation vector resolved in the published pose frame.
-     *
-     * The matrix is the same as [nedToPoseJacobian]. Its determinant is +1
-     * (`(-s·s - c·c)·(-1) = 1`), so it is a proper rotation of the frame and an axial vector
-     * (rotation vector) transforms with it directly, without the extra sign a reflection would
-     * require.
-     *
-     * @param cosHeading cosine of the start heading.
-     * @param sinHeading sine of the start heading.
-     * @param result array of at least 9 elements where the row-major matrix is stored.
-     * @throws IllegalArgumentException if result is too small.
-     */
-    @Throws(IllegalArgumentException::class)
-    fun nedToPoseSmallRotationJacobian(
-        cosHeading: Double,
-        sinHeading: Double,
-        result: DoubleArray
-    ) {
-        nedToPoseJacobian(cosHeading, sinHeading, result)
     }
 
     /**

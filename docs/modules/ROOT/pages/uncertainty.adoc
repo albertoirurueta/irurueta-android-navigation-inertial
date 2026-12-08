@@ -67,7 +67,9 @@ flowchart LR
 
 `AttitudeCovariance` and `PositionCovariance` are mutable value classes. An estimator fills reused instances and the
 caller gets the result by passing its own object (`getX(result)` returns `false` when the output is off or not yet
-available), so nothing is allocated on the sample path. The factors of `ConfidenceFactor` are computed once, when
+available), so nothing is allocated on the sample path. Only the conversions to Euler angles and to the rotation
+vector allocate, inside irurueta-geometry (`Quaternion.toEulerAngles` and `Quaternion.toRotationVector` with a
+Jacobian create a few small arrays per call), so call the margin getters at display rate. The factors of `ConfidenceFactor` are computed once, when
 `errorMarginConfidence` is set, never per sample.
 
 == Attitude
@@ -222,8 +224,27 @@ val ellipsoid = position.toAccuracy3D(estimator.errorMarginFactor3d)  // allocat
 Besides those, `getAttitudeCovariance`, `getAttitudeErrorMargins` (Kalman source), `getFilterAttitudeCovariance`
 (the 3x3 attitude block of the pose filter, in NED, see <<limits>>) and `headingAccuracy`. The getters read under the
 estimator lock and return `false` when the feature is off or unavailable (for example `ECEF` without an initial
-location, or an attitude getter with a source that has no covariance). Enabling `estimateAttitudeCovariance` is what
-makes the internal Kalman attitude processor compute its covariance, so the extra work is paid only when asked.
+location, or an attitude getter with a source that has no covariance). Enabling `estimateAttitudeCovariance` adds no
+work per sample: the Kalman filter keeps its error covariance anyway, and it is only copied when the listener is set
+or a getter is called.
+
+[[pose-attitude-frame]]
+*Frame of the 6DoF attitude covariance.* `getAttitudeCovariance` and the `attitudeCovariance` argument of the listener
+give the Kalman attitude covariance in the body frame (`AttitudeErrorFrame.BODY`), the frame in which that filter
+estimates its error, with a copy of the Kalman attitude. Issue #51 had proposed delivering it as NED small angles. It is
+kept in the body frame, so no conversion is paid per sample when the caller does not need one. A caller that wants NED
+converts it once with `AttitudeCovariance.toFrame(AttitudeErrorFrame.NED, result)`
+(`Σ_n = C Σ_b Cᵀ`, see the Attitude section above). The roll, pitch and yaw margins do not depend on that choice: they are derived
+from the attitude itself.
+
+[source,kotlin]
+----
+val bodyFrame = AttitudeCovariance()
+val nedFrame = AttitudeCovariance()
+if (estimator.getAttitudeCovariance(bodyFrame)) {
+    bodyFrame.toFrame(AttitudeErrorFrame.NED, nedFrame)
+}
+----
 
 The sample app shows these figures on its pose and attitude screens; see xref:sample-app.adoc[Sample app].
 

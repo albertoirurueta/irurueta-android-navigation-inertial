@@ -355,7 +355,7 @@ class KalmanAbsoluteAttitudeProcessorTest {
     }
 
     @Test
-    fun getAttitudeErrorCovariance_whenCovariancesDisabled_returnsFalse() {
+    fun getAttitudeErrorCovariance_whenCovariancesDisabled_stillReturnsFilterCovariance() {
         val processor = KalmanAbsoluteAttitudeProcessor(computeCovariances = false)
         val samples = SensorStreamSimulator.simulate(Trajectories.staticFlat(0.5), 50)
         for (sample in samples) {
@@ -363,10 +363,18 @@ class KalmanAbsoluteAttitudeProcessorTest {
         }
         assertTrue(processor.isInitialized)
 
+        // the filter keeps its error covariance whatever computeCovariances
         val result = AttitudeCovariance()
-        result.covariance.fill(7.0)
-        assertFalse(processor.getAttitudeErrorCovariance(result))
-        assertEquals(7.0, result.covariance[0], 0.0)
+        assertTrue(processor.getAttitudeErrorCovariance(result))
+        assertEquals(AttitudeErrorFrame.BODY, result.frame)
+        val p = processor.kalmanErrorCovariance
+        for (i in 0 until 3) {
+            for (j in 0 until 3) {
+                assertEquals(4.0 * p.getElementAt(i, j), result.covariance[i * 3 + j], 0.0)
+            }
+        }
+        // the per-sample quaternion covariance is still not published
+        assertNull(processor.nedAttitudeCovariance)
     }
 
     @Test

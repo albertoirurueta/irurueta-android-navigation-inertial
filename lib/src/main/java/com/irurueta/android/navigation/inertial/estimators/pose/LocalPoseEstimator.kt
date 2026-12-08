@@ -450,18 +450,13 @@ class LocalPoseEstimator(
     /**
      * Indicates whether the covariance of the attitude must be estimated (default `false`). It
      * is only available with [AttitudeSource.KALMAN], the other sources have no statistical model
-     * for the attitude (the rotation vector one only reports [headingAccuracy]). Enabling it
-     * switches on the covariance computation of the Kalman attitude filter, so its cost is only
-     * paid when requested. Euler angles are derived from the covariance on request.
+     * for the attitude (the rotation vector one only reports [headingAccuracy]). It adds no work
+     * per sample: the Kalman filter keeps its error covariance anyway, and the covariance is only
+     * copied when [uncertaintyListener] is set or a getter is called. Euler angles are derived
+     * from it on request.
      */
     @Volatile
     var estimateAttitudeCovariance: Boolean = false
-        set(value) {
-            synchronized(lock) {
-                field = value
-                kalmanProcessor?.computeCovariances = value
-            }
-        }
 
     /**
      * Indicates whether the covariance of the position must be estimated (default `false`). It
@@ -725,7 +720,7 @@ class LocalPoseEstimator(
                 useMagnetometer = useMagnetometer,
                 computeExternalAcceleration = false,
                 computeEulerAngles = false,
-                computeCovariances = estimateAttitudeCovariance,
+                computeCovariances = false,
                 computeEulerAnglesCovariance = false
             )
             if (useMagnetometer) {
@@ -1025,7 +1020,14 @@ class LocalPoseEstimator(
 
     /**
      * Gets the covariance of the small rotation error of the attitude estimated by the Kalman
-     * filter (full angle in rad², resolved in the body frame) together with that attitude.
+     * filter (full angle in rad², resolved in the body frame,
+     * [com.irurueta.android.navigation.inertial.processors.uncertainty.AttitudeErrorFrame.BODY])
+     * together with that attitude.
+     *
+     * The body frame is the one in which the Kalman filter estimates its error, so no conversion
+     * is paid when the caller does not need one; convert it to NED once with
+     * [AttitudeCovariance.toFrame] (`Σ_n = C Σ_b Cᵀ`). The roll, pitch and yaw margins of
+     * [getAttitudeErrorMargins] do not depend on the frame.
      *
      * @param result instance where the covariance will be stored. It is left untouched when this
      * method returns `false`.
@@ -1423,9 +1425,9 @@ class LocalPoseEstimator(
          * @param estimator pose estimator that raised this event.
          * @param timestamp time in nanoseconds of the pose, as in
          * [OnPoseAvailableListener.onPoseAvailable].
-         * @param attitudeCovariance covariance of the attitude (body frame) of the Kalman
-         * source, or `null` when [estimateAttitudeCovariance] is `false` or the source is not
-         * [AttitudeSource.KALMAN]. The instance is reused: copy it if it must outlive the call.
+         * @param attitudeCovariance covariance of the attitude of the Kalman source, in the body
+         * frame (convert it with [AttitudeCovariance.toFrame] for NED), or `null` when
+         * [estimateAttitudeCovariance] is `false` or the source is not [AttitudeSource.KALMAN]. The instance is reused: copy it if it must outlive the call.
          * @param positionCovariance covariance of the position in the local NED frame
          * ([PositionFrame.LOCAL_NED]), or `null` when [estimatePositionCovariance] is `false` or
          * the drift filter is disabled. The instance is reused: copy it if it must outlive the

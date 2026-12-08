@@ -694,8 +694,10 @@ class LocalPoseEstimatorActivity : AppCompatActivity() {
             positionMargins = positionMargins,
             horizontalSemiAxes = horizontalSemiAxes,
             attitudeMarginsDegrees = attitudeMarginsDegrees,
-            headingAccuracyDegrees = estimator.headingAccuracy
-                ?.let { Math.toDegrees(it.toDouble()) },
+            // Android reports -1 when it cannot estimate it: hidden instead of shown as -57.3º
+            headingAccuracyDegrees = UncertaintyReadout.headingAccuracyDegrees(
+                estimator.headingAccuracy
+            ),
             // the meter gives NaN until its first window is complete
             sampleRateHz = session.meter.rateHz.takeUnless { it.isNaN() },
             velocityX = velocity[0],

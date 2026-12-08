@@ -1901,7 +1901,7 @@ class LocalPoseEstimatorTest {
     }
 
     @Test
-    fun estimateAttitudeCovariance_whenChanged_togglesKalmanProcessor() {
+    fun estimateAttitudeCovariance_whenChanged_addsNoPerSampleWork() {
         val estimator = LocalPoseEstimator(context, attitudeSource = AttitudeSource.KALMAN)
         val kalman = requireNotNull(estimator.kalmanProcessor())
         assertFalse(kalman.computeCovariances)
@@ -1909,11 +1909,13 @@ class LocalPoseEstimatorTest {
 
         estimator.estimateAttitudeCovariance = true
 
+        // the per-sample quaternion covariance stays off: the getters read the filter covariance
         assertTrue(estimator.estimateAttitudeCovariance)
-        assertTrue(kalman.computeCovariances)
+        assertFalse(kalman.computeCovariances)
         assertFalse(kalman.computeEulerAnglesCovariance)
 
         estimator.estimateAttitudeCovariance = false
+        assertFalse(estimator.estimateAttitudeCovariance)
         assertFalse(kalman.computeCovariances)
 
         // other sources have no Kalman processor and the flag is simply stored

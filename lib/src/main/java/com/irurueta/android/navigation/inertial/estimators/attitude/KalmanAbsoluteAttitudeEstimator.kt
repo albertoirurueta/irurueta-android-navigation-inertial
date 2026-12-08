@@ -170,7 +170,8 @@ class KalmanAbsoluteAttitudeEstimator(
 
     /**
      * Lock that protects the processor state, so that the getters of covariances and margins
-     * (that can be called from any thread) never read it while a sample is being processed.
+     * (that can be called from any thread) never read it while a sample is being processed, the
+     * processor is reset on [start] or its measurement corrector is replaced by [calibration].
      */
     private val lock = Any()
 
@@ -288,7 +289,7 @@ class KalmanAbsoluteAttitudeEstimator(
             )
             field = value
             val corrector = value?.toMeasurementCorrector()
-            processor.measurementCorrector = corrector
+            synchronized(lock) { processor.measurementCorrector = corrector }
         }
 
     /**
@@ -344,7 +345,9 @@ class KalmanAbsoluteAttitudeEstimator(
     /**
      * Gets the error margins of the roll, pitch and yaw angles (in radians), computed as
      * [errorMarginFactor] times the standard deviation of each angle, derived with a first order
-     * Jacobian from the attitude covariance. Nothing is allocated.
+     * Jacobian from the attitude covariance. The Euler angles Jacobian is computed by
+     * irurueta-geometry `Quaternion.toEulerAngles(angles, jacobian)`, which allocates a few small
+     * arrays per call, so call it at display rate rather than per sample.
      *
      * @param result array of at least 3 elements where roll, pitch and yaw margins will be
      * stored. It is left untouched when this method returns false.
@@ -371,7 +374,9 @@ class KalmanAbsoluteAttitudeEstimator(
     /**
      * Gets the error margins of the components of the rotation vector (axis times angle, in
      * radians) of the current attitude, computed as [errorMarginFactor] times the standard
-     * deviation of each component. Nothing is allocated.
+     * deviation of each component. The rotation vector Jacobian is computed by irurueta-geometry
+     * `Quaternion.toRotationVector(result, jacobian)`, which allocates several small matrices per
+     * call, so call it at display rate rather than per sample.
      *
      * @param result array of at least 3 elements where the margins will be stored. It is left
      * untouched when this method returns false.
@@ -428,7 +433,7 @@ class KalmanAbsoluteAttitudeEstimator(
      * Resets estimator state.
      */
     private fun reset() {
-        processor.reset()
+        synchronized(lock) { processor.reset() }
     }
 
     /**

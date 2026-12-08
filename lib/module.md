@@ -129,7 +129,8 @@ NED frame) and derives the quaternion, Euler angle and rotation vector covarianc
 and builds the error ellipse and ellipsoid on request. `ConfidenceFactor` converts a confidence level into the
 per-axis (normal) or joint (chi-square) standard deviation factor, and `CovarianceTransforms` has the
 allocation-free `J Σ Jᵀ` propagation and the frame Jacobians. Everything is pure code with no sensor access,
-and the instances are reused so nothing is allocated per sample.
+and the instances are reused so nothing is allocated per sample (the Euler angles and rotation vector conversions
+allocate inside irurueta-geometry, so their margin getters are meant for display rate).
 
 See the "Uncertainty of attitude and position" page (`uncertainty.adoc`) of the documentation site.
 
