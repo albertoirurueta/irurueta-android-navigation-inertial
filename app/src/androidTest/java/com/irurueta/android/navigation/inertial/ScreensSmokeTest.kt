@@ -45,6 +45,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -75,8 +76,26 @@ class ScreensSmokeTest {
     val composeRule = createEmptyComposeRule()
 
     /**
+     * Acknowledges the system "Viewing full screen" confirmation before any screen is launched.
+     *
+     * The attitude and pose screens are immersive (they hide the system bars, see
+     * [SystemBarInsets.hideSystemBars]). The first time an app hides the system bars, Android
+     * shows that confirmation in its own window (`ImmersiveModeConfirmation`), which takes the
+     * window focus until the user presses "Got it". Espresso waits for the activity window to have
+     * focus, so on a fresh device or emulator (as in CI) both tests failed with
+     * `RootViewWithoutFocusException`. Writing `confirmed` to the secure setting
+     * `immersive_mode_confirmations` (allowed for the shell user) marks the confirmation as seen,
+     * as a user would after the first launch; the app itself is unchanged.
+     */
+    @Before
+    fun acknowledgeImmersiveModeConfirmation() {
+        UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+            .executeShellCommand("settings put secure immersive_mode_confirmations confirmed")
+    }
+
+    /**
      * The launcher screen shows the buttons that open the other four screens, and the first one
-     * is completely displayed below the title bar.
+     * is completely displayed below the status bar.
      *
      * The second part reproduces issue #49 on API 35 and later, where the app (target SDK 37) is
      * drawn edge to edge: without the inset padding of [SystemBarInsets] the status bar covers the
