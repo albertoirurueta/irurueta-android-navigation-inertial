@@ -178,9 +178,13 @@ interface StaticIntervalWithMeasurementGeneratorCalibrator<C : StaticIntervalWit
      *
      * This raw value is variance based, like the base noise level it is compared with: the norm of the
      * per-axis variances, `sqrt(varX^2 + varY^2 + varZ^2)`, over the initial static samples (in the
-     * squared sensor unit, e.g. (m/s^2)^2 for acceleration). It defaults to
-     * `TriadStaticIntervalDetector.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD` (`Double.MAX_VALUE`),
-     * i.e. no limit.
+     * squared sensor unit). Static intervals are always detected from the accelerometer, so it is
+     * in (m/s^2)^2 for every calibrator, including the gyroscope and magnetometer ones. It defaults
+     * to [BaseStaticIntervalWithMeasurementGeneratorCalibrator.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD],
+     * (0.1 m/s^2)^2: without a limit (`Double.MAX_VALUE`, the upstream default) a device that moves
+     * from the start of the initialization is not detected, because the sudden-movement check
+     * compares each window with noise that already contains the motion; the still/moving threshold
+     * then derived from that noise is never crossed and no measurement is generated.
      *
      * @throws IllegalArgumentException if provided value is zero or negative.
      * @throws IllegalStateException if calibrator is currently running.
@@ -193,8 +197,7 @@ interface StaticIntervalWithMeasurementGeneratorCalibrator<C : StaticIntervalWit
      * exceeds this threshold when initialization completes.
      *
      * The measurement is the square root of the raw `baseNoiseLevelAbsoluteThreshold`, expressed in
-     * the sensor unit (for example m/s^2 for acceleration), so by default it reads
-     * `sqrt(Double.MAX_VALUE)`.
+     * m/s^2, so by default it reads 0.1 m/s^2.
      * Setting it stores the square of the provided value as the raw threshold.
      *
      * @throws IllegalArgumentException if provided value is zero or negative.
@@ -208,8 +211,7 @@ interface StaticIntervalWithMeasurementGeneratorCalibrator<C : StaticIntervalWit
      * exceeds this threshold when initialization completes.
      *
      * The measurement is the square root of the raw `baseNoiseLevelAbsoluteThreshold`, expressed in
-     * the sensor unit (for example m/s^2 for acceleration), so by default it reads
-     * `sqrt(Double.MAX_VALUE)`.
+     * m/s^2, so by default it reads 0.1 m/s^2.
      *
      * @param result instance where result will be stored.
      */

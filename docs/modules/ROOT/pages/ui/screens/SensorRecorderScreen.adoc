@@ -10,6 +10,11 @@ the file format.
 
 Reached from the *Sensor Recorder* button of `MainActivity` (see xref:ui/navigation.adoc[Navigation flows]).
 
+The screen has no title bar (it shows its own title), and the content starts below the status bar: `SensorRecorderActivity` pads
+its content view by the system-bar, display-cutout and keyboard insets (`SystemBarInsets`), so on Android 15 (API 35)
+and later neither the status bar nor the navigation bar covers the screen, and the file-name field stays above the keyboard while it is edited. See
+xref:sample-app.adoc#edge-to-edge[Edge-to-edge and system bars].
+
 == Inputs
 
 [cols="2,2,4",options="header"]

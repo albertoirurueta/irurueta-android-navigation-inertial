@@ -225,7 +225,7 @@ class StaticIntervalAccelerometerCalibrator private constructor(
      */
     private val generatorInitializationStartedListener =
         SingleSensorCalibrationMeasurementGenerator.OnInitializationStartedListener<AccelerometerMeasurementGenerator> {
-            initializationStartedListener?.onInitializationStarted(this@StaticIntervalAccelerometerCalibrator)
+            this@StaticIntervalAccelerometerCalibrator.initializationStartedListener?.onInitializationStarted(this@StaticIntervalAccelerometerCalibrator)
         }
 
     /**
@@ -237,7 +237,7 @@ class StaticIntervalAccelerometerCalibrator private constructor(
             if (isGravityNormEstimated) {
                 gravityNorm = gravityNormEstimator.averageNorm
             }
-            initializationCompletedListener?.onInitializationCompleted(
+            this@StaticIntervalAccelerometerCalibrator.initializationCompletedListener?.onInitializationCompleted(
                 this@StaticIntervalAccelerometerCalibrator
             )
         }
@@ -248,7 +248,7 @@ class StaticIntervalAccelerometerCalibrator private constructor(
     private val generatorErrorListener =
         SingleSensorCalibrationMeasurementGenerator.OnErrorListener<AccelerometerMeasurementGenerator> { _, reason ->
             stop()
-            errorListener?.onError(
+            this@StaticIntervalAccelerometerCalibrator.errorListener?.onError(
                 this@StaticIntervalAccelerometerCalibrator,
                 CalibratorErrorReason.mapErrorReason(reason)
             )
@@ -259,7 +259,7 @@ class StaticIntervalAccelerometerCalibrator private constructor(
      */
     private val generatorStaticIntervalDetectedListener =
         SingleSensorCalibrationMeasurementGenerator.OnStaticIntervalDetectedListener<AccelerometerMeasurementGenerator> {
-            staticIntervalDetectedListener?.onStaticIntervalDetected(this@StaticIntervalAccelerometerCalibrator)
+            this@StaticIntervalAccelerometerCalibrator.staticIntervalDetectedListener?.onStaticIntervalDetected(this@StaticIntervalAccelerometerCalibrator)
         }
 
     /**
@@ -267,7 +267,7 @@ class StaticIntervalAccelerometerCalibrator private constructor(
      */
     private val generatorDynamicIntervalDetectedListener =
         SingleSensorCalibrationMeasurementGenerator.OnDynamicIntervalDetectedListener<AccelerometerMeasurementGenerator> {
-            dynamicIntervalDetectedListener?.onDynamicIntervalDetected(this@StaticIntervalAccelerometerCalibrator)
+            this@StaticIntervalAccelerometerCalibrator.dynamicIntervalDetectedListener?.onDynamicIntervalDetected(this@StaticIntervalAccelerometerCalibrator)
         }
 
     /**
@@ -275,7 +275,7 @@ class StaticIntervalAccelerometerCalibrator private constructor(
      */
     private val generatorStaticIntervalSkippedListener =
         SingleSensorCalibrationMeasurementGenerator.OnStaticIntervalSkippedListener<AccelerometerMeasurementGenerator> {
-            staticIntervalSkippedListener?.onStaticIntervalSkipped(this@StaticIntervalAccelerometerCalibrator)
+            this@StaticIntervalAccelerometerCalibrator.staticIntervalSkippedListener?.onStaticIntervalSkipped(this@StaticIntervalAccelerometerCalibrator)
         }
 
     /**
@@ -283,7 +283,7 @@ class StaticIntervalAccelerometerCalibrator private constructor(
      */
     private val generatorDynamicIntervalSkippedListener =
         SingleSensorCalibrationMeasurementGenerator.OnDynamicIntervalSkippedListener<AccelerometerMeasurementGenerator> {
-            dynamicIntervalSkippedListener?.onDynamicIntervalSkipped(this@StaticIntervalAccelerometerCalibrator)
+            this@StaticIntervalAccelerometerCalibrator.dynamicIntervalSkippedListener?.onDynamicIntervalSkipped(this@StaticIntervalAccelerometerCalibrator)
         }
 
     /**
@@ -296,7 +296,7 @@ class StaticIntervalAccelerometerCalibrator private constructor(
             val reqMeasurements = requiredMeasurements.coerceAtLeast(minimumRequiredMeasurements)
             val measurementsSize = accelerometerMeasurements.size
 
-            generatedAccelerometerMeasurementListener?.onGeneratedAccelerometerMeasurement(
+            this@StaticIntervalAccelerometerCalibrator.generatedAccelerometerMeasurementListener?.onGeneratedAccelerometerMeasurement(
                 this@StaticIntervalAccelerometerCalibrator,
                 measurement,
                 measurementsSize,
@@ -338,7 +338,7 @@ class StaticIntervalAccelerometerCalibrator private constructor(
     private val gravityNormUnreliableListener =
         AccumulatedMeasurementEstimator.OnUnreliableListener<GravityNormEstimator> {
             accelerometerResultUnreliable = true
-            unreliableGravityNormEstimationListener?.onUnreliableGravityEstimation(this@StaticIntervalAccelerometerCalibrator)
+            this@StaticIntervalAccelerometerCalibrator.unreliableGravityNormEstimationListener?.onUnreliableGravityEstimation(this@StaticIntervalAccelerometerCalibrator)
         }
 
     /**
@@ -361,6 +361,8 @@ class StaticIntervalAccelerometerCalibrator private constructor(
     init {
         generator.initialBiasSeeder = initialBiasSeeder
         initialBiasSeeder.isLocked = { running }
+        // detect motion during the whole initialization (disabled upstream by default)
+        generator.baseNoiseLevelAbsoluteThreshold = DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD
     }
 
     /**

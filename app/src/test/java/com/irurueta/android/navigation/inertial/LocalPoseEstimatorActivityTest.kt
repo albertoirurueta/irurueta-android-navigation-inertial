@@ -16,6 +16,7 @@
 
 package com.irurueta.android.navigation.inertial
 
+import android.graphics.Color
 import android.location.Location
 import android.os.Looper
 import android.view.View
@@ -24,6 +25,9 @@ import android.widget.RadioButton
 import android.widget.RadioGroup
 import android.widget.TextView
 import androidx.appcompat.widget.SwitchCompat
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.irurueta.android.gl.cube.CubeTextureView
 import com.irurueta.android.glutils.CameraToOpenGlHelper
 import com.irurueta.android.navigation.inertial.app.R
@@ -63,8 +67,9 @@ import kotlin.math.hypot
  * is stored, so the calibration switch is visible). Each state is captured in LTR/RTL and
  * light/dark as
  * `.ui-screenshots/screen/LocalPoseEstimatorActivity/<state>--<direction>--<theme>.png`. The two
- * OpenGL views have no surface under Robolectric, so the captures show the text and the controls
- * over an empty scene region.
+ * OpenGL views have no surface under Robolectric and would paint the scene region white, so they
+ * are hidden while capturing: the captures show the text and the controls over the dark window
+ * background of the screen, which is also the clear colour of both renderers.
  *
  * Accessibility level is `report` (see `.ui-quality.yml`): findings are printed as `A11Y|...`
  * lines and never fail the test.
@@ -293,6 +298,26 @@ class LocalPoseEstimatorActivityTest {
         controller.resume()
 
         assertNotNull(checkNotNull(activity.poseEstimator).initialLocation)
+    }
+
+    @Test
+    fun launch_bothRenderersAreDark_andTheOverlayTextIsLight_inTheLightTheme() {
+        val activity = launch().get()
+
+        // the cube renderer clears to the scene background instead of the (light) window
+        assertEquals(
+            PoseSceneRenderer.CLEAR_COLOR_ARGB,
+            activity.findViewById<CubeTextureView>(R.id.cube).clearColor
+        )
+        // the window is dark too, before the first frame of either renderer
+        assertEquals(
+            PoseSceneRenderer.CLEAR_COLOR_ARGB,
+            (activity.window.decorView.background as android.graphics.drawable.ColorDrawable).color
+        )
+        // light text over the dark renderers, whatever the app theme
+        val textColor = activity.findViewById<TextView>(R.id.roll).currentTextColor
+        assertTrue(Color.luminance(textColor) > 0.5f)
+        assertTrue(Color.luminance(PoseSceneRenderer.CLEAR_COLOR_ARGB) < 0.1f)
     }
 
     @Test
@@ -748,16 +773,44 @@ class LocalPoseEstimatorActivityTest {
     }
 
     @Test
+    fun content_paddingFollowsDispatchedSystemBarInsets() {
+        val activity = launch().get()
+        val content = activity.findViewById<View>(android.R.id.content)
+
+        ViewCompat.dispatchApplyWindowInsets(
+            content,
+            WindowInsetsCompat.Builder()
+                .setInsets(WindowInsetsCompat.Type.systemBars(), Insets.of(30, 120, 30, 60))
+                .build()
+        )
+
+        assertEquals(
+            listOf(30, 120, 30, 60),
+            listOf(
+                content.paddingLeft, content.paddingTop, content.paddingRight,
+                content.paddingBottom
+            )
+        )
+    }
+
+    @Test
     fun capture_everyStateDirectionAndTheme() {
         for (state in STATES) {
             for (rtl in listOf(false, true)) {
                 for (dark in listOf(false, true)) {
                     val activity = launchState(state, rtl, dark)
+                    val glViews = listOf<View>(
+                        activity.findViewById(R.id.scene),
+                        activity.findViewById(R.id.cube)
+                    )
+                    val visibilities = glViews.map { it.visibility }
+                    glViews.forEach { it.visibility = View.INVISIBLE }
 
                     val file = UiScreenshots.capture(
                         activity.window.decorView, "screen", "LocalPoseEstimatorActivity", state,
                         if (rtl) "rtl" else "ltr", if (dark) "dark" else "light"
                     )
+                    glViews.zip(visibilities).forEach { (view, visibility) -> view.visibility = visibility }
 
                     assertTrue(file.exists() && file.length() > 0)
                     val expectedDirection =

@@ -106,10 +106,55 @@ enum class CalibratorPhase {
 }
 
 /**
+ * Step of a running calibration, shown by the "Calibrate" region to tell the user what to do.
+ *
+ * The calibrator first measures the sensor noise at rest ([INITIALIZING]); after that the user
+ * moves the device into several different positions and holds each one still. A position is
+ * counted when the device moves away from it, so the steps alternate between [STILL] and
+ * [MOVING] until enough positions are recorded and the calibrator solves ([SOLVING]).
+ */
+enum class CalibrationStep {
+    /** The calibrator measures the noise at rest: keep the device completely still. */
+    INITIALIZING,
+
+    /**
+     * Initialization is done and the device has not moved yet: move the device to a new
+     * position and hold it still. The library reports the device as still right after
+     * initialization; the step stays here until the first movement.
+     */
+    WAITING_FOR_POSITION,
+
+    /** The device is moving between positions. */
+    MOVING,
+
+    /** The device is holding a position; it is counted when the device moves away. */
+    STILL,
+
+    /** Enough positions were recorded and the calibrator is solving the calibration. */
+    SOLVING
+}
+
+/**
  * State rendered by [CalibrationExperimentScreen].
  *
  * @property calibratorPhase phase of the calibrator.
  * @property calibratorError reason of the calibrator failure, or null.
+ * @property calibrationStep step of the running calibration, meaningful while [calibratorPhase]
+ * is [CalibratorPhase.RUNNING].
+ * @property initializationProgress fraction of the initialization at rest completed, from 0 to 1.
+ * @property measurementsFound number of positions recorded so far.
+ * @property measurementsRequired number of positions required to solve the calibration, zero
+ * while unknown.
+ * @property lastPositionSkipped true when the last still interval was too short to be counted
+ * as a position. It stays set until the next position is recorded, so the note is still shown
+ * once the device is held still again.
+ * @property lastPositionRecorded true when a position was recorded and no new still interval has
+ * started since. The library records a position when the device starts moving away from it, so
+ * the moving step shows that the position was recorded instead of the generic moving text.
+ * @property resultSummary calibration result in memory (solved or restored), in device axes, or
+ * null when there is none. It is the one the library variant of the experiment uses.
+ * @property resultSaved true when the result in memory is the one stored in app storage (it was
+ * saved or restored), false when it is a new result that has not been saved.
  * @property hasResult true when a calibration result is in memory and can be saved or used.
  * @property hasSavedResult true when a calibration result is stored in app storage.
  * @property storageError reason why the result could not be saved or restored, or null.
@@ -122,6 +167,14 @@ enum class CalibratorPhase {
 data class CalibrationExperimentUiState(
     val calibratorPhase: CalibratorPhase = CalibratorPhase.IDLE,
     val calibratorError: String? = null,
+    val calibrationStep: CalibrationStep = CalibrationStep.INITIALIZING,
+    val initializationProgress: Float = 0f,
+    val measurementsFound: Int = 0,
+    val measurementsRequired: Int = 0,
+    val lastPositionSkipped: Boolean = false,
+    val lastPositionRecorded: Boolean = false,
+    val resultSummary: CalibrationResultSummary? = null,
+    val resultSaved: Boolean = false,
     val hasResult: Boolean = false,
     val hasSavedResult: Boolean = false,
     val storageError: String? = null,
@@ -171,22 +224,94 @@ interface CalibrationRunner {
     fun stop()
 
     /**
-     * Receives the outcome of a calibration.
+     * Receives the progress and the outcome of a calibration.
+     *
+     * Every method, including [onCompleted] and [onError], is called on the main thread, so an
+     * implementation can update UI state directly. The progress methods have empty default
+     * bodies, so an implementation only overrides the events it needs.
      */
     interface Listener {
         /**
-         * Called when the calibration is solved.
+         * Called on the main thread when the calibration is solved.
          *
          * @param result solved calibration.
          */
         fun onCompleted(result: CalibrationResult)
 
         /**
-         * Called when the calibrator fails.
+         * Called on the main thread when the calibrator fails.
          *
          * @param reason description of the failure.
          */
         fun onError(reason: String)
+
+        /**
+         * Called on the main thread when the calibrator starts measuring the noise at rest.
+         * The device must stay completely still until [onInitialized].
+         */
+        fun onInitializing() {
+            // optional event
+        }
+
+        /**
+         * Called on the main thread, periodically during initialization, with the number of
+         * samples processed so far.
+         *
+         * @param processed number of samples processed so far.
+         * @param total number of samples needed to finish the initialization.
+         */
+        fun onInitializationProgress(processed: Int, total: Int) {
+            // optional event
+        }
+
+        /**
+         * Called on the main thread when the initialization at rest finishes. From then on the
+         * device must be moved into several different positions, holding each one still.
+         */
+        fun onInitialized() {
+            // optional event
+        }
+
+        /**
+         * Called on the main thread when the device becomes still.
+         */
+        fun onStill() {
+            // optional event
+        }
+
+        /**
+         * Called on the main thread when the device starts moving.
+         */
+        fun onMoving() {
+            // optional event
+        }
+
+        /**
+         * Called on the main thread when the still interval just left was too short to be
+         * counted as a position.
+         */
+        fun onPositionSkipped() {
+            // optional event
+        }
+
+        /**
+         * Called on the main thread when a position is recorded, that is when the device moves
+         * away after holding a position long enough.
+         *
+         * @param found number of positions recorded so far.
+         * @param required number of positions required to solve the calibration.
+         */
+        fun onPositionRecorded(found: Int, required: Int) {
+            // optional event
+        }
+
+        /**
+         * Called on the main thread when enough positions are recorded and the calibrator
+         * starts solving the calibration.
+         */
+        fun onSolving() {
+            // optional event
+        }
     }
 }
 

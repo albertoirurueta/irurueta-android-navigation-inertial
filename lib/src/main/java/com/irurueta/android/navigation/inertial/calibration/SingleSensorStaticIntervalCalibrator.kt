@@ -88,7 +88,7 @@ abstract class SingleSensorStaticIntervalCalibrator<
     protected val intervalDetectorInitializationStartedListener =
         IntervalDetector.OnInitializationStartedListener<I> {
             @Suppress("UNCHECKED_CAST")
-            initializationStartedListener?.onInitializationStarted(this as C)
+            this@SingleSensorStaticIntervalCalibrator.initializationStartedListener?.onInitializationStarted(this as C)
         }
 
     /**
@@ -98,7 +98,7 @@ abstract class SingleSensorStaticIntervalCalibrator<
     protected open val intervalDetectorInitializationCompletedListener =
         IntervalDetector.OnInitializationCompletedListener<I> { _, _ ->
             @Suppress("UNCHECKED_CAST")
-            initializationCompletedListener?.onInitializationCompleted(this as C)
+            this@SingleSensorStaticIntervalCalibrator.initializationCompletedListener?.onInitializationCompleted(this as C)
         }
 
     /**
@@ -108,7 +108,7 @@ abstract class SingleSensorStaticIntervalCalibrator<
         IntervalDetector.OnErrorListener<I> { _, reason ->
             stop()
             @Suppress("UNCHECKED_CAST")
-            errorListener?.onError(
+            this@SingleSensorStaticIntervalCalibrator.errorListener?.onError(
                 this as C,
                 CalibratorErrorReason.mapErrorReason(reason)
             )
@@ -214,9 +214,13 @@ abstract class SingleSensorStaticIntervalCalibrator<
      *
      * This raw value is variance based, like the base noise level it is compared with: the norm of the
      * per-axis variances, `sqrt(varX^2 + varY^2 + varZ^2)`, over the initial static samples (in the
-     * squared sensor unit, e.g. (m/s^2)^2 for acceleration). It defaults to
-     * `TriadStaticIntervalDetector.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD` (`Double.MAX_VALUE`),
-     * i.e. no limit.
+     * squared sensor unit, (m/s^2)^2 for the accelerometer and T^2 for the magnetometer). Each
+     * calibrator sets a default for its sensor:
+     * [SingleSensorStaticIntervalAccelerometerCalibrator.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD]
+     * and [SingleSensorStaticIntervalMagnetometerCalibrator.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD].
+     * Without a limit (`Double.MAX_VALUE`, the upstream default) a device that moves from the start
+     * of the initialization is not detected, because the sudden-movement check compares each window
+     * with noise that already contains the motion.
      *
      * @throws IllegalArgumentException if provided value is zero or negative.
      * @throws IllegalStateException if calibrator is currently running.
@@ -236,7 +240,7 @@ abstract class SingleSensorStaticIntervalCalibrator<
      *
      * The measurement is the square root of the raw `baseNoiseLevelAbsoluteThreshold`, expressed in
      * the sensor unit (for example m/s^2 for acceleration), so by default it reads
-     * `sqrt(Double.MAX_VALUE)`.
+     * the square root of the default of the calibrator.
      * Setting it stores the square of the provided value as the raw threshold.
      *
      * @throws IllegalArgumentException if provided value is zero or negative.
@@ -257,7 +261,7 @@ abstract class SingleSensorStaticIntervalCalibrator<
      *
      * The measurement is the square root of the raw `baseNoiseLevelAbsoluteThreshold`, expressed in
      * the sensor unit (for example m/s^2 for acceleration), so by default it reads
-     * `sqrt(Double.MAX_VALUE)`.
+     * the square root of the default of the calibrator.
      *
      * @param result instance where result will be stored.
      */

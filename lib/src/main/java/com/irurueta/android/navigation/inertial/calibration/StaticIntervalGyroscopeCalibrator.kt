@@ -213,7 +213,7 @@ class StaticIntervalGyroscopeCalibrator private constructor(
      */
     private val generatorInitializationStartedListener =
         SingleSensorCalibrationMeasurementGenerator.OnInitializationStartedListener<GyroscopeMeasurementGenerator> {
-            initializationStartedListener?.onInitializationStarted(this@StaticIntervalGyroscopeCalibrator)
+            this@StaticIntervalGyroscopeCalibrator.initializationStartedListener?.onInitializationStarted(this@StaticIntervalGyroscopeCalibrator)
         }
 
     /**
@@ -221,7 +221,7 @@ class StaticIntervalGyroscopeCalibrator private constructor(
      */
     private val generatorInitializationCompletedListener =
         SingleSensorCalibrationMeasurementGenerator.OnInitializationCompletedListener<GyroscopeMeasurementGenerator> { _, _ ->
-            initializationCompletedListener?.onInitializationCompleted(this@StaticIntervalGyroscopeCalibrator)
+            this@StaticIntervalGyroscopeCalibrator.initializationCompletedListener?.onInitializationCompleted(this@StaticIntervalGyroscopeCalibrator)
         }
 
     /**
@@ -230,7 +230,7 @@ class StaticIntervalGyroscopeCalibrator private constructor(
     private val generatorErrorListener =
         SingleSensorCalibrationMeasurementGenerator.OnErrorListener<GyroscopeMeasurementGenerator> { _, reason ->
             stop()
-            errorListener?.onError(
+            this@StaticIntervalGyroscopeCalibrator.errorListener?.onError(
                 this@StaticIntervalGyroscopeCalibrator,
                 CalibratorErrorReason.mapErrorReason(reason)
             )
@@ -241,7 +241,7 @@ class StaticIntervalGyroscopeCalibrator private constructor(
      */
     private val generatorStaticIntervalDetectedListener =
         SingleSensorCalibrationMeasurementGenerator.OnStaticIntervalDetectedListener<GyroscopeMeasurementGenerator> {
-            staticIntervalDetectedListener?.onStaticIntervalDetected(this@StaticIntervalGyroscopeCalibrator)
+            this@StaticIntervalGyroscopeCalibrator.staticIntervalDetectedListener?.onStaticIntervalDetected(this@StaticIntervalGyroscopeCalibrator)
         }
 
     /**
@@ -249,7 +249,7 @@ class StaticIntervalGyroscopeCalibrator private constructor(
      */
     private val generatorDynamicIntervalDetectedListener =
         SingleSensorCalibrationMeasurementGenerator.OnDynamicIntervalDetectedListener<GyroscopeMeasurementGenerator> {
-            dynamicIntervalDetectedListener?.onDynamicIntervalDetected(this@StaticIntervalGyroscopeCalibrator)
+            this@StaticIntervalGyroscopeCalibrator.dynamicIntervalDetectedListener?.onDynamicIntervalDetected(this@StaticIntervalGyroscopeCalibrator)
         }
 
     /**
@@ -257,7 +257,7 @@ class StaticIntervalGyroscopeCalibrator private constructor(
      */
     private val generatorStaticIntervalSkippedListener =
         SingleSensorCalibrationMeasurementGenerator.OnStaticIntervalSkippedListener<GyroscopeMeasurementGenerator> {
-            staticIntervalSkippedListener?.onStaticIntervalSkipped(this@StaticIntervalGyroscopeCalibrator)
+            this@StaticIntervalGyroscopeCalibrator.staticIntervalSkippedListener?.onStaticIntervalSkipped(this@StaticIntervalGyroscopeCalibrator)
         }
 
     /**
@@ -265,7 +265,7 @@ class StaticIntervalGyroscopeCalibrator private constructor(
      */
     private val generatorDynamicIntervalSkippedListener =
         SingleSensorCalibrationMeasurementGenerator.OnDynamicIntervalSkippedListener<GyroscopeMeasurementGenerator> {
-            dynamicIntervalSkippedListener?.onDynamicIntervalSkipped(this@StaticIntervalGyroscopeCalibrator)
+            this@StaticIntervalGyroscopeCalibrator.dynamicIntervalSkippedListener?.onDynamicIntervalSkipped(this@StaticIntervalGyroscopeCalibrator)
         }
 
     /**
@@ -278,7 +278,7 @@ class StaticIntervalGyroscopeCalibrator private constructor(
             val reqMeasurements = requiredMeasurements.coerceAtLeast(minimumRequiredMeasurements)
             val measurementsSize = gyroscopeMeasurements.size
 
-            generatedGyroscopeMeasurementListener?.onGeneratedGyroscopeMeasurement(
+            this@StaticIntervalGyroscopeCalibrator.generatedGyroscopeMeasurementListener?.onGeneratedGyroscopeMeasurement(
                 this@StaticIntervalGyroscopeCalibrator,
                 measurement,
                 measurementsSize,
@@ -321,6 +321,8 @@ class StaticIntervalGyroscopeCalibrator private constructor(
     init {
         generator.initialBiasSeeder = initialBiasSeeder
         initialBiasSeeder.isLocked = { running }
+        // detect motion during the whole initialization (disabled upstream by default)
+        generator.baseNoiseLevelAbsoluteThreshold = DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD
     }
 
     /**

@@ -12,6 +12,11 @@ xref:kalman-attitude.adoc[Kalman attitude filter] for the algorithms.
 Reached from the *3DoF Attitude* button of xref:ui/screens/MainActivity.adoc[`MainActivity`] (see
 xref:ui/navigation.adoc[Navigation flows]). It takes no `Intent` extras and needs no permission or location.
 
+The screen is immersive: it has no title bar and hides the status and navigation bars (a swipe from an edge shows them
+for a moment over the content), so the cube view fills the screen; the content is still padded by a display cutout
+(`SystemBarInsets`). The cube is drawn over the window background, which follows the light or dark theme together with
+the text. See xref:sample-app.adoc#edge-to-edge[Edge-to-edge and system bars].
+
 == Regions
 
 [cols="2,5",options="header"]

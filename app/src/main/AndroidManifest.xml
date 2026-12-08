@@ -33,6 +33,7 @@
         <!-- locked: rotating the device must not recreate the screen and reset the pose -->
         <activity
             android:name="com.irurueta.android.navigation.inertial.LocalPoseEstimatorActivity"
+            android:theme="@style/Theme.Iruruetaandroidnavigationinertial.Pose"
             android:screenOrientation="locked"
             tools:ignore="DiscouragedApi,LockedOrientationActivity"/>
         <activity android:name="com.irurueta.android.navigation.inertial.AttitudeActivity"/>

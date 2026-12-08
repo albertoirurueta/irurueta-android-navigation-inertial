@@ -221,7 +221,7 @@ class StaticIntervalMagnetometerCalibrator private constructor(
      */
     private val generatorInitializationStartedListener =
         SingleSensorCalibrationMeasurementGenerator.OnInitializationStartedListener<MagnetometerMeasurementGenerator> {
-            initializationStartedListener?.onInitializationStarted(this@StaticIntervalMagnetometerCalibrator)
+            this@StaticIntervalMagnetometerCalibrator.initializationStartedListener?.onInitializationStarted(this@StaticIntervalMagnetometerCalibrator)
         }
 
     /**
@@ -229,7 +229,7 @@ class StaticIntervalMagnetometerCalibrator private constructor(
      */
     private val generatorInitializationCompletedListener =
         SingleSensorCalibrationMeasurementGenerator.OnInitializationCompletedListener<MagnetometerMeasurementGenerator> { _, _ ->
-            initializationCompletedListener?.onInitializationCompleted(this@StaticIntervalMagnetometerCalibrator)
+            this@StaticIntervalMagnetometerCalibrator.initializationCompletedListener?.onInitializationCompleted(this@StaticIntervalMagnetometerCalibrator)
         }
 
     /**
@@ -238,7 +238,7 @@ class StaticIntervalMagnetometerCalibrator private constructor(
     private val generatorErrorListener =
         SingleSensorCalibrationMeasurementGenerator.OnErrorListener<MagnetometerMeasurementGenerator> { _, reason ->
             stop()
-            errorListener?.onError(
+            this@StaticIntervalMagnetometerCalibrator.errorListener?.onError(
                 this@StaticIntervalMagnetometerCalibrator,
                 CalibratorErrorReason.mapErrorReason(reason)
             )
@@ -249,7 +249,7 @@ class StaticIntervalMagnetometerCalibrator private constructor(
      */
     private val generatorStaticIntervalDetectedListener =
         SingleSensorCalibrationMeasurementGenerator.OnStaticIntervalDetectedListener<MagnetometerMeasurementGenerator> {
-            staticIntervalDetectedListener?.onStaticIntervalDetected(this@StaticIntervalMagnetometerCalibrator)
+            this@StaticIntervalMagnetometerCalibrator.staticIntervalDetectedListener?.onStaticIntervalDetected(this@StaticIntervalMagnetometerCalibrator)
         }
 
     /**
@@ -257,7 +257,7 @@ class StaticIntervalMagnetometerCalibrator private constructor(
      */
     private val generatorDynamicIntervalDetectedListener =
         SingleSensorCalibrationMeasurementGenerator.OnDynamicIntervalDetectedListener<MagnetometerMeasurementGenerator> {
-            dynamicIntervalDetectedListener?.onDynamicIntervalDetected(this@StaticIntervalMagnetometerCalibrator)
+            this@StaticIntervalMagnetometerCalibrator.dynamicIntervalDetectedListener?.onDynamicIntervalDetected(this@StaticIntervalMagnetometerCalibrator)
         }
 
     /**
@@ -265,7 +265,7 @@ class StaticIntervalMagnetometerCalibrator private constructor(
      */
     private val generatorStaticIntervalSkippedListener =
         SingleSensorCalibrationMeasurementGenerator.OnStaticIntervalSkippedListener<MagnetometerMeasurementGenerator> {
-            staticIntervalSkippedListener?.onStaticIntervalSkipped(this@StaticIntervalMagnetometerCalibrator)
+            this@StaticIntervalMagnetometerCalibrator.staticIntervalSkippedListener?.onStaticIntervalSkipped(this@StaticIntervalMagnetometerCalibrator)
         }
 
     /**
@@ -273,7 +273,7 @@ class StaticIntervalMagnetometerCalibrator private constructor(
      */
     private val generatorDynamicIntervalSkippedListener =
         SingleSensorCalibrationMeasurementGenerator.OnDynamicIntervalSkippedListener<MagnetometerMeasurementGenerator> {
-            dynamicIntervalSkippedListener?.onDynamicIntervalSkipped(this@StaticIntervalMagnetometerCalibrator)
+            this@StaticIntervalMagnetometerCalibrator.dynamicIntervalSkippedListener?.onDynamicIntervalSkipped(this@StaticIntervalMagnetometerCalibrator)
         }
 
     /**
@@ -291,7 +291,7 @@ class StaticIntervalMagnetometerCalibrator private constructor(
             val reqMeasurements = requiredMeasurements.coerceAtLeast(minimumRequiredMeasurements)
             val measurementsSize = magnetometerMeasurements.size
 
-            generatedMagnetometerMeasurementListener?.onGeneratedMagnetometerMeasurement(
+            this@StaticIntervalMagnetometerCalibrator.generatedMagnetometerMeasurementListener?.onGeneratedMagnetometerMeasurement(
                 this@StaticIntervalMagnetometerCalibrator,
                 measurement,
                 measurementsSize,
@@ -334,6 +334,8 @@ class StaticIntervalMagnetometerCalibrator private constructor(
     init {
         generator.initialBiasSeeder = initialBiasSeeder
         initialBiasSeeder.isLocked = { running }
+        // detect motion during the whole initialization (disabled upstream by default)
+        generator.baseNoiseLevelAbsoluteThreshold = DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD
     }
 
     /**

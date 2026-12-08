@@ -266,7 +266,7 @@ class StaticIntervalAccelerometerAndGyroscopeCalibrator private constructor(
      */
     private val generatorInitializationStartedListener =
         AccelerometerAndGyroscopeMeasurementGenerator.OnInitializationStartedListener {
-            initializationStartedListener?.onInitializationStarted(this@StaticIntervalAccelerometerAndGyroscopeCalibrator)
+            this@StaticIntervalAccelerometerAndGyroscopeCalibrator.initializationStartedListener?.onInitializationStarted(this@StaticIntervalAccelerometerAndGyroscopeCalibrator)
         }
 
     /**
@@ -274,7 +274,7 @@ class StaticIntervalAccelerometerAndGyroscopeCalibrator private constructor(
      */
     private val generatorInitializationCompletedListener =
         AccelerometerAndGyroscopeMeasurementGenerator.OnInitializationCompletedListener { _, _ ->
-            initializationCompletedListener?.onInitializationCompleted(this@StaticIntervalAccelerometerAndGyroscopeCalibrator)
+            this@StaticIntervalAccelerometerAndGyroscopeCalibrator.initializationCompletedListener?.onInitializationCompleted(this@StaticIntervalAccelerometerAndGyroscopeCalibrator)
         }
 
     /**
@@ -283,7 +283,7 @@ class StaticIntervalAccelerometerAndGyroscopeCalibrator private constructor(
     private val generatorErrorListener =
         AccelerometerAndGyroscopeMeasurementGenerator.OnErrorListener { _, reason ->
             stop()
-            errorListener?.onError(
+            this@StaticIntervalAccelerometerAndGyroscopeCalibrator.errorListener?.onError(
                 this@StaticIntervalAccelerometerAndGyroscopeCalibrator,
                 CalibratorErrorReason.mapErrorReason(reason)
             )
@@ -294,7 +294,7 @@ class StaticIntervalAccelerometerAndGyroscopeCalibrator private constructor(
      */
     private val generatorStaticIntervalDetectedListener =
         AccelerometerAndGyroscopeMeasurementGenerator.OnStaticIntervalDetectedListener {
-            staticIntervalDetectedListener?.onStaticIntervalDetected(
+            this@StaticIntervalAccelerometerAndGyroscopeCalibrator.staticIntervalDetectedListener?.onStaticIntervalDetected(
                 this@StaticIntervalAccelerometerAndGyroscopeCalibrator
             )
         }
@@ -304,7 +304,7 @@ class StaticIntervalAccelerometerAndGyroscopeCalibrator private constructor(
      */
     private val generatorDynamicIntervalDetectedListener =
         AccelerometerAndGyroscopeMeasurementGenerator.OnDynamicIntervalDetectedListener {
-            dynamicIntervalDetectedListener?.onDynamicIntervalDetected(this@StaticIntervalAccelerometerAndGyroscopeCalibrator)
+            this@StaticIntervalAccelerometerAndGyroscopeCalibrator.dynamicIntervalDetectedListener?.onDynamicIntervalDetected(this@StaticIntervalAccelerometerAndGyroscopeCalibrator)
         }
 
     /**
@@ -312,7 +312,7 @@ class StaticIntervalAccelerometerAndGyroscopeCalibrator private constructor(
      */
     private val generatorStaticIntervalSkippedListener =
         AccelerometerAndGyroscopeMeasurementGenerator.OnStaticIntervalSkippedListener {
-            staticIntervalSkippedListener?.onStaticIntervalSkipped(this@StaticIntervalAccelerometerAndGyroscopeCalibrator)
+            this@StaticIntervalAccelerometerAndGyroscopeCalibrator.staticIntervalSkippedListener?.onStaticIntervalSkipped(this@StaticIntervalAccelerometerAndGyroscopeCalibrator)
         }
 
     /**
@@ -320,7 +320,7 @@ class StaticIntervalAccelerometerAndGyroscopeCalibrator private constructor(
      */
     private val generatorDynamicIntervalSkippedListener =
         AccelerometerAndGyroscopeMeasurementGenerator.OnDynamicIntervalSkippedListener {
-            dynamicIntervalSkippedListener?.onDynamicIntervalSkipped(this@StaticIntervalAccelerometerAndGyroscopeCalibrator)
+            this@StaticIntervalAccelerometerAndGyroscopeCalibrator.dynamicIntervalSkippedListener?.onDynamicIntervalSkipped(this@StaticIntervalAccelerometerAndGyroscopeCalibrator)
         }
 
     /**
@@ -333,7 +333,7 @@ class StaticIntervalAccelerometerAndGyroscopeCalibrator private constructor(
             val reqMeasurements = requiredMeasurements.coerceAtLeast(minimumRequiredMeasurements)
             val measurementsSize = accelerometerMeasurements.size
 
-            generatedAccelerometerMeasurementListener?.onGeneratedAccelerometerMeasurement(
+            this@StaticIntervalAccelerometerAndGyroscopeCalibrator.generatedAccelerometerMeasurementListener?.onGeneratedAccelerometerMeasurement(
                 this@StaticIntervalAccelerometerAndGyroscopeCalibrator,
                 measurement,
                 measurementsSize,
@@ -353,7 +353,7 @@ class StaticIntervalAccelerometerAndGyroscopeCalibrator private constructor(
             val reqMeasurements = requiredMeasurements.coerceAtLeast(minimumRequiredMeasurements)
             val measurementsSize = gyroscopeMeasurements.size
 
-            generatedGyroscopeMeasurementListener?.onGeneratedGyroscopeMeasurement(
+            this@StaticIntervalAccelerometerAndGyroscopeCalibrator.generatedGyroscopeMeasurementListener?.onGeneratedGyroscopeMeasurement(
                 this@StaticIntervalAccelerometerAndGyroscopeCalibrator,
                 measurement,
                 measurementsSize,
@@ -384,7 +384,7 @@ class StaticIntervalAccelerometerAndGyroscopeCalibrator private constructor(
     private val gravityNormUnreliableListener =
         AccumulatedMeasurementEstimator.OnUnreliableListener<GravityNormEstimator> {
             accelerometerResultUnreliable = true
-            unreliableGravityNormEstimationListener?.onUnreliableGravityEstimation(this@StaticIntervalAccelerometerAndGyroscopeCalibrator)
+            this@StaticIntervalAccelerometerAndGyroscopeCalibrator.unreliableGravityNormEstimationListener?.onUnreliableGravityEstimation(this@StaticIntervalAccelerometerAndGyroscopeCalibrator)
         }
 
     /**
@@ -410,6 +410,8 @@ class StaticIntervalAccelerometerAndGyroscopeCalibrator private constructor(
     init {
         generator.initialBiasSeeder = initialBiasSeeder
         initialBiasSeeder.isLocked = { running }
+        // detect motion during the whole initialization (disabled upstream by default)
+        generator.baseNoiseLevelAbsoluteThreshold = DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD
     }
 
     /**

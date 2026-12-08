@@ -1,4 +1,4 @@
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="app_name">Inertial Navigation</string>
     <string name="roll_degrees">Roll: %1$.2f º</string>
     <string name="pitch_degrees">Pitch: %1$.2f º</string>
@@ -39,10 +39,38 @@
     <string name="calibration_experiment_title">Calibration experiment</string>
     <string name="calibrate_region_title">Calibrate</string>
     <string name="calibrate_region_description">Calibration section</string>
-    <string name="calibrator_idle">Not calibrated. Start, then hold the phone still in several different poses.</string>
-    <string name="calibrator_running">Calibrating. Hold the phone still in several different poses.</string>
+    <string name="calibrator_idle">Not calibrated. Press Start, then first keep the device completely still on a steady surface until initialization completes. After that, move it into several different positions and hold it still in each one.</string>
+    <string name="calibrator_running">Calibrating.</string>
+    <string name="calibration_step_initializing">Keep the device completely still. Place it on a flat, steady surface and do not touch it until initialization completes.</string>
+    <string name="calibration_step_initialized">Initialization complete. Now move the device to a different position and hold it still. Use different orientations: face up, face down and on each edge.</string>
+    <string name="calibration_step_moving">Moving. Place the device in a new position and hold it still.</string>
+    <string name="calibration_step_still">Still. Hold this position for about 2 seconds, then move to the next one. A position is counted when you move away from it.</string>
+    <string name="calibration_position_recorded" tools:ignore="PluralsCandidate">Position %1$d recorded. Move to a different position and hold it still.</string>
+    <string name="calibration_position_skipped">The last position was not held long enough and was not counted.</string>
+    <string name="calibration_positions_progress">Positions recorded: %1$d of %2$d</string>
+    <string name="calibration_initialization_progress">Initializing: %1$d%%</string>
+    <string name="calibration_result_title">Calibration result</string>
+    <string name="calibration_result_description">Calibration result: accelerometer bias and scale and cross-coupling, in device axes</string>
+    <string name="calibration_result_solved_at">Solved: %1$s</string>
+    <string name="calibration_result_temperature">Temperature: %1$.1f °C</string>
+    <string name="calibration_result_temperature_unknown">Temperature: unknown</string>
+    <string name="calibration_result_sensor_calibrated">Sensor: accelerometer (Android calibrated)</string>
+    <string name="calibration_result_sensor_uncalibrated">Sensor: uncalibrated accelerometer</string>
+    <string name="calibration_result_saved">Saved: used by the 3DoF and 6DoF screens when \"Use stored calibration\" is on</string>
+    <string name="calibration_result_not_saved">Not saved: only this experiment uses it until you press Save result</string>
+    <string name="calibration_result_bias_title">Bias (m/s², device axes)</string>
+    <string name="calibration_result_bias_value">%1$.4f</string>
+    <string name="calibration_result_matrix_title">Scale (diagonal) and cross-coupling (×10⁻³)</string>
+    <string name="calibration_result_matrix_value">%1$.3f</string>
+    <string name="calibration_step_solving">All positions recorded. Solving the calibration…</string>
+    <string name="calibration_state_still">Still</string>
+    <string name="calibration_state_moving">Moving</string>
     <string name="calibrator_done">Calibration solved.</string>
     <string name="calibrator_error">Calibration failed: %1$s</string>
+    <string name="calibrator_error_moved_during_initialization">The device moved during initialization. Start again and keep it completely still on a steady surface until initialization completes.</string>
+    <string name="calibrator_error_unreliable_sensor">A sensor used by the calibration reported unreliable measurements. Start again.</string>
+    <string name="calibrator_error_solve_failed">The calibration could not be solved from the recorded positions. Start again and hold the device still in more clearly different positions.</string>
+    <string name="calibrator_error_no_result">The calibration was solved but produced no result. Start again.</string>
     <string name="calibrator_start">Start calibration</string>
     <string name="calibrator_stop">Stop calibration</string>
     <string name="calibration_save">Save result</string>

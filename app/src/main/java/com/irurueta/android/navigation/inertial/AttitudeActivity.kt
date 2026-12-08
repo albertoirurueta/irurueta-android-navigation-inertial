@@ -201,7 +201,10 @@ class AttitudeActivity : AppCompatActivity() {
     private var updatingCalibrationSwitch = false
 
     /**
-     * Inflates the layout, binds the views and connects the controls.
+     * Inflates the layout, hides the status and navigation bars (immersive, see
+     * [SystemBarInsets.hideSystemBars]; a swipe from an edge shows them for a moment), pads the
+     * content by the remaining insets (a display cutout) so that nothing covers the diagnostics
+     * and the controls, binds the views and connects the controls.
      *
      * @param savedInstanceState previously saved state, or `null` when the activity is created
      * for the first time.
@@ -210,6 +213,8 @@ class AttitudeActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
 
         setContentView(R.layout.activity_attitude)
+        SystemBarInsets.apply(this)
+        SystemBarInsets.hideSystemBars(this)
         cubeView = findViewById(R.id.cube)
         rollView = findViewById(R.id.roll)
         pitchView = findViewById(R.id.pitch)

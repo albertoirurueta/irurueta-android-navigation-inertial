@@ -135,12 +135,17 @@ class CalibrationExperimentViewModel(
     private var reportCalibrationTimestamp: Long? = null
 
     /**
-     * Listener given to [calibrationRunner]: stores the solved result and moves the calibrator
-     * phase to done or error. It changes [state], so it must be called on the UI thread.
+     * Listener given to [calibrationRunner]: follows the progress of the running calibration
+     * (initialization at rest, still and moving intervals, recorded positions, solving), stores
+     * the solved result and moves the calibrator phase to done or error. It changes [state], so it
+     * must be called on the UI thread. The progress events are ignored unless the calibrator phase
+     * is [CalibratorPhase.RUNNING], so a late event after [stopCalibration] changes nothing; the
+     * progress counts are kept when the calibration completes, fails or is stopped.
      */
     private val calibrationListener = object : CalibrationRunner.Listener {
         /**
-         * Keeps the solved calibration in memory and marks the calibrator as done.
+         * Keeps the solved calibration in memory, shows its summary as not saved and marks the
+         * calibrator as done.
          *
          * @param result solved calibration.
          */
@@ -149,7 +154,9 @@ class CalibrationExperimentViewModel(
             state = state.copy(
                 calibratorPhase = CalibratorPhase.DONE,
                 calibratorError = null,
-                hasResult = true
+                hasResult = true,
+                resultSummary = CalibrationResultSummary.from(result),
+                resultSaved = false
             )
         }
 
@@ -161,16 +168,156 @@ class CalibrationExperimentViewModel(
         override fun onError(reason: String) {
             state = state.copy(calibratorPhase = CalibratorPhase.ERROR, calibratorError = reason)
         }
+
+        /**
+         * Moves to the initialization at rest with no progress.
+         */
+        override fun onInitializing() {
+            updateRunning {
+                it.copy(calibrationStep = CalibrationStep.INITIALIZING, initializationProgress = 0f)
+            }
+        }
+
+        /**
+         * Updates the fraction of the initialization at rest completed, clamped to 0..1.
+         * Ignored when [total] is not positive.
+         *
+         * @param processed number of samples processed so far.
+         * @param total number of samples needed to finish the initialization.
+         */
+        override fun onInitializationProgress(processed: Int, total: Int) {
+            if (total <= 0) {
+                return
+            }
+            val progress = (processed.toFloat() / total).coerceIn(0f, 1f)
+            updateRunning { it.copy(initializationProgress = progress) }
+        }
+
+        /**
+         * Completes the initialization and waits for the device to be held in a position.
+         */
+        override fun onInitialized() {
+            updateRunning {
+                it.copy(
+                    calibrationStep = CalibrationStep.WAITING_FOR_POSITION,
+                    initializationProgress = 1f
+                )
+            }
+        }
+
+        /**
+         * Marks the device as still and clears the recorded-position note.
+         *
+         * It only applies after a movement ([CalibrationStep.MOVING] or [CalibrationStep.STILL]).
+         * Right after initialization the library reports the device as still almost at once,
+         * because it is still where it was initialized; the step stays
+         * [CalibrationStep.WAITING_FOR_POSITION] until the first movement, so the instruction to
+         * move the device into different positions stays visible. The step never goes back from
+         * initialization or solving. The skipped-position warning is kept until the next
+         * position is recorded.
+         */
+        override fun onStill() {
+            updateRunning {
+                if (it.calibrationStep == CalibrationStep.MOVING ||
+                    it.calibrationStep == CalibrationStep.STILL
+                ) {
+                    it.copy(calibrationStep = CalibrationStep.STILL, lastPositionRecorded = false)
+                } else {
+                    it
+                }
+            }
+        }
+
+        /**
+         * Marks the device as moving, only when it was still or waiting for a position, so the
+         * step never goes back from initialization or solving.
+         */
+        override fun onMoving() {
+            updateRunning {
+                if (it.calibrationStep == CalibrationStep.STILL ||
+                    it.calibrationStep == CalibrationStep.WAITING_FOR_POSITION
+                ) {
+                    it.copy(calibrationStep = CalibrationStep.MOVING)
+                } else {
+                    it
+                }
+            }
+        }
+
+        /**
+         * Warns that the last still interval was too short to be counted as a position.
+         */
+        override fun onPositionSkipped() {
+            updateRunning { it.copy(lastPositionSkipped = true) }
+        }
+
+        /**
+         * Updates the recorded positions, marks that a position was just recorded and clears the
+         * skipped-position warning.
+         *
+         * The library records a position when the device starts moving away from it, right
+         * before it reports the movement, so the step is moved to [CalibrationStep.MOVING] here
+         * and [lastPositionRecorded][CalibrationExperimentUiState.lastPositionRecorded] keeps the
+         * "position recorded" text on screen while the device moves.
+         *
+         * @param found number of positions recorded so far.
+         * @param required number of positions required to solve the calibration.
+         */
+        override fun onPositionRecorded(found: Int, required: Int) {
+            updateRunning {
+                it.copy(
+                    calibrationStep = if (it.calibrationStep == CalibrationStep.SOLVING) {
+                        CalibrationStep.SOLVING
+                    } else {
+                        CalibrationStep.MOVING
+                    },
+                    measurementsFound = found,
+                    measurementsRequired = required,
+                    lastPositionRecorded = true,
+                    lastPositionSkipped = false
+                )
+            }
+        }
+
+        /**
+         * Moves to solving the calibration.
+         */
+        override fun onSolving() {
+            updateRunning { it.copy(calibrationStep = CalibrationStep.SOLVING) }
+        }
+
+        /**
+         * Applies [update] to [state] only while the calibrator is running.
+         *
+         * @param update builds the new state from the current one.
+         */
+        private inline fun updateRunning(
+            update: (CalibrationExperimentUiState) -> CalibrationExperimentUiState
+        ) {
+            if (state.calibratorPhase == CalibratorPhase.RUNNING) {
+                state = update(state)
+            }
+        }
     }
 
     /**
-     * Starts the calibrator. Ignored while the calibrator or the experiment is running.
+     * Starts the calibrator, resetting the progress of the previous calibration. Ignored while the
+     * calibrator or the experiment is running.
      */
     fun startCalibration() {
         if (state.calibratorPhase == CalibratorPhase.RUNNING || state.running) {
             return
         }
-        state = state.copy(calibratorPhase = CalibratorPhase.RUNNING, calibratorError = null)
+        state = state.copy(
+            calibratorPhase = CalibratorPhase.RUNNING,
+            calibratorError = null,
+            calibrationStep = CalibrationStep.INITIALIZING,
+            initializationProgress = 0f,
+            measurementsFound = 0,
+            measurementsRequired = 0,
+            lastPositionSkipped = false,
+            lastPositionRecorded = false
+        )
         val started = try {
             calibrationRunner.start(calibrationListener)
         } catch (e: IllegalStateException) {
@@ -189,10 +336,17 @@ class CalibrationExperimentViewModel(
     }
 
     /**
-     * Stops the calibrator, keeping any result that was already solved.
+     * Stops the calibrator, keeping any result that was already solved and the progress counts,
+     * so the last progress stays visible.
+     *
+     * Ignored while the calibration is solving ([CalibrationStep.SOLVING]): every position has
+     * been recorded, the calibrator has already stopped collecting, and stopping now would
+     * discard the result. This also applies when the activity is paused during the solve.
      */
     fun stopCalibration() {
-        if (state.calibratorPhase != CalibratorPhase.RUNNING) {
+        if (state.calibratorPhase != CalibratorPhase.RUNNING ||
+            state.calibrationStep == CalibrationStep.SOLVING
+        ) {
             return
         }
         calibrationRunner.stop()
@@ -209,14 +363,14 @@ class CalibrationExperimentViewModel(
         val current = result ?: return
         state = try {
             store.save(current)
-            state.copy(hasSavedResult = true, storageError = null)
+            state.copy(hasSavedResult = true, resultSaved = true, storageError = null)
         } catch (e: IOException) {
             state.copy(storageError = messages.storageFailed(e.message.orEmpty()))
         }
     }
 
     /**
-     * Restores the saved calibration result into memory.
+     * Restores the saved calibration result into memory and shows its summary as saved.
      */
     fun restoreResult() {
         state = try {
@@ -225,7 +379,13 @@ class CalibrationExperimentViewModel(
                 state.copy(hasSavedResult = false, storageError = messages.noSavedResult)
             } else {
                 result = restored
-                state.copy(hasResult = true, hasSavedResult = true, storageError = null)
+                state.copy(
+                    hasResult = true,
+                    hasSavedResult = true,
+                    resultSummary = CalibrationResultSummary.from(restored),
+                    resultSaved = true,
+                    storageError = null
+                )
             }
         } catch (e: IOException) {
             state.copy(storageError = messages.storageFailed(e.message.orEmpty()))

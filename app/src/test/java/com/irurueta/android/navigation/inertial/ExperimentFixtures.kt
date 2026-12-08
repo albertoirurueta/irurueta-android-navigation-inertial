@@ -16,6 +16,8 @@
 
 package com.irurueta.android.navigation.inertial
 
+import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorType
+
 /**
  * Fixture data for the UI tests of the calibration experiment: every visual state of
  * [VariantMetricsRow] and [CalibrationExperimentScreen] with minimal, typical and many variants.
@@ -27,6 +29,32 @@ object ExperimentFixtures {
 
     /** Visual states of the row and of the screen. */
     val STATES = listOf("default", "running", "empty", "error")
+
+    /**
+     * Visual states of the screen: [STATES] plus the steps of a running calibration
+     * (initializing at 40 %, still with 3 of 13 positions recorded, solving) and a solved result
+     * shown in the result card. The rows have no calibration states of their own, so these are
+     * not part of [STATES].
+     */
+    val SCREEN_STATES = STATES + listOf(
+        "calibrating-initializing", "calibrating-still", "calibrating-solving", "result"
+    )
+
+    /**
+     * Calibration result of the "result" screen state: bias in m/s² and `Ma - I` (scale factor
+     * errors on the diagonal, cross-couplings off it), in device axes.
+     */
+    val RESULT_SUMMARY = CalibrationResultSummary(
+        timestampMillis = 1_796_000_000_000L,
+        temperatureCelsius = 31.5,
+        sensorType = AccelerometerSensorType.ACCELEROMETER_UNCALIBRATED,
+        bias = listOf(0.0213, -0.0345, 0.0412),
+        scaleAndCrossCoupling = listOf(
+            0.0021, 0.0011, -0.0009,
+            -0.0012, -0.0010, 0.0008,
+            0.0010, -0.0011, 0.0016
+        )
+    )
 
     /**
      * State of a row.
@@ -57,7 +85,7 @@ object ExperimentFixtures {
     /**
      * State of the screen.
      *
-     * @param state one of [STATES].
+     * @param state one of [SCREEN_STATES].
      * @param size one of [SIZES]: 1, 3 or 12 variants rows.
      * @return screen state.
      */
@@ -67,8 +95,9 @@ object ExperimentFixtures {
             "typical" -> 3
             else -> 12
         }
+        val rowState = if (state.startsWith("calibrating") || state == "result") "empty" else state
         val rows = (0 until count).map {
-            val base = row(state, if (size == "many") "typical" else size)
+            val base = row(rowState, if (size == "many") "typical" else size)
             base.copy(id = "variant-$it", name = if (count > 3) "${base.name} ${it + 1}" else base.name)
         }
         return when (state) {
@@ -83,6 +112,28 @@ object ExperimentFixtures {
             )
 
             "empty" -> CalibrationExperimentUiState(variants = rows)
+            "result" -> CalibrationExperimentUiState(
+                calibratorPhase = CalibratorPhase.DONE, hasResult = true,
+                resultSummary = RESULT_SUMMARY, resultSaved = false, variants = rows
+            )
+            "calibrating-initializing" -> CalibrationExperimentUiState(
+                calibratorPhase = CalibratorPhase.RUNNING,
+                calibrationStep = CalibrationStep.INITIALIZING, initializationProgress = 0.4f,
+                variants = rows
+            )
+
+            "calibrating-still" -> CalibrationExperimentUiState(
+                calibratorPhase = CalibratorPhase.RUNNING, calibrationStep = CalibrationStep.STILL,
+                initializationProgress = 1f, measurementsFound = 3, measurementsRequired = 13,
+                variants = rows
+            )
+
+            "calibrating-solving" -> CalibrationExperimentUiState(
+                calibratorPhase = CalibratorPhase.RUNNING, calibrationStep = CalibrationStep.SOLVING,
+                initializationProgress = 1f, measurementsFound = 13, measurementsRequired = 13,
+                variants = rows
+            )
+
             else -> CalibrationExperimentUiState(
                 calibratorPhase = CalibratorPhase.ERROR, calibratorError = "UNRELIABLE_SENSOR",
                 storageError = "There is no saved result", variants = rows

@@ -41,8 +41,9 @@ class CalibrationExperimentActivity : AppCompatActivity() {
     private var viewModel: CalibrationExperimentViewModel? = null
 
     /**
-     * Creates the view model, connects the Android sensors, storage and share sheet to it and sets
-     * the Compose content of [CalibrationExperimentScreen].
+     * Creates the view model, connects the Android sensors, storage and share sheet to it, sets
+     * the Compose content of [CalibrationExperimentScreen] and pads it by the system-bar insets
+     * (see [SystemBarInsets]) so that the title bar and the navigation bar do not cover it.
      *
      * @param savedInstanceState previous state, not used: the calibration result is restored from
      * storage on demand.
@@ -87,6 +88,7 @@ class CalibrationExperimentActivity : AppCompatActivity() {
                 }
             }
         )
+        SystemBarInsets.apply(this)
     }
 
     /**

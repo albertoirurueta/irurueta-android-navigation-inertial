@@ -600,7 +600,23 @@ intervals.
 that do not cover the sphere (for example the phone always flat) leave scale factors and bias inseparable along the
 unexcited axes.
 * *The device is kept static during initialization*, otherwise the calibrator fails with a `CalibratorErrorReason`
-(see xref:calibration.adoc[Calibration]).
+(see xref:calibration.adoc[Calibration]), reports it to `errorListener` and stops collecting. Only a movement that
+starts after the beginning of the initialization is detected by default (sudden movement): motion present from the
+start is part of the accumulated noise and is only caught by `baseNoiseLevelAbsoluteThreshold`. Upstream disables it
+(`Double.MAX_VALUE`), and then the threshold derived from the motion is never crossed and no measurement is generated.
+The calibrators therefore set a default (issue #49): static intervals of the generator-based calibrators are always
+detected from the accelerometer, even when the gyroscope or the magnetometer is calibrated, so they all use
+`BaseStaticIntervalWithMeasurementGeneratorCalibrator.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD` = (0.1 m/s²)²
+(about 0.076 m/s² of standard deviation per axis; phones at rest read about 0.01 to 0.05 m/s², moving by hand 0.3 m/s²
+or more). `SingleSensorStaticIntervalAccelerometerCalibrator` uses the same value, and
+`SingleSensorStaticIntervalMagnetometerCalibrator`, which detects intervals from the magnetometer, uses
+(2 µT)² = 4·10⁻¹² T² (phones at rest read about 0.2 to 0.8 µT; rotating by hand changes the measured field by tens of
+µT). Both are orders of magnitude still to be validated on devices; set the property to `Double.MAX_VALUE` to disable
+the check. See xref:calibration-experiment.adoc#calibration-steps[Calibration experiment].
+* *Listeners can be set after construction.* Before issue #49 the internal forwarders of the static interval calibrators
+captured the listeners given to the constructor, so `errorListener`, the initialization, interval, skipped and
+generated-measurement listeners (and `newCalibrationMeasurementAvailableListener` of the single-sensor calibrators) set
+later through their property were never called. They now read the current property.
 * *The reference is right.* An error in the gravity norm scales stem:[I + M_a] by the ratio of norms, exactly as the
 magnetic norm does with the soft iron. `StaticIntervalAccelerometerCalibratorSimulationTest` runs at a location whose
 gravity is not the one of the simulator and accepts a scale and cross-coupling error of up to 3e-3

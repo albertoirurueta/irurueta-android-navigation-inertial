@@ -14,6 +14,12 @@ Reached from the *Local Pose Estimator* button of xref:ui/screens/MainActivity.a
 xref:ui/navigation.adoc[Navigation flows]). It takes no `Intent` extras. The screen is locked to the orientation it was
 opened in (`android:screenOrientation="locked"`), so turning the device does not recreate it and reset the pose.
 
+The screen is immersive: it has no title bar and hides the status and navigation bars (a swipe from an edge shows them
+for a moment over the content), so the renderers fill the screen; the content is still padded by a display cutout
+(`SystemBarInsets`) and the scene camera is built from the resulting view size. Both renderers and the window are dark
+in the light and dark themes, and the diagnostics and controls are white
+(`Theme.Iruruetaandroidnavigationinertial.Pose`, `ThemeOverlay.MaterialComponents.Dark`). See xref:sample-app.adoc#edge-to-edge[Edge-to-edge and system bars].
+
 == Regions
 
 [cols="2,5",options="header"]
