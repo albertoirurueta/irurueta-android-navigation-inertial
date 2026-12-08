@@ -13,9 +13,9 @@ xref:calibration-experiment.adoc[Calibration experiment]. Device figures are pro
 Reached from the *Calibration Experiment* button of `MainActivity` (see xref:ui/navigation.adoc[Navigation flows]). It
 takes no `Intent` extras.
 
-The content starts below the title bar: `CalibrationExperimentActivity` pads its content view by the system-bar,
-display-cutout and keyboard insets (`SystemBarInsets`), so on Android 15 (API 35) and later neither the title bar nor the
-navigation bar covers the screen. See xref:sample-app.adoc#edge-to-edge[Edge-to-edge and system bars].
+The screen has no title bar (it shows its own title), and the content starts below the status bar: `CalibrationExperimentActivity` pads
+its content view by the system-bar, display-cutout and keyboard insets (`SystemBarInsets`), so on Android 15 (API 35)
+and later neither the status bar nor the navigation bar covers the screen. See xref:sample-app.adoc#edge-to-edge[Edge-to-edge and system bars].
 
 == Regions
 
@@ -27,6 +27,8 @@ navigation bar covers the screen. See xref:sample-app.adoc#edge-to-edge[Edge-to-
 |Calibrate
 |Start or stop the calibrator, a status text (a polite live region), *Save result* and *Restore result*. The result is
 stored in the private storage of the app by `CalibrationResultStore`; a storage failure is shown in the error colour.
+While the calibrator is not running, a "Calibration result" card below the buttons shows the result in memory (see
+<<_result>>).
 While the calibrator runs, a progress block between the status text and the buttons tells the user what to do in each
 step (`calibrationStep`, see xref:calibration-experiment.adoc#calibration-steps[Calibration steps]):
 
@@ -90,6 +92,14 @@ recorded, so the note is still shown once the device is held still again.
 |`Boolean`
 |True when a position was just recorded and no new still interval has started; the moving step then shows "Position n
 recorded".
+
+|`state.resultSummary`
+|`CalibrationResultSummary?`
+|Calibration result in memory (solved or restored), in device axes, shown in the result card; null when there is none.
+
+|`state.resultSaved`
+|`Boolean`
+|True when the result in memory is the stored one (saved or restored), which the 3DoF and 6DoF screens use.
 |===
 
 == Events
@@ -178,6 +188,13 @@ direction-sensitive, so the right-to-left layout is shown too.
 All 13 positions are recorded and the calibrator is solving, shown with an indeterminate progress bar.
 
 image::ui/screen/CalibrationExperimentScreen/calibrating-solving--ltr--light--typical.png[Calibration experiment screen, calibrating while solving with 13 of 13 positions recorded, left-to-right, light theme]
+
+=== Result
+
+A calibration was solved and not saved yet: the result card shows when it was solved, the temperature, the sensor type,
+that it is not saved, the bias in m/s² and the scale and cross-coupling matrix in units of 10⁻³, in device axes.
+
+image::ui/screen/CalibrationExperimentScreen/result--ltr--light--typical.png[Calibration experiment screen, solved result shown in the result card, left-to-right, light theme]
 
 === Empty
 

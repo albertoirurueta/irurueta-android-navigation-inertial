@@ -144,7 +144,8 @@ class CalibrationExperimentViewModel(
      */
     private val calibrationListener = object : CalibrationRunner.Listener {
         /**
-         * Keeps the solved calibration in memory and marks the calibrator as done.
+         * Keeps the solved calibration in memory, shows its summary as not saved and marks the
+         * calibrator as done.
          *
          * @param result solved calibration.
          */
@@ -153,7 +154,9 @@ class CalibrationExperimentViewModel(
             state = state.copy(
                 calibratorPhase = CalibratorPhase.DONE,
                 calibratorError = null,
-                hasResult = true
+                hasResult = true,
+                resultSummary = CalibrationResultSummary.from(result),
+                resultSaved = false
             )
         }
 
@@ -360,14 +363,14 @@ class CalibrationExperimentViewModel(
         val current = result ?: return
         state = try {
             store.save(current)
-            state.copy(hasSavedResult = true, storageError = null)
+            state.copy(hasSavedResult = true, resultSaved = true, storageError = null)
         } catch (e: IOException) {
             state.copy(storageError = messages.storageFailed(e.message.orEmpty()))
         }
     }
 
     /**
-     * Restores the saved calibration result into memory.
+     * Restores the saved calibration result into memory and shows its summary as saved.
      */
     fun restoreResult() {
         state = try {
@@ -376,7 +379,13 @@ class CalibrationExperimentViewModel(
                 state.copy(hasSavedResult = false, storageError = messages.noSavedResult)
             } else {
                 result = restored
-                state.copy(hasResult = true, hasSavedResult = true, storageError = null)
+                state.copy(
+                    hasResult = true,
+                    hasSavedResult = true,
+                    resultSummary = CalibrationResultSummary.from(restored),
+                    resultSaved = true,
+                    storageError = null
+                )
             }
         } catch (e: IOException) {
             state.copy(storageError = messages.storageFailed(e.message.orEmpty()))

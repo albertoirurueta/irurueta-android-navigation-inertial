@@ -155,6 +155,15 @@ class AndroidCalibrationRunnerTest {
     }
 
     @Test
+    fun createCalibrator_enablesTheOverallMovementCheckOfTheInitialization() {
+        val calibrator = runner.createCalibrator(listener)
+
+        val threshold = AndroidCalibrationRunner.INITIALIZATION_NOISE_THRESHOLD
+        assertEquals(threshold * threshold, calibrator.baseNoiseLevelAbsoluteThreshold, 0.0)
+        assertEquals(threshold, calibrator.baseNoiseLevelAbsoluteThresholdAsMeasurement.value.toDouble(), 1e-12)
+    }
+
+    @Test
     fun generatedAccelerometerMeasurementListener_passesFoundAndRequiredMeasurements() {
         val calibrator = runner.createCalibrator(listener)
 

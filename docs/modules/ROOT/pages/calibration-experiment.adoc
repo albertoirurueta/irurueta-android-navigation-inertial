@@ -88,6 +88,32 @@ unless a calibration is running. The calibrator raises no event per sample, so w
 `numberOfProcessedAccelerometerMeasurements` every 500 ms on the main thread; that counter is written on the sensor
 thread and is read only for display.
 
+*Movement during initialization.* The calibrator measures the noise level at rest during initialization and uses four
+times that level (`thresholdFactor`) as the threshold between still and moving. If the device moves from the start of
+the initialization the measured level includes the motion, and before issue #49 nothing reported it: the
+sudden-movement check compares each window with the noise accumulated so far, which already contains the motion, and the
+overall check (`baseNoiseLevelAbsoluteThreshold`) is disabled by default (`Double.MAX_VALUE`). Initialization then
+"completed", and the threshold derived from the motion was never crossed again, so no position was counted.
+`AndroidCalibrationRunner` therefore sets `baseNoiseLevelAbsoluteThreshold` to the square of
+`INITIALIZATION_NOISE_THRESHOLD` = 0.1 m/s² (the threshold compares the norm of the per-axis variances; 0.1 m/s² is about
+0.076 m/s² of standard deviation per axis). Phone accelerometers at rest read about 0.01 to 0.05 m/s² and moving by hand
+0.3 m/s² or more; the value is an order of magnitude still to be validated on devices. Moving during initialization now
+fails with `OVERALL_EXCESSIVE_MOVEMENT_DETECTED_DURING_INITIALIZATION` ("The device moved during initialization…") when
+initialization ends, and the calibrator stops collecting. `CalibrationInitializationMotionSimulationTest` (library)
+reproduces both behaviours and checks that a still initialization at 50, 200 and 500 Hz still calibrates with the
+threshold set.
+
+*Calibration result card.* When a result is in memory (just solved, or restored) and the calibrator is not running, a
+"Calibration result" card shows when it was solved, the device temperature, the sensor type it applies to, whether it is
+the stored result, the accelerometer bias in m/s² and `Ma - I` in units of 10⁻³ (scale factor errors on the diagonal,
+cross-couplings off it). The library stores the calibration in NED body axes; the card converts it to device axes
+(`CalibrationResultSummary`: `x_device = y_ned`, `y_device = x_ned`, `z_device = -z_ned`).
+
+*Where the result is used.* The result in memory is the one the "library calibration" variant of the experiment uses.
+*Save result* writes it to app storage (`CalibrationResultStore`), and only the stored result is used by the 3DoF and 6DoF
+screens, when their "Use stored calibration" switch is on (the switch is shown only when a result is stored).
+*Restore result* loads the stored result back into memory, for example after reopening the screen.
+
 == Results
 
 Metrics: attitude error after 300 s at rest and after a 90 degree rotation (complementary `Comp` and Kalman `Kal`

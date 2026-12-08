@@ -43,6 +43,7 @@ import androidx.test.uiautomator.Until
 import com.irurueta.android.navigation.inertial.app.R
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -78,25 +79,25 @@ class ScreensSmokeTest {
      * is completely displayed below the title bar.
      *
      * The second part reproduces issue #49 on API 35 and later, where the app (target SDK 37) is
-     * drawn edge to edge: without the inset padding of [SystemBarInsets] the action bar covers
-     * almost all of the attitude button. The top of the button on screen must be at or below the
-     * bottom of the action bar, i.e. the status bar inset plus the action bar height. Below API 35
-     * the window already fits the system windows and the check holds with or without the padding.
+     * drawn edge to edge: without the inset padding of [SystemBarInsets] the status bar covers the
+     * top of the launcher. The theme has no action bar, and the top of the attitude button on
+     * screen must be at or below the bottom of the status bar. Below API 35 the window already
+     * fits the system windows and the check holds with or without the padding.
      */
     @Test
     fun mainActivity_whenLaunched_showsLauncherButtons() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             onView(withId(R.id.attitude_button)).check(matches(isCompletelyDisplayed()))
             scenario.onActivity { activity ->
-                val actionBarHeight = checkNotNull(activity.supportActionBar).height
+                assertNull(activity.supportActionBar)
                 val statusBarTop = ViewCompat.getRootWindowInsets(activity.window.decorView)
                     ?.getInsets(WindowInsetsCompat.Type.statusBars())?.top ?: 0
                 val location = IntArray(2)
                 activity.findViewById<View>(R.id.attitude_button).getLocationOnScreen(location)
                 assertTrue(
-                    "The attitude button (top ${location[1]}) is covered by the action bar " +
-                            "(bottom ${statusBarTop + actionBarHeight})",
-                    location[1] >= statusBarTop + actionBarHeight
+                    "The attitude button (top ${location[1]}) is covered by the status bar " +
+                            "(bottom $statusBarTop)",
+                    location[1] >= statusBarTop
                 )
             }
             onView(withId(R.id.local_pose_estimator_button)).check(matches(isDisplayed()))

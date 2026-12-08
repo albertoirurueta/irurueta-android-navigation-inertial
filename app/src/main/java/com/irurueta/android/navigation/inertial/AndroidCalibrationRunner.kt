@@ -133,6 +133,13 @@ class AndroidCalibrationRunner(
      * its event to [listener] on the main thread. Events are forwarded only while the calibrator
      * belongs to the current run, that is until the next [stop] or [start].
      *
+     * The overall movement check of the initialization is enabled with
+     * [INITIALIZATION_NOISE_THRESHOLD] (the library disables it by default). Without it, a device
+     * that moves from the start of the initialization is not detected: the noise level measured
+     * includes the motion, the still/moving threshold derived from it is never crossed, and no
+     * position is ever counted. With it, the calibrator raises
+     * `OVERALL_EXCESSIVE_MOVEMENT_DETECTED_DURING_INITIALIZATION` and stops collecting.
+     *
      * @param listener receives the progress and the outcome on the main thread.
      * @return a calibrator that is not running.
      */
@@ -191,7 +198,10 @@ class AndroidCalibrationRunner(
                     }
                 }
             }
-        )
+        ).apply {
+            baseNoiseLevelAbsoluteThreshold =
+                INITIALIZATION_NOISE_THRESHOLD * INITIALIZATION_NOISE_THRESHOLD
+        }
     }
 
     /**
@@ -265,5 +275,15 @@ class AndroidCalibrationRunner(
          * Period, in milliseconds, of the polling of the initialization progress.
          */
         const val PROGRESS_POLLING_PERIOD_MILLIS = 500L
+
+        /**
+         * Largest accepted noise level during the initialization at rest, in m/s². The
+         * calibrator compares the norm of the per-axis variances,
+         * `sqrt(varX² + varY² + varZ²)`, with the square of this value (about 0.076 m/s² of
+         * standard deviation per axis). Phone accelerometers at rest read about 0.01 to 0.05 m/s²
+         * and moving the device by hand reads 0.3 m/s² or more. It is an order of magnitude,
+         * still to be validated on devices.
+         */
+        const val INITIALIZATION_NOISE_THRESHOLD = 0.1
     }
 }

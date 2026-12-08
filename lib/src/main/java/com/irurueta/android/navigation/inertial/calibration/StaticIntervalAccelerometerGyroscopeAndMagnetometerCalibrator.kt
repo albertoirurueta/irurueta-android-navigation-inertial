@@ -326,7 +326,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator private cons
      */
     private val generatorInitializationStartedListener =
         AccelerometerGyroscopeAndMagnetometerMeasurementGenerator.OnInitializationStartedListener {
-            initializationStartedListener?.onInitializationStarted(this@StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator)
+            this@StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator.initializationStartedListener?.onInitializationStarted(this@StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator)
         }
 
     /**
@@ -334,7 +334,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator private cons
      */
     private val generatorInitializationCompletedListener =
         AccelerometerGyroscopeAndMagnetometerMeasurementGenerator.OnInitializationCompletedListener { _, _ ->
-            initializationCompletedListener?.onInitializationCompleted(this@StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator)
+            this@StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator.initializationCompletedListener?.onInitializationCompleted(this@StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator)
         }
 
     /**
@@ -343,7 +343,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator private cons
     private val generatorErrorListener =
         AccelerometerGyroscopeAndMagnetometerMeasurementGenerator.OnErrorListener { _, reason ->
             stop()
-            errorListener?.onError(
+            this@StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator.errorListener?.onError(
                 this@StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator,
                 CalibratorErrorReason.mapErrorReason(reason)
             )
@@ -354,7 +354,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator private cons
      */
     private val generatorStaticIntervalDetectedListener =
         AccelerometerGyroscopeAndMagnetometerMeasurementGenerator.OnStaticIntervalDetectedListener {
-            staticIntervalDetectedListener?.onStaticIntervalDetected(
+            this@StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator.staticIntervalDetectedListener?.onStaticIntervalDetected(
                 this@StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator
             )
         }
@@ -364,7 +364,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator private cons
      */
     private val generatorDynamicIntervalDetectedListener =
         AccelerometerGyroscopeAndMagnetometerMeasurementGenerator.OnDynamicIntervalDetectedListener {
-            dynamicIntervalDetectedListener?.onDynamicIntervalDetected(this@StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator)
+            this@StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator.dynamicIntervalDetectedListener?.onDynamicIntervalDetected(this@StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator)
         }
 
     /**
@@ -372,7 +372,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator private cons
      */
     private val generatorStaticIntervalSkippedListener =
         AccelerometerGyroscopeAndMagnetometerMeasurementGenerator.OnStaticIntervalSkippedListener {
-            staticIntervalSkippedListener?.onStaticIntervalSkipped(this@StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator)
+            this@StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator.staticIntervalSkippedListener?.onStaticIntervalSkipped(this@StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator)
         }
 
     /**
@@ -380,7 +380,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator private cons
      */
     private val generatorDynamicIntervalSkippedListener =
         AccelerometerGyroscopeAndMagnetometerMeasurementGenerator.OnDynamicIntervalSkippedListener {
-            dynamicIntervalSkippedListener?.onDynamicIntervalSkipped(this@StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator)
+            this@StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator.dynamicIntervalSkippedListener?.onDynamicIntervalSkipped(this@StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator)
         }
 
     /**
@@ -393,7 +393,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator private cons
             val reqMeasurements = requiredMeasurements.coerceAtLeast(minimumRequiredMeasurements)
             val measurementsSize = accelerometerMeasurements.size
 
-            generatedAccelerometerMeasurementListener?.onGeneratedAccelerometerMeasurement(
+            this@StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator.generatedAccelerometerMeasurementListener?.onGeneratedAccelerometerMeasurement(
                 this@StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator,
                 measurement,
                 measurementsSize,
@@ -413,7 +413,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator private cons
             val reqMeasurements = requiredMeasurements.coerceAtLeast(minimumRequiredMeasurements)
             val measurementsSize = gyroscopeMeasurements.size
 
-            generatedGyroscopeMeasurementListener?.onGeneratedGyroscopeMeasurement(
+            this@StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator.generatedGyroscopeMeasurementListener?.onGeneratedGyroscopeMeasurement(
                 this@StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator,
                 measurement,
                 measurementsSize,
@@ -438,7 +438,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator private cons
             val reqMeasurements = requiredMeasurements.coerceAtLeast(minimumRequiredMeasurements)
             val measurementsSize = magnetometerMeasurements.size
 
-            generatedMagnetometerMeasurementListener?.onGeneratedMagnetometerMeasurement(
+            this@StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator.generatedMagnetometerMeasurementListener?.onGeneratedMagnetometerMeasurement(
                 this@StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator,
                 measurement,
                 measurementsSize,
@@ -469,7 +469,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator private cons
     private val gravityNormUnreliableListener =
         AccumulatedMeasurementEstimator.OnUnreliableListener<GravityNormEstimator> {
             accelerometerResultUnreliable = true
-            unreliableGravityNormEstimationListener?.onUnreliableGravityEstimation(this@StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator)
+            this@StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator.unreliableGravityNormEstimationListener?.onUnreliableGravityEstimation(this@StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator)
         }
 
     /**

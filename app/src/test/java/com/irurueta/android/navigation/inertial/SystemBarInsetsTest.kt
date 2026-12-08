@@ -20,9 +20,13 @@ import android.os.Looper
 import android.view.View
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import com.irurueta.android.navigation.inertial.app.R
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -123,6 +127,45 @@ class SystemBarInsetsTest {
      *
      * @param activity launched screen.
      */
+    @Test
+    fun theme_hasNoActionBar() {
+        val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+
+        assertNull(activity.supportActionBar)
+    }
+
+    @Test
+    fun hideSystemBars_onTheAttitudeAndPoseScreens_hidesTheBarsUntilASwipe() {
+        for (screen in listOf(AttitudeActivity::class.java, LocalPoseEstimatorActivity::class.java)) {
+            val activity = Robolectric.buildActivity(screen).create().get()
+            val controller = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+
+            assertEquals(
+                screen.simpleName,
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE,
+                controller.systemBarsBehavior
+            )
+        }
+    }
+
+    @Test
+    fun hideSystemBars_isNotUsedOnTheOtherScreens() {
+        for (screen in listOf(
+            MainActivity::class.java,
+            SensorRecorderActivity::class.java,
+            CalibrationExperimentActivity::class.java
+        )) {
+            val activity = Robolectric.buildActivity(screen).create().get()
+            val controller = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+
+            assertNotEquals(
+                screen.simpleName,
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE,
+                controller.systemBarsBehavior
+            )
+        }
+    }
+
     private fun assertContentPaddingFollowsInsets(activity: Activity) {
         val content = activity.findViewById<View>(android.R.id.content)
 

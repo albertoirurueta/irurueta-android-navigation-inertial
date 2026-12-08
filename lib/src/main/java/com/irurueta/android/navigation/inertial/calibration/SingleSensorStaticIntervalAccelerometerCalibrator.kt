@@ -189,7 +189,7 @@ class SingleSensorStaticIntervalAccelerometerCalibrator private constructor(
             if (isGravityNormEstimated) {
                 gravityNorm = gravityNormEstimator.averageNorm
             }
-            initializationCompletedListener?.onInitializationCompleted(
+            this@SingleSensorStaticIntervalAccelerometerCalibrator.initializationCompletedListener?.onInitializationCompleted(
                 this@SingleSensorStaticIntervalAccelerometerCalibrator
             )
         }
@@ -213,7 +213,7 @@ class SingleSensorStaticIntervalAccelerometerCalibrator private constructor(
                 requiredMeasurements.coerceAtLeast(minimumRequiredMeasurements)
             val measurementsSize = measurements.size
 
-            newCalibrationMeasurementAvailableListener?.onNewCalibrationMeasurementAvailable(
+            this@SingleSensorStaticIntervalAccelerometerCalibrator.newCalibrationMeasurementAvailableListener?.onNewCalibrationMeasurementAvailable(
                 this@SingleSensorStaticIntervalAccelerometerCalibrator,
                 measurement,
                 measurementsSize,
@@ -255,7 +255,7 @@ class SingleSensorStaticIntervalAccelerometerCalibrator private constructor(
     private val gravityNormUnreliableListener =
         AccumulatedMeasurementEstimator.OnUnreliableListener<GravityNormEstimator> {
             resultUnreliable = true
-            unreliableGravityNormEstimationListener?.onUnreliableGravityEstimation(
+            this@SingleSensorStaticIntervalAccelerometerCalibrator.unreliableGravityNormEstimationListener?.onUnreliableGravityEstimation(
                 this@SingleSensorStaticIntervalAccelerometerCalibrator
             )
         }

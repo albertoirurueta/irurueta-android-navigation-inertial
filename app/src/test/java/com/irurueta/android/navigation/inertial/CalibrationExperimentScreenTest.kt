@@ -244,6 +244,53 @@ class CalibrationExperimentScreenTest {
     }
 
     @Test
+    fun result_showsTheCalibrationResultCard() {
+        show(ExperimentFixtures.screen("result", "minimal"))
+
+        for (text in listOf(
+            "Calibration result",
+            "Temperature: 31.5 °C",
+            "Sensor: uncalibrated accelerometer",
+            "Not saved: only this experiment uses it until you press Save result",
+            "x 0.0213",
+            "y -0.0345",
+            "z 0.0412",
+            "2.100",
+            "-0.900",
+            "-1.200",
+            "1.600"
+        )) {
+            scrollTo(text)
+            composeRule.onNodeWithText(text).assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun result_whenSaved_saysItIsUsedByTheOtherScreens() {
+        show(ExperimentFixtures.screen("result", "minimal").copy(resultSaved = true))
+
+        scrollTo("Saved: used by the 3DoF and 6DoF screens when \"Use stored calibration\" is on")
+        composeRule.onNodeWithText("Use stored calibration", substring = true).assertIsDisplayed()
+        assertAbsent("Not saved")
+    }
+
+    @Test
+    fun result_isHiddenWhileCalibratingAndWithoutResult() {
+        show(
+            ExperimentFixtures.screen("result", "minimal")
+                .copy(calibratorPhase = CalibratorPhase.RUNNING)
+        )
+        assertAbsent("Calibration result")
+    }
+
+    @Test
+    fun noResult_showsNoResultCard() {
+        show(ExperimentFixtures.screen("default", "minimal"))
+
+        assertAbsent("Calibration result")
+    }
+
+    @Test
     fun error_showsCalibratorAndStorageErrors() {
         show(ExperimentFixtures.screen("error", "minimal"))
 
@@ -293,6 +340,10 @@ class CalibrationExperimentScreenTest {
         for (text in STEP_TEXTS - expected.toSet()) {
             assertAbsent(text)
         }
+    }
+
+    private fun scrollTo(text: String) {
+        composeRule.onNode(hasScrollAction()).performScrollToNode(hasText(text))
     }
 
     private fun assertAbsent(text: String) {

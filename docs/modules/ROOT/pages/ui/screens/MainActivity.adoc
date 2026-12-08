@@ -9,9 +9,9 @@ pressed button. It estimates nothing and keeps no state.
 
 It is the launcher activity of the app (see xref:ui/navigation.adoc[Navigation flows]).
 
-The content starts below the title bar: the activity pads its content view by the system-bar, display-cutout and
-keyboard insets (`SystemBarInsets`), so on Android 15 (API 35) and later the title bar no longer hides the first button.
-See xref:sample-app.adoc#edge-to-edge[Edge-to-edge and system bars].
+The screen has no title bar (the theme has no action bar), and the content starts below the status bar: the activity
+pads its content view by the system-bar, display-cutout and keyboard insets (`SystemBarInsets`), so on Android 15
+(API 35) and later nothing hides the first button. See xref:sample-app.adoc#edge-to-edge[Edge-to-edge and system bars].
 
 == Events
 

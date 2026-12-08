@@ -358,14 +358,20 @@ class CalibrationExperimentViewModelTest {
     fun saveAndRestore_roundTripsTheResult() {
         viewModel.startCalibration()
         runner.listener?.onCompleted(result)
+        assertEquals(CalibrationResultSummary.from(result), viewModel.state.resultSummary)
+        assertFalse(viewModel.state.resultSaved)
 
         viewModel.saveResult()
         assertTrue(viewModel.state.hasSavedResult)
+        assertTrue(viewModel.state.resultSaved)
 
         val other = newViewModel()
+        assertNull(other.state.resultSummary)
         other.restoreResult()
         assertEquals(result, other.result)
         assertTrue(other.state.hasResult)
+        assertEquals(CalibrationResultSummary.from(result), other.state.resultSummary)
+        assertTrue(other.state.resultSaved)
         assertNull(other.state.storageError)
     }
 

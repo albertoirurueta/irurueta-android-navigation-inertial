@@ -151,6 +151,10 @@ enum class CalibrationStep {
  * @property lastPositionRecorded true when a position was recorded and no new still interval has
  * started since. The library records a position when the device starts moving away from it, so
  * the moving step shows that the position was recorded instead of the generic moving text.
+ * @property resultSummary calibration result in memory (solved or restored), in device axes, or
+ * null when there is none. It is the one the library variant of the experiment uses.
+ * @property resultSaved true when the result in memory is the one stored in app storage (it was
+ * saved or restored), false when it is a new result that has not been saved.
  * @property hasResult true when a calibration result is in memory and can be saved or used.
  * @property hasSavedResult true when a calibration result is stored in app storage.
  * @property storageError reason why the result could not be saved or restored, or null.
@@ -169,6 +173,8 @@ data class CalibrationExperimentUiState(
     val measurementsRequired: Int = 0,
     val lastPositionSkipped: Boolean = false,
     val lastPositionRecorded: Boolean = false,
+    val resultSummary: CalibrationResultSummary? = null,
+    val resultSaved: Boolean = false,
     val hasResult: Boolean = false,
     val hasSavedResult: Boolean = false,
     val storageError: String? = null,

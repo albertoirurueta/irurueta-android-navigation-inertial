@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -35,10 +36,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -50,8 +53,13 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.irurueta.android.navigation.inertial.app.R
+import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorType
+import java.text.DateFormat
+import java.util.Date
 
 /**
  * Events emitted by [CalibrationExperimentScreen].
@@ -150,6 +158,12 @@ fun CalibrationExperimentScreen(
                         onClick = events.onRestoreResult
                     )
                     state.storageError?.let { Text(text = it, color = MaterialTheme.colorScheme.error) }
+                }
+            }
+            val summary = state.resultSummary
+            if (summary != null && !calibrating) {
+                item(key = "calibration-result", contentType = "result") {
+                    CalibrationResultCard(summary, state.resultSaved)
                 }
             }
             item(key = "experiment-title", contentType = "heading") {
@@ -430,6 +444,118 @@ private fun PositionsProgress(state: CalibrationExperimentUiState) {
         )
     }
 }
+
+/**
+ * Card with the calibration result in memory (solved or restored), shown below the calibrate
+ * controls while the calibrator is not running: when it was solved, the device temperature, the
+ * sensor type it applies to, whether it is the stored result (the one the 3DoF and 6DoF screens
+ * use), the bias per device axis in m/s², and the scale factor errors (diagonal) and
+ * cross-couplings (off the diagonal) of `Ma - I` in units of 10⁻³. Values are in device axes, see
+ * [CalibrationResultSummary].
+ *
+ * @param summary result to show.
+ * @param saved true when the result is the stored one.
+ */
+@Composable
+private fun CalibrationResultCard(summary: CalibrationResultSummary, saved: Boolean) {
+    val description = stringResource(R.string.calibration_result_description)
+    val solvedAt = remember(summary.timestampMillis) {
+        DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
+            .format(Date(summary.timestampMillis))
+    }
+    val matrix = summary.scaleAndCrossCoupling
+    OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = stringResource(R.string.calibration_result_title),
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.semantics {
+                    heading()
+                    contentDescription = description
+                }
+            )
+            Text(text = stringResource(R.string.calibration_result_solved_at, solvedAt))
+            Text(
+                text = summary.temperatureCelsius?.let {
+                    stringResource(R.string.calibration_result_temperature, it)
+                } ?: stringResource(R.string.calibration_result_temperature_unknown)
+            )
+            Text(
+                text = stringResource(
+                    if (summary.sensorType == AccelerometerSensorType.ACCELEROMETER) {
+                        R.string.calibration_result_sensor_calibrated
+                    } else {
+                        R.string.calibration_result_sensor_uncalibrated
+                    }
+                )
+            )
+            Text(
+                text = stringResource(
+                    if (saved) R.string.calibration_result_saved else R.string.calibration_result_not_saved
+                )
+            )
+            Text(
+                text = stringResource(R.string.calibration_result_bias_title),
+                style = MaterialTheme.typography.labelLarge,
+                modifier = Modifier.padding(top = 8.dp)
+            )
+            AxisValuesRow(label = null, values = summary.bias, format = R.string.calibration_result_bias_value)
+            Text(
+                text = stringResource(R.string.calibration_result_matrix_title),
+                style = MaterialTheme.typography.labelLarge,
+                modifier = Modifier.padding(top = 8.dp)
+            )
+            for ((row, axis) in AXES.withIndex()) {
+                AxisValuesRow(
+                    label = axis,
+                    values = List(3) { matrix[3 * row + it] * MILLI },
+                    format = R.string.calibration_result_matrix_value
+                )
+            }
+        }
+    }
+}
+
+/**
+ * One row of numbers of [CalibrationResultCard], laid out in equal columns so the values line
+ * up and fit the width of a phone: an optional row label, then one column per device axis. When
+ * there is no row label each value is prefixed with its axis (`x`, `y`, `z`).
+ *
+ * @param label row label (a device axis), or null to prefix each value with its axis.
+ * @param values the three values, in device axes order.
+ * @param format string resource formatting one value.
+ */
+@Composable
+private fun AxisValuesRow(label: String?, values: List<Double>, format: Int) {
+    Row(modifier = Modifier.fillMaxWidth()) {
+        if (label != null) {
+            Text(text = label, modifier = Modifier.width(24.dp))
+        }
+        for ((index, value) in values.withIndex()) {
+            val number = stringResource(format, value)
+            Text(
+                text = if (label == null) "${AXES[index]} $number" else number,
+                modifier = Modifier.weight(1f),
+                textAlign = TextAlign.End,
+                fontFamily = FontFamily.Monospace
+            )
+        }
+    }
+}
+
+/**
+ * Device axes, as the row labels of the scale and cross-coupling matrix of
+ * [CalibrationResultCard].
+ */
+private val AXES = listOf("x", "y", "z")
+
+/**
+ * Factor that shows a dimensionless value in units of 10⁻³.
+ */
+private const val MILLI = 1000.0
 
 /**
  * Title of a region of the screen, marked as a heading for accessibility services.

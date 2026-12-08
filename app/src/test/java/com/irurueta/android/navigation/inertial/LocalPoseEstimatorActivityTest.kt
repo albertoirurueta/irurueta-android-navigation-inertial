@@ -16,6 +16,7 @@
 
 package com.irurueta.android.navigation.inertial
 
+import android.graphics.Color
 import android.location.Location
 import android.os.Looper
 import android.view.View
@@ -66,8 +67,9 @@ import kotlin.math.hypot
  * is stored, so the calibration switch is visible). Each state is captured in LTR/RTL and
  * light/dark as
  * `.ui-screenshots/screen/LocalPoseEstimatorActivity/<state>--<direction>--<theme>.png`. The two
- * OpenGL views have no surface under Robolectric, so the captures show the text and the controls
- * over an empty scene region.
+ * OpenGL views have no surface under Robolectric and would paint the scene region white, so they
+ * are hidden while capturing: the captures show the text and the controls over the dark window
+ * background of the screen, which is also the clear colour of both renderers.
  *
  * Accessibility level is `report` (see `.ui-quality.yml`): findings are printed as `A11Y|...`
  * lines and never fail the test.
@@ -296,6 +298,26 @@ class LocalPoseEstimatorActivityTest {
         controller.resume()
 
         assertNotNull(checkNotNull(activity.poseEstimator).initialLocation)
+    }
+
+    @Test
+    fun launch_bothRenderersAreDark_andTheOverlayTextIsLight_inTheLightTheme() {
+        val activity = launch().get()
+
+        // the cube renderer clears to the scene background instead of the (light) window
+        assertEquals(
+            PoseSceneRenderer.CLEAR_COLOR_ARGB,
+            activity.findViewById<CubeTextureView>(R.id.cube).clearColor
+        )
+        // the window is dark too, before the first frame of either renderer
+        assertEquals(
+            PoseSceneRenderer.CLEAR_COLOR_ARGB,
+            (activity.window.decorView.background as android.graphics.drawable.ColorDrawable).color
+        )
+        // light text over the dark renderers, whatever the app theme
+        val textColor = activity.findViewById<TextView>(R.id.roll).currentTextColor
+        assertTrue(Color.luminance(textColor) > 0.5f)
+        assertTrue(Color.luminance(PoseSceneRenderer.CLEAR_COLOR_ARGB) < 0.1f)
     }
 
     @Test
@@ -777,11 +799,18 @@ class LocalPoseEstimatorActivityTest {
             for (rtl in listOf(false, true)) {
                 for (dark in listOf(false, true)) {
                     val activity = launchState(state, rtl, dark)
+                    val glViews = listOf<View>(
+                        activity.findViewById(R.id.scene),
+                        activity.findViewById(R.id.cube)
+                    )
+                    val visibilities = glViews.map { it.visibility }
+                    glViews.forEach { it.visibility = View.INVISIBLE }
 
                     val file = UiScreenshots.capture(
                         activity.window.decorView, "screen", "LocalPoseEstimatorActivity", state,
                         if (rtl) "rtl" else "ltr", if (dark) "dark" else "light"
                     )
+                    glViews.zip(visibilities).forEach { (view, visibility) -> view.visibility = visibility }
 
                     assertTrue(file.exists() && file.length() > 0)
                     val expectedDirection =

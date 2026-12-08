@@ -3,7 +3,13 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
-    android:layout_height="match_parent">
+    android:layout_height="match_parent"
+    android:theme="@style/ThemeOverlay.MaterialComponents.Dark">
+
+    <!-- Both renderers clear to a dark background (PoseSceneRenderer.CLEAR_COLOR_ARGB, also the
+         window background of this screen, Theme.Iruruetaandroidnavigationinertial.Pose, shown
+         before the first frame) in the light and dark themes, so the overlay uses the dark theme:
+         white text and controls -->
 
     <!-- Scene region: the two renderers cover the same area and only one is visible -->
     <com.irurueta.android.navigation.inertial.PoseSceneView

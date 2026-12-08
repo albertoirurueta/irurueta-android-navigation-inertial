@@ -200,7 +200,7 @@ class SingleSensorStaticIntervalMagnetometerCalibrator private constructor(
             val reqMeasurements = requiredMeasurements.coerceAtLeast(minimumRequiredMeasurements)
             val measurementsSize = measurements.size
 
-            newCalibrationMeasurementAvailableListener?.onNewCalibrationMeasurementAvailable(
+            this@SingleSensorStaticIntervalMagnetometerCalibrator.newCalibrationMeasurementAvailableListener?.onNewCalibrationMeasurementAvailable(
                 this@SingleSensorStaticIntervalMagnetometerCalibrator,
                 measurement,
                 measurementsSize,

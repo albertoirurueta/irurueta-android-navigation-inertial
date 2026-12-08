@@ -88,7 +88,7 @@ abstract class SingleSensorStaticIntervalCalibrator<
     protected val intervalDetectorInitializationStartedListener =
         IntervalDetector.OnInitializationStartedListener<I> {
             @Suppress("UNCHECKED_CAST")
-            initializationStartedListener?.onInitializationStarted(this as C)
+            this@SingleSensorStaticIntervalCalibrator.initializationStartedListener?.onInitializationStarted(this as C)
         }
 
     /**
@@ -98,7 +98,7 @@ abstract class SingleSensorStaticIntervalCalibrator<
     protected open val intervalDetectorInitializationCompletedListener =
         IntervalDetector.OnInitializationCompletedListener<I> { _, _ ->
             @Suppress("UNCHECKED_CAST")
-            initializationCompletedListener?.onInitializationCompleted(this as C)
+            this@SingleSensorStaticIntervalCalibrator.initializationCompletedListener?.onInitializationCompleted(this as C)
         }
 
     /**
@@ -108,7 +108,7 @@ abstract class SingleSensorStaticIntervalCalibrator<
         IntervalDetector.OnErrorListener<I> { _, reason ->
             stop()
             @Suppress("UNCHECKED_CAST")
-            errorListener?.onError(
+            this@SingleSensorStaticIntervalCalibrator.errorListener?.onError(
                 this as C,
                 CalibratorErrorReason.mapErrorReason(reason)
             )

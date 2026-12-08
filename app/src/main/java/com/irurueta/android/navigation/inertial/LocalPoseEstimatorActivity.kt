@@ -287,9 +287,10 @@ class LocalPoseEstimatorActivity : AppCompatActivity() {
     }
 
     /**
-     * Inflates the layout, pads it by the system-bar insets (see [SystemBarInsets]) so that the
-     * title bar and the navigation bar do not cover the diagnostics and the controls, binds the
-     * views, connects the controls and requests the fine location permission when it has not been
+     * Inflates the layout, hides the status and navigation bars (immersive, see
+     * [SystemBarInsets.hideSystemBars]; a swipe from an edge shows them for a moment), pads the
+     * content by the remaining insets (a display cutout) so that nothing covers the diagnostics
+     * and the controls, binds the views, connects the controls and requests the fine location permission when it has not been
      * granted yet.
      *
      * @param savedInstanceState previously saved state, or `null` when the activity is created
@@ -300,8 +301,11 @@ class LocalPoseEstimatorActivity : AppCompatActivity() {
 
         setContentView(R.layout.activity_local_pose_estimator)
         SystemBarInsets.apply(this)
+        SystemBarInsets.hideSystemBars(this)
         sceneView = findViewById(R.id.scene)
         cubeView = findViewById(R.id.cube)
+        // same dark background as the scene renderer: the overlay text is white in both themes
+        cubeView?.clearColor = PoseSceneRenderer.CLEAR_COLOR_ARGB
         rollView = findViewById(R.id.roll)
         pitchView = findViewById(R.id.pitch)
         yawView = findViewById(R.id.yaw)

@@ -16,6 +16,7 @@
 
 package com.irurueta.android.navigation.inertial
 
+import android.graphics.Color
 import android.opengl.GLES20
 import android.opengl.GLSurfaceView
 import android.util.Log
@@ -585,6 +586,15 @@ internal class PoseSceneRenderer : GLSurfaceView.Renderer {
          * Background colour (red, green, blue, alpha) the surface is cleared to.
          */
         private val CLEAR_COLOR = floatArrayOf(0.07f, 0.08f, 0.10f, 1f)
+
+        /**
+         * Background colour of the scene ([CLEAR_COLOR]) as an ARGB colour int. The 6DoF screen
+         * also clears the single-cube renderer to it, so both renderers are dark in the light and
+         * dark themes and the diagnostics drawn over them (white text, see
+         * `activity_local_pose_estimator.xml`) stay readable.
+         */
+        val CLEAR_COLOR_ARGB: Int =
+            Color.argb(CLEAR_COLOR[3], CLEAR_COLOR[0], CLEAR_COLOR[1], CLEAR_COLOR[2])
 
         /**
          * Colour (red, green, blue, alpha) of the floor grid.
