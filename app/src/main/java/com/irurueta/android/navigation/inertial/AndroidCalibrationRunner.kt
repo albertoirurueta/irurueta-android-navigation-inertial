@@ -113,9 +113,16 @@ class AndroidCalibrationRunner(
     /**
      * Stops the current calibrator, if any, cancels the progress polling and drops every event
      * of the stopped run that is still pending. Must be called on the main thread.
+     *
+     * A calibrator that is solving (every position recorded, collection already stopped) is
+     * left alone: its run stays current, so the solved result or the solve error is still
+     * delivered instead of being discarded.
      */
     override fun stop() {
         cancelProgressPolling()
+        if (calibrator?.isSolving == true) {
+            return
+        }
         run++
         calibrator?.let { if (it.running) it.stop() }
         calibrator = null

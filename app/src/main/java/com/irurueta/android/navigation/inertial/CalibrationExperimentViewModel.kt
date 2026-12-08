@@ -203,11 +203,25 @@ class CalibrationExperimentViewModel(
         }
 
         /**
-         * Marks the device as still and clears the skipped-position warning.
+         * Marks the device as still and clears the recorded-position note.
+         *
+         * It only applies after a movement ([CalibrationStep.MOVING] or [CalibrationStep.STILL]).
+         * Right after initialization the library reports the device as still almost at once,
+         * because it is still where it was initialized; the step stays
+         * [CalibrationStep.WAITING_FOR_POSITION] until the first movement, so the instruction to
+         * move the device into different positions stays visible. The step never goes back from
+         * initialization or solving. The skipped-position warning is kept until the next
+         * position is recorded.
          */
         override fun onStill() {
             updateRunning {
-                it.copy(calibrationStep = CalibrationStep.STILL, lastPositionSkipped = false)
+                if (it.calibrationStep == CalibrationStep.MOVING ||
+                    it.calibrationStep == CalibrationStep.STILL
+                ) {
+                    it.copy(calibrationStep = CalibrationStep.STILL, lastPositionRecorded = false)
+                } else {
+                    it
+                }
             }
         }
 
@@ -235,7 +249,13 @@ class CalibrationExperimentViewModel(
         }
 
         /**
-         * Updates the recorded positions and waits for the next one.
+         * Updates the recorded positions, marks that a position was just recorded and clears the
+         * skipped-position warning.
+         *
+         * The library records a position when the device starts moving away from it, right
+         * before it reports the movement, so the step is moved to [CalibrationStep.MOVING] here
+         * and [lastPositionRecorded][CalibrationExperimentUiState.lastPositionRecorded] keeps the
+         * "position recorded" text on screen while the device moves.
          *
          * @param found number of positions recorded so far.
          * @param required number of positions required to solve the calibration.
@@ -243,9 +263,15 @@ class CalibrationExperimentViewModel(
         override fun onPositionRecorded(found: Int, required: Int) {
             updateRunning {
                 it.copy(
-                    calibrationStep = CalibrationStep.WAITING_FOR_POSITION,
+                    calibrationStep = if (it.calibrationStep == CalibrationStep.SOLVING) {
+                        CalibrationStep.SOLVING
+                    } else {
+                        CalibrationStep.MOVING
+                    },
                     measurementsFound = found,
-                    measurementsRequired = required
+                    measurementsRequired = required,
+                    lastPositionRecorded = true,
+                    lastPositionSkipped = false
                 )
             }
         }
@@ -286,7 +312,8 @@ class CalibrationExperimentViewModel(
             initializationProgress = 0f,
             measurementsFound = 0,
             measurementsRequired = 0,
-            lastPositionSkipped = false
+            lastPositionSkipped = false,
+            lastPositionRecorded = false
         )
         val started = try {
             calibrationRunner.start(calibrationListener)
@@ -308,9 +335,15 @@ class CalibrationExperimentViewModel(
     /**
      * Stops the calibrator, keeping any result that was already solved and the progress counts,
      * so the last progress stays visible.
+     *
+     * Ignored while the calibration is solving ([CalibrationStep.SOLVING]): every position has
+     * been recorded, the calibrator has already stopped collecting, and stopping now would
+     * discard the result. This also applies when the activity is paused during the solve.
      */
     fun stopCalibration() {
-        if (state.calibratorPhase != CalibratorPhase.RUNNING) {
+        if (state.calibratorPhase != CalibratorPhase.RUNNING ||
+            state.calibrationStep == CalibrationStep.SOLVING
+        ) {
             return
         }
         calibrationRunner.stop()

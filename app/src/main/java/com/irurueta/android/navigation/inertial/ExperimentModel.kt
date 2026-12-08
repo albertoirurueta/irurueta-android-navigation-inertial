@@ -118,8 +118,9 @@ enum class CalibrationStep {
     INITIALIZING,
 
     /**
-     * Initialization is done, or a position was just recorded: move the device to a new
-     * position and hold it still.
+     * Initialization is done and the device has not moved yet: move the device to a new
+     * position and hold it still. The library reports the device as still right after
+     * initialization; the step stays here until the first movement.
      */
     WAITING_FOR_POSITION,
 
@@ -145,7 +146,11 @@ enum class CalibrationStep {
  * @property measurementsRequired number of positions required to solve the calibration, zero
  * while unknown.
  * @property lastPositionSkipped true when the last still interval was too short to be counted
- * as a position.
+ * as a position. It stays set until the next position is recorded, so the note is still shown
+ * once the device is held still again.
+ * @property lastPositionRecorded true when a position was recorded and no new still interval has
+ * started since. The library records a position when the device starts moving away from it, so
+ * the moving step shows that the position was recorded instead of the generic moving text.
  * @property hasResult true when a calibration result is in memory and can be saved or used.
  * @property hasSavedResult true when a calibration result is stored in app storage.
  * @property storageError reason why the result could not be saved or restored, or null.
@@ -163,6 +168,7 @@ data class CalibrationExperimentUiState(
     val measurementsFound: Int = 0,
     val measurementsRequired: Int = 0,
     val lastPositionSkipped: Boolean = false,
+    val lastPositionRecorded: Boolean = false,
     val hasResult: Boolean = false,
     val hasSavedResult: Boolean = false,
     val storageError: String? = null,

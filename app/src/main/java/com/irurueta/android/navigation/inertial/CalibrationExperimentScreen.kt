@@ -131,7 +131,11 @@ fun CalibrationExperimentScreen(
                         text = stringResource(
                             if (calibrating) R.string.calibrator_stop else R.string.calibrator_start
                         ),
-                        enabled = calibrating || !state.running,
+                        enabled = if (calibrating) {
+                            state.calibrationStep != CalibrationStep.SOLVING
+                        } else {
+                            !state.running
+                        },
                         primary = true,
                         onClick = if (calibrating) events.onStopCalibration else events.onStartCalibration
                     )
@@ -260,11 +264,13 @@ private fun calibratorText(state: CalibrationExperimentUiState): String = when (
  * - [CalibrationStep.INITIALIZING]: a warning (icon and text, not colour alone) to keep the
  *   device completely still, and a determinate progress bar with the initialization percentage.
  *   Positions are not mentioned, because moving now makes initialization fail.
- * - [CalibrationStep.WAITING_FOR_POSITION]: before any position is recorded, that
- *   initialization completed and the device must be moved into different orientations; after
- *   that, which position was just recorded.
+ * - [CalibrationStep.WAITING_FOR_POSITION]: initialization completed and the device must be
+ *   moved into different orientations. It stays shown until the device first moves.
  * - [CalibrationStep.MOVING] and [CalibrationStep.STILL]: a chip with an icon and the state
- *   name, and what to do in that state.
+ *   name, and what to do in that state. While moving right after a position was recorded
+ *   ([CalibrationExperimentUiState.lastPositionRecorded]), the text says which position was
+ *   recorded, because the library records a position when the device moves away from it.
+ * - The Stop calibration button is disabled while solving, so the result cannot be discarded.
  * - [CalibrationStep.SOLVING]: that every position was recorded, with an indeterminate progress
  *   bar while the calibrator solves.
  *
@@ -287,16 +293,18 @@ private fun CalibrationProgress(state: CalibrationExperimentUiState) {
         when (state.calibrationStep) {
             CalibrationStep.INITIALIZING -> InitializationProgress(state.initializationProgress)
             CalibrationStep.WAITING_FOR_POSITION -> Text(
-                text = if (state.measurementsFound == 0) {
-                    stringResource(R.string.calibration_step_initialized)
-                } else {
-                    stringResource(R.string.calibration_position_recorded, state.measurementsFound)
-                }
+                text = stringResource(R.string.calibration_step_initialized)
             )
 
             CalibrationStep.MOVING -> {
                 StateChip(R.drawable.ic_calibration_moving, R.string.calibration_state_moving, moving = true)
-                Text(text = stringResource(R.string.calibration_step_moving))
+                Text(
+                    text = if (state.lastPositionRecorded) {
+                        stringResource(R.string.calibration_position_recorded, state.measurementsFound)
+                    } else {
+                        stringResource(R.string.calibration_step_moving)
+                    }
+                )
             }
 
             CalibrationStep.STILL -> {

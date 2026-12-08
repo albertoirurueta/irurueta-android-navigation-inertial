@@ -162,17 +162,30 @@ class CalibrationExperimentScreenTest {
     }
 
     @Test
-    fun calibratingWaiting_afterMeasurement_showsPositionRecordedAndCount() {
+    fun calibratingMoving_afterPositionRecorded_showsPositionRecordedAndCount() {
         show(
             CalibrationExperimentUiState(
                 calibratorPhase = CalibratorPhase.RUNNING,
-                calibrationStep = CalibrationStep.WAITING_FOR_POSITION,
-                initializationProgress = 1f, measurementsFound = 3, measurementsRequired = 13
+                calibrationStep = CalibrationStep.MOVING,
+                initializationProgress = 1f, measurementsFound = 3, measurementsRequired = 13,
+                lastPositionRecorded = true
             )
         )
 
-        assertOnlyStepTexts(RECORDED_3)
+        assertOnlyStepTexts(MOVING_CHIP, RECORDED_3)
         composeRule.onNodeWithText(POSITIONS_3_OF_13).assertIsDisplayed()
+    }
+
+    @Test
+    fun calibratingSolving_disablesStopCalibration() {
+        var stops = 0
+        show(
+            ExperimentFixtures.screen("calibrating-solving", "minimal"),
+            CalibrationExperimentEvents(onStopCalibration = { stops++ })
+        )
+
+        composeRule.onNodeWithText("Stop calibration").assertIsNotEnabled().performClick()
+        assertEquals(0, stops)
     }
 
     @Test
@@ -198,16 +211,16 @@ class CalibrationExperimentScreenTest {
     }
 
     @Test
-    fun calibratingSkipped_showsSkippedNote() {
+    fun calibratingSkipped_showsSkippedNote_alsoOnceStillAgain() {
         show(
             CalibrationExperimentUiState(
-                calibratorPhase = CalibratorPhase.RUNNING, calibrationStep = CalibrationStep.MOVING,
+                calibratorPhase = CalibratorPhase.RUNNING, calibrationStep = CalibrationStep.STILL,
                 initializationProgress = 1f, measurementsFound = 3, measurementsRequired = 13,
                 lastPositionSkipped = true
             )
         )
 
-        assertOnlyStepTexts(MOVING_CHIP, MOVING_STEP, SKIPPED)
+        assertOnlyStepTexts(STILL_CHIP, STILL_STEP, SKIPPED)
     }
 
     @Test

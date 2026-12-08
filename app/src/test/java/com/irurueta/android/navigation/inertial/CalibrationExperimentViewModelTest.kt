@@ -187,58 +187,84 @@ class CalibrationExperimentViewModelTest {
 
     @Test
     fun calibrationProgress_fullSequence_updatesTheStateAfterEachStep() {
+        // event order of the library: a position is recorded when the device starts moving away
+        // from it, right before the movement is reported; a too-short hold is reported as
+        // skipped at the same moment, without a recorded position
         viewModel.startCalibration()
         val listener = requireNotNull(runner.listener)
-        assertProgress(CalibrationStep.INITIALIZING, 0f, 0, 0, false)
+        assertProgress(CalibrationStep.INITIALIZING, 0f, 0, 0, skipped = false, recorded = false)
 
         listener.onInitializing()
-        assertProgress(CalibrationStep.INITIALIZING, 0f, 0, 0, false)
+        assertProgress(CalibrationStep.INITIALIZING, 0f, 0, 0, skipped = false, recorded = false)
 
         listener.onInitializationProgress(50, 200)
-        assertProgress(CalibrationStep.INITIALIZING, 0.25f, 0, 0, false)
+        assertProgress(CalibrationStep.INITIALIZING, 0.25f, 0, 0, skipped = false, recorded = false)
 
         listener.onInitialized()
-        assertProgress(CalibrationStep.WAITING_FOR_POSITION, 1f, 0, 0, false)
+        assertProgress(CalibrationStep.WAITING_FOR_POSITION, 1f, 0, 0, skipped = false, recorded = false)
 
+        // still right after initialization: the instruction to move stays on screen
         listener.onStill()
-        assertProgress(CalibrationStep.STILL, 1f, 0, 0, false)
+        assertProgress(CalibrationStep.WAITING_FOR_POSITION, 1f, 0, 0, skipped = false, recorded = false)
 
+        // the device moves away from the initialization position, which becomes position 1
         listener.onPositionRecorded(1, REQUIRED)
-        assertProgress(CalibrationStep.WAITING_FOR_POSITION, 1f, 1, REQUIRED, false)
-
+        assertProgress(CalibrationStep.MOVING, 1f, 1, REQUIRED, skipped = false, recorded = true)
         listener.onMoving()
-        assertProgress(CalibrationStep.MOVING, 1f, 1, REQUIRED, false)
+        assertProgress(CalibrationStep.MOVING, 1f, 1, REQUIRED, skipped = false, recorded = true)
 
         listener.onStill()
-        assertProgress(CalibrationStep.STILL, 1f, 1, REQUIRED, false)
+        assertProgress(CalibrationStep.STILL, 1f, 1, REQUIRED, skipped = false, recorded = false)
 
+        // held too briefly: skipped, not recorded; the note survives the next still interval
         listener.onPositionSkipped()
-        assertProgress(CalibrationStep.STILL, 1f, 1, REQUIRED, true)
-
         listener.onMoving()
-        assertProgress(CalibrationStep.MOVING, 1f, 1, REQUIRED, true)
-
+        assertProgress(CalibrationStep.MOVING, 1f, 1, REQUIRED, skipped = true, recorded = false)
         listener.onStill()
-        assertProgress(CalibrationStep.STILL, 1f, 1, REQUIRED, false)
+        assertProgress(CalibrationStep.STILL, 1f, 1, REQUIRED, skipped = true, recorded = false)
 
-        for (found in 2..REQUIRED) {
+        for (found in 2 until REQUIRED) {
             listener.onPositionRecorded(found, REQUIRED)
-            assertProgress(CalibrationStep.WAITING_FOR_POSITION, 1f, found, REQUIRED, false)
+            assertProgress(CalibrationStep.MOVING, 1f, found, REQUIRED, skipped = false, recorded = true)
             listener.onMoving()
-            assertProgress(CalibrationStep.MOVING, 1f, found, REQUIRED, false)
+            assertProgress(CalibrationStep.MOVING, 1f, found, REQUIRED, skipped = false, recorded = true)
             listener.onStill()
-            assertProgress(CalibrationStep.STILL, 1f, found, REQUIRED, false)
+            assertProgress(CalibrationStep.STILL, 1f, found, REQUIRED, skipped = false, recorded = false)
         }
 
+        // last position: the solve starts before the movement event reaches the main thread
+        listener.onPositionRecorded(REQUIRED, REQUIRED)
         listener.onSolving()
-        assertProgress(CalibrationStep.SOLVING, 1f, REQUIRED, REQUIRED, false)
+        assertProgress(CalibrationStep.SOLVING, 1f, REQUIRED, REQUIRED, skipped = false, recorded = true)
 
         listener.onMoving()
-        assertProgress(CalibrationStep.SOLVING, 1f, REQUIRED, REQUIRED, false)
+        listener.onStill()
+        listener.onPositionRecorded(REQUIRED, REQUIRED)
+        assertProgress(CalibrationStep.SOLVING, 1f, REQUIRED, REQUIRED, skipped = false, recorded = true)
 
         listener.onCompleted(result)
         assertEquals(CalibratorPhase.DONE, viewModel.state.calibratorPhase)
-        assertProgress(CalibrationStep.SOLVING, 1f, REQUIRED, REQUIRED, false)
+        assertEquals(CalibrationStep.SOLVING, viewModel.state.calibrationStep)
+    }
+
+    @Test
+    fun stopCalibration_whileSolving_isIgnored_andTheResultStillArrives() {
+        viewModel.startCalibration()
+        val listener = requireNotNull(runner.listener)
+        listener.onInitialized()
+        listener.onPositionRecorded(REQUIRED, REQUIRED)
+        listener.onSolving()
+
+        viewModel.stopCalibration()
+
+        assertEquals(CalibratorPhase.RUNNING, viewModel.state.calibratorPhase)
+        assertEquals(CalibrationStep.SOLVING, viewModel.state.calibrationStep)
+        assertEquals(0, runner.stops)
+
+        listener.onCompleted(result)
+
+        assertEquals(CalibratorPhase.DONE, viewModel.state.calibratorPhase)
+        assertTrue(viewModel.state.hasResult)
     }
 
     @Test
@@ -248,6 +274,7 @@ class CalibrationExperimentViewModelTest {
 
         listener.onInitializing()
         listener.onInitializationProgress(199, 200)
+        listener.onStill()
         listener.onMoving()
         listener.onPositionSkipped()
         assertEquals(CalibrationStep.INITIALIZING, viewModel.state.calibrationStep)
@@ -290,7 +317,7 @@ class CalibrationExperimentViewModelTest {
         listener.onError("UNRELIABLE_SENSOR")
 
         assertEquals(CalibratorPhase.ERROR, viewModel.state.calibratorPhase)
-        assertProgress(CalibrationStep.WAITING_FOR_POSITION, 1f, 2, REQUIRED, false)
+        assertProgress(CalibrationStep.MOVING, 1f, 2, REQUIRED, skipped = false, recorded = true)
     }
 
     @Test
@@ -301,13 +328,13 @@ class CalibrationExperimentViewModelTest {
         listener.onStill()
         listener.onPositionSkipped()
         listener.onPositionRecorded(5, REQUIRED)
-        listener.onSolving()
+        listener.onPositionSkipped()
         viewModel.stopCalibration()
 
         viewModel.startCalibration()
 
         assertEquals(CalibratorPhase.RUNNING, viewModel.state.calibratorPhase)
-        assertProgress(CalibrationStep.INITIALIZING, 0f, 0, 0, false)
+        assertProgress(CalibrationStep.INITIALIZING, 0f, 0, 0, skipped = false, recorded = false)
     }
 
     @Test
@@ -550,7 +577,8 @@ class CalibrationExperimentViewModelTest {
         progress: Float,
         found: Int,
         required: Int,
-        skipped: Boolean
+        skipped: Boolean,
+        recorded: Boolean
     ) {
         val state = viewModel.state
         assertEquals(step, state.calibrationStep)
@@ -558,6 +586,7 @@ class CalibrationExperimentViewModelTest {
         assertEquals(found, state.measurementsFound)
         assertEquals(required, state.measurementsRequired)
         assertEquals(skipped, state.lastPositionSkipped)
+        assertEquals(recorded, state.lastPositionRecorded)
     }
 
     private fun sample(variant: ExperimentVariant, timestamp: Long, yawDegrees: Double, y: Double) {

@@ -32,11 +32,13 @@ step (`calibrationStep`, see xref:calibration-experiment.adoc#calibration-steps[
 
 * *Initializing*: a warning icon and text in the error colour, "Keep the device completely still", and a determinate
   progress bar "Initializing: n %". Positions are not mentioned yet.
-* *Waiting for position*: "Initialization complete", with the orientations to use, until the first position; after
-  that, "Position n recorded".
+* *Waiting for position*: "Initialization complete", with the orientations to use. It stays until the device first
+  moves, even though the library reports the device as still right after initialization.
 * *Moving* and *Still*: a chip with an icon and the state name (tertiary container colours when moving, secondary when
-  still) and what to do in that state.
-* *Solving*: "All positions recorded" with an indeterminate progress bar.
+  still) and what to do in that state. While moving away from a position that was just counted, the text is
+  "Position n recorded" instead of the generic moving text, because a position is counted when the device moves away.
+* *Solving*: "All positions recorded" with an indeterminate progress bar. *Stop calibration* is disabled, so the
+  solved result cannot be discarded.
 
 Outside initialization, once the number of required positions is known, a determinate bar and "Positions recorded:
 n of N" follow, and a note in the error colour when the last still interval was too short to be counted.
@@ -81,7 +83,13 @@ positions count is shown.
 
 |`state.lastPositionSkipped`
 |`Boolean`
-|True when the last still interval was too short to be counted as a position.
+|True when the last still interval was too short to be counted as a position. Kept until the next position is
+recorded, so the note is still shown once the device is held still again.
+
+|`state.lastPositionRecorded`
+|`Boolean`
+|True when a position was just recorded and no new still interval has started; the moving step then shows "Position n
+recorded".
 |===
 
 == Events

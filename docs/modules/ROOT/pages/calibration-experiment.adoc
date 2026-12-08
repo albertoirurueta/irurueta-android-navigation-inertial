@@ -60,14 +60,19 @@ counted when the device *moves away* from it, not while it is held, and the init
 first one. A still interval shorter than `minStaticSamples` is reported as skipped and not counted.
 |After initialization, "Initialization complete. Now move the device to a different position and hold it still", with
 face up, face down and each edge as examples. Then a *Still* or *Moving* chip (text and icon, not colour alone) with
-the matching instruction, "Position n recorded" after each counted position, a progress bar "Positions recorded: n of
-13" and, when the last hold was too short, a note that it was not counted.
+the matching instruction. While moving away from a position that was just counted the text is "Position n recorded",
+since that is when the library counts it. A progress bar "Positions recorded: n of 13" follows and, when the last hold
+was too short, a note that it was not counted, kept until the next position is recorded. The library reports the
+device as still right after initialization; the screen keeps the initialization-complete instruction until the first
+movement.
 
 |Solve
 |When the required count is reached the calibrator stops collecting (`solveCalibrationWhenEnoughMeasurements`) and
 solves the bias and the scale and cross-coupling matrix on a background executor.
 |"All positions recorded. Solving the calibration…" with an indeterminate progress bar, then the result (or a readable
-error) in the status text.
+error) in the status text. *Stop calibration* is disabled while solving, and pausing the screen does not stop a solve:
+the view model ignores `stopCalibration()` in this step and `AndroidCalibrationRunner.stop()` leaves a solving
+calibrator's run current, so the result is still delivered.
 |===
 
 The progress item is shown only while a run is in progress and is a polite live region, so TalkBack announces the step
