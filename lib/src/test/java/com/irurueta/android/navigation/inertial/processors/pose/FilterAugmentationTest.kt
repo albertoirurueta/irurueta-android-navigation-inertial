@@ -16,6 +16,7 @@
 
 package com.irurueta.android.navigation.inertial.processors.pose
 
+import com.irurueta.algebra.Matrix
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -55,7 +56,7 @@ class FilterAugmentationTest {
         val augmentation = FilterAugmentation()
         augmentation.configure(startEnd = false, rolling = false, path = true)
 
-        assertFalse(augmentation.cloneCurrentPosition(FilterAugmentation.START, randomP(1)))
+        assertFalse(augmentation.cloneCurrentPosition(FilterAugmentation.START, matrixOf(randomP(1))))
         assertFalse(augmentation.isActive(FilterAugmentation.START))
     }
 
@@ -65,7 +66,7 @@ class FilterAugmentationTest {
         augmentation.configure(startEnd = true, rolling = false, path = false)
         val p = randomP(2)
 
-        assertTrue(augmentation.cloneCurrentPosition(FilterAugmentation.START, p))
+        assertTrue(augmentation.cloneCurrentPosition(FilterAugmentation.START, matrixOf(p)))
 
         val c = DoubleArray(STATE_SIZE * 6)
         val sigma = DoubleArray(36)
@@ -91,7 +92,7 @@ class FilterAugmentationTest {
 
         augmentation.cloneCurrentPosition(
             FilterAugmentation.END,
-            randomP(3),
+            matrixOf(randomP(3)),
             doubleArrayOf(1.0, 2.0, 3.0)
         )
 
@@ -103,8 +104,8 @@ class FilterAugmentationTest {
         val augmentation = FilterAugmentation()
         augmentation.configure(startEnd = true, rolling = false, path = true)
         val p = randomP(4)
-        augmentation.cloneCurrentPosition(FilterAugmentation.START, p)
-        augmentation.cloneCurrentPosition(FilterAugmentation.PATH, p)
+        augmentation.cloneCurrentPosition(FilterAugmentation.START, matrixOf(p))
+        augmentation.cloneCurrentPosition(FilterAugmentation.PATH, matrixOf(p))
         assertEquals(0.0, augmentation.getPathVariance(), 0.0)
 
         augmentation.release(FilterAugmentation.START)
@@ -125,17 +126,17 @@ class FilterAugmentationTest {
         val augmentation = FilterAugmentation()
         augmentation.configure(startEnd = true, rolling = false, path = false)
         val p = randomP(5)
-        augmentation.cloneCurrentPosition(FilterAugmentation.START, p)
-        val result = DoubleArray(9)
-        assertTrue(augmentation.getDisplacementCovariance(p, result))
+        augmentation.cloneCurrentPosition(FilterAugmentation.START, matrixOf(p))
+        val result = Matrix(3, 3)
+        assertTrue(augmentation.getDisplacementCovariance(matrixOf(p), result))
 
         augmentation.invalidate()
 
         assertFalse(augmentation.valid)
         assertFalse(augmentation.isActive(FilterAugmentation.START))
-        assertFalse(augmentation.getDisplacementCovariance(p, result))
+        assertFalse(augmentation.getDisplacementCovariance(matrixOf(p), result))
 
-        augmentation.cloneCurrentPosition(FilterAugmentation.START, p)
+        augmentation.cloneCurrentPosition(FilterAugmentation.START, matrixOf(p))
         assertTrue(augmentation.valid)
     }
 
@@ -144,7 +145,7 @@ class FilterAugmentationTest {
         val augmentation = FilterAugmentation()
         augmentation.configure(startEnd = true, rolling = false, path = false)
 
-        assertFalse(augmentation.getDisplacementCovariance(randomP(6), DoubleArray(9)))
+        assertFalse(augmentation.getDisplacementCovariance(matrixOf(randomP(6)), Matrix(3, 3)))
     }
 
     @Test
@@ -152,13 +153,13 @@ class FilterAugmentationTest {
         val augmentation = FilterAugmentation()
         augmentation.configure(startEnd = true, rolling = false, path = false)
         val p = randomP(7)
-        augmentation.cloneCurrentPosition(FilterAugmentation.START, p)
+        augmentation.cloneCurrentPosition(FilterAugmentation.START, matrixOf(p))
 
-        val result = DoubleArray(9)
-        assertTrue(augmentation.getDisplacementCovariance(p, result))
+        val result = Matrix(3, 3)
+        assertTrue(augmentation.getDisplacementCovariance(matrixOf(p), result))
 
         // P_pp + Σ_SS − 2 P_pp = 0
-        assertArrayEquals(DoubleArray(9), result, 1e-12)
+        assertArrayEquals(DoubleArray(9), result.toArray(), 1e-12)
     }
 
     @Test
@@ -174,7 +175,7 @@ class FilterAugmentationTest {
         val augmentation = FilterAugmentation()
         augmentation.configure(startEnd = true, rolling = true, path = true)
 
-        augmentation.propagate(identity(), randomP(8), DoubleArray(STATE_SIZE))
+        augmentation.propagate(identity(), matrixOf(randomP(8)), DoubleArray(STATE_SIZE))
 
         val sigma = DoubleArray(100)
         augmentation.copyCovarianceTo(sigma)
@@ -188,7 +189,7 @@ class FilterAugmentationTest {
         val corrections = DoubleArray(6) { 1.0 }
 
         augmentation.update(
-            6, randomP(9), DoubleArray(45), identity3(), 1.0,
+            6, matrixOf(randomP(9)), DoubleArray(45), identity3(), 1.0,
             doubleArrayOf(1.0, 1.0, 1.0), corrections
         )
 
@@ -208,9 +209,9 @@ class FilterAugmentationTest {
         fun p15(): DoubleArray = topLeft(reference.getCovariance(), 25)
         fun estimate(): DoubleArray = reference.getEstimates().copyOfRange(6, 9)
 
-        augmentation.cloneCurrentPosition(FilterAugmentation.START, p15(), estimate())
+        augmentation.cloneCurrentPosition(FilterAugmentation.START, matrixOf(p15()), estimate())
         reference.clone(0)
-        augmentation.cloneCurrentPosition(FilterAugmentation.PATH, p15())
+        augmentation.cloneCurrentPosition(FilterAugmentation.PATH, matrixOf(p15()))
         // the path state starts at exactly zero: reference rows stay zero (clone not applied)
 
         val g = DoubleArray(STATE_SIZE)
@@ -223,7 +224,7 @@ class FilterAugmentationTest {
             }
             augmentation.setPathStep(g)
             gRows[9] = g.copyOf()
-            augmentation.propagate(phi, p15(), halfQ)
+            augmentation.propagate(phi, matrixOf(p15()), halfQ)
             reference.predict(phi, halfQ, gRows)
 
             if (step % 3 == 2) {
@@ -234,7 +235,7 @@ class FilterAugmentationTest {
                 val innovation = DoubleArray(3) { random.nextGaussian() * 0.01 }
                 val expected = reference.update(offset, innovation, noiseSd)
                 augmentation.update(
-                    offset, p, gain, sInverse(p, offset, noiseSd), noiseSd * noiseSd,
+                    offset, matrixOf(p), gain, sInverse(p, offset, noiseSd), noiseSd * noiseSd,
                     innovation, corrections
                 )
                 for (c in 0 until 10) {
@@ -242,11 +243,11 @@ class FilterAugmentationTest {
                 }
             }
             if (step == 5) {
-                augmentation.cloneCurrentPosition(FilterAugmentation.ROLLING, p15(), estimate())
+                augmentation.cloneCurrentPosition(FilterAugmentation.ROLLING, matrixOf(p15()), estimate())
                 reference.clone(6)
             }
             if (step == 8) {
-                augmentation.cloneCurrentPosition(FilterAugmentation.END, p15(), estimate())
+                augmentation.cloneCurrentPosition(FilterAugmentation.END, matrixOf(p15()), estimate())
                 reference.clone(3)
             }
         }
@@ -267,10 +268,10 @@ class FilterAugmentationTest {
             }
         }
         val expectedDisplacement = reference.getDisplacementCovariance(STATE_SIZE + 3, STATE_SIZE)
-        val displacement = DoubleArray(9)
-        assertTrue(augmentation.getDisplacementCovariance(p15(), displacement))
+        val displacement = Matrix(3, 3)
+        assertTrue(augmentation.getDisplacementCovariance(matrixOf(p15()), displacement))
         for (i in 0 until 9) {
-            assertClose(expectedDisplacement[i], displacement[i])
+            assertClose(expectedDisplacement[i], displacement.getElementAt(i / 3, i % 3))
         }
         assertClose(reference.getAugmentedVariance(9), augmentation.getPathVariance())
         val estimates = reference.getEstimates()
@@ -365,7 +366,7 @@ class FilterAugmentationTest {
         harness.resetCovariance(19)
         assertFalse(harness.augmentation.valid)
         assertFalse(harness.augmentation.isActive(FilterAugmentation.START))
-        assertFalse(harness.augmentation.getDisplacementCovariance(harness.p15(), DoubleArray(9)))
+        assertFalse(harness.augmentation.getDisplacementCovariance(matrixOf(harness.p15()), Matrix(3, 3)))
         assertTrue(harness.augmentation.getPathVariance().isNaN())
         harness.steps(3)
 
@@ -383,11 +384,11 @@ class FilterAugmentationTest {
         augmentation.configure(startEnd = false, rolling = true, path = true)
         val p = randomP(11)
 
-        assertFalse(augmentation.applyPathChord(p, doubleArrayOf(1.0, 0.0, 0.0)))
-        augmentation.cloneCurrentPosition(FilterAugmentation.PATH, p)
-        assertFalse(augmentation.applyPathChord(p, doubleArrayOf(1.0, 0.0, 0.0)))
+        assertFalse(augmentation.applyPathChord(matrixOf(p), doubleArrayOf(1.0, 0.0, 0.0)))
+        augmentation.cloneCurrentPosition(FilterAugmentation.PATH, matrixOf(p))
+        assertFalse(augmentation.applyPathChord(matrixOf(p), doubleArrayOf(1.0, 0.0, 0.0)))
         assertThrows(IllegalArgumentException::class.java) {
-            augmentation.applyPathChord(p, DoubleArray(2))
+            augmentation.applyPathChord(matrixOf(p), DoubleArray(2))
         }
     }
 
@@ -397,16 +398,16 @@ class FilterAugmentationTest {
         val augmentation = FilterAugmentation()
         augmentation.configure(startEnd = true, rolling = true, path = true)
         val p = randomP(12)
-        augmentation.cloneCurrentPosition(FilterAugmentation.START, p)
-        augmentation.cloneCurrentPosition(FilterAugmentation.ROLLING, p)
-        augmentation.cloneCurrentPosition(FilterAugmentation.PATH, p)
+        augmentation.cloneCurrentPosition(FilterAugmentation.START, matrixOf(p))
+        augmentation.cloneCurrentPosition(FilterAugmentation.ROLLING, matrixOf(p))
+        augmentation.cloneCurrentPosition(FilterAugmentation.PATH, matrixOf(p))
         val g = DoubleArray(STATE_SIZE)
         for (i in 3 until 6) {
             g[i] = random.nextDouble()
         }
         augmentation.setPathStep(g)
         val halfQ = DoubleArray(STATE_SIZE) { 1e-4 }
-        repeat(3) { augmentation.propagate(randomPhi(random), p, halfQ) }
+        repeat(3) { augmentation.propagate(randomPhi(random), matrixOf(p), halfQ) }
 
         val m = augmentation.columnCount
         val size = STATE_SIZE + m
@@ -456,7 +457,7 @@ class FilterAugmentationTest {
             }
         }
 
-        assertTrue(augmentation.applyPathChord(p, u))
+        assertTrue(augmentation.applyPathChord(matrixOf(p), u))
 
         augmentation.copyCrossCovarianceTo(c)
         augmentation.copyCovarianceTo(sigma)
@@ -470,6 +471,13 @@ class FilterAugmentationTest {
                 assertClose(expected[STATE_SIZE + i][STATE_SIZE + j], sigma[i * m + j])
             }
         }
+    }
+
+    /** Converts a row-major array into a square matrix. */
+    private fun matrixOf(values: DoubleArray): Matrix {
+        val result = Matrix(STATE_SIZE, STATE_SIZE)
+        result.fromArray(values, false)
+        return result
     }
 
     private fun assertClose(expected: Double, actual: Double) {
@@ -590,7 +598,7 @@ class FilterAugmentationTest {
 
         fun mark(slot: Int) {
             val position = reference.getEstimates().copyOfRange(6, 9)
-            if (!augmentation.cloneCurrentPosition(slot, p15(), position)) {
+            if (!augmentation.cloneCurrentPosition(slot, matrixOf(p15()), position)) {
                 return
             }
             if (slot == FilterAugmentation.PATH) {
@@ -657,7 +665,7 @@ class FilterAugmentationTest {
                 augmentation.setPathStep(g)
                 gRows[REFERENCE_INDEX[FilterAugmentation.PATH]] = g.copyOf()
             }
-            augmentation.propagate(phi, p15(), halfQ)
+            augmentation.propagate(phi, matrixOf(p15()), halfQ)
             reference.predict(phi, halfQ, gRows)
 
             if (stepCount % 2 == 1) {
@@ -674,7 +682,7 @@ class FilterAugmentationTest {
             val innovation = DoubleArray(3) { random.nextGaussian() * 0.01 }
             val expected = reference.update(offset, innovation, noiseSd, zeroHeading)
             augmentation.update(
-                offset, p, gain, sInverse(p, offset, noiseSd), noiseSd * noiseSd,
+                offset, matrixOf(p), gain, sInverse(p, offset, noiseSd), noiseSd * noiseSd,
                 innovation, corrections
             )
             for (slot in 0 until 4) {
@@ -734,8 +742,8 @@ class FilterAugmentationTest {
                 }
             }
 
-            val displacement = DoubleArray(9)
-            val available = augmentation.getDisplacementCovariance(p15(), displacement)
+            val displacement = Matrix(3, 3)
+            val available = augmentation.getDisplacementCovariance(matrixOf(p15()), displacement)
             assertEquals(
                 augmentation.valid && augmentation.isActive(FilterAugmentation.START), available
             )
@@ -743,7 +751,7 @@ class FilterAugmentationTest {
                 val end = if (augmentation.isActive(FilterAugmentation.END)) STATE_SIZE + 3 else 6
                 val expected = reference.getDisplacementCovariance(end, STATE_SIZE)
                 for (i in 0 until 9) {
-                    assertClose(expected[i], displacement[i])
+                    assertClose(expected[i], displacement.getElementAt(i / 3, i % 3))
                 }
             }
             if (augmentation.valid && augmentation.isActive(FilterAugmentation.PATH)) {

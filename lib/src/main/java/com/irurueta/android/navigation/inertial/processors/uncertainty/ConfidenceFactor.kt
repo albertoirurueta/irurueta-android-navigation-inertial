@@ -23,7 +23,7 @@ import kotlin.math.sqrt
 
 /**
  * Converts a confidence level (probability) into the factor `k` that multiplies a standard
- * deviation to obtain an error margin.
+ * deviation to obtain an error margin, and back.
  *
  * Two different semantics exist and must not be mixed:
  * - [perAxis]: the margin `k·σ` of a single scalar (one axis, one angle) contains the true error
@@ -33,6 +33,10 @@ import kotlin.math.sqrt
  *   the true error with probability `c` when `k² = χ²ₙ⁻¹(c)`, the inverse of the chi-square
  *   cumulative distribution with `n` degrees of freedom. For 95% this is about 2.4477 (n = 2) and
  *   2.7955 (n = 3).
+ *
+ * Both agree for one dimension, because the square of a standard normal variable follows a
+ * chi-square distribution with one degree of freedom. [perAxisConfidence] and [jointConfidence]
+ * are the inverses: the probability that corresponds to a factor.
  *
  * The factor is computed once when the confidence is configured, never per sample.
  *
@@ -77,6 +81,46 @@ object ConfidenceFactor {
         require(dimensions >= 1)
         try {
             return sqrt(ChiSqDist.invcdf(confidence, dimensions.toDouble()))
+        } catch (e: MaxIterationsExceededException) {
+            throw IllegalStateException(e)
+        }
+    }
+
+    /**
+     * Gets the probability `c = χ²₁(k²)` that the margin `k·σ` of a single axis contains the true
+     * error. It is the inverse of [perAxis].
+     *
+     * @param standardDeviationFactor factor `k`, finite and not negative.
+     * @return probability, in range [0, 1].
+     * @throws IllegalArgumentException if the factor is negative or not finite.
+     * @throws IllegalStateException if the numerical evaluation of the chi-square distribution
+     * does not converge.
+     */
+    @Throws(IllegalArgumentException::class, IllegalStateException::class)
+    fun perAxisConfidence(standardDeviationFactor: Double): Double =
+        jointConfidence(standardDeviationFactor, 1)
+
+    /**
+     * Gets the probability `c = χ²ₙ(k²)` that the joint region of factor `k` contains the true
+     * error. It is the inverse of [joint].
+     *
+     * @param standardDeviationFactor factor `k`, finite and not negative.
+     * @param dimensions number of dimensions of the region (degrees of freedom), at least 1.
+     * @return probability, in range [0, 1].
+     * @throws IllegalArgumentException if the factor is negative or not finite, or dimensions is
+     * less than 1.
+     * @throws IllegalStateException if the numerical evaluation of the chi-square distribution
+     * does not converge.
+     */
+    @Throws(IllegalArgumentException::class, IllegalStateException::class)
+    fun jointConfidence(standardDeviationFactor: Double, dimensions: Int): Double {
+        require(standardDeviationFactor.isFinite() && standardDeviationFactor >= 0.0)
+        require(dimensions >= 1)
+        try {
+            return ChiSqDist.cdf(
+                standardDeviationFactor * standardDeviationFactor,
+                dimensions.toDouble()
+            )
         } catch (e: MaxIterationsExceededException) {
             throw IllegalStateException(e)
         }

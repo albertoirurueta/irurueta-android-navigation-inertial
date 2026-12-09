@@ -182,6 +182,10 @@ probability stem:[c] (`errorMarginConfidence`, default 0.95):
   stem:[k = \sqrt{\chi^{2\,-1}_n(c)}] (`ConfidenceFactor.joint`), about 2.448 for the ellipse (stem:[n = 2]) and 2.795 for
   the ellipsoid (stem:[n = 3]) at 95%.
 
+`ConfidenceFactor.perAxisConfidence(k)` and `ConfidenceFactor.jointConfidence(k, n)` do the opposite: the probability
+stem:[c = \chi^2_n(k^2)] of a factor stem:[k]. For one axis both formulas of stem:[k] agree, because the square of a
+standard normal variable follows stem:[\chi^2_1].
+
 Using the 1D factor 1.960 for a region is a common mistake: it contains the true error only with probability
 stem:[1 - e^{-1.96^2/2} \approx 85\%] in 2D and about 72% in 3D, not 95%. The upstream `Accuracy2D` / `Accuracy3D`
 of irurueta-navigation convert `setConfidence` with the 1D normal distribution, which gives exactly that smaller region

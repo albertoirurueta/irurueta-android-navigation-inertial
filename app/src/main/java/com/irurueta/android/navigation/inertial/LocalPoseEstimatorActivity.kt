@@ -759,11 +759,10 @@ class LocalPoseEstimatorActivity : AppCompatActivity() {
         if (!estimator.getDistance(scratch)) {
             return null
         }
-        // a distance is a single quantity: the margin uses the factor of one axis
-        val factor = estimator.errorMarginFactor
+        val confidence = estimator.errorMarginConfidence
         fun value(kind: DistanceKind) = DistanceValue(
             scratch.getValue(kind),
-            scratch.getMargin(kind, factor).takeUnless { it.isNaN() }
+            scratch.getConfidenceMargin(kind, confidence).takeUnless { it.isNaN() }
         )
         return DistanceReadout(
             endMarked = scratch.isEndMarked,

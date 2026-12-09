@@ -16,6 +16,7 @@
 
 package com.irurueta.android.navigation.inertial.processors.pose
 
+import com.irurueta.algebra.Matrix
 import com.irurueta.geometry.Quaternion
 import kotlin.math.sqrt
 
@@ -321,9 +322,15 @@ class PoseErrorStateKalmanFilter(
         }
 
     /**
-     * Error covariance `P`, 15×15 row-major.
+     * Error covariance `P`, 15×15, as handed to the [augmentation].
      */
-    private val p = DoubleArray(STATE_SIZE * STATE_SIZE)
+    private val covariance = Matrix(STATE_SIZE, STATE_SIZE)
+
+    /**
+     * Elements of [covariance]: the internal buffer of the matrix, not a copy. `P` is kept
+     * symmetric, so the column-major order of the buffer is also its row-major order.
+     */
+    private val p = covariance.buffer
 
     /**
      * Transition matrix `Φ`, 15×15 row-major, rebuilt on every propagation.
@@ -461,7 +468,7 @@ class PoseErrorStateKalmanFilter(
                 halfAccelerometerBias,
                 halfGyroscopeBias
             )
-            it.propagate(phi, p, halfNoise)
+            it.propagate(phi, covariance, halfNoise)
         }
 
         // P + Q/2
@@ -658,7 +665,7 @@ class PoseErrorStateKalmanFilter(
         require(positionEstimate == null || positionEstimate.size == MEASUREMENT_SIZE) {
             "positionEstimate must have 3 elements"
         }
-        return augmentation?.cloneCurrentPosition(slot, p, positionEstimate) ?: false
+        return augmentation?.cloneCurrentPosition(slot, covariance, positionEstimate) ?: false
     }
 
     /**
@@ -689,23 +696,23 @@ class PoseErrorStateKalmanFilter(
      * @throws IllegalArgumentException if [direction] has fewer than 3 elements.
      */
     internal fun addPathChord(direction: DoubleArray): Boolean {
-        return augmentation?.applyPathChord(p, direction) ?: false
+        return augmentation?.applyPathChord(covariance, direction) ?: false
     }
 
     /**
      * Gets the covariance of the displacement between the start clone and the end clone, or the
      * current position while the end is not cloned (`Σ_Δ`, local NED, in m²).
      *
-     * @param result array of 9 elements that receives the 3×3 covariance row-major.
+     * @param result 3×3 matrix that receives the covariance.
      * @return `true` when it was written, `false` when there is no augmentation, it is not valid
      * (after [reset]) or the start clone is not active; [result] is then untouched.
-     * @throws IllegalArgumentException if [result] does not have 9 elements.
+     * @throws IllegalArgumentException if [result] is not 3×3.
      */
-    internal fun getDisplacementCovariance(result: DoubleArray): Boolean {
-        require(result.size == MEASUREMENT_SIZE * MEASUREMENT_SIZE) {
-            "result must have 9 elements"
+    internal fun getDisplacementCovariance(result: Matrix): Boolean {
+        require(result.rows == MEASUREMENT_SIZE && result.columns == MEASUREMENT_SIZE) {
+            "result must be 3x3"
         }
-        return augmentation?.getDisplacementCovariance(p, result) ?: false
+        return augmentation?.getDisplacementCovariance(covariance, result) ?: false
     }
 
     /**
@@ -849,7 +856,7 @@ class PoseErrorStateKalmanFilter(
         // the augmented states use P and the gain actually applied, before P is overwritten
         augmentation?.update(
             offset,
-            p,
+            covariance,
             gain,
             inverse,
             r,

@@ -16,6 +16,7 @@
 
 package com.irurueta.android.navigation.inertial.processors.distance
 
+import com.irurueta.android.navigation.inertial.processors.uncertainty.ConfidenceFactor
 import com.irurueta.android.navigation.inertial.processors.uncertainty.PositionCovariance
 import com.irurueta.android.navigation.inertial.processors.uncertainty.PositionFrame
 import kotlin.math.max
@@ -51,11 +52,11 @@ enum class DistanceKind {
  *
  * Holds the displacement (local NED, m) with its covariance, the straight-line distances (3D and
  * horizontal) and the path lengths (3D and horizontal), each with value, variance and standard
- * deviation. Standard deviations are `NaN` when [hasCovariance] is false. Per-distance margins are
- * `k·σ` with `k` from [com.irurueta.android.navigation.inertial.processors.uncertainty.ConfidenceFactor.perAxis].
+ * deviation. Standard deviations are `NaN` when [hasCovariance] is false.
+ * Margins for a confidence level are given by [getConfidenceMargin].
  *
- * Instances are mutable and meant to be reused; nothing here allocates after construction. They
- * are not thread safe.
+ * Instances are mutable and meant to be reused; nothing here allocates after construction, except
+ * [getConfidenceMargin]. They are not thread safe.
  *
  * @see DistanceMath
  * @see "Distance and path length" page (distance-estimation.adoc) of the documentation site.
@@ -215,15 +216,24 @@ class DistanceEstimate {
     }
 
     /**
-     * Gets the error margin `k·σ` of a kind of distance.
+     * Gets the error margin of a kind of distance for a confidence level: the true value is
+     * within `value ± margin` with that probability, for a normal error.
+     *
+     * The margin is `k·σ` with `k = sqrt(χ²₁⁻¹(c))`, see [ConfidenceFactor.joint] with one
+     * dimension. The factor is computed on every call, so call this at display rate.
      *
      * @param kind kind of distance.
-     * @param standardDeviationFactor factor `k`, see
-     * [com.irurueta.android.navigation.inertial.processors.uncertainty.ConfidenceFactor.perAxis].
+     * @param confidence probability that the true error is inside the margin, in range (0, 1).
      * @return margin in m, NaN without covariance.
+     * @throws IllegalArgumentException if confidence is not in the open range (0, 1).
+     * @see ConfidenceFactor.perAxisConfidence to convert a factor `k` into a confidence.
      */
-    fun getMargin(kind: DistanceKind, standardDeviationFactor: Double): Double {
-        return standardDeviationFactor * getStandardDeviation(kind)
+    @Throws(IllegalArgumentException::class)
+    fun getConfidenceMargin(
+        kind: DistanceKind,
+        confidence: Double = ConfidenceFactor.DEFAULT_CONFIDENCE
+    ): Double {
+        return ConfidenceFactor.joint(confidence, 1) * getStandardDeviation(kind)
     }
 
     /**

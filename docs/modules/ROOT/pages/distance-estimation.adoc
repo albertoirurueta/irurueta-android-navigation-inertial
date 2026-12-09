@@ -154,8 +154,9 @@ when stem:[d > k\,\sigma_d] with `resolvedFactor` stem:[k] (default 3), so a res
 labelled as such, and `DistanceMath.biasCorrected` gives stem:[\sqrt{\max(d^2 - \operatorname{tr}\Sigma_\Delta, 0)}] if the
 caller wants a bias-corrected value. The reported value is never bias corrected.
 
-The margin is `DistanceEstimate.getMargin(kind, factor)`, stem:[k\,\sigma] with the one-dimensional factor
-`ConfidenceFactor.perAxis` of `errorMarginConfidence` (see xref:uncertainty.adoc[confidence factors]); the displacement
+The margin is `DistanceEstimate.getConfidenceMargin(kind, confidence)`, stem:[k\,\sigma] with
+stem:[k = \sqrt{\chi^{2\,-1}_1(c)}] for a confidence stem:[c] between 0 and 1 (default 0.95, see
+xref:uncertainty.adoc[confidence factors]). `ConfidenceFactor.perAxisConfidence(k)` does the opposite. The displacement
 itself has a full `PositionCovariance` in the local NED frame (`DistanceEstimate.displacementCovariance`), so an ellipsoid
 of the displacement can be drawn as in xref:uncertainty.adoc[Uncertainty of attitude and position].
 
@@ -273,7 +274,7 @@ estimator.markDistanceEnd()
 
 val result = DistanceEstimate()
 if (estimator.getDistance(result) && result.isValid) {
-    val margin = result.getMargin(DistanceKind.DISTANCE_3D, estimator.errorMarginFactor)
+    val margin = result.getConfidenceMargin(DistanceKind.DISTANCE_3D, estimator.errorMarginConfidence)
     println("${result.distance3d} +- $margin m (resolved: ${result.isResolved})")
 }
 estimator.clearDistance()
@@ -282,7 +283,7 @@ estimator.clearDistance()
 `getDistance` can be called from any thread and returns the state of a complete sample. It returns `false` without
 `distanceSettings` or before a start mark, and leaves `result` untouched. `DistanceEstimate` holds the displacement, the four
 values with their variances and standard deviations, `duration`, the timestamps, `isEndMarked`, `isValid`,
-`hasCovariance` and `isResolved`, and `getValue`, `getVariance`, `getStandardDeviation` and `getMargin` by `DistanceKind`
+`hasCovariance` and `isResolved`, and `getValue`, `getVariance`, `getStandardDeviation` and `getConfidenceMargin` by `DistanceKind`
 (`DISTANCE_3D`, `DISTANCE_HORIZONTAL`, `PATH_LENGTH_3D`, `PATH_LENGTH_HORIZONTAL`). The listener is called after the pose and
 uncertainty listeners, at most every `updateInterval`, with the same locking rules as the others. The sample app has a
 "Measure" region built on it (see xref:ui/screens/LocalPoseEstimatorActivity.adoc[Pose estimator screen]).

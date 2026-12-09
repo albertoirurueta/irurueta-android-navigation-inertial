@@ -16,6 +16,7 @@
 
 package com.irurueta.android.navigation.inertial.processors.distance
 
+import com.irurueta.algebra.Matrix
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
@@ -66,7 +67,7 @@ class DistanceMathTest {
 
     @Test
     fun distanceAndVariance_rotationInvariant() {
-        val cov = doubleArrayOf(0.04, 0.01, 0.0, 0.01, 0.09, 0.02, 0.0, 0.02, 0.16)
+        val cov = matrixOf(0.04, 0.01, 0.0, 0.01, 0.09, 0.02, 0.0, 0.02, 0.16)
         val delta = doubleArrayOf(1.0, -2.0, 0.5)
         val reference = DoubleArray(2)
         DistanceMath.distanceAndVariance(delta, cov, false, reference)
@@ -82,14 +83,16 @@ class DistanceMathTest {
                 rotatedDelta[i] += r[i * 3 + j] * delta[j]
             }
         }
-        val rotatedCov = DoubleArray(9)
+        val rotatedCov = Matrix(3, 3)
         for (i in 0 until 3) {
             for (j in 0 until 3) {
+                var sum = 0.0
                 for (k in 0 until 3) {
                     for (l in 0 until 3) {
-                        rotatedCov[i * 3 + j] += r[i * 3 + k] * cov[k * 3 + l] * r[j * 3 + l]
+                        sum += r[i * 3 + k] * cov.getElementAt(k, l) * r[j * 3 + l]
                     }
                 }
+                rotatedCov.setElementAt(i, j, sum)
             }
         }
         val result = DoubleArray(2)
@@ -127,15 +130,15 @@ class DistanceMathTest {
     }
 
     @Test
-    fun distanceAndVariance_shortArrays_throw() {
+    fun distanceAndVariance_wrongSizes_throw() {
         assertThrows(IllegalArgumentException::class.java) {
-            DistanceMath.distanceAndVariance(DoubleArray(2), DoubleArray(9), false, DoubleArray(2))
+            DistanceMath.distanceAndVariance(DoubleArray(2), Matrix(3, 3), false, DoubleArray(2))
         }
         assertThrows(IllegalArgumentException::class.java) {
-            DistanceMath.distanceAndVariance(DoubleArray(3), DoubleArray(8), false, DoubleArray(2))
+            DistanceMath.distanceAndVariance(DoubleArray(3), Matrix(3, 2), false, DoubleArray(2))
         }
         assertThrows(IllegalArgumentException::class.java) {
-            DistanceMath.distanceAndVariance(DoubleArray(3), DoubleArray(9), false, DoubleArray(1))
+            DistanceMath.distanceAndVariance(DoubleArray(3), Matrix(3, 3), false, DoubleArray(1))
         }
     }
 
@@ -156,11 +159,17 @@ class DistanceMathTest {
         assertEquals(sqrt(4.0 - 0.08), DistanceMath.biasCorrected(2.0, cov, true), 1e-12)
         assertEquals(0.0, DistanceMath.biasCorrected(0.1, cov), 0.0)
         assertThrows(IllegalArgumentException::class.java) {
-            DistanceMath.biasCorrected(1.0, DoubleArray(3))
+            DistanceMath.biasCorrected(1.0, Matrix(2, 3))
         }
     }
 
-    private fun diag(a: Double, b: Double, c: Double): DoubleArray {
-        return doubleArrayOf(a, 0.0, 0.0, 0.0, b, 0.0, 0.0, 0.0, c)
+    private fun diag(a: Double, b: Double, c: Double): Matrix {
+        return matrixOf(a, 0.0, 0.0, 0.0, b, 0.0, 0.0, 0.0, c)
+    }
+
+    private fun matrixOf(vararg values: Double): Matrix {
+        val result = Matrix(3, 3)
+        result.fromArray(values, false)
+        return result
     }
 }

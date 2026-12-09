@@ -17,6 +17,7 @@
 package com.irurueta.android.navigation.inertial.processors.pose
 
 import android.location.Location
+import com.irurueta.algebra.Matrix
 import com.irurueta.android.navigation.inertial.ENUtoNEDConverter
 import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.GyroscopeSensorMeasurement
@@ -713,10 +714,10 @@ class LocalPoseProcessor(
     private val pathRow = DoubleArray(PoseErrorStateKalmanFilter.STATE_SIZE)
 
     /**
-     * Scratch for [getDistance]: 3×3 row-major covariance `Σ_Δ` of the displacement, in m², filled
+     * Scratch for [getDistance]: 3×3 covariance `Σ_Δ` of the displacement, in m², filled
      * by [PoseErrorStateKalmanFilter.getDisplacementCovariance].
      */
-    private val distanceCovariance = DoubleArray(COMPONENTS * COMPONENTS)
+    private val distanceCovariance = Matrix(COMPONENTS, COMPONENTS)
 
     /**
      * Scratch for [getDistance]: the output of [DistanceMath.distanceAndVariance], where index 0

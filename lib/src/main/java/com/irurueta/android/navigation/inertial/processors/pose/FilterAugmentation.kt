@@ -16,6 +16,8 @@
 
 package com.irurueta.android.navigation.inertial.processors.pose
 
+import com.irurueta.algebra.Matrix
+
 /**
  * Augmentation of the 15-state error-state Kalman filter with a few extra error states, used to
  * obtain covariances that involve positions at two different instants (distance between two
@@ -93,6 +95,13 @@ package com.irurueta.android.navigation.inertial.processors.pose
  * [estimates] holds one value per column, accumulated as `â ← â + K_a δz` at every [update], in
  * the same convention as the corrections of the filter. A clone is seeded with the estimate given
  * to [cloneCurrentPosition] (zero by default).
+ *
+ * ## Storage
+ *
+ * The covariance `P` is received as a [Matrix]. Its products are written on [Matrix.getBuffer],
+ * which costs the same as a `DoubleArray`, while [Matrix.getElementAt] in the inner loops of a
+ * 15 × 15 product is about 25% slower. The buffer is column-major, but `P` is symmetric (the filter
+ * symmetrises it after every step), so `row * 15 + column` reads the same element.
  *
  * ## Cost
  *
@@ -202,15 +211,16 @@ internal class FilterAugmentation {
      * covariance), and [p] and [positionEstimate] are ignored.
      *
      * @param slot one of [START], [END], [ROLLING] or [PATH].
-     * @param p covariance `P` of the filter, 15 × 15 row-major.
+     * @param p covariance `P` of the filter, 15 × 15 and symmetric.
      * @param positionEstimate 3 elements that seed the estimates of the clone, or `null` for zero.
      * @return `true` when done, `false` when the slot is not configured.
      */
-    fun cloneCurrentPosition(slot: Int, p: DoubleArray, positionEstimate: DoubleArray? = null): Boolean {
+    fun cloneCurrentPosition(slot: Int, p: Matrix, positionEstimate: DoubleArray? = null): Boolean {
         val offset = offsets[slot]
         if (offset < 0) {
             return false
         }
+        val pBuffer = p.buffer
         val size = if (slot == PATH) 1 else CLONE_SIZE
         val m = columnCount
 
@@ -220,11 +230,11 @@ internal class FilterAugmentation {
             for (i in 0 until CLONE_SIZE) {
                 val row = POSITION_INDEX + i
                 for (j in 0 until STATE_SIZE) {
-                    cross[j * m + offset + i] = p[j * STATE_SIZE + POSITION_INDEX + i]
+                    cross[j * m + offset + i] = pBuffer[j * STATE_SIZE + POSITION_INDEX + i]
                 }
                 for (j in 0 until CLONE_SIZE) {
                     sigma[(offset + i) * m + offset + j] =
-                        p[row * STATE_SIZE + POSITION_INDEX + j]
+                        pBuffer[row * STATE_SIZE + POSITION_INDEX + j]
                 }
                 for (k in 0 until activeCount) {
                     val b = activeColumns[k]
@@ -299,14 +309,15 @@ internal class FilterAugmentation {
      * following the reduced equations of the class documentation.
      *
      * @param phi transition matrix `Φ` of the step, 15 × 15 row-major.
-     * @param p covariance `P` of the filter **before** its own propagation, 15 × 15 row-major.
+     * @param p covariance `P` of the filter **before** its own propagation, 15 × 15 and symmetric.
      * @param halfQ diagonal of `Q/2` of the step, 15 elements.
      */
-    fun propagate(phi: DoubleArray, p: DoubleArray, halfQ: DoubleArray) {
+    fun propagate(phi: DoubleArray, p: Matrix, halfQ: DoubleArray) {
         if (activeCount == 0) {
             return
         }
         val m = columnCount
+        val pBuffer = p.buffer
         val path = offsets[PATH]
         val pathActive = active[PATH] && hasPathStep
 
@@ -315,7 +326,7 @@ internal class FilterAugmentation {
             for (i in 0 until STATE_SIZE) {
                 var sum = halfQ[i] * pathStep[i]
                 for (k in 0 until STATE_SIZE) {
-                    sum += p[i * STATE_SIZE + k] * pathStep[k]
+                    sum += pBuffer[i * STATE_SIZE + k] * pathStep[k]
                 }
                 tmp2[i] = sum
             }
@@ -360,7 +371,7 @@ internal class FilterAugmentation {
      * reduced Joseph form of the class documentation, and corrects the estimates.
      *
      * @param offset first state of the measured block (3 for velocity, 6 for position).
-     * @param p covariance `P` of the filter **before** the update, 15 × 15 row-major.
+     * @param p covariance `P` of the filter **before** the update, 15 × 15 and symmetric.
      * @param gainX gain `K_x` applied by the filter (15 × 3 row-major, heading row zeroed).
      * @param innovationInverse inverse of the innovation covariance `S⁻¹`, 3 × 3 row-major.
      * @param r measurement noise variance per axis.
@@ -369,7 +380,7 @@ internal class FilterAugmentation {
      */
     fun update(
         offset: Int,
-        p: DoubleArray,
+        p: Matrix,
         gainX: DoubleArray,
         innovationInverse: DoubleArray,
         r: Double,
@@ -381,6 +392,8 @@ internal class FilterAugmentation {
         if (activeCount == 0) {
             return
         }
+
+        val pBuffer = p.buffer
 
         // K_a = −C[block, :]ᵀ S⁻¹ and corrections K_a δz
         for (k in 0 until activeCount) {
@@ -411,7 +424,7 @@ internal class FilterAugmentation {
                             gainB * cross[(offset + c) * m + a] +
                             r * gainA * gainB
                     for (d in 0 until MEASUREMENT_SIZE) {
-                        sum += gainA * p[(offset + c) * STATE_SIZE + offset + d] *
+                        sum += gainA * pBuffer[(offset + c) * STATE_SIZE + offset + d] *
                                 augmentedGain[b * MEASUREMENT_SIZE + d]
                     }
                 }
@@ -425,7 +438,7 @@ internal class FilterAugmentation {
             for (i in 0 until STATE_SIZE) {
                 var sum = 0.0
                 for (c in 0 until MEASUREMENT_SIZE) {
-                    sum += p[i * STATE_SIZE + offset + c] * augmentedGain[a * MEASUREMENT_SIZE + c]
+                    sum += pBuffer[i * STATE_SIZE + offset + c] * augmentedGain[a * MEASUREMENT_SIZE + c]
                 }
                 pbt[i * m + a] = sum
             }
@@ -467,18 +480,19 @@ internal class FilterAugmentation {
      *
      * The caller re-clones the rolling slot afterwards with [cloneCurrentPosition].
      *
-     * @param p covariance `P` of the filter, 15 × 15 row-major.
+     * @param p covariance `P` of the filter, 15 × 15 and symmetric.
      * @param direction unit direction `u` of the chord, at least 3 elements (north, east, down).
      * @return `true` when applied, `false` when the augmentation is not valid or the [PATH] or
      * [ROLLING] slots are not active (nothing changes).
      * @throws IllegalArgumentException if [direction] has fewer than 3 elements.
      */
-    fun applyPathChord(p: DoubleArray, direction: DoubleArray): Boolean {
+    fun applyPathChord(p: Matrix, direction: DoubleArray): Boolean {
         require(direction.size >= CLONE_SIZE) { "direction must have 3 elements" }
         if (!valid || !active[PATH] || !active[ROLLING]) {
             return false
         }
         val m = columnCount
+        val pBuffer = p.buffer
         val s = offsets[PATH]
         val r = offsets[ROLLING]
 
@@ -486,7 +500,7 @@ internal class FilterAugmentation {
         for (i in 0 until STATE_SIZE) {
             var sum = 0.0
             for (k in 0 until CLONE_SIZE) {
-                sum += direction[k] * (p[i * STATE_SIZE + POSITION_INDEX + k] - cross[i * m + r + k])
+                sum += direction[k] * (pBuffer[i * STATE_SIZE + POSITION_INDEX + k] - cross[i * m + r + k])
             }
             tmp[i] = sum
         }
@@ -523,16 +537,17 @@ internal class FilterAugmentation {
      * start clone and the end clone, or, while the end is not cloned, between the start clone and
      * the current position, replacing `Σ_EE` by `P_pp` and `Σ_SE` by the cross covariance `C_p`.
      *
-     * @param p covariance `P` of the filter, 15 × 15 row-major.
-     * @param result receives the 3 × 3 row-major covariance (9 elements).
+     * @param p covariance `P` of the filter, 15 × 15 and symmetric.
+     * @param result 3 × 3 matrix that receives the covariance.
      * @return `true` when the covariance is valid and the start clone is active, `false`
      * otherwise (and [result] is untouched).
      */
-    fun getDisplacementCovariance(p: DoubleArray, result: DoubleArray): Boolean {
+    fun getDisplacementCovariance(p: Matrix, result: Matrix): Boolean {
         if (!valid || !active[START]) {
             return false
         }
         val m = columnCount
+        val pBuffer = p.buffer
         val s = offsets[START]
         val endActive = active[END]
         val e = offsets[END]
@@ -546,11 +561,11 @@ internal class FilterAugmentation {
                     se = sigma[(s + i) * m + e + j]
                     es = sigma[(e + i) * m + s + j]
                 } else {
-                    ee = p[(POSITION_INDEX + i) * STATE_SIZE + POSITION_INDEX + j]
+                    ee = pBuffer[(POSITION_INDEX + i) * STATE_SIZE + POSITION_INDEX + j]
                     se = cross[(POSITION_INDEX + j) * m + s + i]
                     es = cross[(POSITION_INDEX + i) * m + s + j]
                 }
-                result[i * CLONE_SIZE + j] = ee + sigma[(s + i) * m + s + j] - se - es
+                result.setElementAt(i, j, ee + sigma[(s + i) * m + s + j] - se - es)
             }
         }
         return true

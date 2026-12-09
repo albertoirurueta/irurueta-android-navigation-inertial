@@ -16,6 +16,7 @@
 
 package com.irurueta.android.navigation.inertial.processors.distance
 
+import com.irurueta.algebra.Matrix
 import kotlin.math.max
 import kotlin.math.sqrt
 
@@ -31,8 +32,7 @@ import kotlin.math.sqrt
  * `E‖Δ̂‖² = d² + tr Σ_Δ`. [resolved] flags that case (`d > k σ_d`) and [biasCorrected] removes
  * the bias in the squared distance.
  *
- * Matrices are 3x3, row-major, in `DoubleArray`s of at least 9 elements. The object is stateless
- * and thread safe.
+ * Covariances are 3x3 [Matrix] instances. The object is stateless and thread safe.
  *
  * @see "Distance and path length" page (distance-estimation.adoc) of the documentation site.
  */
@@ -64,27 +64,27 @@ object DistanceMath {
      * directions.
      *
      * @param delta displacement (north, east, down), at least 3 elements.
-     * @param covariance 3x3 row-major covariance of the displacement, at least 9 elements.
+     * @param covariance 3x3 covariance of the displacement.
      * @param horizontal true to use only the north and east components.
      * @param result array of at least 2 elements where distance (index 0) and variance (index 1)
      * are stored.
-     * @throws IllegalArgumentException if an array is too short.
+     * @throws IllegalArgumentException if an array is too short or [covariance] is not 3x3.
      */
     @Throws(IllegalArgumentException::class)
     fun distanceAndVariance(
         delta: DoubleArray,
-        covariance: DoubleArray,
+        covariance: Matrix,
         horizontal: Boolean,
         result: DoubleArray
     ) {
-        require(delta.size >= 3 && covariance.size >= 9 && result.size >= 2)
+        require(delta.size >= 3 && is3x3(covariance) && result.size >= 2)
         val n = if (horizontal) 2 else 3
         val d = norm(delta, n)
         val variance = if (d > 0.0) {
             var sum = 0.0
             for (i in 0 until n) {
                 for (j in 0 until n) {
-                    sum += delta[i] * covariance[i * 3 + j] * delta[j]
+                    sum += delta[i] * covariance.getElementAt(i, j) * delta[j]
                 }
             }
             sum / (d * d)
@@ -111,29 +111,37 @@ object DistanceMath {
      * Removes the bias of the squared distance: `sqrt(max(d² − tr Σ, 0))`.
      *
      * @param distance measured distance in m.
-     * @param covariance 3x3 row-major covariance of the displacement.
+     * @param covariance 3x3 covariance of the displacement.
      * @param horizontal true to use the 2x2 block (north and east) in the trace.
      * @return distance corrected for the bias, never negative.
-     * @throws IllegalArgumentException if [covariance] has fewer than 9 elements.
+     * @throws IllegalArgumentException if [covariance] is not 3x3.
      */
     @Throws(IllegalArgumentException::class)
-    fun biasCorrected(distance: Double, covariance: DoubleArray, horizontal: Boolean = false): Double {
-        require(covariance.size >= 9)
+    fun biasCorrected(distance: Double, covariance: Matrix, horizontal: Boolean = false): Double {
+        require(is3x3(covariance))
         return sqrt(max(distance * distance - trace(covariance, if (horizontal) 2 else 3), 0.0))
     }
 
     /**
-     * Sums the leading diagonal elements of a 3x3 row-major matrix.
+     * Sums the leading diagonal elements of a 3x3 matrix.
      *
-     * @param matrix 3x3 row-major matrix, at least 9 elements.
+     * @param matrix 3x3 matrix.
      * @param n number of leading diagonal elements to sum (2 for horizontal, 3 for 3D).
      * @return trace of the leading `n`x`n` block.
      */
-    private fun trace(matrix: DoubleArray, n: Int): Double {
+    private fun trace(matrix: Matrix, n: Int): Double {
         var sum = 0.0
         for (i in 0 until n) {
-            sum += matrix[i * 3 + i]
+            sum += matrix.getElementAt(i, i)
         }
         return sum
     }
+
+    /**
+     * Tells whether a matrix is 3x3.
+     *
+     * @param matrix matrix to check.
+     * @return true when it has 3 rows and 3 columns.
+     */
+    private fun is3x3(matrix: Matrix): Boolean = matrix.rows == 3 && matrix.columns == 3
 }

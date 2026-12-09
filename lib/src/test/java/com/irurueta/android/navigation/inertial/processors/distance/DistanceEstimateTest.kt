@@ -20,6 +20,7 @@ import com.irurueta.android.navigation.inertial.processors.uncertainty.Confidenc
 import com.irurueta.android.navigation.inertial.processors.uncertainty.PositionFrame
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -57,7 +58,7 @@ class DistanceEstimateTest {
         assertTrue(estimate.pathLength3dStandardDeviation.isNaN())
         assertTrue(estimate.pathLengthHorizontalStandardDeviation.isNaN())
         for (kind in DistanceKind.values()) {
-            assertTrue(estimate.getMargin(kind, 2.0).isNaN())
+            assertTrue(estimate.getConfidenceMargin(kind, 0.95).isNaN())
         }
 
         estimate.hasCovariance = true
@@ -84,14 +85,35 @@ class DistanceEstimateTest {
     }
 
     @Test
-    fun getMargin_multipliesStandardDeviationByFactor() {
+    fun getConfidenceMargin_convertsConfidenceIntoFactor() {
         val estimate = filled()
-        val k95 = ConfidenceFactor.perAxis(0.95)
 
-        assertEquals(k95 * 0.1, estimate.getMargin(DistanceKind.DISTANCE_3D, k95), 1e-12)
-        assertEquals(3.0 * 0.2, estimate.getMargin(DistanceKind.DISTANCE_HORIZONTAL, 3.0), 1e-12)
-        assertEquals(0.0, estimate.getMargin(DistanceKind.PATH_LENGTH_3D, 0.0), 0.0)
-        assertEquals(2.0 * 0.4, estimate.getMargin(DistanceKind.PATH_LENGTH_HORIZONTAL, 2.0), 1e-12)
+        // 1, 2 and 3 sigma of a normal distribution
+        assertEquals(0.1, estimate.getConfidenceMargin(DistanceKind.DISTANCE_3D, 0.6826894921370859), 1e-7)
+        assertEquals(0.4, estimate.getConfidenceMargin(DistanceKind.DISTANCE_HORIZONTAL, 0.9544997361036416), 1e-7)
+        assertEquals(0.9, estimate.getConfidenceMargin(DistanceKind.PATH_LENGTH_3D, 0.9973002039367398), 1e-7)
+        assertEquals(1.959964 * 0.4, estimate.getConfidenceMargin(DistanceKind.PATH_LENGTH_HORIZONTAL), 1e-6)
+    }
+
+    @Test
+    fun getConfidenceMargin_factorConvertsBackIntoConfidence() {
+        val estimate = filled()
+
+        for (confidence in doubleArrayOf(0.1, 0.5, 0.9, 0.99)) {
+            val k = estimate.getConfidenceMargin(DistanceKind.DISTANCE_3D, confidence) / 0.1
+            assertEquals(confidence, ConfidenceFactor.perAxisConfidence(k), 1e-8)
+        }
+    }
+
+    @Test
+    fun getConfidenceMargin_invalidConfidence_throws() {
+        val estimate = filled()
+
+        for (confidence in doubleArrayOf(-0.1, 0.0, 1.0, Double.NaN)) {
+            assertThrows(IllegalArgumentException::class.java) {
+                estimate.getConfidenceMargin(DistanceKind.DISTANCE_3D, confidence)
+            }
+        }
     }
 
     @Test

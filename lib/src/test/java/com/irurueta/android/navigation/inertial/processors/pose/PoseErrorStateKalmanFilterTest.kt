@@ -16,6 +16,7 @@
 
 package com.irurueta.android.navigation.inertial.processors.pose
 
+import com.irurueta.algebra.Matrix
 import com.irurueta.android.navigation.inertial.simulation.ImuErrorModel
 import com.irurueta.android.navigation.inertial.simulation.SensorStreamSimulator
 import com.irurueta.android.navigation.inertial.simulation.Trajectories
@@ -650,7 +651,7 @@ class PoseErrorStateKalmanFilterTest {
         assertEquals(null, filter.augmentation)
         assertEquals(false, filter.markClone(FilterAugmentation.START))
         filter.releaseClone(FilterAugmentation.START)
-        assertEquals(false, filter.getDisplacementCovariance(DoubleArray(9)))
+        assertEquals(false, filter.getDisplacementCovariance(Matrix(3, 3)))
         assertEquals(false, filter.addPathChord(doubleArrayOf(1.0, 0.0, 0.0)))
         assertTrue(filter.getAugmentedVariance().isNaN())
         assertThrows(IllegalArgumentException::class.java) { filter.markClone(4) }
@@ -659,7 +660,7 @@ class PoseErrorStateKalmanFilterTest {
             filter.markClone(FilterAugmentation.START, DoubleArray(2))
         }
         assertThrows(IllegalArgumentException::class.java) {
-            filter.getDisplacementCovariance(DoubleArray(3))
+            filter.getDisplacementCovariance(Matrix(3, 2))
         }
     }
 
@@ -677,7 +678,7 @@ class PoseErrorStateKalmanFilterTest {
         val identity = doubleArrayOf(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
         val force = doubleArrayOf(0.1, -0.2, -9.81)
         val velocity = doubleArrayOf(0.01, -0.02, 0.005)
-        val clonePlain = DoubleArray(9)
+        val clonePlain = Matrix(3, 3)
 
         for (step in 0 until 100) {
             if (step == 10) {
@@ -695,7 +696,7 @@ class PoseErrorStateKalmanFilterTest {
 
         assertArrayEquals(covariance(plain), covariance(augmented), 0.0)
         assertTrue(augmented.getDisplacementCovariance(clonePlain))
-        assertTrue(clonePlain[0] > 0.0)
+        assertTrue(clonePlain.getElementAt(0, 0) > 0.0)
         assertTrue(augmented.getAugmentedVariance() > 0.0)
     }
 
@@ -706,7 +707,7 @@ class PoseErrorStateKalmanFilterTest {
         augmentation.configure(startEnd = true, rolling = false, path = false)
         filter.augmentation = augmentation
         assertTrue(filter.markClone(FilterAugmentation.START, doubleArrayOf(1.0, 2.0, 3.0)))
-        val result = DoubleArray(9)
+        val result = Matrix(3, 3)
         assertTrue(filter.getDisplacementCovariance(result))
 
         filter.releaseClone(FilterAugmentation.START)
@@ -729,9 +730,9 @@ class PoseErrorStateKalmanFilterTest {
         assertTrue(filter.markClone(FilterAugmentation.START))
 
         // right after the mark the current position is the clone: Σ_Δ = 0
-        val result = DoubleArray(9)
+        val result = Matrix(3, 3)
         assertTrue(filter.getDisplacementCovariance(result))
-        assertArrayEquals(DoubleArray(9), result, 1e-12)
+        assertArrayEquals(DoubleArray(9), result.toArray(), 1e-12)
     }
 
     @Test
@@ -781,9 +782,9 @@ class PoseErrorStateKalmanFilterTest {
 
         assertArrayEquals(covariance(plain), covariance(augmented), 0.0)
         assertArrayEquals(expected, actual, 0.0)
-        val displacement = DoubleArray(9)
+        val displacement = Matrix(3, 3)
         assertTrue(augmented.getDisplacementCovariance(displacement))
-        assertTrue(displacement[0] > 0.0)
+        assertTrue(displacement.getElementAt(0, 0) > 0.0)
         assertTrue(augmented.getAugmentedVariance() > 0.0)
     }
 
