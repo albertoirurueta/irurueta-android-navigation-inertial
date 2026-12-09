@@ -29,6 +29,9 @@ import com.irurueta.android.navigation.inertial.collectors.measurements.Magnetom
 import com.irurueta.android.navigation.inertial.collectors.measurements.SensorAccuracy
 import com.irurueta.android.navigation.inertial.collectors.measurements.SensorType
 import com.irurueta.android.navigation.inertial.processors.attitude.KalmanAbsoluteAttitudeProcessor
+import com.irurueta.android.navigation.inertial.processors.uncertainty.AttitudeCovariance
+import com.irurueta.android.navigation.inertial.processors.uncertainty.AttitudeErrorFrame
+import com.irurueta.android.navigation.inertial.processors.uncertainty.ConfidenceFactor
 import com.irurueta.android.navigation.inertial.simulation.SensorFrame
 import com.irurueta.android.testutils.getPrivateProperty
 import com.irurueta.android.testutils.setPrivateProperty
@@ -484,6 +487,145 @@ class KalmanAbsoluteAttitudeEstimatorTest {
         assertEquals(estimator.processor().bodyAttitude.b, attitude.b, 0.0)
         assertEquals(estimator.processor().bodyAttitude.c, attitude.c, 0.0)
         assertEquals(estimator.processor().bodyAttitude.d, attitude.d, 0.0)
+    }
+
+    @Test
+    fun errorMarginConfidence_whenDefault_is95Percent() {
+        val estimator = KalmanAbsoluteAttitudeEstimator(context)
+
+        assertEquals(ConfidenceFactor.DEFAULT_CONFIDENCE, estimator.errorMarginConfidence, 0.0)
+        assertEquals(1.959964, estimator.errorMarginFactor, 1e-5)
+    }
+
+    @Test
+    fun errorMarginConfidence_whenValid_recomputesFactor() {
+        val estimator = KalmanAbsoluteAttitudeEstimator(context)
+
+        estimator.errorMarginConfidence = 0.6827
+        assertEquals(0.6827, estimator.errorMarginConfidence, 0.0)
+        assertEquals(ConfidenceFactor.perAxis(0.6827), estimator.errorMarginFactor, 0.0)
+        assertEquals(1.0, estimator.errorMarginFactor, 1e-3)
+    }
+
+    @Test
+    fun errorMarginConfidence_whenInvalid_throwsAndKeepsValue() {
+        val estimator = KalmanAbsoluteAttitudeEstimator(context)
+
+        assertThrows(IllegalArgumentException::class.java) { estimator.errorMarginConfidence = 0.0 }
+        assertThrows(IllegalArgumentException::class.java) { estimator.errorMarginConfidence = 1.0 }
+        assertThrows(IllegalArgumentException::class.java) {
+            estimator.errorMarginConfidence = Double.NaN
+        }
+
+        assertEquals(ConfidenceFactor.DEFAULT_CONFIDENCE, estimator.errorMarginConfidence, 0.0)
+        assertEquals(1.959964, estimator.errorMarginFactor, 1e-5)
+    }
+
+    @Test
+    fun getters_whenCovariancesDisabled_returnFalse() {
+        val estimator = KalmanAbsoluteAttitudeEstimator(context, estimateCovariances = false)
+        feedAbsolute(estimator, flatFrames(20))
+
+        val covariance = AttitudeCovariance()
+        val margins = DoubleArray(3) { -1.0 }
+        assertFalse(estimator.getAttitudeCovariance(covariance))
+        assertFalse(estimator.getEulerAnglesErrorMargins(margins))
+        assertFalse(estimator.getRotationVectorErrorMargins(margins))
+        assertEquals(-1.0, margins[0], 0.0)
+    }
+
+    @Test
+    fun getters_whenNoAttitudeYet_returnFalse() {
+        val estimator = KalmanAbsoluteAttitudeEstimator(context)
+
+        val covariance = AttitudeCovariance()
+        val margins = DoubleArray(3)
+        assertFalse(estimator.getAttitudeCovariance(covariance))
+        assertFalse(estimator.getEulerAnglesErrorMargins(margins))
+        assertFalse(estimator.getRotationVectorErrorMargins(margins))
+    }
+
+    @Test
+    fun getMargins_whenResultTooSmall_throwsIllegalArgumentException() {
+        val estimator = KalmanAbsoluteAttitudeEstimator(context)
+
+        assertThrows(IllegalArgumentException::class.java) {
+            estimator.getEulerAnglesErrorMargins(DoubleArray(2))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            estimator.getRotationVectorErrorMargins(DoubleArray(2))
+        }
+    }
+
+    @Test
+    fun getAttitudeCovariance_whenAttitudeAvailable_matchesEventAttitude() {
+        var eventAttitude: Quaternion? = null
+        val estimator = KalmanAbsoluteAttitudeEstimator(
+            context,
+            attitudeAvailableListener = { _, attitude, _, _, _, _, _, _, _, _, _ ->
+                eventAttitude = Quaternion(attitude)
+            }
+        )
+        feedAbsolute(estimator, flatFrames(20))
+
+        val covariance = AttitudeCovariance()
+        assertTrue(estimator.getAttitudeCovariance(covariance))
+
+        val expected = requireNotNull(eventAttitude)
+        assertEquals(AttitudeErrorFrame.BODY, covariance.frame)
+        assertEquals(expected.a, covariance.attitude.a, 0.0)
+        assertEquals(expected.b, covariance.attitude.b, 0.0)
+        assertEquals(expected.c, covariance.attitude.c, 0.0)
+        assertEquals(expected.d, covariance.attitude.d, 0.0)
+        var trace = 0.0
+        for (i in 0 until 3) {
+            trace += covariance.covariance[i * 3 + i]
+        }
+        assertTrue(trace > 0.0)
+        // 4 times the attitude block of the filter covariance
+        val kalman = estimator.processor().kalmanErrorCovariance
+        for (i in 0 until 3) {
+            for (j in 0 until 3) {
+                assertEquals(
+                    4.0 * kalman.getElementAt(i, j),
+                    covariance.covariance[i * 3 + j],
+                    1e-18
+                )
+            }
+        }
+    }
+
+    @Test
+    fun getErrorMargins_whenAttitudeAvailable_areFactorTimesStandardDeviation() {
+        val estimator = KalmanAbsoluteAttitudeEstimator(context)
+        feedAbsolute(estimator, flatFrames(20))
+
+        val covariance = AttitudeCovariance()
+        assertTrue(estimator.getAttitudeCovariance(covariance))
+        val expectedEuler = DoubleArray(3)
+        val expectedRotationVector = DoubleArray(3)
+
+        val euler = DoubleArray(3)
+        val rotationVector = DoubleArray(3)
+        assertTrue(estimator.getEulerAnglesErrorMargins(euler))
+        assertTrue(estimator.getRotationVectorErrorMargins(rotationVector))
+        val k = estimator.errorMarginFactor
+        covariance.getEulerAnglesMargins(1.0, expectedEuler)
+        covariance.getRotationVectorMargins(1.0, expectedRotationVector)
+        for (i in 0 until 3) {
+            assertEquals(k * expectedEuler[i], euler[i], 1e-12)
+            assertEquals(k * expectedRotationVector[i], rotationVector[i], 1e-12)
+            assertTrue(euler[i] > 0.0)
+        }
+
+        // margins scale with the confidence
+        estimator.errorMarginConfidence = 0.5
+        val narrower = DoubleArray(3)
+        assertTrue(estimator.getEulerAnglesErrorMargins(narrower))
+        for (i in 0 until 3) {
+            assertEquals(estimator.errorMarginFactor * expectedEuler[i], narrower[i], 1e-12)
+            assertTrue(narrower[i] < euler[i])
+        }
     }
 
     private fun KalmanAbsoluteAttitudeEstimator.processor(): KalmanAbsoluteAttitudeProcessor =

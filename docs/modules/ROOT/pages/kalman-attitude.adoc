@@ -360,6 +360,8 @@ keep them. Listeners are called on the collector thread, not on the main thread.
 of this estimator (see xref:sample-app.adoc[Sample app]); it no longer shows the biases or the covariance. Without magnetometer the yaw variance is not meaningful (see <<relative-restriction>>).
 The absolute attitude is referred to true north when a location is provided and to magnetic north otherwise.
 
+The estimator also offers `getAttitudeCovariance` (the 3x3 covariance of the small rotation, a full angle, equal to stem:[4\,P_{q_e}] because stem:[q_e] is half the angle), `getEulerAnglesErrorMargins` and `getRotationVectorErrorMargins`, at the confidence set with `errorMarginConfidence`. The conversions, the confidence semantics and the measured consistency are in xref:uncertainty.adoc[Uncertainty of attitude and position]. In simulation the roll and pitch margins contain the true error at rest, but the yaw covariance is over-confident by a factor of about 50 once the magnetometer has bias, scale factor or cross-coupling errors, because the filter models only white magnetometer noise.
+
 == Parameters
 
 [cols="2,1,3",options="header"]
@@ -484,6 +486,7 @@ sample.
 * The accelerometer correction assumes time-correlated errors (rate scaling). With a device that is really at rest and an
   accelerometer with white noise only, a rate above 50 Hz is not used to average the noise faster.
 * The estimator cannot provide position: this is a 3DoF filter (see xref:pose-estimators.adoc[Pose estimators]).
+* The covariance contains only the modelled errors (white noise and bias random walks). With systematic magnetometer errors the true heading error of the simulated phone is about 5.9° against a reported standard deviation of about 0.12°, and the pitch error under a slow rotation is also not contained (probably gyroscope scale and cross-coupling, not verified). See xref:uncertainty.adoc[Uncertainty of attitude and position].
 
 [[measured]]
 == Measured behaviour

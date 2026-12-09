@@ -276,6 +276,55 @@ class LocalPoseEstimatorActivityTest {
     }
 
     @Test
+    fun render_withUncertainty_showsMarginsEllipseAttitudeMarginsAndHeadingAccuracy() {
+        val activity = launch().get()
+
+        activity.render(
+            LocalPoseEstimatorActivity.PoseUiState(
+                positionMargins = listOf(0.0123, 0.0456, 0.0789),
+                horizontalSemiAxes = listOf(0.05, 0.02),
+                attitudeMarginsDegrees = listOf(0.51, 0.52, 1.5),
+                headingAccuracyDegrees = 5.73
+            )
+        )
+
+        assertEquals(
+            "Position margin (95%): N ±0.012, E ±0.046, D ±0.079 m",
+            text(activity, R.id.position_margins)
+        )
+        assertEquals(
+            "Horizontal ellipse (95%): 0.050 × 0.020 m", text(activity, R.id.position_ellipse)
+        )
+        assertEquals(
+            "Attitude margin (95%): roll ±0.51, pitch ±0.52, yaw ±1.50 º",
+            text(activity, R.id.attitude_margins)
+        )
+        assertEquals("Heading accuracy: 5.73 º", text(activity, R.id.heading_accuracy))
+        for (id in UNCERTAINTY_VIEWS) {
+            assertEquals(View.VISIBLE, activity.findViewById<View>(id).visibility)
+        }
+    }
+
+    @Test
+    fun render_withoutUncertainty_hidesItsFields() {
+        val activity = launch().get()
+        activity.render(
+            LocalPoseEstimatorActivity.PoseUiState(
+                positionMargins = listOf(0.01, 0.01, 0.01),
+                horizontalSemiAxes = listOf(0.05, 0.02),
+                attitudeMarginsDegrees = listOf(0.5, 0.5, 0.5),
+                headingAccuracyDegrees = 5.0
+            )
+        )
+
+        activity.render(LocalPoseEstimatorActivity.PoseUiState())
+
+        for (id in UNCERTAINTY_VIEWS) {
+            assertEquals(View.GONE, activity.findViewById<View>(id).visibility)
+        }
+    }
+
+    @Test
     fun onPoseAvailable_fromReplacedEstimator_isIgnored() {
         val activity = launch().get()
         val stale = LocalPoseEstimator(activity)
@@ -1099,6 +1148,12 @@ class LocalPoseEstimatorActivityTest {
     }
 
     private companion object {
+        val UNCERTAINTY_VIEWS = intArrayOf(
+            R.id.position_margins, R.id.position_ellipse, R.id.attitude_margins,
+            R.id.heading_accuracy
+        )
+
+
         const val RELATIVE = "relative"
         const val ABSOLUTE = "absolute"
         const val STATIONARY = "stationary"

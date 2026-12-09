@@ -373,16 +373,25 @@ class AttitudeActivity : AppCompatActivity() {
     }
 
     /**
-     * Shows a set of values in the text fields. The heading accuracy field is only visible when
+     * Shows a set of values in the text fields. Roll, pitch and yaw show their 95% margin when the
+     * state has one. The heading accuracy field is only visible when
      * the state has one, and the field of the angle to the rotation vector only when the state
      * is the one of a fused source.
      *
      * @param state values to show.
      */
     internal fun render(state: AttitudeUiState) {
-        rollView?.text = getString(R.string.roll_degrees, state.rollDegrees)
-        pitchView?.text = getString(R.string.pitch_degrees, state.pitchDegrees)
-        yawView?.text = getString(R.string.yaw_degrees, state.yawDegrees)
+        val margins = state.marginsDegrees
+        if (margins != null) {
+            rollView?.text = getString(R.string.roll_degrees_margin, state.rollDegrees, margins[0])
+            pitchView?.text =
+                getString(R.string.pitch_degrees_margin, state.pitchDegrees, margins[1])
+            yawView?.text = getString(R.string.yaw_degrees_margin, state.yawDegrees, margins[2])
+        } else {
+            rollView?.text = getString(R.string.roll_degrees, state.rollDegrees)
+            pitchView?.text = getString(R.string.pitch_degrees, state.pitchDegrees)
+            yawView?.text = getString(R.string.yaw_degrees, state.yawDegrees)
+        }
 
         val headingAccuracyDegrees = state.headingAccuracyDegrees
         headingAccuracyView?.visibility =
@@ -462,6 +471,15 @@ class AttitudeActivity : AppCompatActivity() {
 
         val fused = session.reference != null
         val referenceAttitude = session.referenceAttitude
+
+        // only the Kalman filter has an attitude covariance; the margins are computed on request
+        val kalman = session.estimator as? KalmanAbsoluteAttitudeEstimator
+        val margins = DoubleArray(Quaternion.N_ANGLES)
+        val marginsDegrees = if (kalman != null && kalman.getEulerAnglesErrorMargins(margins)) {
+            List(Quaternion.N_ANGLES) { Math.toDegrees(margins[it]) }
+        } else {
+            null
+        }
         val angleDegrees = if (fused && referenceAttitude != null) {
             // without magnetometer both headings have unrelated arbitrary origins, so only the
             // tilt is compared; NaN when either quaternion is not an attitude: shown as unknown
@@ -478,7 +496,9 @@ class AttitudeActivity : AppCompatActivity() {
             rollDegrees = Math.toDegrees(eulerAngles[0]),
             pitchDegrees = Math.toDegrees(eulerAngles[1]),
             yawDegrees = Math.toDegrees(eulerAngles[2]),
-            headingAccuracyDegrees = headingAccuracy?.let { Math.toDegrees(it.toDouble()) },
+            // Android reports -1 when it cannot estimate it: hidden instead of shown as -57.3º
+            headingAccuracyDegrees = UncertaintyReadout.headingAccuracyDegrees(headingAccuracy),
+            marginsDegrees = marginsDegrees,
             // the meter gives NaN until its first window is complete
             sampleRateHz = session.meter.rateHz.takeUnless { it.isNaN() },
             fused = fused,
@@ -610,6 +630,7 @@ class AttitudeActivity : AppCompatActivity() {
                     this,
                     sensorDelay = SensorDelay.GAME,
                     useMagnetometer = magnetometerUsed(),
+                    estimateCovariances = true,
                     attitudeAvailableListener = { estimator, attitude, timestamp,
                         _, _, _, _, _, _, _, _ ->
                         onAttitudeAvailable(estimator, timestamp, attitude)
@@ -810,6 +831,8 @@ class AttitudeActivity : AppCompatActivity() {
      * @property yawDegrees yaw angle in degrees (NED convention, from north towards east).
      * @property headingAccuracyDegrees heading accuracy reported by Android, in degrees, or
      * `null` when there is none: its field is hidden.
+     * @property marginsDegrees 95% error margins of roll, pitch and yaw, in degrees, shown as
+     * `angle ± margin`, or `null` when the source has none (only the Kalman one does).
      * @property sampleRateHz rate at which the estimator notifies attitudes, in Hz, measured over
      * the last complete second, or `null` while the first second is not complete.
      * @property fused `true` when the source is a fused one (complementary or Kalman), which is
@@ -823,6 +846,7 @@ class AttitudeActivity : AppCompatActivity() {
         val pitchDegrees: Double = 0.0,
         val yawDegrees: Double = 0.0,
         val headingAccuracyDegrees: Double? = null,
+        val marginsDegrees: List<Double>? = null,
         val sampleRateHz: Double? = null,
         val fused: Boolean = false,
         val angleToRotationVectorDegrees: Double? = null

@@ -22,6 +22,8 @@ import com.irurueta.algebra.CholeskyDecomposer
 import com.irurueta.algebra.Matrix
 import com.irurueta.algebra.Utils
 import com.irurueta.android.navigation.inertial.ENUtoNEDConverter
+import com.irurueta.android.navigation.inertial.processors.uncertainty.AttitudeCovariance
+import com.irurueta.android.navigation.inertial.processors.uncertainty.AttitudeErrorFrame
 import com.irurueta.android.navigation.inertial.simulation.AttitudeRunner
 import com.irurueta.android.testutils.getPrivateProperty
 import com.irurueta.android.navigation.inertial.simulation.ImuErrorModel
@@ -350,6 +352,97 @@ class KalmanAbsoluteAttitudeProcessorTest {
             assertEquals(errorsFresh[i], errorsReset[i], 1e-9)
         }
         assertTrue(processor.bg.equals(fresh.bg, 1e-12))
+    }
+
+    @Test
+    fun getAttitudeErrorCovariance_whenCovariancesDisabled_stillReturnsFilterCovariance() {
+        val processor = KalmanAbsoluteAttitudeProcessor(computeCovariances = false)
+        val samples = SensorStreamSimulator.simulate(Trajectories.staticFlat(0.5), 50)
+        for (sample in samples) {
+            feed(processor, sample)
+        }
+        assertTrue(processor.isInitialized)
+
+        // the filter keeps its error covariance whatever computeCovariances
+        val result = AttitudeCovariance()
+        assertTrue(processor.getAttitudeErrorCovariance(result))
+        assertEquals(AttitudeErrorFrame.BODY, result.frame)
+        val p = processor.kalmanErrorCovariance
+        for (i in 0 until 3) {
+            for (j in 0 until 3) {
+                assertEquals(4.0 * p.getElementAt(i, j), result.covariance[i * 3 + j], 0.0)
+            }
+        }
+        // the per-sample quaternion covariance is still not published
+        assertNull(processor.nedAttitudeCovariance)
+    }
+
+    @Test
+    fun getAttitudeErrorCovariance_whenNoSampleProcessed_returnsFalse() {
+        val processor = KalmanAbsoluteAttitudeProcessor()
+
+        assertFalse(processor.isInitialized)
+        assertFalse(processor.getAttitudeErrorCovariance(AttitudeCovariance()))
+    }
+
+    @Test
+    fun getAttitudeErrorCovariance_returnsFourTimesAttitudeBlockInBodyFrame() {
+        val processor = KalmanAbsoluteAttitudeProcessor()
+        val samples = SensorStreamSimulator.simulate(Trajectories.staticFlat(0.5), 50)
+        for (sample in samples) {
+            feed(processor, sample)
+        }
+
+        val result = AttitudeCovariance()
+        result.frame = AttitudeErrorFrame.NED
+        assertTrue(processor.getAttitudeErrorCovariance(result))
+
+        assertEquals(AttitudeErrorFrame.BODY, result.frame)
+        val p = processor.kalmanErrorCovariance
+        for (i in 0 until 3) {
+            for (j in 0 until 3) {
+                assertEquals(4.0 * p.getElementAt(i, j), result.covariance[i * 3 + j], 0.0)
+            }
+        }
+        assertEquals(0.0, Metrics.attitudeErrorRad(processor.bodyAttitude, result.attitude), 1e-12)
+        assertTrue(result.covariance[0] > 0.0)
+
+        // it is a copy of the attitude, not a reference
+        assertTrue(result.attitude !== processor.bodyAttitude)
+    }
+
+    @Test
+    fun getAttitudeErrorCovariance_derivedMatricesEqualProcessorOutputs() {
+        val processor = KalmanAbsoluteAttitudeProcessor()
+        val samples = SensorStreamSimulator.simulate(Trajectories.staticAt(ScenarioSupport.distinctStart(), 3.0), 50)
+        for (sample in samples) {
+            feed(processor, sample)
+        }
+
+        val result = AttitudeCovariance()
+        assertTrue(processor.getAttitudeErrorCovariance(result))
+
+        val quaternionCovariance = Matrix(4, 4)
+        result.getQuaternionCovariance(quaternionCovariance)
+        assertTrue(quaternionCovariance.equals(processor.nedAttitudeCovariance, 1e-12))
+        val eulerCovariance = Matrix(3, 3)
+        result.getEulerAnglesCovariance(eulerCovariance)
+        assertTrue(eulerCovariance.equals(processor.eulerAnglesCovariance, 1e-12))
+    }
+
+    @Test
+    fun getAttitudeErrorCovariance_afterReset_returnsFalse() {
+        val processor = KalmanAbsoluteAttitudeProcessor()
+        val samples = SensorStreamSimulator.simulate(Trajectories.staticFlat(0.5), 50)
+        for (sample in samples) {
+            feed(processor, sample)
+        }
+        val result = AttitudeCovariance()
+        assertTrue(processor.getAttitudeErrorCovariance(result))
+
+        processor.reset()
+
+        assertFalse(processor.getAttitudeErrorCovariance(result))
     }
 
     @Test

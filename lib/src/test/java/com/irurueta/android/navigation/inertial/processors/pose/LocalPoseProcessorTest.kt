@@ -24,13 +24,19 @@ import com.irurueta.android.navigation.inertial.collectors.measurements.Gyroscop
 import com.irurueta.android.navigation.inertial.collectors.measurements.GyroscopeSensorType
 import com.irurueta.android.navigation.inertial.collectors.measurements.SensorCoordinateSystem
 import com.irurueta.android.navigation.inertial.processors.pose.zupt.StationarityDetectorSettings
+import com.irurueta.android.navigation.inertial.processors.uncertainty.AttitudeCovariance
+import com.irurueta.android.navigation.inertial.processors.uncertainty.AttitudeErrorFrame
+import com.irurueta.android.navigation.inertial.processors.uncertainty.PositionCovariance
+import com.irurueta.android.navigation.inertial.processors.uncertainty.PositionFrame
 import com.irurueta.geometry.EuclideanTransformation3D
 import com.irurueta.geometry.Quaternion
 import com.irurueta.navigation.frames.ECEFFrame
 import com.irurueta.navigation.frames.ECEFPosition
 import com.irurueta.navigation.frames.ECEFVelocity
 import com.irurueta.navigation.frames.NEDFrame
+import com.irurueta.navigation.frames.NEDPosition
 import com.irurueta.navigation.frames.NEDVelocity
+import com.irurueta.navigation.frames.converters.ECEFtoNEDPositionVelocityConverter
 import com.irurueta.navigation.frames.converters.NEDtoECEFPositionVelocityConverter
 import com.irurueta.navigation.inertial.estimators.NEDGravityEstimator
 import org.junit.Assert.assertEquals
@@ -205,6 +211,217 @@ class LocalPoseProcessorTest {
 
         assertThrowsIllegalArgument { processor.getNedDisplacement(DoubleArray(2)) }
         assertThrowsIllegalArgument { processor.getNedDisplacement(DoubleArray(4)) }
+    }
+
+    @Test
+    fun getPositionCovariance_whenNoFilter_returnsFalseAndLeavesResultUntouched() {
+        val processor = LocalPoseProcessor(createLocation())
+        val result = PositionCovariance()
+        result.covariance.fill(5.0)
+
+        for (frame in PositionFrame.values()) {
+            assertFalse(processor.getPositionCovariance(result, frame))
+        }
+        assertEquals(5.0, result.covariance[4], 0.0)
+    }
+
+    @Test
+    fun getPositionCovariance_whenNoLocation_onlyLocalFramesAreAvailable() {
+        val processor = LocalPoseProcessor(filterSettings = PoseFilterSettings())
+        val result = PositionCovariance()
+        run(processor, filterAttitude(), doubleArrayOf(1.0, 0.0, 0.0), STEPS)
+
+        assertTrue(processor.getPositionCovariance(result, PositionFrame.LOCAL_NED))
+        assertTrue(processor.getPositionCovariance(result, PositionFrame.POSE))
+        assertFalse(processor.getPositionCovariance(result, PositionFrame.ECEF))
+        assertFalse(processor.getPositionCovariance(result, PositionFrame.GEODETIC))
+    }
+
+    @Test
+    fun getPositionCovariance_whenLocalNed_matchesStandardDeviations() {
+        val processor = filteredProcessor()
+        run(processor, filterAttitude(), doubleArrayOf(1.0, 0.5, 0.0), STEPS)
+        val result = PositionCovariance()
+
+        assertTrue(processor.getPositionCovariance(result, PositionFrame.LOCAL_NED))
+
+        assertEquals(PositionFrame.LOCAL_NED, result.frame)
+        val deviations = DoubleArray(3)
+        assertTrue(processor.getPositionStandardDeviations(deviations))
+        for (i in 0 until 3) {
+            assertEquals(deviations[i] * deviations[i], result.covariance[i * 3 + i], ABSOLUTE_ERROR)
+        }
+        // symmetric
+        for (i in 0 until 3) {
+            for (j in 0 until 3) {
+                assertEquals(result.covariance[i * 3 + j], result.covariance[j * 3 + i], ABSOLUTE_ERROR)
+            }
+        }
+        assertEquals(
+            processor.positionStandardDeviation * processor.positionStandardDeviation,
+            trace(result.covariance),
+            ABSOLUTE_ERROR
+        )
+    }
+
+    @Test
+    fun getPositionCovariance_whenPose_isRotatedByStartHeading() {
+        val processor = filteredProcessor()
+        run(processor, filterAttitude(), doubleArrayOf(1.0, 0.5, 0.0), STEPS)
+        val local = PositionCovariance()
+        val pose = PositionCovariance()
+        assertTrue(processor.getPositionCovariance(local, PositionFrame.LOCAL_NED))
+
+        assertTrue(processor.getPositionCovariance(pose, PositionFrame.POSE))
+
+        assertEquals(PositionFrame.POSE, pose.frame)
+        assertEquals(trace(local.covariance), trace(pose.covariance), ABSOLUTE_ERROR)
+
+        // published translation of the pose for a displacement along each NED axis
+        val jacobian = poseJacobian(filterAttitude())
+        val expected = propagate(jacobian, local.covariance)
+        for (i in 0 until 9) {
+            assertEquals(expected[i], pose.covariance[i], ABSOLUTE_ERROR)
+        }
+    }
+
+    @Test
+    fun getPositionCovariance_whenEcef_hasTheEigenvaluesOfTheLocalOne() {
+        val processor = filteredProcessor()
+        run(processor, filterAttitude(), doubleArrayOf(1.0, 0.5, 0.0), STEPS)
+        val local = PositionCovariance()
+        val ecef = PositionCovariance()
+        assertTrue(processor.getPositionCovariance(local, PositionFrame.LOCAL_NED))
+
+        assertTrue(processor.getPositionCovariance(ecef, PositionFrame.ECEF))
+
+        assertEquals(PositionFrame.ECEF, ecef.frame)
+        // C_n^e is a rotation: trace, Frobenius norm and determinant are invariants of the
+        // eigenvalues
+        assertEquals(trace(local.covariance), trace(ecef.covariance), ABSOLUTE_ERROR)
+        assertEquals(frobenius(local.covariance), frobenius(ecef.covariance), ABSOLUTE_ERROR)
+        assertEquals(
+            determinant(local.covariance),
+            determinant(ecef.covariance),
+            1e-6 * abs(determinant(local.covariance)) + 1e-18
+        )
+
+        // explicit product with the north, east and down axes resolved in ECEF
+        val north = northInEcef()
+        val down = downInEcef()
+        val east = doubleArrayOf(
+            down[1] * north[2] - down[2] * north[1],
+            down[2] * north[0] - down[0] * north[2],
+            down[0] * north[1] - down[1] * north[0]
+        )
+        val jacobian = DoubleArray(9)
+        for (row in 0 until 3) {
+            jacobian[row * 3] = north[row]
+            jacobian[row * 3 + 1] = east[row]
+            jacobian[row * 3 + 2] = down[row]
+        }
+        val expected = propagate(jacobian, local.covariance)
+        for (i in 0 until 9) {
+            assertEquals(expected[i], ecef.covariance[i], ABSOLUTE_ERROR)
+        }
+    }
+
+    @Test
+    fun getPositionCovariance_whenGeodetic_agreesWithFiniteDifferencesOfTheNedFrame() {
+        val processor = filteredProcessor()
+        run(processor, filterAttitude(), doubleArrayOf(1.0, 0.5, 0.0), STEPS)
+        val local = PositionCovariance()
+        val geodetic = PositionCovariance()
+        assertTrue(processor.getPositionCovariance(local, PositionFrame.LOCAL_NED))
+
+        assertTrue(processor.getPositionCovariance(geodetic, PositionFrame.GEODETIC))
+
+        assertEquals(PositionFrame.GEODETIC, geodetic.frame)
+
+        // geodetic position of the start point displaced 1 m along each local axis
+        val latitude = Math.toRadians(LATITUDE_DEGREES)
+        val longitude = Math.toRadians(LONGITUDE_DEGREES)
+        val start = startEcefPosition()
+        val c = com.irurueta.navigation.frames.CoordinateTransformation
+            .nedToEcefMatrix(latitude, longitude)
+        val jacobian = DoubleArray(9)
+        for (axis in 0 until 3) {
+            val position = NEDPosition()
+            ECEFtoNEDPositionVelocityConverter.convertECEFtoNED(
+                start.x + c.getElementAt(0, axis),
+                start.y + c.getElementAt(1, axis),
+                start.z + c.getElementAt(2, axis),
+                0.0, 0.0, 0.0, position, NEDVelocity()
+            )
+            jacobian[axis] = position.latitude - latitude
+            jacobian[3 + axis] = position.longitude - longitude
+            jacobian[6 + axis] = position.height - HEIGHT
+        }
+        val expected = propagate(jacobian, local.covariance)
+        for (i in 0 until 3) {
+            for (j in 0 until 3) {
+                val e = expected[i * 3 + j]
+                assertEquals(e, geodetic.covariance[i * 3 + j], 1e-2 * abs(e) + 1e-24)
+            }
+        }
+        // height variance is the down variance
+        assertEquals(local.covariance[8], geodetic.covariance[8], ABSOLUTE_ERROR)
+    }
+
+    @Test
+    fun getPositionCovariance_whenCalledTwice_reusesTheResultStorage() {
+        val processor = filteredProcessor()
+        run(processor, filterAttitude(), doubleArrayOf(1.0, 0.5, 0.0), STEPS)
+        val result = PositionCovariance()
+        val storage = result.covariance
+
+        for (frame in PositionFrame.values()) {
+            assertTrue(processor.getPositionCovariance(result, frame))
+            assertSame(storage, result.covariance)
+            assertEquals(frame, result.frame)
+        }
+    }
+
+    @Test
+    fun getFilterAttitudeCovariance_whenNoFilter_returnsFalse() {
+        val processor = LocalPoseProcessor(createLocation())
+        val result = AttitudeCovariance()
+        result.covariance.fill(3.0)
+
+        assertFalse(processor.getFilterAttitudeCovariance(result))
+        assertEquals(3.0, result.covariance[0], 0.0)
+    }
+
+    @Test
+    fun getFilterAttitudeCovariance_returnsAttitudeBlockInNedFrame() {
+        val settings = PoseFilterSettings(initialAttitudeStandardDeviation = 0.02)
+        val processor = LocalPoseProcessor(createLocation(), filterSettings = settings)
+        val attitude = filterAttitude()
+        val result = AttitudeCovariance()
+
+        // before any sample: the initial block and the identity attitude
+        assertTrue(processor.getFilterAttitudeCovariance(result))
+        assertEquals(AttitudeErrorFrame.NED, result.frame)
+        for (i in 0 until 3) {
+            assertEquals(0.02 * 0.02, result.covariance[i * 3 + i], ABSOLUTE_ERROR)
+        }
+
+        run(processor, attitude, ZERO, STEPS)
+
+        assertTrue(processor.getFilterAttitudeCovariance(result))
+        assertEquals(AttitudeErrorFrame.NED, result.frame)
+        assertEquals(0.0, abs(result.attitude.a * attitude.a + result.attitude.b * attitude.b +
+                result.attitude.c * attitude.c + result.attitude.d * attitude.d) - 1.0, 1e-6)
+        val filterP = DoubleArray(225)
+        val driftFilter = readField(processor, "driftFilter")
+        val filter = readField(driftFilter, "filter") as PoseErrorStateKalmanFilter
+        filter.getCovariance(filterP)
+        for (i in 0 until 3) {
+            for (j in 0 until 3) {
+                assertEquals(filterP[i * 15 + j], result.covariance[i * 3 + j], 0.0)
+            }
+        }
+        assertTrue(result.covariance[0] > 0.0)
     }
 
     @Test
@@ -1204,6 +1421,61 @@ class LocalPoseProcessorTest {
         processor.reset()
         assertEquals(0, processor.filterFaultCount)
     }
+
+    private fun readField(target: Any, name: String): Any {
+        val field = target.javaClass.getDeclaredField(name)
+        field.isAccessible = true
+        return field.get(target)!!
+    }
+
+    private fun filteredProcessor() = LocalPoseProcessor(
+        createLocation(),
+        filterSettings = PoseFilterSettings()
+    )
+
+    /**
+     * Attitude with a heading and a tilt, so that the start heading is not zero.
+     */
+    private fun filterAttitude(): Quaternion {
+        val result = Quaternion()
+        result.setFromEulerAngles(0.1, -0.05, Math.toRadians(40.0))
+        return result
+    }
+
+    private fun poseJacobian(attitude: Quaternion): DoubleArray {
+        // the start heading is the twist of the attitude about the down axis:
+        // x = -s dn + c de, y = c dn + s de, z = -dd
+        val norm = sqrt(attitude.a * attitude.a + attitude.d * attitude.d)
+        val a = attitude.a / norm
+        val d = attitude.d / norm
+        val c = a * a - d * d
+        val s = 2.0 * a * d
+        return doubleArrayOf(-s, c, 0.0, c, s, 0.0, 0.0, 0.0, -1.0)
+    }
+
+    private fun propagate(jacobian: DoubleArray, covariance: DoubleArray): DoubleArray {
+        val result = DoubleArray(9)
+        for (i in 0 until 3) {
+            for (j in 0 until 3) {
+                var sum = 0.0
+                for (k in 0 until 3) {
+                    for (l in 0 until 3) {
+                        sum += jacobian[i * 3 + k] * covariance[k * 3 + l] * jacobian[j * 3 + l]
+                    }
+                }
+                result[i * 3 + j] = sum
+            }
+        }
+        return result
+    }
+
+    private fun trace(m: DoubleArray) = m[0] + m[4] + m[8]
+
+    private fun frobenius(m: DoubleArray) = sqrt(m.sumOf { it * it })
+
+    private fun determinant(m: DoubleArray) =
+        m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) +
+                m[2] * (m[3] * m[7] - m[4] * m[6])
 
     /**
      * Feeds a first sample followed by [steps] samples of a constant true acceleration and

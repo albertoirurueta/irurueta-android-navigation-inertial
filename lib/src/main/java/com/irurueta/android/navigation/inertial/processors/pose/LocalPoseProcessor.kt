@@ -23,6 +23,11 @@ import com.irurueta.android.navigation.inertial.collectors.measurements.Gyroscop
 import com.irurueta.android.navigation.inertial.processors.correction.MeasurementCorrector
 import com.irurueta.android.navigation.inertial.processors.pose.zupt.StationarityDetector
 import com.irurueta.android.navigation.inertial.processors.pose.zupt.StationarityDetectorSettings
+import com.irurueta.android.navigation.inertial.processors.uncertainty.AttitudeCovariance
+import com.irurueta.android.navigation.inertial.processors.uncertainty.AttitudeErrorFrame
+import com.irurueta.android.navigation.inertial.processors.uncertainty.CovarianceTransforms
+import com.irurueta.android.navigation.inertial.processors.uncertainty.PositionCovariance
+import com.irurueta.android.navigation.inertial.processors.uncertainty.PositionFrame
 import com.irurueta.android.navigation.inertial.toNEDPosition
 import com.irurueta.geometry.EuclideanTransformation3D
 import com.irurueta.geometry.Quaternion
@@ -36,7 +41,9 @@ import com.irurueta.navigation.frames.converters.ECEFtoNEDFrameConverter
 import com.irurueta.navigation.frames.converters.NEDtoECEFPositionVelocityConverter
 import com.irurueta.navigation.inertial.calibration.AccelerationTriad
 import com.irurueta.navigation.inertial.calibration.AngularSpeedTriad
+import com.irurueta.navigation.inertial.RadiiOfCurvature
 import com.irurueta.navigation.inertial.estimators.NEDGravityEstimator
+import com.irurueta.navigation.inertial.estimators.RadiiOfCurvatureEstimator
 import kotlin.math.ceil
 import kotlin.math.sqrt
 
@@ -519,6 +526,39 @@ class LocalPoseProcessor(
     private val nedToEcef = DoubleArray(COMPONENTS * COMPONENTS)
 
     /**
+     * Jacobian (3x3, row-major) of the map from local NED displacement to geodetic coordinates
+     * (latitude, longitude, height) at the start position, computed once. Only meaningful when
+     * there is an initial location.
+     */
+    private val nedToGeodetic = DoubleArray(COMPONENTS * COMPONENTS)
+
+    /**
+     * Jacobian (3x3, row-major) of the map from local NED displacement to the published pose
+     * frame, refreshed on every call of [getPositionCovariance].
+     */
+    private val nedToPose = DoubleArray(COMPONENTS * COMPONENTS)
+
+    /**
+     * Position block (3x3, row-major) of the error covariance, in local NED.
+     */
+    private val nedPositionCovariance = DoubleArray(COMPONENTS * COMPONENTS)
+
+    /**
+     * Scratch array of [CovarianceTransforms.propagate].
+     */
+    private val propagationScratch = DoubleArray(COMPONENTS * COMPONENTS)
+
+    /**
+     * Result of the propagation of the position covariance to another frame.
+     */
+    private val propagatedCovariance = DoubleArray(COMPONENTS * COMPONENTS)
+
+    /**
+     * Attitude block (3x3, row-major) of the error covariance.
+     */
+    private val attitudeBlock = DoubleArray(COMPONENTS * COMPONENTS)
+
+    /**
      * `C_n^e` at the start position as a quaternion. Only meaningful when there is an initial
      * location.
      */
@@ -640,6 +680,17 @@ class LocalPoseProcessor(
             }
             nedToEcefRotation.fromMatrix(matrix)
             nedToEcefRotation.normalize()
+
+            // radii of curvature are evaluated once at the start position
+            val radii = RadiiOfCurvature()
+            RadiiOfCurvatureEstimator.estimateRadiiOfCurvature(latitude, radii)
+            CovarianceTransforms.nedToGeodeticJacobian(
+                latitude,
+                position.height,
+                radii.rn,
+                radii.re,
+                nedToGeodetic
+            )
         }
 
         reset()
@@ -690,10 +741,112 @@ class LocalPoseProcessor(
      * stored. It is left untouched when this method returns `false`.
      * @return `true` if the values were stored, `false` in the pure mechanisation (no filter).
      * @throws IllegalArgumentException if the provided array does not have length 3.
+     * @see getPositionCovariance full 3x3 covariance, in several frames
+     * @see getFilterAttitudeCovariance covariance of the attitude block of the filter
      */
     @Throws(IllegalArgumentException::class)
     fun getPositionStandardDeviations(result: DoubleArray): Boolean =
         getBlockStandardDeviations(PoseErrorStateKalmanFilter.POSITION_INDEX, result)
+
+    /**
+     * Gets the covariance of the position error estimated by the filter, in the requested frame.
+     *
+     * The 3x3 position block of the error covariance `P` is expressed in the local NED axes
+     * (m²) and mapped to the requested frame with `Σ' = J Σ Jᵀ` (first order, the Jacobians do
+     * not depend on the state):
+     * - [PositionFrame.LOCAL_NED]: `J = I`.
+     * - [PositionFrame.POSE]: the axes of the published pose translation, `J` from
+     * [CovarianceTransforms.nedToPoseJacobian] with the start heading.
+     * - [PositionFrame.ECEF]: `J = C_n^e` at the start position (Groves eq. 2.150), m².
+     * - [PositionFrame.GEODETIC]: latitude (rad), longitude (rad) and height (m), `J` from
+     * [CovarianceTransforms.nedToGeodeticJacobian] evaluated once at the start position, so it is
+     * only valid for displacements that are small compared with the Earth radius.
+     *
+     * Tiny negative variances caused by rounding are clamped to zero. Nothing is allocated.
+     *
+     * @param result instance where the covariance and its frame will be stored. It is left
+     * untouched when this method returns `false`.
+     * @param frame frame of the returned covariance.
+     * @return `true` if the covariance was stored, `false` in the pure mechanisation (no
+     * filter), or when [frame] is [PositionFrame.ECEF] or [PositionFrame.GEODETIC] and there is no
+     * [initialLocation].
+     * @see getPositionStandardDeviations
+     */
+    fun getPositionCovariance(result: PositionCovariance, frame: PositionFrame): Boolean {
+        val filter = driftFilter?.filter ?: return false
+        val jacobian = when (frame) {
+            PositionFrame.LOCAL_NED -> null
+            PositionFrame.POSE -> {
+                CovarianceTransforms.nedToPoseJacobian(cosHeading, sinHeading, nedToPose)
+                nedToPose
+            }
+            PositionFrame.ECEF -> {
+                if (initialLocation == null) {
+                    return false
+                }
+                nedToEcef
+            }
+            PositionFrame.GEODETIC -> {
+                if (initialLocation == null) {
+                    return false
+                }
+                nedToGeodetic
+            }
+        }
+
+        val offset = PoseErrorStateKalmanFilter.POSITION_INDEX
+        for (i in 0 until COMPONENTS) {
+            for (j in 0 until COMPONENTS) {
+                var value = filter.getCovarianceAt(offset + i, offset + j)
+                if (i == j) {
+                    // rounding can leave a tiny negative variance on a state known exactly
+                    value = value.coerceAtLeast(0.0)
+                }
+                nedPositionCovariance[i * COMPONENTS + j] = value
+            }
+        }
+
+        if (jacobian == null) {
+            result.set(nedPositionCovariance, frame)
+        } else {
+            CovarianceTransforms.propagate(
+                jacobian,
+                COMPONENTS,
+                COMPONENTS,
+                nedPositionCovariance,
+                propagationScratch,
+                propagatedCovariance
+            )
+            result.set(propagatedCovariance, frame)
+        }
+        return true
+    }
+
+    /**
+     * Gets the covariance of the attitude block `δψ` of the filter, together with the current
+     * body-to-NED attitude. The covariance is a full small rotation in rad², resolved in the NED
+     * frame ([AttitudeErrorFrame.NED]).
+     *
+     * This is a diagnostic, not a calibrated figure of the published attitude: the heading
+     * element is a consider state that the filter never corrects (heading is not observable from
+     * zero-velocity updates), so it only grows with the process noise, while the tilt elements
+     * shrink with zero-velocity updates. Nothing is allocated.
+     *
+     * @param result instance where the attitude and its covariance will be stored. It is left
+     * untouched when this method returns `false`.
+     * @return `true` if the covariance was stored, `false` in the pure mechanisation (no filter).
+     */
+    fun getFilterAttitudeCovariance(result: AttitudeCovariance): Boolean {
+        val filter = driftFilter?.filter ?: return false
+        val offset = PoseErrorStateKalmanFilter.ATTITUDE_INDEX
+        for (i in 0 until COMPONENTS) {
+            for (j in 0 until COMPONENTS) {
+                attitudeBlock[i * COMPONENTS + j] = filter.getCovarianceAt(offset + i, offset + j)
+            }
+        }
+        result.set(nedAttitude, attitudeBlock, AttitudeErrorFrame.NED)
+        return true
+    }
 
     /**
      * Gets the standard deviation of the velocity error estimated by the filter on each axis of

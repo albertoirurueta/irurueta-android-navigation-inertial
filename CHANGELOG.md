@@ -14,6 +14,14 @@ lists every removed class with its replacement.
 
 ### Added
 
+- Covariances and error margins (issue #51): `AttitudeCovariance`, `PositionCovariance`, `ConfidenceFactor` and
+  `CovarianceTransforms` (package `processors.uncertainty`); `KalmanAbsoluteAttitudeEstimator` gets
+  `errorMarginConfidence`, `getAttitudeCovariance`, `getEulerAnglesErrorMargins` and `getRotationVectorErrorMargins`;
+  `LocalPoseEstimator` gets `estimatePositionCovariance`, `estimateAttitudeCovariance`, `errorMarginConfidence`, position
+  covariance and margins in local NED, pose, ECEF and geodetic frames, the attitude covariance of the Kalman source,
+  `headingAccuracy` and an optional `uncertaintyListener`; the sample app shows the margins and the horizontal ellipse;
+  `UncertaintyScenariosTest` and the "Uncertainty of attitude and position" page document the measured consistency (the
+  Kalman heading covariance is over-confident by about 50 times in simulation). Nothing is measured on a device.
 - `useMagnetometer` option of `LocalPoseEstimator` (issue #50): a pose estimator that never requests the magnetometer
   (game rotation vector, complementary `TILT_ONLY`, Kalman without magnetometer), a *Use magnetometer* switch on the
   pose and attitude screens of the sample app, simulation scenarios of the heading drift (about 5 degrees in 60 s) and of

@@ -31,6 +31,8 @@ import com.irurueta.android.navigation.inertial.calibration.CalibrationResult
 import com.irurueta.android.navigation.inertial.collectors.SensorDelay
 import com.irurueta.android.navigation.inertial.estimators.pose.LocalPoseEstimator
 import com.irurueta.android.navigation.inertial.estimators.pose.LocalPoseEstimator.AttitudeSource
+import com.irurueta.android.navigation.inertial.processors.uncertainty.PositionCovariance
+import com.irurueta.android.navigation.inertial.processors.uncertainty.PositionFrame
 import com.irurueta.geometry.EuclideanTransformation3D
 import com.irurueta.geometry.PinholeCamera
 import com.irurueta.geometry.Quaternion
@@ -222,6 +224,26 @@ class LocalPoseEstimatorActivity : AppCompatActivity() {
     private var positionStandardDeviationView: AppCompatTextView? = null
 
     /**
+     * Text field that shows the 95% error margins of the position along north, east and down.
+     */
+    private var positionMarginsView: AppCompatTextView? = null
+
+    /**
+     * Text field that shows the semi-axes of the 95% horizontal error ellipse.
+     */
+    private var positionEllipseView: AppCompatTextView? = null
+
+    /**
+     * Text field that shows the 95% error margins of roll, pitch and yaw (Kalman source).
+     */
+    private var attitudeMarginsView: AppCompatTextView? = null
+
+    /**
+     * Text field that shows the heading accuracy reported by Android (rotation vector source).
+     */
+    private var headingAccuracyView: AppCompatTextView? = null
+
+    /**
      * Text field that shows the three components of the velocity and the speed, in m/s.
      */
     private var velocityView: AppCompatTextView? = null
@@ -326,6 +348,10 @@ class LocalPoseEstimatorActivity : AppCompatActivity() {
         heightView = findViewById(R.id.height)
         stationaryView = findViewById(R.id.stationary)
         positionStandardDeviationView = findViewById(R.id.position_standard_deviation)
+        positionMarginsView = findViewById(R.id.position_margins)
+        positionEllipseView = findViewById(R.id.position_ellipse)
+        attitudeMarginsView = findViewById(R.id.attitude_margins)
+        headingAccuracyView = findViewById(R.id.heading_accuracy)
         velocityView = findViewById(R.id.velocity)
         sampleRateView = findViewById(R.id.sample_rate)
         timeSinceResetView = findViewById(R.id.time_since_reset)
@@ -524,6 +550,18 @@ class LocalPoseEstimatorActivity : AppCompatActivity() {
             R.string.position_standard_deviation_meters,
             state.positionStandardDeviation
         )
+        renderMargins(
+            positionMarginsView, R.string.position_margins_meters, state.positionMargins
+        )
+        renderMargins(
+            positionEllipseView, R.string.position_ellipse_meters, state.horizontalSemiAxes
+        )
+        renderMargins(
+            attitudeMarginsView, R.string.attitude_margins_degrees, state.attitudeMarginsDegrees
+        )
+        renderOptional(
+            headingAccuracyView, R.string.heading_accuracy_degrees, state.headingAccuracyDegrees
+        )
         velocityView?.text = getString(
             R.string.velocity_meters_per_second,
             state.velocityX,
@@ -539,6 +577,20 @@ class LocalPoseEstimatorActivity : AppCompatActivity() {
         }
         timeSinceResetView?.text =
             getString(R.string.time_since_reset_seconds, state.secondsSinceReset)
+    }
+
+    /**
+     * Shows a group of values that may be missing: the view is hidden when there are none.
+     *
+     * @param view view to update.
+     * @param format string resource with one floating point argument per value.
+     * @param values values to show, or `null` to hide the view.
+     */
+    private fun renderMargins(view: AppCompatTextView?, format: Int, values: List<Double>?) {
+        view?.visibility = if (values != null) View.VISIBLE else View.GONE
+        if (values != null) {
+            view?.text = getString(format, *values.toTypedArray())
+        }
     }
 
     /**
@@ -603,6 +655,28 @@ class LocalPoseEstimatorActivity : AppCompatActivity() {
         estimator.getVelocity(velocity)
         val nedFrame = NEDFrame()
         val absolute = estimator.getNedFrame(nedFrame)
+
+        // margins are NaN-free: the getters return false when there is no filter or no Kalman
+        val margins = DoubleArray(MARGINS_SIZE)
+        val positionMargins =
+            if (estimator.getPositionErrorMargins(margins, PositionFrame.LOCAL_NED)) {
+                margins.toList()
+            } else {
+                null
+            }
+        val covariance = PositionCovariance()
+        val horizontalSemiAxes =
+            if (estimator.getPositionCovariance(covariance, PositionFrame.LOCAL_NED)) {
+                UncertaintyReadout.horizontalSemiAxes(covariance, estimator.errorMarginFactor2d)
+                    ?.toList()
+            } else {
+                null
+            }
+        val attitudeMarginsDegrees = if (estimator.getAttitudeErrorMargins(margins)) {
+            List(MARGINS_SIZE) { Math.toDegrees(margins[it]) }
+        } else {
+            null
+        }
         return PoseUiState(
             rollDegrees = Math.toDegrees(eulerAngles[0]),
             pitchDegrees = Math.toDegrees(eulerAngles[1]),
@@ -617,6 +691,13 @@ class LocalPoseEstimatorActivity : AppCompatActivity() {
             // the estimator gives NaN when it runs without the filter
             positionStandardDeviation = estimator.positionStandardDeviation
                 .takeUnless { it.isNaN() },
+            positionMargins = positionMargins,
+            horizontalSemiAxes = horizontalSemiAxes,
+            attitudeMarginsDegrees = attitudeMarginsDegrees,
+            // Android reports -1 when it cannot estimate it: hidden instead of shown as -57.3º
+            headingAccuracyDegrees = UncertaintyReadout.headingAccuracyDegrees(
+                estimator.headingAccuracy
+            ),
             // the meter gives NaN until its first window is complete
             sampleRateHz = session.meter.rateHz.takeUnless { it.isNaN() },
             velocityX = velocity[0],
@@ -803,6 +884,9 @@ class LocalPoseEstimatorActivity : AppCompatActivity() {
                 onPoseAvailable(estimator, timestamp, poseTransformation)
             }
         )
+        // the margins are only computed when asked for, at the rate of the text
+        estimator.estimatePositionCovariance = true
+        estimator.estimateAttitudeCovariance = true
         val calibration = storedCalibration
         if (calibration != null && useCalibrationSwitch?.isChecked == true) {
             try {
@@ -863,6 +947,11 @@ class LocalPoseEstimatorActivity : AppCompatActivity() {
          * Horizontal distance from the main cube to each of the two side cubes, in meters.
          */
         internal const val SIDE_CUBE_OFFSET = 1.0
+
+        /**
+         * Number of components of a position or of the roll, pitch and yaw margins.
+         */
+        private const val MARGINS_SIZE = 3
 
         /**
          * Number of components of a velocity.
@@ -971,6 +1060,14 @@ class LocalPoseEstimatorActivity : AppCompatActivity() {
      * @property positionStandardDeviation standard deviation of the position error estimated by
      * the filter of the estimator (root sum square of the three axes), in meters, or `null` when
      * there is none: before the first pose, or when the estimator runs without the filter.
+     * @property positionMargins 95% error margins of the position along north, east and down of
+     * the start frame, in meters, or `null` when the estimator has none (no filter).
+     * @property horizontalSemiAxes semi-major and semi-minor axis of the 95% horizontal error
+     * ellipse, in meters, or `null` when there is none.
+     * @property attitudeMarginsDegrees 95% error margins of roll, pitch and yaw, in degrees, or
+     * `null` when the attitude source is not the Kalman one (it has the only attitude covariance).
+     * @property headingAccuracyDegrees heading accuracy reported by Android with the rotation
+     * vector source, in degrees, or `null` when there is none.
      * @property sampleRateHz rate at which the estimator notifies poses, in Hz, measured over the
      * last complete second, or `null` while the first second is not complete.
      * @property velocityX velocity along the x axis of the start frame, in m/s.
@@ -992,6 +1089,10 @@ class LocalPoseEstimatorActivity : AppCompatActivity() {
         val height: Double? = null,
         val stationary: Boolean = false,
         val positionStandardDeviation: Double? = null,
+        val positionMargins: List<Double>? = null,
+        val horizontalSemiAxes: List<Double>? = null,
+        val attitudeMarginsDegrees: List<Double>? = null,
+        val headingAccuracyDegrees: Double? = null,
         val sampleRateHz: Double? = null,
         val velocityX: Double = 0.0,
         val velocityY: Double = 0.0,

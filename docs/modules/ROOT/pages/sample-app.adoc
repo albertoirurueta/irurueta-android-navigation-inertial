@@ -288,7 +288,17 @@ the main thread shows them on its next update. Text set at the display rate is u
 |Heading accuracy
 |degrees
 |attitude (rotation vector)
-|Reported by Android with the rotation vector, when available.
+|Reported by Android with the rotation vector, when available. Its confidence level is not documented by Android.
+
+|Attitude margin (95%)
+|degrees
+|attitude (Kalman), pose (Kalman)
+|Roll, pitch and yaw margins of the Kalman attitude (`errorMarginFactor` times the standard deviation). On the pose screen the rotation-vector source shows the heading accuracy instead.
+
+|Position margin (95%) and horizontal ellipse
+|m
+|pose
+|North, east and down margins and the semi-axes of the horizontal error ellipse (chi-square factor of 2 degrees of freedom), formatted by `UncertaintyReadout`. See xref:uncertainty.adoc[Uncertainty of attitude and position].
 
 |Angle to rotation vector
 |degrees

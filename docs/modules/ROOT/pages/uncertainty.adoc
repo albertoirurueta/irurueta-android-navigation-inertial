@@ -1,0 +1,362 @@
+= Uncertainty of attitude and position
+:stem: latexmath
+
+NOTE: This documentation was generated with the assistance of AI. Please report any inaccuracies.
+
+WARNING: The covariances and margins reported here are as good as the filter that produces them, and the tuning of both
+Kalman filters is an unvalidated order of magnitude. Every consistency figure on this page comes from simulated sensor
+streams; nothing has been measured on a device. In simulation the heading covariance of the Kalman attitude filter is
+over-confident by a factor of about 50 once the sensors have systematic errors (see <<consistency>>), so do not use a
+heading margin as a safety bound.
+
+The estimators that have a statistical model can report how uncertain their result is: a covariance matrix and
+per-axis error margins for the attitude, and a covariance, per-axis margins and an error ellipse or ellipsoid for the
+position. The classes live in the package `processors.uncertainty` and are pure code (no sensor access), so they are
+unit-tested with synthetic data. The covariance itself is not new: it is the matrix stem:[P] that the two Kalman filters
+already propagate (see xref:kalman-attitude.adoc[Kalman attitude filter] and
+xref:pose-error-state-filter.adoc[Pose error-state Kalman filter]). This page explains how it is turned into outputs.
+
+== Which estimators report uncertainty
+
+[cols="2,3,3",options="header"]
+|===
+|Estimator
+|Attitude
+|Position
+
+|`KalmanAbsoluteAttitudeEstimator`
+|Covariance, Euler angle and rotation vector margins (`estimateCovariances`, default on).
+|Not applicable (3DoF).
+
+|`LocalPoseEstimator`, source `KALMAN`
+|Covariance of the Kalman attitude and roll, pitch and yaw margins (`estimateAttitudeCovariance`, default off).
+|Covariance, margins, ellipse and ellipsoid (`estimatePositionCovariance`, default off).
+
+|`LocalPoseEstimator`, source `ROTATION_VECTOR`
+|Only `headingAccuracy`, as Android gives it (see <<heading-accuracy>>).
+|As above.
+
+|`LocalPoseEstimator`, source `COMPLEMENTARY`
+|Nothing: the complementary filter has no covariance model.
+|As above, but see <<limits>>: the position covariance does not contain the error caused by the attitude source.
+
+|Complementary, leveling, geomagnetic and relative gyroscope attitude estimators
+|Nothing. No figure is invented for an algorithm without a statistical model.
+|Not applicable.
+|===
+
+Velocity keeps its per-axis standard deviations (`velocityStandardDeviation`); a velocity covariance is not offered.
+
+== Data flow
+
+[mermaid]
+....
+flowchart LR
+    KP["Kalman attitude filter\nP (9x9): q_e, b_g, b_a"] -- "3x3 block x 4\n(body, full angle)" --> AC["AttitudeCovariance\nquaternion + 3x3 + frame"]
+    PF["Pose filter\nP (15x15): dpsi, dv, dp, b_a, b_g"] -- "3x3 block dpsi\n(NED, full angle)" --> AC
+    PF -- "3x3 block dp\n(local NED, m2)" --> PC["PositionCovariance\n3x3 + frame"]
+    AC -- "J Sigma J'" --> A1["quaternion 4x4\nEuler 3x3\nrotation vector 3x3"]
+    AC --> A2["roll, pitch, yaw margins\nk sigma"]
+    PC -- "J Sigma J'" --> P1["POSE / ECEF / GEODETIC"]
+    PC --> P2["per-axis margins\nk sigma"]
+    PC --> P3["ellipse 2D, ellipsoid 3D\nk = chi-square factor"]
+    CF["ConfidenceFactor\nper axis or joint"] --> A2
+    CF --> P2
+    CF --> P3
+....
+
+`AttitudeCovariance` and `PositionCovariance` are mutable value classes. An estimator fills reused instances and the
+caller gets the result by passing its own object (`getX(result)` returns `false` when the output is off or not yet
+available), so nothing is allocated on the sample path. Only the conversions to Euler angles and to the rotation
+vector allocate, inside irurueta-geometry (`Quaternion.toEulerAngles` and `Quaternion.toRotationVector` with a
+Jacobian create a few small arrays per call), so call the margin getters at display rate. The factors of `ConfidenceFactor` are computed once, when
+`errorMarginConfidence` is set, never per sample.
+
+== Attitude
+
+=== Representation
+
+`AttitudeCovariance` holds the attitude quaternion (body to NED, Hamilton, copied) and the 3x3 covariance
+stem:[\Sigma_\theta] (rad^2^, row-major) of the *small rotation angle* stem:[\delta\theta], a full angle (not half of it),
+resolved in a frame (`AttitudeErrorFrame`). Two filters of the library use different conventions and the class
+normalises both:
+
+[cols="2,3,3",options="header"]
+|===
+|
+|`KalmanAbsoluteAttitudeProcessor`
+|`PoseErrorStateKalmanFilter`
+
+|Error state
+|stem:[q_e], vector part of the error quaternion, *half* the angle
+|stem:[\delta\psi], a *full* angle
+|Frame
+|body (`BODY`): stem:[q = \hat q \otimes [1; q_e]]
+|NED (`NED`): stem:[C = (I - [\delta\psi\times]) \hat C]
+|Covariance of stem:[\delta\theta]
+|stem:[\Sigma_\theta = 4\,\Sigma_{q_e}]
+|stem:[\Sigma_\theta = P_{\delta\psi}]
+|===
+
+The factor 4 is the square of the factor 2 between the half angle of the quaternion and the angle.
+
+=== Conversions
+
+All derived covariances are first order, stem:[\Sigma_y = J\,\Sigma\,J^T] with the Jacobian evaluated at the estimate
+(`CovarianceTransforms.propagate`, no allocation).
+
+[cols="2,3,3",options="header"]
+|===
+|Output
+|Jacobian
+|Notes
+
+|Frame change body to NED (`toFrame`)
+|stem:[J = C_b^n] from the quaternion; NED to body uses stem:[C_b^{n\,T}]
+|Rotation of a vector covariance, stem:[\Sigma_n = C\,\Sigma_b\,C^T].
+
+|Quaternion parameters, 4x4 (`getQuaternionCovariance`)
+|stem:[\tfrac12] of the vector columns of the left product matrix of stem:[q] (body error, stem:[q = \hat q \otimes [1; \delta\theta/2]]) or of the right product matrix (NED error, stem:[q = [1; \delta\theta/2] \otimes \hat q])
+|Singular by construction (a unit quaternion has three degrees of freedom).
+
+|Euler angles, 3x3 (`getEulerAnglesCovariance`)
+|`Quaternion.toEulerAngles(angles, jacobian)` of irurueta-geometry, composed with the quaternion Jacobian
+|Meaningless near gimbal lock (pitch stem:[\pm 90^\circ]).
+
+|Rotation vector, 3x3 (`getRotationVectorCovariance`)
+|`Quaternion.toRotationVector(result, jacobian)` of irurueta-geometry
+|Meaningless near a half turn. The upstream call allocates its Jacobian.
+|===
+
+== Position
+
+=== Representation
+
+`PositionCovariance` holds the 3x3 covariance (m^2^) of the position error and its frame (`PositionFrame`). The filter
+works in the local NED frame fixed at the start position, so `LOCAL_NED` is the native output, and the other frames are a
+linear map stem:[p' = J\,p] applied with the same stem:[J \Sigma J^T] propagation.
+
+[cols="1,3,3",options="header"]
+|===
+|Frame
+|Jacobian
+|Notes
+
+|`LOCAL_NED`
+|stem:[I]
+|North, east, down of the start position.
+
+|`POSE`
+|stem:[\begin{pmatrix} -s & c & 0 \\ c & s & 0 \\ 0 & 0 & -1 \end{pmatrix}], with stem:[c, s] the cosine and sine of the start heading
+|The map of the translation published by `LocalPoseProcessor`. Its determinant is +1, so a small rotation vector maps with the same matrix.
+
+|`ECEF`
+|stem:[C_n^e], the NED to ECEF matrix of the start position (Groves eq. 2.150)
+|Needs the initial location. Rotation: same trace and eigenvalues as the local covariance.
+
+|`GEODETIC`
+|stem:[\operatorname{diag}\left(\dfrac{1}{R_N + h}, \dfrac{1}{(R_E + h)\cos L}, -1\right)] (Groves eq. 2.119), with the radii of curvature of eqs. 2.105 and 2.106
+|Latitude (rad), longitude (rad), height (m). Needs the initial location. Evaluated once, at the start position (the radii are cached), so valid for displacements small against the Earth radius, singular at the poles. Units are mixed, so there is no ellipse or ellipsoid.
+|===
+
+The horizontal ellipse is built from the 2x2 north-east block (first two axes of `LOCAL_NED` or `POSE`), not by
+flattening the 3x3 matrix, because the 2D region of a 3D Gaussian is the one of its marginal.
+
+== Confidence: per-axis margin versus joint region
+
+A margin is a number of standard deviations, stem:[k\sigma]. The factor depends on what must be contained with
+probability stem:[c] (`errorMarginConfidence`, default 0.95):
+
+* *One axis or angle*: stem:[k = \Phi^{-1}\left(\tfrac{1 + c}{2}\right)] (`ConfidenceFactor.perAxis`, about 1.960 for 95%).
+* *Joint region* of stem:[n] axes, the ellipse or ellipsoid stem:[\{e : e^T \Sigma^{-1} e \le k^2\}]:
+  stem:[k = \sqrt{\chi^{2\,-1}_n(c)}] (`ConfidenceFactor.joint`), about 2.448 for the ellipse (stem:[n = 2]) and 2.795 for
+  the ellipsoid (stem:[n = 3]) at 95%.
+
+Using the 1D factor 1.960 for a region is a common mistake: it contains the true error only with probability
+stem:[1 - e^{-1.96^2/2} \approx 85\%] in 2D and about 72% in 3D, not 95%. The upstream `Accuracy2D` / `Accuracy3D`
+of irurueta-navigation convert `setConfidence` with the 1D normal distribution, which gives exactly that smaller region
+(irurueta-geometry#88). The library therefore never calls `setConfidence`: it sets the chi-square factor with
+`setStandardDeviationFactor`. Issue #66 removes this workaround once the upstream fix is released; nothing in the library
+asserts the upstream 1D behaviour. The estimators expose the three factors (`errorMarginFactor`, `errorMarginFactor2d`,
+`errorMarginFactor3d`), cached when the confidence is set.
+
+== Using it
+
+=== `KalmanAbsoluteAttitudeEstimator`
+
+[source,kotlin]
+----
+val estimator = KalmanAbsoluteAttitudeEstimator(context, /* ... */)
+estimator.errorMarginConfidence = 0.95   // validated, 0 < c < 1
+val covariance = AttitudeCovariance()    // reuse these objects
+val margins = DoubleArray(3)             // roll, pitch, yaw, rad
+// after the first attitude:
+if (estimator.getAttitudeCovariance(covariance) &&
+    estimator.getEulerAnglesErrorMargins(margins)
+) {
+    // roll = margins[0], pitch = margins[1], yaw = margins[2], at the chosen confidence
+}
+----
+
+`getAttitudeCovariance`, `getEulerAnglesErrorMargins` and `getRotationVectorErrorMargins` return `false` when
+`estimateCovariances` is `false` or no attitude is available yet. The event listener still delivers the 4x4 and 3x3
+matrices as before; the getters add the frame-aware object and the margins.
+
+=== `LocalPoseEstimator`
+
+[source,kotlin]
+----
+estimator.estimatePositionCovariance = true
+estimator.estimateAttitudeCovariance = true   // Kalman source only
+estimator.uncertaintyListener = LocalPoseEstimator.OnUncertaintyAvailableListener {
+    _, timestamp, attitude, position ->
+    // called right after the pose listener, on the collector thread;
+    // the objects are reused and null when their flag is off
+}
+
+val position = PositionCovariance()
+val margins = DoubleArray(3)
+estimator.getPositionCovariance(position, PositionFrame.ECEF)
+estimator.getPositionErrorMargins(margins, PositionFrame.LOCAL_NED)   // north, east, down, m
+val ellipsoid = position.toAccuracy3D(estimator.errorMarginFactor3d)  // allocates: not per sample
+----
+
+Besides those, `getAttitudeCovariance`, `getAttitudeErrorMargins` (Kalman source), `getFilterAttitudeCovariance`
+(the 3x3 attitude block of the pose filter, in NED, see <<limits>>) and `headingAccuracy`. The getters read under the
+estimator lock and return `false` when the feature is off or unavailable (for example `ECEF` without an initial
+location, or an attitude getter with a source that has no covariance). Enabling `estimateAttitudeCovariance` adds no
+work per sample: the Kalman filter keeps its error covariance anyway, and it is only copied when the listener is set
+or a getter is called.
+
+[[pose-attitude-frame]]
+*Frame of the 6DoF attitude covariance.* `getAttitudeCovariance` and the `attitudeCovariance` argument of the listener
+give the Kalman attitude covariance in the body frame (`AttitudeErrorFrame.BODY`), the frame in which that filter
+estimates its error, with a copy of the Kalman attitude. Issue #51 had proposed delivering it as NED small angles. It is
+kept in the body frame, so no conversion is paid per sample when the caller does not need one. A caller that wants NED
+converts it once with `AttitudeCovariance.toFrame(AttitudeErrorFrame.NED, result)`
+(`Σ_n = C Σ_b Cᵀ`, see the Attitude section above). The roll, pitch and yaw margins do not depend on that choice: they are derived
+from the attitude itself.
+
+[source,kotlin]
+----
+val bodyFrame = AttitudeCovariance()
+val nedFrame = AttitudeCovariance()
+if (estimator.getAttitudeCovariance(bodyFrame)) {
+    bodyFrame.toFrame(AttitudeErrorFrame.NED, nedFrame)
+}
+----
+
+The sample app shows these figures on its pose and attitude screens; see xref:sample-app.adoc[Sample app].
+
+[[heading-accuracy]]
+== Heading accuracy of the Android rotation vector
+
+With the `ROTATION_VECTOR` source, the only attitude uncertainty is `headingAccuracy`, the estimated heading accuracy in
+radians that Android reports with the rotation vector (`values[4]` of `Sensor.TYPE_ROTATION_VECTOR`, -1 when
+unavailable). The Android documentation does not state which *confidence level* it represents; it is not documented as
+one standard deviation (`Sensor.TYPE_HEADING`, in contrast, is documented at 68%). The library therefore gives it as
+reported, `null` for the game rotation vector (used when `useMagnetometer` is `false`) and for the fused sources, and
+never mixes it with the margins of the Kalman filters.
+
+== Cost
+
+* Per sample, with the flags off: nothing is added.
+* Attitude: the Jacobian work of the Kalman attitude covariance (a few 3x3 and 4x4 products) is paid per sample only
+  when the covariance is enabled; roll, pitch, yaw and rotation-vector figures are computed on request.
+* Position: the 3x3 block is read from the filter's stem:[P] and mapped on request, no per-sample cost beyond the filter.
+  Radii of curvature and the geodetic Jacobian are computed once per initial location.
+* No allocation on the sample path: instances and scratch arrays are reused. `toAccuracy3D`, `toHorizontalAccuracy2D` and
+  the rotation vector Jacobian allocate (upstream), so call them at the refresh rate of the display, not per sample.
+* The ellipsoid cannot be built from an exactly singular covariance (a state known exactly); the call then throws as
+  the upstream classes do.
+
+[[consistency]]
+== Measured consistency (simulation only)
+
+`UncertaintyScenariosTest` (see xref:simulation-tests.adoc[Simulation tests]) checks that the true error lies inside the
+95% region: 20 seeds, one check every 0.5 s after 10 s, 50, 200 and 500 Hz, `ImuErrorModel.TYPICAL_PHONE`, passing when at
+least 80% of the checks are inside. Twelve tests: eight pass and four are `@Ignore`d known limits that assert the
+correct behaviour. Figures are the share inside the 95% region at 50 / 200 / 500 Hz.
+
+[cols="3,2,2,2",options="header"]
+|===
+|Case
+|Roll
+|Pitch
+|Yaw and 3x3 NEES
+
+|Kalman attitude, rest 30 s (820 checks per rate)
+|1.000 / 1.000 / 1.000
+|1.000 / 1.000 / 1.000
+|0.000 in all three (`@Ignore`d)
+
+|Kalman attitude, rotation 2 deg/s about the body z axis, 30 s
+|0.827 / 0.924 / 0.907 (thin at 50 Hz)
+|0.374 / 0.370 / 0.385 (`@Ignore`d)
+|0.000 in all three (`@Ignore`d)
+|===
+
+* *Heading.* The true heading error with `TYPICAL_PHONE` is about 5.9 degrees, while the reported yaw standard deviation
+  is about 0.12 degrees (margin about 0.24 degrees): the covariance is over-confident by a factor of about 50. A probe at
+  50 Hz at rest attributes the error to the magnetometer: 5.94 degrees with all errors, 4.31 with only the magnetometer
+  bias, 0.81 cross-coupling, 0.31 scale factor, 0.47 accelerometer bias, 0.41 all accelerometer errors, 0.10 gyroscope bias
+  and 0.011 magnetometer noise only. The filter models only white noise on the magnetometer, not its bias, scale factor or
+  cross-coupling. With a magnetometer without hard iron, soft iron or cross-coupling the yaw share is at most 0.024, so
+  the model is not enough even then.
+* *Pitch under rotation* fails, probably because of gyroscope scale factor and cross-coupling errors (not verified).
+* *6DoF position.* Share of the true position error inside the 95% ellipsoid (`ConfidenceFactor.joint(0.95, 3)`, default
+  `PoseFilterSettings`, covariance in local NED):
++
+[cols="3,2,2,2",options="header"]
+|===
+|Case
+|True attitude
+|Kalman attitude
+|Complementary attitude
+
+|Rest 60 s (2020 checks), 50 / 200 / 500 Hz
+|1.000
+|1.000
+|1.000
+
+|Move 0.5 m and stop, 30 s (820 checks)
+|1.000
+|1.000
+|0.000 (`@Ignore`d)
+|===
++
+With the complementary source the position error after the move is 0.27 to 0.30 m (see
+xref:stationarity-zero-updates.adoc[Stationarity detection and zero updates]) and the covariance does not contain it,
+because the attitude error comes from linear acceleration read as tilt, which the filter does not model.
+* A share of 1.000 only shows that the region is *not over-confident*; it says nothing about being tight. The ellipsoid
+  may be much larger than the error.
+* Not measured: the heading block of the pose filter (a consider state) separately; the Kalman yaw result above covers the
+  heading uncertainty of the source.
+
+[[limits]]
+== Assumptions and limits
+
+* The tuning of both filters is an unvalidated order of magnitude; the margins are only as good as it is. Nothing was
+  measured on a device.
+* *Heading is a consider state* in the pose filter: zero-velocity updates cannot observe it, so the filter never corrects
+  it, and the yaw element of `getFilterAttitudeCovariance` is a diagnostic, not a calibrated figure. Its tilt elements
+  shrink with the zero updates.
+* The Kalman attitude covariance ignores systematic magnetometer and gyroscope errors (see <<consistency>>), so its yaw
+  margin is optimistic by a large factor in simulation.
+* First order only: Jacobians are evaluated at the estimate, valid while the angles are small. Euler margins are
+  meaningless near gimbal lock (pitch stem:[\pm 90^\circ]) and rotation vector margins near a half turn.
+* The geodetic map uses one Jacobian at the start position, so it is not valid for long displacements or at the poles.
+* The position covariance does not include errors that the filter does not model, such as the attitude error of the
+  complementary source (0.27 to 0.30 m after a 0.5 m move).
+* A Gaussian error is assumed; heavy-tailed disturbances (hand tremor, magnetic disturbances) are not.
+* The heading accuracy of the Android rotation vector has an undocumented confidence level (see <<heading-accuracy>>).
+
+== References
+
+* P. D. Groves, _Principles of GNSS, Inertial, and Multisensor Integrated Navigation Systems_, 2nd ed.: eqs. 2.105 and
+  2.106 (radii of curvature), 2.118 and 2.119 (position in curvilinear coordinates and its rate), 2.150 (NED to ECEF
+  matrix), chapter 14 (error-state Kalman filter and its covariance).
+* xref:kalman-attitude.adoc[Kalman attitude filter], xref:pose-error-state-filter.adoc[Pose error-state Kalman filter],
+  xref:attitude-estimators.adoc[Attitude estimators], xref:pose-estimators.adoc[Pose estimators],
+  xref:simulation-tests.adoc[Simulation tests] and xref:conventions.adoc[Conventions].
+* Chi-squared distribution: the quantile of the squared Mahalanobis distance of a Gaussian vector of stem:[n] components.

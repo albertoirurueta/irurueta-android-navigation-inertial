@@ -259,7 +259,9 @@ location, a copy of `initialLocation` is set as their location (WGS84 gravity), 
 
 The estimator exposes the outputs of the filter under the same names as the processor (`isFilterEnabled`,
 `isStationary`, `stationarityConfidence`, `positionStandardDeviation`, `velocityStandardDeviation`,
-`getPositionStandardDeviations`, `getVelocityStandardDeviations`, `getAccelerometerBias`, `getGyroscopeBias`). Every
+`getPositionStandardDeviations`, `getVelocityStandardDeviations`, `getAccelerometerBias`, `getGyroscopeBias`).
+
+*Covariances and error margins* (off by default, see xref:uncertainty.adoc[Uncertainty of attitude and position]). `estimatePositionCovariance` and `estimateAttitudeCovariance` choose what is computed, `errorMarginConfidence` (default 0.95) the confidence, and `errorMarginFactor`, `errorMarginFactor2d` and `errorMarginFactor3d` are the cached factors of an axis, an ellipse and an ellipsoid. `getPositionCovariance` and `getPositionErrorMargins` take a `PositionFrame` (`LOCAL_NED`, `POSE`, `ECEF`, `GEODETIC`); `getAttitudeCovariance` and `getAttitudeErrorMargins` work with the `KALMAN` source only, and the covariance is in the body frame (convert it with `AttitudeCovariance.toFrame(AttitudeErrorFrame.NED, …)`, see xref:uncertainty.adoc#pose-attitude-frame[frame of the 6DoF attitude covariance]); `getFilterAttitudeCovariance` is the diagnostic attitude block of the pose filter; `headingAccuracy` is what Android reports with the rotation vector, whose confidence level it does not document. An optional `uncertaintyListener` is called right after the pose listener with reused objects. With the complementary source the attitude has no uncertainty and the position covariance does not contain the 0.27 to 0.30 m error that source causes after a 0.5 m move. Every
 attitude source of the estimator is fused, so `getGyroscopeBias` is the drift rate of that attitude, not the bias of
 the gyroscope (see xref:pose-error-state-filter.adoc#gyro-bias[What the gyroscope-bias state means]).
 
@@ -400,6 +402,8 @@ Not measured on a device. Procedure, on the pose screen of the sample app:
 
 [#limits]
 == Assumptions and limits
+
+* The position covariance and margins are the filter's own estimate with unvalidated tuning, and the Kalman attitude heading margin is over-confident in simulation; see xref:uncertainty.adoc[Uncertainty of attitude and position].
 
 * *Mechanisation.* The integration assumes a flat earth and a constant gravity, trusts the attitude it is given and
   cannot observe any error: a tilt error of 0.1° is 0.85 m after 10 s. The assumptions and the drift table are on

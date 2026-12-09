@@ -28,6 +28,8 @@ import com.irurueta.android.navigation.inertial.processors.attitude.kalman.Kalma
 import com.irurueta.android.navigation.inertial.processors.attitude.kalman.KalmanGyroscopePredictor
 import com.irurueta.android.navigation.inertial.processors.attitude.kalman.KalmanMagnetometerCorrector
 import com.irurueta.android.navigation.inertial.processors.correction.MeasurementCorrector
+import com.irurueta.android.navigation.inertial.processors.uncertainty.AttitudeCovariance
+import com.irurueta.android.navigation.inertial.processors.uncertainty.AttitudeErrorFrame
 import com.irurueta.android.navigation.inertial.toNEDPosition
 import com.irurueta.geometry.Quaternion
 import com.irurueta.geometry.Rotation3D
@@ -210,6 +212,7 @@ import kotlin.math.sqrt
  * @throws IllegalArgumentException if the gyroscope or accelerometer bias PSD is negative or not
  * finite, or a noise standard deviation is negative.
  * @see "Kalman attitude filter" page (kalman-attitude.adoc) of the documentation site.
+ * @see "Uncertainty of attitude and position" page (uncertainty.adoc) of the documentation site.
  */
 class KalmanAbsoluteAttitudeProcessor(
     location: Location? = null,
@@ -837,42 +840,10 @@ class KalmanAbsoluteAttitudeProcessor(
     private val bodyRotationMatrix: Matrix = Matrix(Rotation3D.INHOM_COORDS, Rotation3D.INHOM_COORDS)
 
     /**
-     * Jacobian of the attitude quaternion respect to the vector part of the error quaternion.
+     * Small-angle attitude covariance (body frame, full angle) used to derive the quaternion and
+     * Euler angles covariances with the same code as [getAttitudeErrorCovariance]. Reused.
      */
-    private val qeJacobian: Matrix = Matrix(Quaternion.N_PARAMS, Quaternion.N_ANGLES)
-
-    /**
-     * Transposed of [qeJacobian].
-     */
-    private val transposedQeJacobian: Matrix = Matrix(Quaternion.N_ANGLES, Quaternion.N_PARAMS)
-
-    /**
-     * Covariance of the vector part of the attitude error quaternion.
-     */
-    private val qeAxisCovariance: Matrix = Matrix(Quaternion.N_ANGLES, Quaternion.N_ANGLES)
-
-    /**
-     * Temporal matrix to estimate attitude quaternion covariance.
-     */
-    private val tmp1: Matrix = Matrix(Quaternion.N_PARAMS, Quaternion.N_ANGLES)
-
-    /**
-     * Jacobian of conversion NED quaternion attitude into Euler angles.
-     * This is used for propagation of error covariance uncertainty into euler angles covariance
-     * uncertainty.
-     */
-    private val eulerJacobian = Matrix(Quaternion.N_ANGLES, Quaternion.N_PARAMS)
-
-    /**
-     * Transposed of [eulerJacobian].
-     * This is reused for performance reasons.
-     */
-    private val transposedEulerJacobian = Matrix(Quaternion.N_PARAMS, Quaternion.N_ANGLES)
-
-    /**
-     * Temporal matrix to estimate covariance of euler angles of leveled local NED attitude.
-     */
-    private val tmp3: Matrix = Matrix(Quaternion.N_ANGLES, Quaternion.N_PARAMS)
+    private val internalAttitudeCovariance = AttitudeCovariance()
 
     /**
      * Rotation quaternion to convert local NED coordinates to ECEF coordinates.
@@ -1020,6 +991,31 @@ class KalmanAbsoluteAttitudeProcessor(
         } else {
             false
         }
+    }
+
+    /**
+     * Gets the covariance of the small rotation error of the attitude, as a full angle in rad^2
+     * (4 times the 3x3 attitude block of [kalmanErrorCovariance], because the error quaternion
+     * `q_e` is half the angle), resolved in the body frame, together with a copy of
+     * [bodyAttitude]. Nothing is allocated.
+     * Quaternion, Euler angles and rotation vector covariances can be derived from the result.
+     * It is available as soon as an attitude has been estimated, whatever [computeCovariances]
+     * (which only controls the per-sample quaternion and Euler angles covariances), because the
+     * filter keeps its error covariance anyway.
+     *
+     * @param result instance where result will be stored (frame is set to
+     * [AttitudeErrorFrame.BODY]).
+     * @return true if result was stored, false otherwise.
+     */
+    fun getAttitudeErrorCovariance(result: AttitudeCovariance): Boolean {
+        if (!isInitialized) {
+            return false
+        }
+
+        result.setAttitude(bodyAttitude)
+        result.setCovariance(kalmanErrorCovCorrected, 4.0)
+        result.frame = AttitudeErrorFrame.BODY
+        return true
     }
 
     /**
@@ -1634,56 +1630,24 @@ class KalmanAbsoluteAttitudeProcessor(
     private fun processCovariance() {
         val computeEulerCovariance = computeCovariances && computeEulerAnglesCovariance
         if (computeCovariances) {
-            // covariance of the vector part of the error quaternion
-            kalmanErrorCovCorrected.getSubmatrix(0, 0, 2, 2, qeAxisCovariance)
-
-            // q' = q * [1; q_e] -> d q' / d q_e is the left product matrix of q (vector columns)
-            val a = bodyQ.a
-            val b = bodyQ.b
-            val c = bodyQ.c
-            val d = bodyQ.d
-            qeJacobian.setElementAt(0, 0, -b)
-            qeJacobian.setElementAt(1, 0, a)
-            qeJacobian.setElementAt(2, 0, d)
-            qeJacobian.setElementAt(3, 0, -c)
-
-            qeJacobian.setElementAt(0, 1, -c)
-            qeJacobian.setElementAt(1, 1, -d)
-            qeJacobian.setElementAt(2, 1, a)
-            qeJacobian.setElementAt(3, 1, b)
-
-            qeJacobian.setElementAt(0, 2, -d)
-            qeJacobian.setElementAt(1, 2, c)
-            qeJacobian.setElementAt(2, 2, -b)
-            qeJacobian.setElementAt(3, 2, a)
-            qeJacobian.transpose(transposedQeJacobian)
-
-            propagateUncertainty(
-                qeAxisCovariance,
-                qeJacobian,
-                tmp1,
-                transposedQeJacobian,
-                internalNedQCovariance
-            )
-            symmetrize(internalNedQCovariance)
-        }
-
-        if (computeEulerAngles || computeEulerCovariance) {
+            // q_e is half the rotation error, so the full angle covariance is 4 times its block
+            internalAttitudeCovariance.setAttitude(bodyQ)
+            internalAttitudeCovariance.setCovariance(kalmanErrorCovCorrected, 4.0)
+            internalAttitudeCovariance.frame = AttitudeErrorFrame.BODY
             if (computeEulerCovariance) {
-                bodyQ.toEulerAngles(internalEulerAngles, eulerJacobian)
-                eulerJacobian.transpose(transposedEulerJacobian)
-
-                propagateUncertainty(
+                internalAttitudeCovariance.getQuaternionAndEulerAnglesCovariance(
                     internalNedQCovariance,
-                    eulerJacobian,
-                    tmp3,
-                    transposedEulerJacobian,
                     internalEulerCovariance
                 )
                 symmetrize(internalEulerCovariance)
             } else {
-                bodyQ.toEulerAngles(internalEulerAngles)
+                internalAttitudeCovariance.getQuaternionCovariance(internalNedQCovariance)
             }
+            symmetrize(internalNedQCovariance)
+        }
+
+        if (computeEulerAngles || computeEulerCovariance) {
+            bodyQ.toEulerAngles(internalEulerAngles)
         }
     }
 
@@ -2033,31 +1997,6 @@ class KalmanAbsoluteAttitudeProcessor(
         private fun year(calendar: GregorianCalendar, timeMillis: Long): Double {
             calendar.timeInMillis = timeMillis
             return WMMEarthMagneticFluxDensityEstimator.convertTime(calendar)
-        }
-
-        /**
-         * Propagates effects of uncertainty to provided covariance matrix using provided jacobian,
-         * and transposed jacobian.
-         * Uncertainty is propagated as: Cov' = J * Cov * J^T
-         *
-         * @param covariance input covariance whose uncertainty is being propagated
-         * @param jacobian jacobian to propagate uncertainty of covariance.
-         * @param tmp temporary matrix.
-         * @param transposedJacobian transposed jacobian.
-         * @param result matrix where the propagated covariance is stored.
-         */
-        private fun propagateUncertainty(
-            covariance: Matrix,
-            jacobian: Matrix,
-            tmp: Matrix,
-            transposedJacobian: Matrix,
-            result: Matrix
-        ) {
-            // As defined in: https://en.wikipedia.org/wiki/Propagation_of_uncertainty
-            // Cov' = J * Cov * J^T
-
-            jacobian.multiply(covariance, tmp)
-            tmp.multiply(transposedJacobian, result)
         }
     }
 

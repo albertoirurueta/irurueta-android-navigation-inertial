@@ -123,13 +123,53 @@
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toBottomOf="@id/stationary"/>
     <androidx.appcompat.widget.AppCompatTextView
+        android:id="@+id/position_margins"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="24dp"
+        android:visibility="gone"
+        tools:text="@string/position_margins_meters"
+        tools:visibility="visible"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/position_standard_deviation"/>
+    <androidx.appcompat.widget.AppCompatTextView
+        android:id="@+id/position_ellipse"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="24dp"
+        android:visibility="gone"
+        tools:text="@string/position_ellipse_meters"
+        tools:visibility="visible"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/position_margins"/>
+    <androidx.appcompat.widget.AppCompatTextView
+        android:id="@+id/attitude_margins"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="24dp"
+        android:visibility="gone"
+        tools:text="@string/attitude_margins_degrees"
+        tools:visibility="visible"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/position_ellipse"/>
+    <androidx.appcompat.widget.AppCompatTextView
+        android:id="@+id/heading_accuracy"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="24dp"
+        android:visibility="gone"
+        tools:text="@string/heading_accuracy_degrees"
+        tools:visibility="visible"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/attitude_margins"/>
+    <androidx.appcompat.widget.AppCompatTextView
         android:id="@+id/velocity"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginStart="24dp"
         tools:text="@string/velocity_meters_per_second"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@id/position_standard_deviation"/>
+        app:layout_constraintTop_toBottomOf="@id/heading_accuracy"/>
     <androidx.appcompat.widget.AppCompatTextView
         android:id="@+id/sample_rate"
         android:layout_width="wrap_content"
