@@ -21,6 +21,9 @@ import com.irurueta.android.navigation.inertial.ENUtoNEDConverter
 import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.GyroscopeSensorMeasurement
 import com.irurueta.android.navigation.inertial.processors.correction.MeasurementCorrector
+import com.irurueta.android.navigation.inertial.processors.distance.DistanceEstimate
+import com.irurueta.android.navigation.inertial.processors.distance.DistanceMath
+import com.irurueta.android.navigation.inertial.processors.distance.DistanceSettings
 import com.irurueta.android.navigation.inertial.processors.pose.zupt.StationarityDetector
 import com.irurueta.android.navigation.inertial.processors.pose.zupt.StationarityDetectorSettings
 import com.irurueta.android.navigation.inertial.processors.uncertainty.AttitudeCovariance
@@ -259,6 +262,12 @@ import kotlin.math.sqrt
  * @property filterSettings tuning of the error-state Kalman filter and of its zero updates, or
  * `null` (the default) to run the pure mechanisation with no filter, no stationarity detection
  * and no corrections.
+ * @property distanceSettings settings of the distance and path length between two marked points
+ * (see [markDistanceStart], [markDistanceEnd] and [getDistance]), or `null` (the default) for no
+ * distance estimation, which adds no work to the processing of a sample. The augmented states
+ * that give the variances are only allocated when there is a filter ([filterSettings]) and
+ * [DistanceSettings.needsAugmentation] holds; otherwise the values are plain integrals of the
+ * nominal state and the deviations are `NaN`.
  * @see "Pose mechanisation" page (pose-mechanisation.adoc) of the documentation site.
  * @see "Pose error-state Kalman filter" page (pose-error-state-filter.adoc) of the documentation
  * site.
@@ -270,7 +279,8 @@ class LocalPoseProcessor(
     initialVelocity: NEDVelocity = NEDVelocity(),
     var processorListener: OnProcessedListener? = null,
     val filterSettings: PoseFilterSettings? = null,
-    stationarityDetectorSettings: StationarityDetectorSettings = StationarityDetectorSettings()
+    stationarityDetectorSettings: StationarityDetectorSettings = StationarityDetectorSettings(),
+    val distanceSettings: DistanceSettings? = null
 ) {
     /**
      * Corrector of the systematic errors of the accelerometer and the gyroscope, or `null` (the
@@ -654,6 +664,117 @@ class LocalPoseProcessor(
     /** Down component of the acceleration of the sample being processed, m/s². */
     private var ad = 0.0
 
+    /**
+     * Augmented states of the filter that give the variances of the distance and the path length,
+     * or `null` when there is no distance estimation, no filter or no uncertainty requested.
+     */
+    private val distanceAugmentation: FilterAugmentation? = createDistanceAugmentation()
+
+    /**
+     * Whether the distance estimation is configured (some quantity is enabled).
+     */
+    private val distanceEnabled: Boolean =
+        distanceSettings?.let { it.straightLineEnabled || it.pathLengthEnabled } ?: false
+
+    /**
+     * Whether a segment has been started with [markDistanceStart].
+     */
+    private var segmentStarted = false
+
+    /**
+     * Whether the end of the segment has been marked with [markDistanceEnd].
+     */
+    private var segmentEnded = false
+
+    /**
+     * Estimate of the displacement at the start mark `p̂_S` (north, east, down), corrected with
+     * the zero updates that follow.
+     */
+    private val segmentStart = DoubleArray(COMPONENTS)
+
+    /**
+     * Estimate of the displacement at the end mark `p̂_E`, corrected like [segmentStart].
+     */
+    private val segmentEnd = DoubleArray(COMPONENTS)
+
+    /**
+     * Estimate of the displacement at the start of the current chord `r̂` (chord mode).
+     */
+    private val chordStart = DoubleArray(COMPONENTS)
+
+    /**
+     * Direction of the chord being closed or of the velocity, scratch.
+     */
+    private val pathDirection = DoubleArray(COMPONENTS)
+
+    /**
+     * Row `g` of the path length state, scratch.
+     */
+    private val pathRow = DoubleArray(PoseErrorStateKalmanFilter.STATE_SIZE)
+
+    /**
+     * Scratch for [getDistance]: 3×3 row-major covariance `Σ_Δ` of the displacement, in m², filled
+     * by [PoseErrorStateKalmanFilter.getDisplacementCovariance].
+     */
+    private val distanceCovariance = DoubleArray(COMPONENTS * COMPONENTS)
+
+    /**
+     * Scratch for [getDistance]: the output of [DistanceMath.distanceAndVariance], where index 0
+     * is the distance and index 1 its variance.
+     */
+    private val distanceResult = DoubleArray(2)
+
+    /**
+     * Length of the segment travelled in 3D, in meters, accumulated by [integrateSpeed] (velocity
+     * mode) or [closeChord] (chord mode).
+     */
+    private var segmentPathLength = 0.0
+
+    /**
+     * Length of the segment travelled horizontally (north and east), in meters, accumulated like
+     * [segmentPathLength].
+     */
+    private var segmentPathLengthHorizontal = 0.0
+
+    /**
+     * Rectified 3D speed of the previous sample, in m/s (velocity mode), used by the trapezoidal
+     * rule of [integrateSpeed].
+     */
+    private var previousSpeed = 0.0
+
+    /**
+     * Rectified horizontal speed of the previous sample, in m/s (velocity mode), used by the
+     * trapezoidal rule of [integrateSpeed].
+     */
+    private var previousHorizontalSpeed = 0.0
+
+    /**
+     * Whether the covariance propagation of the current sample carries the path length row, and
+     * the unit velocity that defines it.
+     */
+    private var pathStepActive = false
+
+    /**
+     * Seconds elapsed in the current chord (chord mode).
+     */
+    private var chordElapsed = 0.0
+
+    /**
+     * Timestamp of the start mark, in nanoseconds.
+     */
+    private var segmentStartTimestamp = 0L
+
+    /**
+     * Timestamp of the end mark, in nanoseconds. Until the end is marked it holds the time of the
+     * start mark.
+     */
+    private var segmentEndTimestamp = 0L
+
+    /**
+     * Value of [filterFaultCount] when the segment was started.
+     */
+    private var segmentFaultCount = 0
+
     init {
         poseTransformation.rotation = poseRotation
 
@@ -964,6 +1085,193 @@ class LocalPoseProcessor(
     }
 
     /**
+     * Marks the last processed sample as the start of a segment whose straight-line distance and
+     * path length are estimated (see [getDistance]). A segment that is already open is discarded
+     * and restarted. Stand still at the point for the best result: the zero updates of the rest
+     * refine the cloned start position.
+     *
+     * @return `true` when the start was marked, `false` when there is no distance estimation
+     * ([distanceSettings] is `null` or has both quantities disabled) or no sample has been
+     * processed yet.
+     */
+    fun markDistanceStart(): Boolean {
+        if (!distanceEnabled || !initialized) {
+            return false
+        }
+        val settings = distanceSettings ?: return false
+        val filter = driftFilter?.filter
+
+        releaseSegmentSlots()
+        segmentStarted = true
+        segmentEnded = false
+        segmentStart[0] = dn
+        segmentStart[1] = de
+        segmentStart[2] = dd
+        segmentEnd.fill(0.0)
+        chordStart[0] = dn
+        chordStart[1] = de
+        chordStart[2] = dd
+        chordElapsed = 0.0
+        segmentPathLength = 0.0
+        segmentPathLengthHorizontal = 0.0
+        previousSpeed = 0.0
+        previousHorizontalSpeed = 0.0
+        pathStepActive = false
+        segmentStartTimestamp = previousTimestamp
+        segmentEndTimestamp = previousTimestamp
+        segmentFaultCount = filterFaultCount
+
+        if (filter != null && distanceAugmentation != null) {
+            if (settings.straightLineEnabled) {
+                filter.markClone(FilterAugmentation.START)
+            }
+            if (settings.pathLengthEnabled) {
+                filter.markClone(FilterAugmentation.PATH)
+                if (settings.isChordMode) {
+                    filter.markClone(FilterAugmentation.ROLLING)
+                }
+            }
+        }
+        return true
+    }
+
+    /**
+     * Marks the last processed sample as the end of the segment. The last partial chord is added
+     * to the path length, the path length stops growing and the end position is cloned, so that
+     * the rest that usually follows still refines it. The values stay available through
+     * [getDistance] until [clearDistance] or [reset].
+     *
+     * @return `true` when the end was marked, `false` when there is no distance estimation, the
+     * start was not marked or the end is already marked.
+     */
+    fun markDistanceEnd(): Boolean {
+        if (!distanceEnabled || !segmentStarted || segmentEnded) {
+            return false
+        }
+        val settings = distanceSettings ?: return false
+        val filter = driftFilter?.filter
+
+        if (settings.pathLengthEnabled && settings.isChordMode) {
+            closeChord(settings, true)
+        }
+        segmentEnded = true
+        segmentEnd[0] = dn
+        segmentEnd[1] = de
+        segmentEnd[2] = dd
+        segmentEndTimestamp = previousTimestamp
+        pathStepActive = false
+
+        if (filter != null && distanceAugmentation != null) {
+            filter.releaseClone(FilterAugmentation.ROLLING)
+            distanceAugmentation.clearPathStep()
+            if (settings.straightLineEnabled) {
+                filter.markClone(FilterAugmentation.END)
+            }
+        }
+        return true
+    }
+
+    /**
+     * Discards the segment (start and end marks, path length and cloned states). Does nothing
+     * when there is no segment.
+     */
+    fun clearDistance() {
+        releaseSegmentSlots()
+        segmentStarted = false
+        segmentEnded = false
+        pathStepActive = false
+    }
+
+    /**
+     * Gets the distance and the path length of the segment between the marks (or between the
+     * start mark and the current position while the end is not marked), with their variances.
+     *
+     * The straight-line distance is `‖Δ‖` with `Δ = p̂_E − p̂_S`, and its variance `uᵀ Σ_Δ u`
+     * with `Σ_Δ` built from the cloned start and end positions. The path length is the sum of the
+     * steps accumulated by [processSample], its variance comes from the augmented path state.
+     * The 3D path length is never reported below the 3D distance (nor the horizontal one below
+     * the horizontal distance). The variance of the horizontal path length scales the 3D one by
+     * the square of the ratio of both lengths, an approximation. Variances are `NaN` (and
+     * [DistanceEstimate.hasCovariance] `false`) without a filter, with uncertainty disabled, or
+     * when the filter was reset after the start mark.
+     *
+     * @param result instance where the estimate is stored.
+     * @return `true` when [result] was filled, `false` when there is no distance estimation or no
+     * start mark ([result] is untouched).
+     */
+    fun getDistance(result: DistanceEstimate): Boolean {
+        val settings = distanceSettings
+        if (settings == null || !distanceEnabled || !segmentStarted) {
+            return false
+        }
+        val filter = driftFilter?.filter
+
+        result.startTimestamp = segmentStartTimestamp
+        result.endTimestamp = if (segmentEnded) segmentEndTimestamp else previousTimestamp
+        result.isEndMarked = segmentEnded
+        result.isValid = filterFaultCount == segmentFaultCount
+
+        val displacement = result.displacement
+        if (segmentEnded) {
+            displacement[0] = segmentEnd[0] - segmentStart[0]
+            displacement[1] = segmentEnd[1] - segmentStart[1]
+            displacement[2] = segmentEnd[2] - segmentStart[2]
+        } else {
+            displacement[0] = dn - segmentStart[0]
+            displacement[1] = de - segmentStart[1]
+            displacement[2] = dd - segmentStart[2]
+        }
+
+        val hasDisplacementCovariance = settings.straightLineEnabled && filter != null &&
+                filter.getDisplacementCovariance(distanceCovariance)
+        val pathVariance = if (settings.pathLengthEnabled && filter != null) {
+            filter.getAugmentedVariance()
+        } else {
+            Double.NaN
+        }
+        result.hasCovariance = hasDisplacementCovariance || !pathVariance.isNaN()
+
+        if (hasDisplacementCovariance) {
+            result.displacementCovariance.set(distanceCovariance, PositionFrame.LOCAL_NED)
+            DistanceMath.distanceAndVariance(displacement, distanceCovariance, false, distanceResult)
+            result.distance3d = distanceResult[0]
+            result.distance3dVariance = distanceResult[1]
+            DistanceMath.distanceAndVariance(displacement, distanceCovariance, true, distanceResult)
+            result.distanceHorizontal = distanceResult[0]
+            result.distanceHorizontalVariance = distanceResult[1]
+            result.isResolved = DistanceMath.resolved(
+                result.distance3d,
+                result.distance3dVariance,
+                settings.resolvedFactor
+            )
+        } else {
+            result.displacementCovariance.covariance.fill(0.0)
+            result.displacementCovariance.frame = PositionFrame.LOCAL_NED
+            result.distance3d = DistanceMath.norm(displacement, COMPONENTS)
+            result.distanceHorizontal = DistanceMath.norm(displacement, 2)
+            result.distance3dVariance = Double.NaN
+            result.distanceHorizontalVariance = Double.NaN
+            result.isResolved = false
+        }
+
+        if (settings.pathLengthEnabled) {
+            val path3d = maxOf(segmentPathLength, result.distance3d)
+            val pathHorizontal = maxOf(segmentPathLengthHorizontal, result.distanceHorizontal)
+            result.pathLength3d = path3d
+            result.pathLengthHorizontal = pathHorizontal
+            result.pathLength3dVariance = pathVariance
+            val ratio = if (path3d > 0.0) pathHorizontal / path3d else 1.0
+            result.pathLengthHorizontalVariance = pathVariance * ratio * ratio
+        } else {
+            result.pathLength3d = 0.0
+            result.pathLengthHorizontal = 0.0
+            result.pathLength3dVariance = Double.NaN
+            result.pathLengthHorizontalVariance = Double.NaN
+        }
+        return true
+    }
+
+    /**
      * Processes one sample that has no gyroscope measurement: integrates the accelerometer
      * measurement using the provided attitude and updates [poseTransformation], the velocity and
      * the displacement.
@@ -1066,6 +1374,7 @@ class LocalPoseProcessor(
         }
         cosHeading = 1.0
         sinHeading = 0.0
+        clearDistance()
 
         vn = initialVn
         ve = initialVe
@@ -1135,9 +1444,25 @@ class LocalPoseProcessor(
         de += halfDt * (previousVe + ve)
         dd += halfDt * (previousVd + vd)
 
+        val settings = distanceSettings
+        val pathActive = settings != null && settings.pathLengthEnabled &&
+                segmentStarted && !segmentEnded
+        if (pathActive && settings != null && !settings.isChordMode) {
+            integrateSpeed(dt, drift?.filter, settings)
+        } else {
+            pathStepActive = false
+        }
+
         if (drift != null) {
             propagateCovariance(drift.filter, dt)
             applyZeroUpdates(drift, accelerometerMeasurement, gyroscopeMeasurement, timestamp, dt)
+        }
+
+        if (pathActive && settings != null && settings.isChordMode) {
+            chordElapsed += dt
+            if (chordElapsed >= settings.pathLengthInterval) {
+                closeChord(settings, false)
+            }
         }
 
         previousAn = an
@@ -1405,8 +1730,189 @@ class LocalPoseProcessor(
         val steps = ceil(dt / PoseErrorStateKalmanFilter.MAX_PROPAGATION_INTERVAL_SECONDS)
             .coerceIn(1.0, MAX_PROPAGATION_STEPS.toDouble()).toInt()
         val step = dt / steps
+        val augmentation = distanceAugmentation
         repeat(steps) {
+            if (augmentation != null) {
+                if (pathStepActive) {
+                    pathRow[PoseErrorStateKalmanFilter.VELOCITY_INDEX] = step * pathDirection[0]
+                    pathRow[PoseErrorStateKalmanFilter.VELOCITY_INDEX + 1] = step * pathDirection[1]
+                    pathRow[PoseErrorStateKalmanFilter.VELOCITY_INDEX + 2] = step * pathDirection[2]
+                    augmentation.setPathStep(pathRow)
+                } else {
+                    augmentation.clearPathStep()
+                }
+            }
             filter.predict(step, bodyToNav, compensatedForce)
+        }
+    }
+
+    /**
+     * Adds the path length travelled during the sample in the velocity mode (trapezoidal rule on
+     * the rectified speed) and prepares the row `g = [0, τ uᵀ, 0, 0, 0]` of the path state for
+     * the covariance propagation of the sample. A speed below [DistanceSettings.minimumSpeed]
+     * counts as zero, and the path does not grow while the previous sample was stationary. With a
+     * filter the speed is also reduced by the variance of the velocity,
+     * `sqrt(max(‖v‖² − tr P_vv, 0))`.
+     *
+     * @param dt interval since the previous sample in seconds.
+     * @param filter filter of the processor, or `null` without filter.
+     * @param settings distance settings.
+     */
+    private fun integrateSpeed(
+        dt: Double,
+        filter: PoseErrorStateKalmanFilter?,
+        settings: DistanceSettings
+    ) {
+        val speedSquared = vn * vn + ve * ve + vd * vd
+        var effective = speedSquared
+        if (filter != null) {
+            val velocity = PoseErrorStateKalmanFilter.VELOCITY_INDEX
+            for (i in 0 until COMPONENTS) {
+                effective -= filter.getCovarianceAt(velocity + i, velocity + i)
+            }
+        }
+        val speed = sqrt(speedSquared)
+        var rectified = sqrt(maxOf(effective, 0.0))
+        if (isStationary || rectified < settings.minimumSpeed) {
+            rectified = 0.0
+        }
+        val scale = if (speed > 0.0) rectified / speed else 0.0
+        val horizontal = sqrt(vn * vn + ve * ve) * scale
+
+        segmentPathLength += 0.5 * (previousSpeed + rectified) * dt
+        segmentPathLengthHorizontal += 0.5 * (previousHorizontalSpeed + horizontal) * dt
+        previousSpeed = rectified
+        previousHorizontalSpeed = horizontal
+
+        pathStepActive = rectified > 0.0 && speed > 0.0
+        if (pathStepActive) {
+            pathDirection[0] = vn / speed
+            pathDirection[1] = ve / speed
+            pathDirection[2] = vd / speed
+        }
+    }
+
+    /**
+     * Closes the current chord (chord mode): when the mean speed over it exceeds
+     * [DistanceSettings.minimumSpeed] and the device is not stationary, its length `‖p̂ − r̂‖` is
+     * added to the path length and the path state of the filter jumps by `uᵀ (δp − δr)`. The
+     * rolling clone is then taken again at the current position.
+     *
+     * @param settings distance settings.
+     * @param partial `true` when closing the last chord at the end mark, which may be shorter
+     * than the interval.
+     */
+    private fun closeChord(settings: DistanceSettings, partial: Boolean) {
+        val deltaN = dn - chordStart[0]
+        val deltaE = de - chordStart[1]
+        val deltaD = dd - chordStart[2]
+        val length = sqrt(deltaN * deltaN + deltaE * deltaE + deltaD * deltaD)
+        val elapsed = chordElapsed
+        val moving = elapsed > 0.0 && length / elapsed > settings.minimumSpeed &&
+                (partial || !isStationary)
+        if (moving) {
+            segmentPathLength += length
+            segmentPathLengthHorizontal += sqrt(deltaN * deltaN + deltaE * deltaE)
+            val filter = driftFilter?.filter
+            if (filter != null && distanceAugmentation != null) {
+                pathDirection[0] = deltaN / length
+                pathDirection[1] = deltaE / length
+                pathDirection[2] = deltaD / length
+                filter.addPathChord(pathDirection)
+            }
+        }
+        chordStart[0] = dn
+        chordStart[1] = de
+        chordStart[2] = dd
+        chordElapsed = 0.0
+        if (!partial) {
+            driftFilter?.filter?.markClone(FilterAugmentation.ROLLING)
+        }
+    }
+
+    /**
+     * Creates the augmentation of the filter for the distance estimation and hands it to the
+     * filter.
+     *
+     * @return the configured augmentation, or `null` when it is not needed or there is no filter.
+     */
+    private fun createDistanceAugmentation(): FilterAugmentation? {
+        val settings = distanceSettings ?: return null
+        val filter = driftFilter?.filter ?: return null
+        if (!settings.needsAugmentation) {
+            return null
+        }
+        val augmentation = FilterAugmentation()
+        augmentation.configure(
+            settings.straightLineEnabled,
+            settings.pathLengthEnabled && settings.isChordMode,
+            settings.pathLengthEnabled
+        )
+        filter.augmentation = augmentation
+        return augmentation
+    }
+
+    /**
+     * Releases every augmented slot of the filter used by a segment.
+     */
+    private fun releaseSegmentSlots() {
+        val filter = driftFilter?.filter
+        if (filter != null && distanceAugmentation != null) {
+            filter.releaseClone(FilterAugmentation.START)
+            filter.releaseClone(FilterAugmentation.END)
+            filter.releaseClone(FilterAugmentation.ROLLING)
+            filter.releaseClone(FilterAugmentation.PATH)
+            distanceAugmentation.clearPathStep()
+        }
+    }
+
+    /**
+     * Applies the corrections of the augmented states produced by the last filter update to the
+     * estimates of the segment: `p̂_a ← p̂_a − δ` (same convention as the position).
+     *
+     * @param filter filter that produced the corrections.
+     */
+    private fun feedBackDistance(filter: PoseErrorStateKalmanFilter) {
+        val augmentation = distanceAugmentation ?: return
+        if (!segmentStarted) {
+            return
+        }
+        val corrections = filter.augmentedCorrections
+        subtractClone(augmentation, FilterAugmentation.START, segmentStart, corrections)
+        subtractClone(augmentation, FilterAugmentation.END, segmentEnd, corrections)
+        subtractClone(augmentation, FilterAugmentation.ROLLING, chordStart, corrections)
+        val path = augmentation.getColumn(FilterAugmentation.PATH)
+        if (path >= 0 && augmentation.isActive(FilterAugmentation.PATH)) {
+            val correction = corrections[path]
+            val ratio = if (segmentPathLength > 0.0) {
+                segmentPathLengthHorizontal / segmentPathLength
+            } else {
+                1.0
+            }
+            segmentPathLength -= correction
+            segmentPathLengthHorizontal -= correction * ratio
+        }
+    }
+
+    /**
+     * Subtracts the corrections of an active clone from its estimate.
+     *
+     * @param augmentation augmentation that owns the slot.
+     * @param slot slot of the clone.
+     * @param estimate 3-element estimate of the clone.
+     * @param corrections corrections of every augmented column.
+     */
+    private fun subtractClone(
+        augmentation: FilterAugmentation,
+        slot: Int,
+        estimate: DoubleArray,
+        corrections: DoubleArray
+    ) {
+        val column = augmentation.getColumn(slot)
+        if (column >= 0 && augmentation.isActive(slot)) {
+            for (i in 0 until COMPONENTS) {
+                estimate[i] -= corrections[column + i]
+            }
         }
     }
 
@@ -1578,6 +2084,7 @@ class LocalPoseProcessor(
             accelerometerBias[i] += errors[accelerometer + i]
             gyroscopeBias[i] += errors[gyroscope + i]
         }
+        driftFilter?.let { feedBackDistance(it.filter) }
     }
 
     /**

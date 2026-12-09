@@ -31,6 +31,10 @@ import com.irurueta.android.navigation.inertial.calibration.CalibrationResult
 import com.irurueta.android.navigation.inertial.collectors.SensorDelay
 import com.irurueta.android.navigation.inertial.estimators.pose.LocalPoseEstimator
 import com.irurueta.android.navigation.inertial.estimators.pose.LocalPoseEstimator.AttitudeSource
+import com.irurueta.android.navigation.inertial.processors.distance.DistanceEstimate
+import com.irurueta.android.navigation.inertial.processors.distance.DistanceKind
+import com.irurueta.android.navigation.inertial.processors.distance.DistanceSettings
+import com.irurueta.android.navigation.inertial.processors.uncertainty.ConfidenceFactor
 import com.irurueta.android.navigation.inertial.processors.uncertainty.PositionCovariance
 import com.irurueta.android.navigation.inertial.processors.uncertainty.PositionFrame
 import com.irurueta.geometry.EuclideanTransformation3D
@@ -58,6 +62,12 @@ import kotlin.math.sqrt
  *   updates), the standard deviation of the position error estimated by its filter (meters; hidden
  *   when the estimator runs without the filter), the velocity and the speed (m/s), the sample rate
  *   (Hz) and the time since the pose was last reset (s),
+ * - measure region: the Start, Mark end and Clear buttons of the distance between two points and
+ *   its readout (straight-line distance and path length, in 3D and on the horizontal plane, each
+ *   as `value ± margin` at the confidence of the estimator, whether the distance is
+ *   distinguishable from zero and the duration of the segment), plus a hint that the device has
+ *   to be held still at both points. The fields show `—` before the first mark. See
+ *   [DistanceReadout],
  * - controls region: the attitude-source selector, the render-mode selector, the reset button and
  *   the calibration switch (only visible when the calibration experiment screen has stored a
  *   result). Choosing an attitude source, pressing reset or toggling the calibration stops the
@@ -259,6 +269,61 @@ class LocalPoseEstimatorActivity : AppCompatActivity() {
     private var timeSinceResetView: AppCompatTextView? = null
 
     /**
+     * Text field with the hint of the step of the measurement.
+     */
+    private var measureHintView: AppCompatTextView? = null
+
+    /**
+     * Text field that shows the straight-line distance in 3D.
+     */
+    private var distanceStraightView: AppCompatTextView? = null
+
+    /**
+     * Text field that shows the straight-line distance on the horizontal plane.
+     */
+    private var distanceHorizontalView: AppCompatTextView? = null
+
+    /**
+     * Text field that shows the path length in 3D.
+     */
+    private var pathLengthView: AppCompatTextView? = null
+
+    /**
+     * Text field that shows the path length on the horizontal plane.
+     */
+    private var pathLengthHorizontalView: AppCompatTextView? = null
+
+    /**
+     * Text field that shows whether the distance is distinguishable from zero.
+     */
+    private var distanceResolvedView: AppCompatTextView? = null
+
+    /**
+     * Text field that shows the duration of the measured segment.
+     */
+    private var distanceDurationView: AppCompatTextView? = null
+
+    /**
+     * Text field with the title of the measure region, which names the confidence of the margins.
+     */
+    private var measureTitleView: AppCompatTextView? = null
+
+    /**
+     * Button that marks the start point of the measurement.
+     */
+    private var measureStartButton: AppCompatButton? = null
+
+    /**
+     * Button that marks the end point of the measurement.
+     */
+    private var measureEndButton: AppCompatButton? = null
+
+    /**
+     * Button that discards the measurement.
+     */
+    private var measureClearButton: AppCompatButton? = null
+
+    /**
      * Group of radio buttons that selects the attitude source used by the estimator.
      */
     private var attitudeSourceGroup: RadioGroup? = null
@@ -355,6 +420,17 @@ class LocalPoseEstimatorActivity : AppCompatActivity() {
         velocityView = findViewById(R.id.velocity)
         sampleRateView = findViewById(R.id.sample_rate)
         timeSinceResetView = findViewById(R.id.time_since_reset)
+        measureTitleView = findViewById(R.id.measure_title)
+        measureHintView = findViewById(R.id.measure_hint)
+        distanceStraightView = findViewById(R.id.distance_straight)
+        distanceHorizontalView = findViewById(R.id.distance_horizontal)
+        pathLengthView = findViewById(R.id.path_length)
+        pathLengthHorizontalView = findViewById(R.id.path_length_horizontal)
+        distanceResolvedView = findViewById(R.id.distance_resolved)
+        distanceDurationView = findViewById(R.id.distance_duration)
+        measureStartButton = findViewById(R.id.measure_start)
+        measureEndButton = findViewById(R.id.measure_end)
+        measureClearButton = findViewById(R.id.measure_clear)
         attitudeSourceGroup = findViewById(R.id.attitude_source)
         renderModeGroup = findViewById(R.id.render_mode)
         resetButton = findViewById(R.id.reset)
@@ -375,6 +451,18 @@ class LocalPoseEstimatorActivity : AppCompatActivity() {
         }
         // the renderer changes without restarting the estimator: the pose goes on
         renderModeGroup?.setOnCheckedChangeListener { _, _ -> applyRenderMode() }
+        measureStartButton?.setOnClickListener {
+            session?.estimator?.markDistanceStart()
+            refreshMeasure()
+        }
+        measureEndButton?.setOnClickListener {
+            session?.estimator?.markDistanceEnd()
+            refreshMeasure()
+        }
+        measureClearButton?.setOnClickListener {
+            session?.estimator?.clearDistance()
+            refreshMeasure()
+        }
         resetButton?.setOnClickListener {
             if (resumed) {
                 restartEstimator()
@@ -577,6 +665,116 @@ class LocalPoseEstimatorActivity : AppCompatActivity() {
         }
         timeSinceResetView?.text =
             getString(R.string.time_since_reset_seconds, state.secondsSinceReset)
+        renderMeasure(state.distance)
+    }
+
+    /**
+     * Shows the measure region: the buttons enabled for the phase (Start always, Mark end while
+     * the segment is open, Clear once it was started), the hint of the step and the figures.
+     * Without a readout (no start mark) the figures show `—`.
+     *
+     * @param readout figures of the segment, or `null` before the start mark.
+     */
+    private fun renderMeasure(readout: DistanceReadout?) {
+        val confidence = session?.estimator?.errorMarginConfidence
+            ?: ConfidenceFactor.DEFAULT_CONFIDENCE
+        measureTitleView?.text =
+            getString(R.string.measure_title, Math.round(confidence * PERCENT))
+        measureStartButton?.isEnabled = true
+        measureEndButton?.isEnabled = readout != null && !readout.endMarked
+        measureClearButton?.isEnabled = readout != null
+        measureHintView?.setText(
+            when {
+                readout == null -> R.string.measure_hint_idle
+                !readout.valid -> R.string.measure_invalid
+                readout.endMarked -> R.string.measure_hint_ended
+                else -> R.string.measure_hint_started
+            }
+        )
+        val shown = readout?.takeIf { it.valid }
+        renderDistanceField(
+            distanceStraightView, R.string.measure_label_distance_3d, shown?.distance3d
+        )
+        renderDistanceField(
+            distanceHorizontalView, R.string.measure_label_distance_horizontal,
+            shown?.distanceHorizontal
+        )
+        renderDistanceField(pathLengthView, R.string.measure_label_path_length_3d, shown?.pathLength3d)
+        renderDistanceField(
+            pathLengthHorizontalView, R.string.measure_label_path_length_horizontal,
+            shown?.pathLengthHorizontal
+        )
+        distanceResolvedView?.setText(
+            when {
+                shown == null -> R.string.measure_resolved_none
+                shown.resolved -> R.string.measure_resolved_yes
+                else -> R.string.measure_resolved_no
+            }
+        )
+        if (shown != null) {
+            distanceDurationView?.text =
+                getString(R.string.measure_duration_seconds, shown.durationSeconds)
+        } else {
+            distanceDurationView?.setText(R.string.measure_duration_none)
+        }
+    }
+
+    /**
+     * Shows one figure of the measure region as `label: value ± margin m`, without the margin
+     * when the estimator has no covariance, or `label: —` without a value.
+     *
+     * @param view view to update.
+     * @param label string resource with the name of the figure.
+     * @param value value and margin, or `null` for none.
+     */
+    private fun renderDistanceField(view: AppCompatTextView?, label: Int, value: DistanceValue?) {
+        val name = getString(label)
+        view?.text = when {
+            value == null -> getString(R.string.measure_empty, name)
+            value.margin == null -> getString(R.string.measure_value_no_margin, name, value.value)
+            else -> getString(R.string.measure_value, name, value.value, value.margin)
+        }
+    }
+
+    /**
+     * Reads the segment from the current estimator and shows it, right after a button was
+     * pressed. Main thread only.
+     */
+    private fun refreshMeasure() {
+        val estimator = session?.estimator
+        renderMeasure(estimator?.let { readDistance(it, DistanceEstimate()) })
+    }
+
+    /**
+     * Reads the segment of an estimator into an immutable readout.
+     *
+     * @param estimator estimator to read.
+     * @param scratch instance used to read the estimate, reused between calls by the caller.
+     * @return the readout, or `null` when there is no start mark.
+     */
+    private fun readDistance(
+        estimator: LocalPoseEstimator,
+        scratch: DistanceEstimate
+    ): DistanceReadout? {
+        if (!estimator.getDistance(scratch)) {
+            return null
+        }
+        // a distance is a single quantity: the margin uses the factor of one axis
+        val factor = estimator.errorMarginFactor
+        fun value(kind: DistanceKind) = DistanceValue(
+            scratch.getValue(kind),
+            scratch.getMargin(kind, factor).takeUnless { it.isNaN() }
+        )
+        return DistanceReadout(
+            endMarked = scratch.isEndMarked,
+            valid = scratch.isValid,
+            resolved = scratch.isResolved,
+            distance3d = value(DistanceKind.DISTANCE_3D),
+            distanceHorizontal = value(DistanceKind.DISTANCE_HORIZONTAL),
+            pathLength3d = value(DistanceKind.PATH_LENGTH_3D),
+            pathLengthHorizontal = value(DistanceKind.PATH_LENGTH_HORIZONTAL),
+            durationSeconds = scratch.duration
+        )
     }
 
     /**
@@ -694,6 +892,7 @@ class LocalPoseEstimatorActivity : AppCompatActivity() {
             positionMargins = positionMargins,
             horizontalSemiAxes = horizontalSemiAxes,
             attitudeMarginsDegrees = attitudeMarginsDegrees,
+            distance = readDistance(estimator, session.distanceEstimate),
             // Android reports -1 when it cannot estimate it: hidden instead of shown as -57.3º
             headingAccuracyDegrees = UncertaintyReadout.headingAccuracyDegrees(
                 estimator.headingAccuracy
@@ -880,6 +1079,7 @@ class LocalPoseEstimatorActivity : AppCompatActivity() {
             sensorDelay = SensorDelay.FASTEST,
             attitudeSource = selectedAttitudeSource(),
             useMagnetometer = useMagnetometerSwitch?.isChecked ?: true,
+            distanceSettings = DistanceSettings(),
             poseAvailableListener = { estimator, timestamp, poseTransformation ->
                 onPoseAvailable(estimator, timestamp, poseTransformation)
             }
@@ -962,6 +1162,11 @@ class LocalPoseEstimatorActivity : AppCompatActivity() {
          * Nanoseconds in one second, to convert timestamps into seconds.
          */
         private const val NANOS_PER_SECOND = 1e9
+
+        /**
+         * Factor from a confidence level in [0, 1] to percent.
+         */
+        private const val PERCENT = 100.0
 
         /**
          * Smallest length of a horizontal direction that is still normalized, relative to a unit
@@ -1076,6 +1281,7 @@ class LocalPoseEstimatorActivity : AppCompatActivity() {
      * @property speed norm of the velocity, in m/s.
      * @property secondsSinceReset time elapsed since the first pose of the current estimator,
      * that is since the pose was last reset, in seconds.
+     * @property distance figures of the measured segment, or `null` before its start mark.
      */
     internal data class PoseUiState(
         val rollDegrees: Double = 0.0,
@@ -1098,7 +1304,41 @@ class LocalPoseEstimatorActivity : AppCompatActivity() {
         val velocityY: Double = 0.0,
         val velocityZ: Double = 0.0,
         val speed: Double = 0.0,
-        val secondsSinceReset: Double = 0.0
+        val secondsSinceReset: Double = 0.0,
+        val distance: DistanceReadout? = null
+    )
+
+    /**
+     * Value of one figure of a measured segment.
+     *
+     * @property value value, in meters.
+     * @property margin error margin `k·σ` at the confidence of the estimator, in meters, or `null`
+     * when the estimator has no covariance.
+     */
+    internal data class DistanceValue(val value: Double, val margin: Double?)
+
+    /**
+     * Figures of the measured segment, as read from the estimator.
+     *
+     * @property endMarked `true` once the end point has been marked.
+     * @property valid `false` after a filter fault: the figures cannot be trusted.
+     * @property resolved `true` when the straight-line distance is distinguishable from zero.
+     * @property distance3d straight-line distance in 3D.
+     * @property distanceHorizontal straight-line distance on the horizontal plane.
+     * @property pathLength3d length of the path in 3D.
+     * @property pathLengthHorizontal length of the path on the horizontal plane.
+     * @property durationSeconds time from the start mark to the end mark (or to the last sample
+     * while the end is not marked), in seconds.
+     */
+    internal data class DistanceReadout(
+        val endMarked: Boolean,
+        val valid: Boolean,
+        val resolved: Boolean,
+        val distance3d: DistanceValue,
+        val distanceHorizontal: DistanceValue,
+        val pathLength3d: DistanceValue,
+        val pathLengthHorizontal: DistanceValue,
+        val durationSeconds: Double
     )
 
     /**
@@ -1154,6 +1394,12 @@ class LocalPoseEstimatorActivity : AppCompatActivity() {
          * [RateLimiter.TEXT_INTERVAL_NANOS]. Collector thread only.
          */
         val textLimiter = RateLimiter(RateLimiter.TEXT_INTERVAL_NANOS)
+
+        /**
+         * Instance reused to read the distance of the segment, so that building the text values
+         * does not allocate one per update. Collector thread only.
+         */
+        val distanceEstimate = DistanceEstimate()
 
         /**
          * Text values computed on the collector thread and not shown yet. The main thread takes

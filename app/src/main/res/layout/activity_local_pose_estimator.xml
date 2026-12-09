@@ -237,6 +237,92 @@
             android:text="@string/attitude_source_kalman"/>
     </RadioGroup>
 
+    <!-- Measure region, start side below the diagnostics: distance between two marked points -->
+    <LinearLayout
+        android:id="@+id/measure_region"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="24dp"
+        android:layout_marginTop="8dp"
+        android:orientation="vertical"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/magnetometer_status">
+        <androidx.appcompat.widget.AppCompatTextView
+            android:id="@+id/measure_title"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:accessibilityHeading="true"
+            tools:targetApi="p"
+            tools:text="@string/measure_title"/>
+        <androidx.appcompat.widget.AppCompatTextView
+            android:id="@+id/measure_hint"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:maxWidth="320dp"
+            tools:text="@string/measure_hint_idle"/>
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+            <androidx.appcompat.widget.AppCompatButton
+                android:id="@+id/measure_start"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:minHeight="48dp"
+                android:minWidth="48dp"
+                android:text="@string/measure_start"
+                android:contentDescription="@string/measure_start_description"/>
+            <androidx.appcompat.widget.AppCompatButton
+                android:id="@+id/measure_end"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:minHeight="48dp"
+                android:minWidth="48dp"
+                android:enabled="false"
+                android:text="@string/measure_end"
+                android:contentDescription="@string/measure_end_description"/>
+            <androidx.appcompat.widget.AppCompatButton
+                android:id="@+id/measure_clear"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:minHeight="48dp"
+                android:minWidth="48dp"
+                android:enabled="false"
+                android:text="@string/measure_clear"
+                android:contentDescription="@string/measure_clear_description"/>
+        </LinearLayout>
+        <androidx.appcompat.widget.AppCompatTextView
+            android:id="@+id/distance_straight"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            tools:text="@string/measure_value"/>
+        <androidx.appcompat.widget.AppCompatTextView
+            android:id="@+id/distance_horizontal"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            tools:text="@string/measure_value"/>
+        <androidx.appcompat.widget.AppCompatTextView
+            android:id="@+id/path_length"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            tools:text="@string/measure_value"/>
+        <androidx.appcompat.widget.AppCompatTextView
+            android:id="@+id/path_length_horizontal"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            tools:text="@string/measure_value"/>
+        <androidx.appcompat.widget.AppCompatTextView
+            android:id="@+id/distance_resolved"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            tools:text="@string/measure_resolved_yes"/>
+        <androidx.appcompat.widget.AppCompatTextView
+            android:id="@+id/distance_duration"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            tools:text="@string/measure_duration_seconds"/>
+    </LinearLayout>
+
     <!-- Controls region, end side: magnetometer, calibration, renderer and reset -->
     <androidx.appcompat.widget.SwitchCompat
         android:id="@+id/use_magnetometer"

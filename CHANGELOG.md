@@ -14,6 +14,17 @@ lists every removed class with its replacement.
 
 ### Added
 
+- Distance and path length between two points (issue #53): `LocalPoseEstimator` and `LocalPoseProcessor` get an optional
+  `distanceSettings: DistanceSettings?` (off by default), `markDistanceStart()`, `markDistanceEnd()`, `clearDistance()`,
+  `getDistance(DistanceEstimate)` and an `OnDistanceAvailableListener`. The estimate has the straight-line distance and the
+  path length, in 3D and horizontal, with variance, standard deviation, margin and a resolved flag. The variances come from
+  augmenting the pose error-state filter with clones of the position at the marks (stochastic cloning) and a path-length
+  state, which is 3 to 4 times tighter than two independent position variances with the same coverage in simulation.
+  New package `processors.distance` (`DistanceSettings`, `DistanceEstimate`, `DistanceKind`, `DistanceMath`); the sample
+  app gets a *Measure* region on the pose screen; `DistanceScenariosTest` and `DistanceCostBenchmarkTest` document the
+  consistency and the cost (4 to 24% of a processor step when on, none when off); the "Distance and path length" page
+  explains it. The default `minimumSpeed` is 0.01 m/s. Not measured on a device; the complementary attitude source and
+  the Kalman source on longer curved paths are known limits.
 - Covariances and error margins (issue #51): `AttitudeCovariance`, `PositionCovariance`, `ConfidenceFactor` and
   `CovarianceTransforms` (package `processors.uncertainty`); `KalmanAbsoluteAttitudeEstimator` gets
   `errorMarginConfidence`, `getAttitudeCovariance`, `getEulerAnglesErrorMargins` and `getRotationVectorErrorMargins`;

@@ -410,6 +410,215 @@ class TrajectoriesTest {
         }
     }
 
+    @Test
+    fun lShapedMove_isContinuousAndMatchesAnalyticPath() {
+        val path = newLShape()
+        assertEquals(PATH_LEG_1 + PATH_LEG_2, path.pathLengthMeters, 0.0)
+        assertEquals(sqrt(PATH_LEG_1 * PATH_LEG_1 + PATH_LEG_2 * PATH_LEG_2), path.distanceMeters, 1e-12)
+        assertArrayEquals(doubleArrayOf(PATH_LEG_1, PATH_LEG_2, 0.0), path.displacementEnu, 1e-12)
+        assertPathTruth(path)
+        // the corner is reached at rest, at the end of the first leg
+        val cornerTime = PATH_REST + PATH_MOVE * PATH_LEG_1 / (PATH_LEG_1 + PATH_LEG_2)
+        val corner = path.trajectory.truthAt(cornerTime)
+        assertArrayEquals(doubleArrayOf(PATH_LEG_1, 0.0, 0.0), corner.positionEnu, 1e-12)
+        assertArrayEquals(ZERO, corner.velocityEnu, 1e-12)
+        // both legs are perpendicular
+        val v1 = path.trajectory.truthAt(PATH_REST + 0.1).velocityEnu
+        val v2 = path.trajectory.truthAt(PATH_REST + PATH_MOVE - 0.1).velocityEnu
+        assertEquals(0.0, v1[0] * v2[0] + v1[1] * v2[1] + v1[2] * v2[2], 1e-12)
+    }
+
+    @Test
+    fun lShapedMove_invalidArguments_throw() {
+        assertThrows(IllegalArgumentException::class.java) {
+            Trajectories.lShapedMove(0.0, 1.0, 1.0)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            Trajectories.lShapedMove(1.0, -1.0, 1.0)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            Trajectories.lShapedMove(1.0, 1.0, 0.0)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            Trajectories.lShapedMove(1.0, 1.0, 1.0, restSeconds = -1.0)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            Trajectories.lShapedMove(1.0, 1.0, 1.0, restSeconds = 2.0, duration = 2.5)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            Trajectories.lShapedMove(1.0, 1.0, 1.0, secondDirectionEnu = doubleArrayOf(1.0, 1.0, 0.0))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            Trajectories.lShapedMove(1.0, 1.0, 1.0, firstDirectionEnu = doubleArrayOf(1.0, 0.0))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            Trajectories.lShapedMove(1.0, 1.0, 1.0, firstDirectionEnu = doubleArrayOf(0.0, 0.0, 0.0))
+        }
+    }
+
+    @Test
+    fun circularArc_isContinuousAndMatchesAnalyticPath() {
+        val path = newArc()
+        assertEquals(ARC_RADIUS * ARC_ANGLE, path.pathLengthMeters, 1e-12)
+        // quarter turn to the left from heading east: ends at (R, R)
+        assertArrayEquals(
+            doubleArrayOf(ARC_RADIUS, ARC_RADIUS, 0.0), path.displacementEnu, 1e-12
+        )
+        assertEquals(ARC_RADIUS * sqrt(2.0), path.distanceMeters, 1e-12)
+        assertPathTruth(path)
+        // every point is at the radius from the centre (0, R)
+        var t = 0.0
+        while (t <= PATH_DURATION) {
+            val p = path.trajectory.truthAt(t).positionEnu
+            assertEquals(ARC_RADIUS, sqrt(p[0] * p[0] + (p[1] - ARC_RADIUS) * (p[1] - ARC_RADIUS)), 1e-12)
+            assertEquals(0.0, p[2], 0.0)
+            t += 0.11
+        }
+        // centripetal acceleration v^2 / R at the middle of the move
+        val middle = PATH_REST + PATH_MOVE / 2.0
+        val speed = norm(path.trajectory.truthAt(middle).velocityEnu)
+        val a = path.trajectory.accelerationEnu(middle)
+        assertEquals(speed * speed / ARC_RADIUS, norm(a), 1e-9)
+    }
+
+    @Test
+    fun circularArc_invalidArguments_throw() {
+        assertThrows(IllegalArgumentException::class.java) {
+            Trajectories.circularArc(0.0, 1.0, 1.0)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            Trajectories.circularArc(1.0, 0.0, 1.0)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            Trajectories.circularArc(1.0, 1.0, 0.0)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            Trajectories.circularArc(1.0, 1.0, 1.0, restSeconds = -1.0)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            Trajectories.circularArc(1.0, 1.0, 1.0, restSeconds = 2.0, duration = 2.5)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            Trajectories.circularArc(1.0, 1.0, 1.0, directionEnu = doubleArrayOf(0.0, 0.0, 1.0))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            Trajectories.circularArc(1.0, 1.0, 1.0, directionEnu = doubleArrayOf(1.0, 0.0))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            Trajectories.circularArc(1.0, 1.0, 1.0, directionEnu = doubleArrayOf(0.0, 0.0, 0.0))
+        }
+    }
+
+    @Test
+    fun outAndBack_isContinuousAndReturnsToTheStart() {
+        val path = newOutAndBack()
+        assertEquals(2.0 * PATH_LEG_1, path.pathLengthMeters, 0.0)
+        assertEquals(0.0, path.distanceMeters, 0.0)
+        assertArrayEquals(ZERO, path.displacementEnu, 0.0)
+        assertPathTruth(path)
+        // turns back at the leg length, at rest, at the middle of the move
+        val turn = path.trajectory.truthAt(PATH_REST + PATH_MOVE / 2.0)
+        assertArrayEquals(doubleArrayOf(PATH_LEG_1, 0.0, 0.0), turn.positionEnu, 1e-12)
+        assertArrayEquals(ZERO, turn.velocityEnu, 1e-12)
+    }
+
+    @Test
+    fun outAndBack_invalidArguments_throw() {
+        assertThrows(IllegalArgumentException::class.java) {
+            Trajectories.outAndBack(0.0, 1.0)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            Trajectories.outAndBack(1.0, 0.0)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            Trajectories.outAndBack(1.0, 1.0, restSeconds = -1.0)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            Trajectories.outAndBack(1.0, 1.0, restSeconds = 2.0, duration = 2.5)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            Trajectories.outAndBack(1.0, 1.0, directionEnu = doubleArrayOf(1.0, 0.0))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            Trajectories.outAndBack(1.0, 1.0, directionEnu = doubleArrayOf(0.0, 0.0, 0.0))
+        }
+    }
+
+    @Test
+    fun pathTrajectories_orientation_providesAttitudeAndRateOnly() {
+        val orientation = Trajectories.rotationAboutBodyAxis(
+            doubleArrayOf(0.0, 0.0, 1.0), 0.5, Quaternion(1.0, 0.0, 0.0, 0.0), PATH_DURATION
+        )
+        val path = Trajectories.outAndBack(
+            PATH_LEG_1, PATH_MOVE, PATH_REST, PATH_DURATION, orientation = orientation
+        )
+        val t = 2.0
+        assertEquals(orientation.truthAt(t).attitude.d, path.trajectory.truthAt(t).attitude.d, 0.0)
+        assertArrayEquals(
+            orientation.angularRateDevice(t), path.trajectory.angularRateDevice(t), 0.0
+        )
+    }
+
+    private fun newLShape() = Trajectories.lShapedMove(
+        PATH_LEG_1, PATH_LEG_2, PATH_MOVE, PATH_REST, PATH_DURATION
+    )
+
+    private fun newArc() = Trajectories.circularArc(
+        ARC_RADIUS, ARC_ANGLE, PATH_MOVE, PATH_REST, PATH_DURATION
+    )
+
+    private fun newOutAndBack() = Trajectories.outAndBack(
+        PATH_LEG_1, PATH_MOVE, PATH_REST, PATH_DURATION
+    )
+
+    /**
+     * Checks continuity (velocity and acceleration are derivatives of position and velocity, with
+     * no jump), rests at both ends and the analytic path length and displacement against the
+     * numerical integration of the truth velocity.
+     */
+    private fun assertPathTruth(path: PathTrajectory) {
+        val traj = path.trajectory
+        assertEquals(PATH_DURATION, traj.durationSeconds, 0.0)
+        val h = 1e-5
+        var t = 0.05
+        while (t < PATH_DURATION - 0.05) {
+            val p1 = traj.truthAt(t - h)
+            val p2 = traj.truthAt(t + h)
+            val v = traj.truthAt(t).velocityEnu
+            val a = traj.accelerationEnu(t)
+            for (i in 0..2) {
+                assertEquals(v[i], (p2.positionEnu[i] - p1.positionEnu[i]) / (2.0 * h), 1e-6)
+                assertEquals(a[i], (p2.velocityEnu[i] - p1.velocityEnu[i]) / (2.0 * h), 1e-5)
+            }
+            t += 0.0713
+        }
+
+        // rests at both ends
+        for (time in listOf(0.0, PATH_REST / 2.0, PATH_REST)) {
+            assertArrayEquals(ZERO, traj.truthAt(time).positionEnu, 0.0)
+            assertArrayEquals(ZERO, traj.truthAt(time).velocityEnu, 1e-12)
+            assertArrayEquals(ZERO, traj.accelerationEnu(time), 1e-12)
+        }
+        for (time in listOf(PATH_REST + PATH_MOVE, PATH_DURATION - 0.5, PATH_DURATION)) {
+            assertArrayEquals(path.displacementEnu, traj.truthAt(time).positionEnu, 1e-9)
+            assertArrayEquals(ZERO, traj.truthAt(time).velocityEnu, 1e-9)
+            assertArrayEquals(ZERO, traj.accelerationEnu(time), 1e-9)
+        }
+
+        // path length from numerical integration of |v| (trapezoidal rule)
+        val dt = 1e-4
+        var length = 0.0
+        var previous = norm(traj.truthAt(0.0).velocityEnu)
+        var k = 1
+        while (k * dt <= PATH_DURATION) {
+            val speed = norm(traj.truthAt(k * dt).velocityEnu)
+            length += 0.5 * (previous + speed) * dt
+            previous = speed
+            k++
+        }
+        assertEquals(path.pathLengthMeters, length, 1e-6)
+    }
+
     private fun newMoveAndStop() = Trajectories.moveAndStop(
         MOVE_DISTANCE, MOVE_SECONDS, MOVE_REST, MOVE_DURATION, MOVE_DIRECTION
     )
@@ -471,6 +680,30 @@ class TrajectoriesTest {
     }
 
     private companion object {
+        /** First leg of the L-shape and leg of the out-and-back, in meters. */
+        const val PATH_LEG_1 = 0.8
+
+        /** Second leg of the L-shape, in meters. */
+        const val PATH_LEG_2 = 0.5
+
+        /** Radius of the arc, in meters. */
+        const val ARC_RADIUS = 0.6
+
+        /** Angle of the arc (a quarter turn), in radians. */
+        const val ARC_ANGLE = PI / 2.0
+
+        /** Time the path moves take, in seconds. */
+        const val PATH_MOVE = 3.0
+
+        /** Rest before the path moves, in seconds. */
+        const val PATH_REST = 1.0
+
+        /** Duration of the path trajectories, in seconds. */
+        const val PATH_DURATION = 6.0
+
+        /** Zero vector. */
+        val ZERO = doubleArrayOf(0.0, 0.0, 0.0)
+
         /** Peak ENU displacement `[east, north, up]` of the combined trajectory, in meters. */
         val AMPLITUDES = doubleArrayOf(0.3, -0.2, 0.1)
 

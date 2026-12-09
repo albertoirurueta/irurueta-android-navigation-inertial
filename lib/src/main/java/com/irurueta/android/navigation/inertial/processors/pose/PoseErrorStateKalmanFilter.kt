@@ -139,6 +139,21 @@ import kotlin.math.sqrt
  * - Nothing here observes a device that moves at constant velocity: the zero updates are only as
  *   right as the decision that the device is at rest, which is taken outside this class.
  *
+ * ## Augmented states
+ *
+ * Optionally the filter carries a few extra error states (clones of the position error taken at
+ * two marked instants and an accumulated path length error) so that the covariance of the
+ * displacement between two points, and the variance of a path length, can be read from the joint
+ * covariance. They are off by default: while [augmentation] is `null` the code path is the one
+ * described above, with no extra work and bit-identical results. When configured, the augmented
+ * states never alter the 15 states (`P` and the corrections are the same with and without them);
+ * the cost is about `15² · m` multiplications per propagation and `15 · 3 · m + 9 m²` per update
+ * for `m` augmented columns (at most [FilterAugmentation.MAX_COLUMNS]). The clones are taken
+ * with [markClone] and released with [releaseClone], the displacement covariance is read with
+ * [getDisplacementCovariance] and the variance of the path length with [getAugmentedVariance].
+ * [reset] rebuilds `P`, so the cross covariances are lost and the augmentation is invalidated.
+ * See the "Distance estimation" page (distance-estimation.adoc) of the documentation site.
+ *
  * ## Status
  *
  * The filter has only been checked on simulated sensor streams; nothing has been validated on a
@@ -183,6 +198,7 @@ import kotlin.math.sqrt
  * site.
  * @see "Stationarity detection and zero updates" page (stationarity-zero-updates.adoc, section
  * "Zero updates") of the documentation site.
+ * @see "Distance estimation" page (distance-estimation.adoc) of the documentation site.
  */
 class PoseErrorStateKalmanFilter(
     gyroscopeNoisePsd: Double = PoseFilterSettings.DEFAULT_GYROSCOPE_NOISE_PSD,
@@ -344,6 +360,27 @@ class PoseErrorStateKalmanFilter(
      */
     private val rotation = DoubleArray(MEASUREMENT_SIZE * MEASUREMENT_SIZE)
 
+    /**
+     * Half of the diagonal of `Q` of the last propagation, 15 elements, handed to the
+     * augmentation. Only filled when an [augmentation] is set.
+     */
+    private val halfNoise = DoubleArray(STATE_SIZE)
+
+    /**
+     * Augmented states carried along with the 15 states, or `null` (default) for none. When set
+     * it is propagated and updated together with `P`, see the "Augmented states" section of the
+     * class documentation. Set it before the first propagation of the segment it observes; the
+     * filter owns no other reference to it.
+     */
+    internal var augmentation: FilterAugmentation? = null
+
+    /**
+     * Corrections `K_a δz` of the augmented estimates produced by the last update, one per
+     * augmented column (the first [FilterAugmentation.columnCount] elements are meaningful).
+     * Zero when there is no [augmentation] or after [reset].
+     */
+    internal val augmentedCorrections = DoubleArray(FilterAugmentation.MAX_COLUMNS)
+
     init {
         requireNonNegative(gyroscopeNoisePsd, "gyroscopeNoisePsd")
         requireNonNegative(accelerometerNoisePsd, "accelerometerNoisePsd")
@@ -375,6 +412,8 @@ class PoseErrorStateKalmanFilter(
         setDiagonalBlock(ACCELEROMETER_BIAS_INDEX, initialAccelerometerBiasStandardDeviation)
         setDiagonalBlock(GYROSCOPE_BIAS_INDEX, initialGyroscopeBiasStandardDeviation)
         corrections.fill(0.0)
+        augmentedCorrections.fill(0.0)
+        augmentation?.invalidate()
     }
 
     /**
@@ -409,11 +448,23 @@ class PoseErrorStateKalmanFilter(
 
         buildTransition(dt, bodyToNav, specificForceBody)
 
-        // P + Q/2
         val halfGyroscopeNoise = 0.5 * gyroscopeNoisePsd * dt
         val halfAccelerometerNoise = 0.5 * accelerometerNoisePsd * dt
         val halfAccelerometerBias = 0.5 * accelerometerBiasPsd * dt
         val halfGyroscopeBias = 0.5 * gyroscopeBiasPsd * dt
+
+        // the augmented states need P as it is before this propagation
+        augmentation?.let {
+            fillHalfNoise(
+                halfGyroscopeNoise,
+                halfAccelerometerNoise,
+                halfAccelerometerBias,
+                halfGyroscopeBias
+            )
+            it.propagate(phi, p, halfNoise)
+        }
+
+        // P + Q/2
         addToDiagonalBlock(ATTITUDE_INDEX, halfGyroscopeNoise)
         addToDiagonalBlock(VELOCITY_INDEX, halfAccelerometerNoise)
         addToDiagonalBlock(ACCELEROMETER_BIAS_INDEX, halfAccelerometerBias)
@@ -586,6 +637,100 @@ class PoseErrorStateKalmanFilter(
     }
 
     /**
+     * Clones the current position error `δp` into an augmented slot (the cross covariance with
+     * every other state is taken from the current joint covariance). Typically called at the
+     * instant a point is marked. Without an [augmentation], or with the slot not configured,
+     * nothing happens.
+     *
+     * @param slot one of [FilterAugmentation.START], [FilterAugmentation.END],
+     * [FilterAugmentation.ROLLING] or [FilterAugmentation.PATH] (0 to 3).
+     * @param positionEstimate 3 elements that seed the estimate of the clone, or `null` for zero.
+     * Not modified.
+     * @return `true` when the clone was taken, `false` when there is no augmentation or the slot
+     * is not configured.
+     * @throws IllegalArgumentException if [slot] is not in 0 to 3 or [positionEstimate] is not
+     * `null` and does not have 3 elements.
+     */
+    fun markClone(slot: Int, positionEstimate: DoubleArray? = null): Boolean {
+        require(slot in FilterAugmentation.START..FilterAugmentation.PATH) {
+            "slot must be in 0..3"
+        }
+        require(positionEstimate == null || positionEstimate.size == MEASUREMENT_SIZE) {
+            "positionEstimate must have 3 elements"
+        }
+        return augmentation?.cloneCurrentPosition(slot, p, positionEstimate) ?: false
+    }
+
+    /**
+     * Releases an augmented slot: its columns are cleared and no longer propagated. Without an
+     * [augmentation] nothing happens.
+     *
+     * @param slot one of [FilterAugmentation.START], [FilterAugmentation.END],
+     * [FilterAugmentation.ROLLING] or [FilterAugmentation.PATH] (0 to 3).
+     * @throws IllegalArgumentException if [slot] is not in 0 to 3.
+     */
+    fun releaseClone(slot: Int) {
+        require(slot in FilterAugmentation.START..FilterAugmentation.PATH) {
+            "slot must be in 0..3"
+        }
+        augmentation?.release(slot)
+    }
+
+    /**
+     * Closes a chord of the path length (chord mode): the augmented path state jumps by
+     * `uᵀ (δp − δr)` where `δr` is the rolling clone, see [FilterAugmentation.applyPathChord].
+     * The rolling clone is not re-cloned: call [markClone] afterwards. Without an [augmentation]
+     * nothing happens.
+     *
+     * @param direction unit direction of the chord (north, east, down), at least 3 elements. Not
+     * modified.
+     * @return `true` when applied, `false` when there is no augmentation, it is not valid or the
+     * path or rolling slots are not active.
+     * @throws IllegalArgumentException if [direction] has fewer than 3 elements.
+     */
+    fun addPathChord(direction: DoubleArray): Boolean {
+        return augmentation?.applyPathChord(p, direction) ?: false
+    }
+
+    /**
+     * Gets the covariance of the displacement between the start clone and the end clone, or the
+     * current position while the end is not cloned (`Σ_Δ`, local NED, in m²).
+     *
+     * @param result array of 9 elements that receives the 3×3 covariance row-major.
+     * @return `true` when it was written, `false` when there is no augmentation, it is not valid
+     * (after [reset]) or the start clone is not active; [result] is then untouched.
+     * @throws IllegalArgumentException if [result] does not have 9 elements.
+     */
+    fun getDisplacementCovariance(result: DoubleArray): Boolean {
+        require(result.size == MEASUREMENT_SIZE * MEASUREMENT_SIZE) {
+            "result must have 9 elements"
+        }
+        return augmentation?.getDisplacementCovariance(p, result) ?: false
+    }
+
+    /**
+     * Gets the variance of the augmented path length state.
+     *
+     * @return the variance in m², or `NaN` when there is no augmentation, the path state is not
+     * active or the augmentation is not valid.
+     */
+    fun getAugmentedVariance(): Double = augmentation?.getPathVariance() ?: Double.NaN
+
+    /**
+     * Copies the transition matrix `Φ` built by the last propagation that had a non-zero
+     * interval. It exists for tests, so that a reference implementation (for example a dense
+     * filter with augmented states) uses exactly the same `Φ` instead of re-deriving it. Before
+     * the first propagation it is all zeros.
+     *
+     * @param result array of [STATE_SIZE]² elements that receives `Φ` row-major.
+     * @throws IllegalArgumentException if [result] does not have [STATE_SIZE]² elements.
+     */
+    internal fun getTransition(result: DoubleArray) {
+        require(result.size == phi.size) { "result must have 225 elements" }
+        phi.copyInto(result)
+    }
+
+    /**
      * Builds `Φ = I + F dt` (Groves eq. 14.72 with the system matrix of eq. 14.73).
      *
      * @param dt propagation interval in seconds.
@@ -621,6 +766,29 @@ class PoseErrorStateKalmanFilter(
                 // δv' = ... + C b_a
                 setTransition(VELOCITY_INDEX + i, ACCELEROMETER_BIAS_INDEX + j, value)
             }
+        }
+    }
+
+    /**
+     * Fills [halfNoise] with the diagonal of `Q/2` of the step.
+     *
+     * @param attitude half noise of each attitude error state.
+     * @param velocity half noise of each velocity error state.
+     * @param accelerometerBias half noise of each accelerometer bias state.
+     * @param gyroscopeBias half noise of each gyroscope bias state.
+     */
+    private fun fillHalfNoise(
+        attitude: Double,
+        velocity: Double,
+        accelerometerBias: Double,
+        gyroscopeBias: Double
+    ) {
+        halfNoise.fill(0.0)
+        for (i in 0 until MEASUREMENT_SIZE) {
+            halfNoise[ATTITUDE_INDEX + i] = attitude
+            halfNoise[VELOCITY_INDEX + i] = velocity
+            halfNoise[ACCELEROMETER_BIAS_INDEX + i] = accelerometerBias
+            halfNoise[GYROSCOPE_BIAS_INDEX + i] = gyroscopeBias
         }
     }
 
@@ -677,6 +845,17 @@ class PoseErrorStateKalmanFilter(
             }
             corrections[i] = sum
         }
+
+        // the augmented states use P and the gain actually applied, before P is overwritten
+        augmentation?.update(
+            offset,
+            p,
+            gain,
+            inverse,
+            r,
+            innovation,
+            augmentedCorrections
+        )
 
         // scratch = (I − K H) P, with −K H = K on the columns of the block
         for (i in 0 until STATE_SIZE) {

@@ -33,7 +33,9 @@ xref:ui/screens/AttitudeActivity.adoc[Attitude screen].
 |The pose from `LocalPoseEstimator` as a scene fixed in the world, with a floor grid and three cubes, or as a single
 cube; the attitude source (rotation vector, complementary or Kalman) is chosen on the screen. It shows the position,
 the velocity, whether the device is detected at rest and the position standard deviation of the drift filter, and has a
-reset button. It works indoors and without the location permission (relative pose only), and restarts with the location
+reset button, and a *Measure* region (Start, Mark end and Clear buttons) that estimates the straight-line and the horizontal
+distance and the path length between two points with their margin (`distanceSettings = DistanceSettings()`, see
+xref:distance-estimation.adoc[Distance and path length]). It works indoors and without the location permission (relative pose only), and restarts with the location
 when one arrives. See xref:ui/screens/LocalPoseEstimatorActivity.adoc[Pose estimator screen] and
 xref:pose-estimators.adoc[Pose estimators].
 
@@ -376,6 +378,9 @@ check a key view, resume, close), run with a device or emulator connected:
   place only as well as the position is estimated.
 * OpenGL surfaces are not rendered in the JVM tests, so what is unit-tested is the matrices handed to the renderers,
   not the pixels.
+* The *Measure* region has not been compared with a tape measure on a device: the distance and its margin are simulation
+  figures (xref:distance-estimation.adoc[Distance and path length]), and the margin is only honest while the device stands
+  still at both points.
 * The Android rotation vector used as the reference of the attitude screen is itself an estimate.
 
 The sources in `app/src/main/java/com/irurueta/android/navigation/inertial/` are a reference for wiring an estimator,

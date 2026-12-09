@@ -18,6 +18,7 @@ package com.irurueta.android.navigation.inertial.simulation
 import com.irurueta.geometry.Quaternion
 import java.util.Random
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -379,6 +380,227 @@ object Trajectories {
         }
     }
 
+    /**
+     * Rest, an L-shaped move made of two perpendicular straight legs and rest again until the end.
+     *
+     * Each leg is a rest-to-rest smooth move like the one of [moveAndStop] (the device stops at
+     * the corner), so position, velocity and acceleration are continuous everywhere. The move
+     * time [moveSeconds] is shared between the legs in proportion to their length, so both have
+     * the same mean speed. The analytic path length is `|first| + |second|` and the displacement
+     * `first u1 + second u2`.
+     *
+     * @param firstLegMeters length of the first leg, in meters (positive).
+     * @param secondLegMeters length of the second leg, in meters (positive).
+     * @param moveSeconds time the whole move takes, in seconds (positive).
+     * @param restSeconds time at rest before the move starts, in seconds (not negative).
+     * @param duration total duration, in seconds; at least [restSeconds] plus [moveSeconds].
+     * @param firstDirectionEnu direction of the first leg `[east, north, up]`; normalized. East
+     * by default.
+     * @param secondDirectionEnu direction of the second leg; normalized and perpendicular to
+     * [firstDirectionEnu]. North by default.
+     * @param orientation provides attitude and angular rate, like in [moveAndStop].
+     * @return trajectory with its analytic path length and displacement.
+     * @throws IllegalArgumentException if a leg is not positive, the timing is invalid (see
+     * [moveAndStop]), a direction is not a 3-element non-zero vector or the directions are not
+     * perpendicular.
+     */
+    fun lShapedMove(
+        firstLegMeters: Double,
+        secondLegMeters: Double,
+        moveSeconds: Double,
+        restSeconds: Double = 0.0,
+        duration: Double = DEFAULT_DURATION_SECONDS,
+        firstDirectionEnu: DoubleArray = doubleArrayOf(1.0, 0.0, 0.0),
+        secondDirectionEnu: DoubleArray = doubleArrayOf(0.0, 1.0, 0.0),
+        orientation: Trajectory = staticFlat(duration)
+    ): PathTrajectory {
+        require(firstLegMeters > 0.0) { "firstLegMeters must be positive" }
+        require(secondLegMeters > 0.0) { "secondLegMeters must be positive" }
+        val u1 = unitVector(firstDirectionEnu, "firstDirectionEnu")
+        val u2 = unitVector(secondDirectionEnu, "secondDirectionEnu")
+        require(abs(u1[0] * u2[0] + u1[1] * u2[1] + u1[2] * u2[2]) < 1e-9) {
+            "directions must be perpendicular"
+        }
+        val total = firstLegMeters + secondLegMeters
+        val legs = listOf(
+            StraightLeg(DoubleArray(3), u1, firstLegMeters, moveSeconds * firstLegMeters / total),
+            StraightLeg(
+                DoubleArray(3) { u1[it] * firstLegMeters }, u2, secondLegMeters,
+                moveSeconds * secondLegMeters / total
+            )
+        )
+        return pathTrajectory(
+            legs, restSeconds, moveSeconds, duration, orientation, total,
+            DoubleArray(3) { u1[it] * firstLegMeters + u2[it] * secondLegMeters }
+        )
+    }
+
+    /**
+     * Rest, a horizontal-plane circular arc and rest again until the end. The device starts at
+     * the origin heading along [directionEnu] and turns counter-clockwise (to the left, seen from
+     * above) around a centre at `radius n`, with `n = up x u` the unit left normal.
+     *
+     * Arc length follows the rest-to-rest profile of [moveAndStop], so position, velocity and
+     * acceleration (tangential plus centripetal) are continuous. The analytic path length is
+     * `radius angle` and the displacement (chord) is
+     * `radius sin(angle) u + radius (1 - cos(angle)) n`.
+     *
+     * @param radiusMeters radius of the arc, in meters (positive).
+     * @param angleRad angle swept by the arc, in radians (positive).
+     * @param moveSeconds time the move takes, in seconds (positive).
+     * @param restSeconds time at rest before the move starts, in seconds (not negative).
+     * @param duration total duration, in seconds; at least [restSeconds] plus [moveSeconds].
+     * @param directionEnu initial heading `[east, north, up]`; normalized and not vertical. East
+     * by default.
+     * @param orientation provides attitude and angular rate, like in [moveAndStop].
+     * @return trajectory with its analytic path length and displacement.
+     * @throws IllegalArgumentException if [radiusMeters] or [angleRad] is not positive, the
+     * timing is invalid (see [moveAndStop]) or [directionEnu] is not a 3-element, non-zero,
+     * non-vertical vector.
+     */
+    fun circularArc(
+        radiusMeters: Double,
+        angleRad: Double,
+        moveSeconds: Double,
+        restSeconds: Double = 0.0,
+        duration: Double = DEFAULT_DURATION_SECONDS,
+        directionEnu: DoubleArray = doubleArrayOf(1.0, 0.0, 0.0),
+        orientation: Trajectory = staticFlat(duration)
+    ): PathTrajectory {
+        require(radiusMeters > 0.0) { "radiusMeters must be positive" }
+        require(angleRad > 0.0) { "angleRad must be positive" }
+        val u = unitVector(directionEnu, "directionEnu")
+        val nx = -u[1]
+        val ny = u[0]
+        val nNorm = sqrt(nx * nx + ny * ny)
+        require(nNorm > 1e-9) { "directionEnu must not be vertical" }
+        val n = doubleArrayOf(nx / nNorm, ny / nNorm, 0.0)
+        val leg = ArcLeg(u, n, radiusMeters, angleRad * radiusMeters, moveSeconds)
+        val displacement = DoubleArray(3) {
+            radiusMeters * sin(angleRad) * u[it] + radiusMeters * (1.0 - cos(angleRad)) * n[it]
+        }
+        return pathTrajectory(
+            listOf(leg), restSeconds, moveSeconds, duration, orientation,
+            angleRad * radiusMeters, displacement
+        )
+    }
+
+    /**
+     * Rest, a straight move of [legMeters] along [directionEnu], a stop, the same move back to the
+     * start and rest again until the end. The analytic path length is `2 |legMeters|` and the
+     * displacement is zero, which a straight-line distance cannot tell from not moving at all.
+     *
+     * Each leg is a rest-to-rest move like the one of [moveAndStop] lasting half of
+     * [moveSeconds], so position, velocity and acceleration are continuous.
+     *
+     * @param legMeters length of each leg, in meters (positive).
+     * @param moveSeconds time the whole out-and-back takes, in seconds (positive).
+     * @param restSeconds time at rest before the move starts, in seconds (not negative).
+     * @param duration total duration, in seconds; at least [restSeconds] plus [moveSeconds].
+     * @param directionEnu direction of the outbound leg `[east, north, up]`; normalized. East by
+     * default.
+     * @param orientation provides attitude and angular rate, like in [moveAndStop].
+     * @return trajectory with its analytic path length and displacement.
+     * @throws IllegalArgumentException if [legMeters] is not positive, the timing is invalid
+     * (see [moveAndStop]) or [directionEnu] is not a 3-element non-zero vector.
+     */
+    fun outAndBack(
+        legMeters: Double,
+        moveSeconds: Double,
+        restSeconds: Double = 0.0,
+        duration: Double = DEFAULT_DURATION_SECONDS,
+        directionEnu: DoubleArray = doubleArrayOf(1.0, 0.0, 0.0),
+        orientation: Trajectory = staticFlat(duration)
+    ): PathTrajectory {
+        require(legMeters > 0.0) { "legMeters must be positive" }
+        val u = unitVector(directionEnu, "directionEnu")
+        val back = DoubleArray(3) { -u[it] }
+        val legs = listOf(
+            StraightLeg(DoubleArray(3), u, legMeters, moveSeconds / 2.0),
+            StraightLeg(DoubleArray(3) { u[it] * legMeters }, back, legMeters, moveSeconds / 2.0)
+        )
+        return pathTrajectory(
+            legs, restSeconds, moveSeconds, duration, orientation, 2.0 * legMeters,
+            DoubleArray(3)
+        )
+    }
+
+    private fun unitVector(v: DoubleArray, name: String): DoubleArray {
+        require(v.size == 3) { "$name must have 3 elements" }
+        val norm = sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
+        require(norm > 0.0) { "$name must not be zero" }
+        return DoubleArray(3) { v[it] / norm }
+    }
+
+    private fun pathTrajectory(
+        legs: List<PathLeg>,
+        restSeconds: Double,
+        moveSeconds: Double,
+        duration: Double,
+        orientation: Trajectory,
+        pathLengthMeters: Double,
+        displacementEnu: DoubleArray
+    ): PathTrajectory {
+        require(moveSeconds > 0.0) { "moveSeconds must be positive" }
+        require(restSeconds >= 0.0) { "restSeconds must not be negative" }
+        require(duration >= restSeconds + moveSeconds) {
+            "duration must be at least restSeconds + moveSeconds"
+        }
+        // start time of each leg
+        val starts = DoubleArray(legs.size)
+        var acc = restSeconds
+        for (i in legs.indices) {
+            starts[i] = acc
+            acc += legs[i].seconds
+        }
+
+        fun legIndex(t: Double): Int {
+            var i = legs.size - 1
+            while (i > 0 && t < starts[i]) {
+                i--
+            }
+            return i
+        }
+
+        fun phase(i: Int, t: Double) = ((t - starts[i]) / legs[i].seconds).coerceIn(0.0, 1.0)
+
+        val trajectory = object : Trajectory {
+            override val durationSeconds = duration
+
+            override fun truthAt(t: Double): TruthState {
+                val i = legIndex(t)
+                val leg = legs[i]
+                val s = phase(i, t)
+                val sigma = leg.length * (s - sin(2.0 * PI * s) / (2.0 * PI))
+                val speed = leg.length / leg.seconds * (1.0 - cos(2.0 * PI * s))
+                val tangent = leg.tangentAt(sigma)
+                return TruthState(
+                    orientation.truthAt(t).attitude,
+                    leg.positionAt(sigma),
+                    DoubleArray(3) { tangent[it] * speed }
+                )
+            }
+
+            override fun angularRateDevice(t: Double) = orientation.angularRateDevice(t)
+
+            override fun accelerationEnu(t: Double): DoubleArray {
+                val i = legIndex(t)
+                val leg = legs[i]
+                val s = phase(i, t)
+                val sigma = leg.length * (s - sin(2.0 * PI * s) / (2.0 * PI))
+                val speed = leg.length / leg.seconds * (1.0 - cos(2.0 * PI * s))
+                val tangential =
+                    2.0 * PI * leg.length / (leg.seconds * leg.seconds) * sin(2.0 * PI * s)
+                val tangent = leg.tangentAt(sigma)
+                val curvature = leg.curvatureAt(sigma)
+                return DoubleArray(3) {
+                    tangent[it] * tangential + curvature[it] * speed * speed
+                }
+            }
+        }
+        return PathTrajectory(trajectory, pathLengthMeters, displacementEnu)
+    }
+
     // Quaternion helpers using plain arrays [w, x, y, z] (irurueta Quaternion: a=w, b=x, c=y, d=z)
 
     private fun toArray(q: Quaternion) = doubleArrayOf(q.a, q.b, q.c, q.d)
@@ -413,5 +635,82 @@ object Trajectories {
             expRotationVector(
                 doubleArrayOf(unitAxis[0] * angle, unitAxis[1] * angle, unitAxis[2] * angle)
             )
+        )
+
+    /** Path piece followed with a rest-to-rest profile of its arc length. */
+    private interface PathLeg {
+        /** Arc length of the leg, in meters. */
+        val length: Double
+
+        /** Time the leg takes, in seconds. */
+        val seconds: Double
+
+        /** Position after travelling [sigma] meters along the leg. */
+        fun positionAt(sigma: Double): DoubleArray
+
+        /** Unit tangent after travelling [sigma] meters. */
+        fun tangentAt(sigma: Double): DoubleArray
+
+        /** Derivative of the tangent with respect to arc length (1 / radius, towards the centre). */
+        fun curvatureAt(sigma: Double): DoubleArray
+    }
+
+    private class StraightLeg(
+        private val origin: DoubleArray,
+        private val direction: DoubleArray,
+        override val length: Double,
+        override val seconds: Double
+    ) : PathLeg {
+        override fun positionAt(sigma: Double) = DoubleArray(3) { origin[it] + direction[it] * sigma }
+
+        override fun tangentAt(sigma: Double) = direction
+
+        override fun curvatureAt(sigma: Double) = DoubleArray(3)
+    }
+
+    private class ArcLeg(
+        private val heading: DoubleArray,
+        private val normal: DoubleArray,
+        private val radius: Double,
+        override val length: Double,
+        override val seconds: Double
+    ) : PathLeg {
+        override fun positionAt(sigma: Double): DoubleArray {
+            val phi = sigma / radius
+            return DoubleArray(3) {
+                radius * sin(phi) * heading[it] + radius * (1.0 - cos(phi)) * normal[it]
+            }
+        }
+
+        override fun tangentAt(sigma: Double): DoubleArray {
+            val phi = sigma / radius
+            return DoubleArray(3) { cos(phi) * heading[it] + sin(phi) * normal[it] }
+        }
+
+        override fun curvatureAt(sigma: Double): DoubleArray {
+            val phi = sigma / radius
+            return DoubleArray(3) { (-sin(phi) * heading[it] + cos(phi) * normal[it]) / radius }
+        }
+    }
+}
+
+/**
+ * A [trajectory] that follows a known path, with the analytic truth to compare estimates with.
+ *
+ * @property trajectory the trajectory.
+ * @property pathLengthMeters analytic length of the path travelled, in meters.
+ * @property displacementEnu analytic displacement from the start to the end `[east, north, up]`,
+ * in meters.
+ */
+class PathTrajectory(
+    val trajectory: Trajectory,
+    val pathLengthMeters: Double,
+    val displacementEnu: DoubleArray
+) {
+    /** Analytic straight-line distance between the start and the end, in meters. */
+    val distanceMeters: Double
+        get() = sqrt(
+            displacementEnu[0] * displacementEnu[0] + displacementEnu[1] * displacementEnu[1] +
+                    displacementEnu[2] * displacementEnu[2]
         )
 }

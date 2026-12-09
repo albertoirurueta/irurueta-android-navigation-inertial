@@ -643,6 +643,150 @@ class PoseErrorStateKalmanFilterTest {
         assertEquals(0.0, held[heading], 0.0)
     }
 
+    @Test
+    fun augmentation_whenNotSet_accessorsReportNothing() {
+        val filter = createFilter()
+
+        assertEquals(null, filter.augmentation)
+        assertEquals(false, filter.markClone(FilterAugmentation.START))
+        filter.releaseClone(FilterAugmentation.START)
+        assertEquals(false, filter.getDisplacementCovariance(DoubleArray(9)))
+        assertEquals(false, filter.addPathChord(doubleArrayOf(1.0, 0.0, 0.0)))
+        assertTrue(filter.getAugmentedVariance().isNaN())
+        assertThrows(IllegalArgumentException::class.java) { filter.markClone(4) }
+        assertThrows(IllegalArgumentException::class.java) { filter.releaseClone(-1) }
+        assertThrows(IllegalArgumentException::class.java) {
+            filter.markClone(FilterAugmentation.START, DoubleArray(2))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            filter.getDisplacementCovariance(DoubleArray(3))
+        }
+    }
+
+    @Test
+    fun augmentation_doesNotAlterTheFifteenStates() {
+        val plain = createFilter()
+        val augmented = createFilter()
+        val augmentation = FilterAugmentation()
+        augmentation.configure(startEnd = true, rolling = false, path = true)
+        augmented.augmentation = augmentation
+        val g = DoubleArray(15)
+        g[3] = 0.01
+        augmentation.setPathStep(g)
+
+        val identity = doubleArrayOf(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
+        val force = doubleArrayOf(0.1, -0.2, -9.81)
+        val velocity = doubleArrayOf(0.01, -0.02, 0.005)
+        val clonePlain = DoubleArray(9)
+
+        for (step in 0 until 100) {
+            if (step == 10) {
+                assertTrue(augmented.markClone(FilterAugmentation.START))
+                assertTrue(augmented.markClone(FilterAugmentation.PATH))
+            }
+            plain.predict(0.01, identity, force)
+            augmented.predict(0.01, identity, force)
+            if (step % 7 == 0) {
+                val expected = plain.updateZeroVelocity(velocity, 0.05)
+                val actual = augmented.updateZeroVelocity(velocity, 0.05)
+                assertArrayEquals(expected, actual, 0.0)
+            }
+        }
+
+        assertArrayEquals(covariance(plain), covariance(augmented), 0.0)
+        assertTrue(augmented.getDisplacementCovariance(clonePlain))
+        assertTrue(clonePlain[0] > 0.0)
+        assertTrue(augmented.getAugmentedVariance() > 0.0)
+    }
+
+    @Test
+    fun augmentation_whenReset_isInvalidated() {
+        val filter = createFilter()
+        val augmentation = FilterAugmentation()
+        augmentation.configure(startEnd = true, rolling = false, path = false)
+        filter.augmentation = augmentation
+        assertTrue(filter.markClone(FilterAugmentation.START, doubleArrayOf(1.0, 2.0, 3.0)))
+        val result = DoubleArray(9)
+        assertTrue(filter.getDisplacementCovariance(result))
+
+        filter.releaseClone(FilterAugmentation.START)
+        assertEquals(false, filter.getDisplacementCovariance(result))
+
+        filter.markClone(FilterAugmentation.START)
+        filter.reset()
+
+        assertEquals(false, augmentation.valid)
+        assertEquals(false, filter.getDisplacementCovariance(result))
+    }
+
+    @Test
+    fun augmentation_cloneCovarianceMatchesPositionBlock() {
+        val filter = createFilter(positionSd = 0.3)
+        val augmentation = FilterAugmentation()
+        augmentation.configure(startEnd = true, rolling = false, path = false)
+        filter.augmentation = augmentation
+
+        assertTrue(filter.markClone(FilterAugmentation.START))
+
+        // right after the mark the current position is the clone: Σ_Δ = 0
+        val result = DoubleArray(9)
+        assertTrue(filter.getDisplacementCovariance(result))
+        assertArrayEquals(DoubleArray(9), result, 1e-12)
+    }
+
+    @Test
+    fun augmentation_whenNullOrWithZeroColumns_isBitIdentical() {
+        val plain = createFilter()
+        val zeroColumns = createFilter()
+        val augmentation = FilterAugmentation()
+        augmentation.configure(startEnd = false, rolling = false, path = false)
+        zeroColumns.augmentation = augmentation
+        assertEquals(0, augmentation.columnCount)
+
+        val results = runAugmentationSequence(plain)
+        val resultsWithZeroColumns = runAugmentationSequence(zeroColumns)
+
+        assertArrayEquals(covariance(plain), covariance(zeroColumns), 0.0)
+        assertArrayEquals(results, resultsWithZeroColumns, 0.0)
+        // the same sequence on another filter without augmentation is reproducible
+        val again = createFilter()
+        assertArrayEquals(results, runAugmentationSequence(again), 0.0)
+        assertArrayEquals(covariance(plain), covariance(again), 0.0)
+        assertEquals(false, zeroColumns.markClone(FilterAugmentation.START))
+    }
+
+    @Test
+    fun augmentation_withEveryColumnAndMarks_neverAltersTheFifteenStates() {
+        val plain = createFilter()
+        val augmented = createFilter()
+        val augmentation = FilterAugmentation()
+        augmentation.configure(startEnd = true, rolling = true, path = true)
+        augmented.augmentation = augmentation
+        val g = DoubleArray(15) { 0.01 * (it + 1) }
+        augmentation.setPathStep(g)
+
+        val expected = runAugmentationSequence(plain)
+        val actual = runAugmentationSequence(augmented) { step ->
+            when (step) {
+                5 -> {
+                    augmented.markClone(FilterAugmentation.START)
+                    augmented.markClone(FilterAugmentation.PATH)
+                }
+                20 -> augmented.markClone(FilterAugmentation.ROLLING)
+                40 -> augmented.markClone(FilterAugmentation.END)
+                60 -> augmented.releaseClone(FilterAugmentation.ROLLING)
+                80 -> augmented.markClone(FilterAugmentation.ROLLING)
+            }
+        }
+
+        assertArrayEquals(covariance(plain), covariance(augmented), 0.0)
+        assertArrayEquals(expected, actual, 0.0)
+        val displacement = DoubleArray(9)
+        assertTrue(augmented.getDisplacementCovariance(displacement))
+        assertTrue(displacement[0] > 0.0)
+        assertTrue(augmented.getAugmentedVariance() > 0.0)
+    }
+
     /**
      * Runs the closed loop at 50, 200 and 500 Hz on a static trajectory and checks that the bias
      * estimates reach the injected values on the observable axes, with the same result at every
@@ -723,6 +867,36 @@ class PoseErrorStateKalmanFilterTest {
             loop.step(sampleDt, toNed(sample.accelerometer), toNed(sample.gyroscope))
         }
         return loop
+    }
+
+    /**
+     * Runs a fixed sequence of predictions (rotated attitude, varying specific force) and
+     * zero-velocity / zero-position updates, and returns every correction produced.
+     */
+    private fun runAugmentationSequence(
+        filter: PoseErrorStateKalmanFilter,
+        beforeStep: (Int) -> Unit = {}
+    ): DoubleArray {
+        val bodyToNav = rotationMatrix(doubleArrayOf(0.1, -0.2, 0.3))
+        val results = ArrayList<Double>()
+        for (step in 0 until 100) {
+            beforeStep(step)
+            val force = doubleArrayOf(0.1 * sin(step * 0.3), -0.2, -9.81 + 0.05 * cos(step * 0.1))
+            filter.predict(0.01, bodyToNav, force)
+            if (step % 5 == 0) {
+                val velocity = doubleArrayOf(0.01 * step % 0.03, -0.02, 0.005)
+                results.addAll(filter.updateZeroVelocity(velocity, 0.05).toList())
+            }
+            if (step % 9 == 0) {
+                val displacement = doubleArrayOf(0.002, -0.001, 0.003 * sin(step.toDouble()))
+                results.addAll(
+                    filter.updateZeroPositionDisplacement(
+                        displacement, doubleArrayOf(0.0, 0.0, 0.0), 0.02
+                    ).toList()
+                )
+            }
+        }
+        return results.toDoubleArray()
     }
 
     private fun createFilter(positionSd: Double = SD_POSITION) = PoseErrorStateKalmanFilter(

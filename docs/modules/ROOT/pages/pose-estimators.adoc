@@ -253,6 +253,10 @@ to the start does not change with the declination.
 |Settings of the stationarity detector, only used with the filter. When they carry neither a gravity norm nor a
 location, a copy of `initialLocation` is set as their location (WGS84 gravity), or the standard gravity without one.
 
+|`distanceSettings` (default `null`: off)
+|A `DistanceSettings` enables the distance and the path length between two marked points. The same argument of
+`LocalPoseProcessor`; no constructor overload was added. See <<distance>>.
+
 |`poseAvailableListener`, `accuracyChangedListener`
 |Notified on the collector thread.
 |===
@@ -264,6 +268,17 @@ The estimator exposes the outputs of the filter under the same names as the proc
 *Covariances and error margins* (off by default, see xref:uncertainty.adoc[Uncertainty of attitude and position]). `estimatePositionCovariance` and `estimateAttitudeCovariance` choose what is computed, `errorMarginConfidence` (default 0.95) the confidence, and `errorMarginFactor`, `errorMarginFactor2d` and `errorMarginFactor3d` are the cached factors of an axis, an ellipse and an ellipsoid. `getPositionCovariance` and `getPositionErrorMargins` take a `PositionFrame` (`LOCAL_NED`, `POSE`, `ECEF`, `GEODETIC`); `getAttitudeCovariance` and `getAttitudeErrorMargins` work with the `KALMAN` source only, and the covariance is in the body frame (convert it with `AttitudeCovariance.toFrame(AttitudeErrorFrame.NED, …)`, see xref:uncertainty.adoc#pose-attitude-frame[frame of the 6DoF attitude covariance]); `getFilterAttitudeCovariance` is the diagnostic attitude block of the pose filter; `headingAccuracy` is what Android reports with the rotation vector, whose confidence level it does not document. An optional `uncertaintyListener` is called right after the pose listener with reused objects. With the complementary source the attitude has no uncertainty and the position covariance does not contain the 0.27 to 0.30 m error that source causes after a 0.5 m move. Every
 attitude source of the estimator is fused, so `getGyroscopeBias` is the drift rate of that attitude, not the bias of
 the gyroscope (see xref:pose-error-state-filter.adoc#gyro-bias[What the gyroscope-bias state means]).
+
+[#distance]
+*Distance and path length* (off by default, see xref:distance-estimation.adoc[Distance and path length]). With a
+`distanceSettings`, `markDistanceStart()` and `markDistanceEnd()` mark the last processed sample (they return `false`
+without the feature, before the first sample or in the wrong order), `clearDistance()` discards the segment and
+`getDistance(result: DistanceEstimate)` fills the displacement, the 3D and horizontal straight-line distance and path
+length, their variances and standard deviations, `isResolved` and `isValid` (`false` when it returns `false`, the result
+is untouched). An optional `distanceListener` (`OnDistanceAvailableListener`) is called after the pose and uncertainty
+listeners, at most every `DistanceSettings.updateInterval` seconds while a segment is open, with a reused
+`DistanceEstimate` and the estimator lock held. A restart clears the segment. With the filter off or
+`uncertaintyEnabled = false` the values are plain integrals and the deviations are `NaN`.
 
 `start()` resets the pose processor (with its filter and stationarity detector) and the attitude filter before starting the sensors, so a
 restart begins again at the configured initial location and velocity whatever a previous run estimated. It returns
@@ -418,6 +433,8 @@ Not measured on a device. Procedure, on the pose screen of the sample app:
   source rotates the measured acceleration and therefore the trajectory. When `useWorldMagneticModel` is `false`, or
   there is no initial location, the north of the attitude is magnetic north; the declination is evaluated once, so it is
   not updated if the device travels far or the estimator runs for years.
+* *Distance.* The distance between two marked points is only as good as the attitude source and needs the device at rest
+  at both marks; see xref:distance-estimation.adoc#limits[its limits].
 * *Face down start.* The initial heading falls back to zero (see
   xref:pose-mechanisation.adoc#start-frame[Start frame]).
 * *Rest detection.* Constant velocity and slow, smooth motion are taken as rest, and a hand that wobbles more than about

@@ -21,6 +21,7 @@ import android.location.Location
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
+import android.widget.Button
 import android.widget.RadioButton
 import android.widget.RadioGroup
 import android.widget.TextView
@@ -33,6 +34,15 @@ import com.irurueta.android.glutils.CameraToOpenGlHelper
 import com.irurueta.android.navigation.inertial.app.R
 import com.irurueta.android.navigation.inertial.calibration.AccelerometerCalibration
 import com.irurueta.android.navigation.inertial.calibration.CalibrationResult
+import com.irurueta.android.navigation.inertial.collectors.AttitudeAccelerometerAndGyroscopeSyncedSensorCollector
+import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorMeasurement
+import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorType
+import com.irurueta.android.navigation.inertial.collectors.measurements.AttitudeAccelerometerAndGyroscopeSyncedSensorMeasurement
+import com.irurueta.android.navigation.inertial.collectors.measurements.AttitudeSensorMeasurement
+import com.irurueta.android.navigation.inertial.collectors.measurements.GyroscopeSensorMeasurement
+import com.irurueta.android.navigation.inertial.collectors.measurements.GyroscopeSensorType
+import com.irurueta.android.navigation.inertial.collectors.measurements.SensorAccuracy
+import com.irurueta.android.navigation.inertial.processors.distance.DistanceEstimate
 import com.irurueta.android.navigation.inertial.estimators.pose.LocalPoseEstimator
 import com.irurueta.android.navigation.inertial.estimators.pose.LocalPoseEstimator.AttitudeSource
 import com.irurueta.geometry.EuclideanTransformation3D
@@ -63,8 +73,10 @@ import kotlin.math.hypot
  * Visual states: `relative` (no location: attitude and relative position only), `absolute`
  * (a location is available: latitude, longitude and height are also shown), `stationary`
  * (the device is detected at rest; in the others it is not), `cube-mode` (the single-cube
- * renderer is selected instead of the scene) and `calibration-available` (a calibration result
- * is stored, so the calibration switch is visible). Each state is captured in LTR/RTL and
+ * renderer is selected instead of the scene), `calibration-available` (a calibration result
+ * is stored, so the calibration switch is visible), `measure-started` (a distance segment is
+ * open: running figures, Mark end enabled), `measure-resolved` and `measure-not-resolved` (both
+ * points marked, the distance is or is not distinguishable from zero). Each state is captured in LTR/RTL and
  * light/dark as
  * `.ui-screenshots/screen/LocalPoseEstimatorActivity/<state>--<direction>--<theme>.png`. The two
  * OpenGL views have no surface under Robolectric and would paint the scene region white, so they
@@ -896,6 +908,217 @@ class LocalPoseEstimatorActivityTest {
     }
 
     @Test
+    fun measure_beforeAnyMark_showsDashesHintAndOnlyStartEnabled() {
+        val activity = launch().get()
+
+        assertTrue(activity.findViewById<Button>(R.id.measure_start).isEnabled)
+        assertFalse(activity.findViewById<Button>(R.id.measure_end).isEnabled)
+        assertFalse(activity.findViewById<Button>(R.id.measure_clear).isEnabled)
+        assertEquals(
+            "Stand still at the first point and press Start.", text(activity, R.id.measure_hint)
+        )
+        assertEquals("Straight distance: —", text(activity, R.id.distance_straight))
+        assertEquals("Horizontal distance: —", text(activity, R.id.distance_horizontal))
+        assertEquals("Path length: —", text(activity, R.id.path_length))
+        assertEquals("Horizontal path length: —", text(activity, R.id.path_length_horizontal))
+        assertEquals("Distinguishable from zero: —", text(activity, R.id.distance_resolved))
+        assertEquals("Duration: —", text(activity, R.id.distance_duration))
+        assertEquals(
+            "Measure distance (± margin at 95% confidence)", text(activity, R.id.measure_title)
+        )
+    }
+
+    @Test
+    fun measure_estimatorIsCreatedWithDistanceSettings() {
+        val activity = launch().get()
+
+        assertNotNull(checkNotNull(activity.poseEstimator).distanceSettings)
+    }
+
+    @Test
+    fun measureStart_beforeTheFirstSample_staysIdle() {
+        val activity = launch().get()
+
+        activity.findViewById<Button>(R.id.measure_start).performClick()
+
+        assertFalse(checkNotNull(activity.poseEstimator).getDistance(DistanceEstimate()))
+        assertFalse(activity.findViewById<Button>(R.id.measure_end).isEnabled)
+        assertFalse(activity.findViewById<Button>(R.id.measure_clear).isEnabled)
+        activity.findViewById<Button>(R.id.measure_end).performClick()
+        activity.findViewById<Button>(R.id.measure_clear).performClick()
+        assertEquals("Duration: —", text(activity, R.id.distance_duration))
+    }
+
+    @Test
+    fun measureButtons_marksReachTheEstimatorAndEnableButtonsPerPhase() {
+        val activity = launch().get()
+        val estimator = checkNotNull(activity.poseEstimator)
+        feed(estimator, 0, 10)
+
+        activity.findViewById<Button>(R.id.measure_start).performClick()
+
+        val result = DistanceEstimate()
+        assertTrue(estimator.getDistance(result))
+        assertFalse(result.isEndMarked)
+        assertTrue(activity.findViewById<Button>(R.id.measure_start).isEnabled)
+        assertTrue(activity.findViewById<Button>(R.id.measure_end).isEnabled)
+        assertTrue(activity.findViewById<Button>(R.id.measure_clear).isEnabled)
+        assertEquals(
+            "Move to the second point, stand still there and press Mark end.",
+            text(activity, R.id.measure_hint)
+        )
+
+        feed(estimator, 10, 20)
+        activity.findViewById<Button>(R.id.measure_end).performClick()
+
+        assertTrue(estimator.getDistance(result))
+        assertTrue(result.isEndMarked)
+        assertFalse(activity.findViewById<Button>(R.id.measure_end).isEnabled)
+        assertTrue(activity.findViewById<Button>(R.id.measure_clear).isEnabled)
+        assertEquals(
+            "Done. Press Start to measure again or Clear to discard it.",
+            text(activity, R.id.measure_hint)
+        )
+        assertTrue(text(activity, R.id.distance_straight).startsWith("Straight distance: 0.000"))
+        assertTrue(text(activity, R.id.distance_duration).startsWith("Duration: "))
+
+        activity.findViewById<Button>(R.id.measure_clear).performClick()
+
+        assertFalse(estimator.getDistance(result))
+        assertFalse(activity.findViewById<Button>(R.id.measure_end).isEnabled)
+        assertFalse(activity.findViewById<Button>(R.id.measure_clear).isEnabled)
+        assertEquals("Straight distance: —", text(activity, R.id.distance_straight))
+    }
+
+    @Test
+    fun measureButtons_afterRestart_arePerPhaseOfTheNewEstimator() {
+        val activity = launch().get()
+        feed(checkNotNull(activity.poseEstimator), 0, 10)
+        activity.findViewById<Button>(R.id.measure_start).performClick()
+        assertTrue(activity.findViewById<Button>(R.id.measure_end).isEnabled)
+
+        activity.findViewById<Button>(R.id.reset).performClick()
+        activity.render(LocalPoseEstimatorActivity.PoseUiState())
+
+        assertFalse(activity.findViewById<Button>(R.id.measure_end).isEnabled)
+        assertFalse(activity.findViewById<Button>(R.id.measure_clear).isEnabled)
+    }
+
+    @Test
+    fun render_withStartOnly_showsRunningFiguresAndEnablesEndAndClear() {
+        val activity = launch().get()
+
+        activity.render(LocalPoseEstimatorActivity.PoseUiState(distance = readout(endMarked = false)))
+
+        assertTrue(activity.findViewById<Button>(R.id.measure_end).isEnabled)
+        assertTrue(activity.findViewById<Button>(R.id.measure_clear).isEnabled)
+        assertEquals(
+            "Move to the second point, stand still there and press Mark end.",
+            text(activity, R.id.measure_hint)
+        )
+        assertEquals("Straight distance: 1.234 ± 0.050 m", text(activity, R.id.distance_straight))
+        assertEquals(
+            "Horizontal distance: 1.200 ± 0.040 m", text(activity, R.id.distance_horizontal)
+        )
+        assertEquals("Path length: 1.500 ± 0.060 m", text(activity, R.id.path_length))
+        assertEquals(
+            "Horizontal path length: 1.400 ± 0.055 m", text(activity, R.id.path_length_horizontal)
+        )
+        assertEquals("Duration: 3.2 s", text(activity, R.id.distance_duration))
+    }
+
+    @Test
+    fun render_withBothMarksResolved_showsResolvedAndDisablesEnd() {
+        val activity = launch().get()
+
+        activity.render(
+            LocalPoseEstimatorActivity.PoseUiState(
+                distance = readout(endMarked = true, resolved = true)
+            )
+        )
+
+        assertFalse(activity.findViewById<Button>(R.id.measure_end).isEnabled)
+        assertTrue(activity.findViewById<Button>(R.id.measure_clear).isEnabled)
+        assertEquals("Distinguishable from zero: yes", text(activity, R.id.distance_resolved))
+        assertEquals(
+            "Done. Press Start to measure again or Clear to discard it.",
+            text(activity, R.id.measure_hint)
+        )
+    }
+
+    @Test
+    fun render_withBothMarksNotResolved_showsNotResolved() {
+        val activity = launch().get()
+
+        activity.render(
+            LocalPoseEstimatorActivity.PoseUiState(
+                distance = readout(endMarked = true, resolved = false)
+            )
+        )
+
+        assertEquals("Distinguishable from zero: no", text(activity, R.id.distance_resolved))
+    }
+
+    @Test
+    fun render_withoutCovariance_showsValuesWithoutMargin() {
+        val activity = launch().get()
+        val value = LocalPoseEstimatorActivity.DistanceValue(0.5, null)
+
+        activity.render(
+            LocalPoseEstimatorActivity.PoseUiState(
+                distance = readout(endMarked = true).copy(distance3d = value)
+            )
+        )
+
+        assertEquals("Straight distance: 0.500 m", text(activity, R.id.distance_straight))
+    }
+
+    @Test
+    fun render_withInvalidEstimate_showsDashesAndInvalidHint() {
+        val activity = launch().get()
+
+        activity.render(
+            LocalPoseEstimatorActivity.PoseUiState(
+                distance = readout(endMarked = true).copy(valid = false)
+            )
+        )
+
+        assertEquals(
+            "The estimate is not valid (filter fault). Press Clear and measure again.",
+            text(activity, R.id.measure_hint)
+        )
+        assertEquals("Straight distance: —", text(activity, R.id.distance_straight))
+        assertEquals("Distinguishable from zero: —", text(activity, R.id.distance_resolved))
+        assertEquals("Duration: —", text(activity, R.id.distance_duration))
+        assertTrue(activity.findViewById<Button>(R.id.measure_clear).isEnabled)
+    }
+
+    @Test
+    fun render_afterTheDistanceIsCleared_returnsToIdle() {
+        val activity = launch().get()
+        activity.render(LocalPoseEstimatorActivity.PoseUiState(distance = readout(false)))
+
+        activity.render(LocalPoseEstimatorActivity.PoseUiState())
+
+        assertFalse(activity.findViewById<Button>(R.id.measure_end).isEnabled)
+        assertEquals("Path length: —", text(activity, R.id.path_length))
+    }
+
+    @Test
+    fun onPoseAvailable_withASegmentStarted_showsItsFiguresInTheNextTextUpdate() {
+        val activity = launch().get()
+        val estimator = checkNotNull(activity.poseEstimator)
+        feed(estimator, 0, 10)
+        estimator.markDistanceStart()
+        feed(estimator, 10, 30)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertTrue(text(activity, R.id.distance_straight).startsWith("Straight distance: "))
+        assertFalse(text(activity, R.id.distance_straight).endsWith("—"))
+        assertTrue(activity.findViewById<Button>(R.id.measure_end).isEnabled)
+    }
+
+    @Test
     fun capture_everyStateDirectionAndTheme() {
         for (state in STATES) {
             for (rtl in listOf(false, true)) {
@@ -980,8 +1203,8 @@ class LocalPoseEstimatorActivityTest {
     /**
      * Launches the screen in one of its visual states, showing a typical pose.
      *
-     * @param state visual state: [RELATIVE], [ABSOLUTE], [STATIONARY], [CUBE_MODE] or
-     * [CALIBRATION_AVAILABLE].
+     * @param state visual state: [RELATIVE], [ABSOLUTE], [STATIONARY], [CUBE_MODE],
+     * [CALIBRATION_AVAILABLE], [MEASURE_STARTED], [MEASURE_RESOLVED] or [MEASURE_NOT_RESOLVED].
      * @param rtl `true` for a right-to-left layout.
      * @param dark `true` for the dark theme.
      * @return launched activity.
@@ -1019,6 +1242,21 @@ class LocalPoseEstimatorActivityTest {
             // lay the new texts out before the capture
             shadowOf(Looper.getMainLooper()).idle()
         }
+        if (state == MEASURE_STARTED || state == MEASURE_RESOLVED || state == MEASURE_NOT_RESOLVED) {
+            // the estimator has processed no sample, so the segment is rendered directly
+            activity.render(
+                LocalPoseEstimatorActivity.PoseUiState(
+                    x = 0.12,
+                    y = -0.34,
+                    z = 0.05,
+                    distance = readout(
+                        endMarked = state != MEASURE_STARTED,
+                        resolved = state != MEASURE_NOT_RESOLVED
+                    )
+                )
+            )
+            shadowOf(Looper.getMainLooper()).idle()
+        }
         return activity
     }
 
@@ -1042,6 +1280,13 @@ class LocalPoseEstimatorActivityTest {
             if (state == CALIBRATION_AVAILABLE) View.VISIBLE else View.GONE,
             activity.findViewById<View>(R.id.use_calibration).visibility
         )
+        if (state.startsWith("measure-")) {
+            assertEquals(
+                state == MEASURE_STARTED,
+                activity.findViewById<View>(R.id.measure_end).isEnabled
+            )
+            assertTrue(activity.findViewById<View>(R.id.measure_clear).isEnabled)
+        }
     }
 
     /**
@@ -1138,6 +1383,50 @@ class LocalPoseEstimatorActivityTest {
         temperatureCelsius = 30.5
     )
 
+    private fun readout(
+        endMarked: Boolean,
+        resolved: Boolean = true
+    ) = LocalPoseEstimatorActivity.DistanceReadout(
+        endMarked = endMarked,
+        valid = true,
+        resolved = resolved,
+        distance3d = LocalPoseEstimatorActivity.DistanceValue(1.234, 0.05),
+        distanceHorizontal = LocalPoseEstimatorActivity.DistanceValue(1.2, 0.04),
+        pathLength3d = LocalPoseEstimatorActivity.DistanceValue(1.5, 0.06),
+        pathLengthHorizontal = LocalPoseEstimatorActivity.DistanceValue(1.4, 0.055),
+        durationSeconds = 3.2
+    )
+
+    private fun feed(estimator: LocalPoseEstimator, from: Int, to: Int) {
+        val field = LocalPoseEstimator::class.java.getDeclaredField("rotationVectorCollector")
+        field.isAccessible = true
+        val collector = field.get(estimator)
+                as AttitudeAccelerometerAndGyroscopeSyncedSensorCollector
+        val listener = checkNotNull(collector.measurementListener)
+        for (i in from until to) {
+            val timestamp = START_NANOS + i * SAMPLE_INTERVAL_NANOS
+            listener.onMeasurement(collector, measurement(timestamp))
+        }
+    }
+
+    private fun measurement(timestamp: Long) =
+        AttitudeAccelerometerAndGyroscopeSyncedSensorMeasurement(
+            AttitudeSensorMeasurement(
+                Quaternion(1.0, 0.0, 0.0, 0.0), null, timestamp, SensorAccuracy.HIGH
+            ),
+            AccelerometerSensorMeasurement(
+                0.0f, 0.0f, GRAVITY,
+                null, null, null,
+                timestamp, SensorAccuracy.HIGH, AccelerometerSensorType.ACCELEROMETER
+            ),
+            GyroscopeSensorMeasurement(
+                0.0f, 0.0f, 0.0f,
+                null, null, null,
+                timestamp, SensorAccuracy.HIGH, GyroscopeSensorType.GYROSCOPE
+            ),
+            timestamp
+        )
+
     private fun text(activity: LocalPoseEstimatorActivity, id: Int): String =
         activity.findViewById<TextView>(id).text.toString()
 
@@ -1154,12 +1443,20 @@ class LocalPoseEstimatorActivityTest {
         )
 
 
+        const val GRAVITY = 9.80665f
+        const val SAMPLE_INTERVAL_NANOS = 20_000_000L
         const val RELATIVE = "relative"
         const val ABSOLUTE = "absolute"
         const val STATIONARY = "stationary"
         const val CUBE_MODE = "cube-mode"
         const val CALIBRATION_AVAILABLE = "calibration-available"
-        val STATES = listOf(RELATIVE, ABSOLUTE, STATIONARY, CUBE_MODE, CALIBRATION_AVAILABLE)
+        const val MEASURE_STARTED = "measure-started"
+        const val MEASURE_RESOLVED = "measure-resolved"
+        const val MEASURE_NOT_RESOLVED = "measure-not-resolved"
+        val STATES = listOf(
+            RELATIVE, ABSOLUTE, STATIONARY, CUBE_MODE, CALIBRATION_AVAILABLE, MEASURE_STARTED,
+            MEASURE_RESOLVED, MEASURE_NOT_RESOLVED
+        )
         const val MIN_TOUCH_TARGET_DP = 48
         const val START_NANOS = 1_000_000_000L
         const val SECOND_NANOS = 1_000_000_000L

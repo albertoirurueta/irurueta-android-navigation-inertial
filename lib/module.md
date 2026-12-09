@@ -108,6 +108,19 @@ inconsistent with the expected field. These components are experimental.
 
 See the "Kalman attitude filter" page (`kalman-attitude.adoc`) of the documentation site.
 
+# Package com.irurueta.android.navigation.inertial.processors.distance
+
+Distance between two marked points of the 6DoF pose. `DistanceSettings` configures what is measured (the
+straight-line 3D and horizontal distances, the 3D and horizontal path lengths), whether the variances are
+estimated and the path length mode (speed integration or chords every `pathLengthInterval` seconds).
+`DistanceEstimate` is the reusable result, holding the NED displacement with its covariance and, for each
+distance, its value, variance, standard deviation and error margin. `DistanceMath` contains the allocation
+free formulas: the distance `‖Δ‖` and its variance `uᵀ Σ u` with `u = Δ / ‖Δ‖`, the resolved test
+(`d > k σ`), the bias-corrected distance and the covariance of a displacement from two correlated positions.
+The variances are obtained by augmenting the pose error-state filter with clones of the position at the
+marked points, so the errors common to both points cancel in the difference. Everything is pure code with no
+sensor access, and the instances are reused so nothing is allocated per sample.
+
 # Package com.irurueta.android.navigation.inertial.processors.filters
 
 Smoothing filters applied to a triad of sensor measurements, such as the accelerometer samples
