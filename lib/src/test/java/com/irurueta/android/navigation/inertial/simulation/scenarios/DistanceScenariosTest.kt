@@ -32,6 +32,7 @@ import com.irurueta.android.navigation.inertial.simulation.SensorStreamSimulator
 import com.irurueta.android.navigation.inertial.simulation.Trajectories
 import com.irurueta.android.navigation.inertial.simulation.toSyncedAccelerometerGyroscope
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Ignore
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -62,8 +63,9 @@ import kotlin.math.sqrt
  *
  * **Bounds.** As in `UncertaintyScenariosTest`, a share of at least [MIN_COVERAGE] (80%) is
  * required, which checks over-confidence only. Every figure is printed by
- * [coverageTable_printsEveryCombination] and [tremor_printsPathLengthPerInterval] as
- * `DISTANCE|` lines. Cases that are genuinely inconsistent are `@Ignore`d tests asserting the
+ * [coverageTable_printsEveryCombination], [tremor_printsPathLengthPerInterval] and
+ * [pathLengthDefaults_printBiasPerIntervalAndMinimumSpeed] as `DISTANCE|` lines, with 20 runs,
+ * only when the environment variable `DISTANCE_TABLES` is `true`: it is too slow for every run. Cases that are genuinely inconsistent are `@Ignore`d tests asserting the
  * correct behaviour.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -71,6 +73,7 @@ class DistanceScenariosTest {
 
     @Test
     fun coverageTable_printsEveryCombination() {
+        assumeTrue(TABLES_REASON, TABLES)
         for (case in CASES) {
             for (rate in ScenarioSupport.RATES_HZ) {
                 for (source in SOURCES) {
@@ -95,6 +98,7 @@ class DistanceScenariosTest {
 
     @Test
     fun tremor_printsPathLengthPerInterval() {
+        assumeTrue(TABLES_REASON, TABLES)
         for (case in TREMOR_CASES) {
             for (source in TREMOR_SOURCES) {
                 for (interval in TREMOR_INTERVALS) {
@@ -116,6 +120,7 @@ class DistanceScenariosTest {
 
     @Test
     fun pathLengthDefaults_printBiasPerIntervalAndMinimumSpeed() {
+        assumeTrue(TABLES_REASON, TABLES)
         for (minimumSpeed in SWEEP_MINIMUM_SPEEDS) {
             for (interval in SWEEP_INTERVALS) {
                 for (case in SWEEP_CASES) {
@@ -295,6 +300,23 @@ class DistanceScenariosTest {
         for (case in listOf(L_SHAPE, ARC)) {
             for (rate in ScenarioSupport.RATES_HZ) {
                 val s = stats(case, rate, TRUE_ATTITUDE)
+                assertTrue(
+                    "${case.name}, $rate Hz: path length bias ${s.sError.bias}",
+                    abs(s.sError.bias) <= MAX_PATH_BIAS
+                )
+            }
+        }
+    }
+
+    /**
+     * The velocity mode (interval 0) has no bias either. It used to subtract the variance of the
+     * velocity from the squared speed, which left the path length 1.2 to 1.3 cm short.
+     */
+    @Test
+    fun trueAttitude_curvedPathsInVelocityMode_pathLengthHasNoBias() {
+        for (case in listOf(L_SHAPE, ARC)) {
+            for (rate in ScenarioSupport.RATES_HZ) {
+                val s = stats(case, rate, TRUE_ATTITUDE, interval = 0.0)
                 assertTrue(
                     "${case.name}, $rate Hz: path length bias ${s.sError.bias}",
                     abs(s.sError.bias) <= MAX_PATH_BIAS
@@ -565,8 +587,15 @@ class DistanceScenariosTest {
         /** Largest path length bias accepted, in meters. */
         const val MAX_PATH_BIAS = 0.005
 
+        /**
+         * True to print the tables of the documentation, with 20 runs per case. It takes about 15
+         * minutes, so it is off unless the environment variable `DISTANCE_TABLES` is `true`.
+         */
+        val TABLES = System.getenv("DISTANCE_TABLES") == "true"
+        const val TABLES_REASON = "set the environment variable DISTANCE_TABLES=true to print"
+
         /** Number of runs with different noise per case. */
-        const val RUNS = 20
+        val RUNS = if (TABLES) 20 else 5
         val SEEDS = (1L..RUNS.toLong()).toList()
 
         const val REST_SECONDS = 10.0

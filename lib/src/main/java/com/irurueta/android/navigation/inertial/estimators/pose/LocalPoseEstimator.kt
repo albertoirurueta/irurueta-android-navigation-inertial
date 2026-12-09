@@ -351,9 +351,9 @@ class LocalPoseEstimator(
     poseFilterSettings: PoseFilterSettings? = DEFAULT_POSE_FILTER_SETTINGS,
     stationarityDetectorSettings: StationarityDetectorSettings =
         DEFAULT_STATIONARITY_DETECTOR_SETTINGS,
-    val distanceSettings: DistanceSettings? = null,
     @Volatile var poseAvailableListener: OnPoseAvailableListener? = null,
-    @Volatile var accuracyChangedListener: OnAccuracyChangedListener? = null
+    @Volatile var accuracyChangedListener: OnAccuracyChangedListener? = null,
+    val distanceSettings: DistanceSettings? = null
 ) {
     /**
      * Velocity of the device when the estimator starts, in the local navigation frame (NED) and

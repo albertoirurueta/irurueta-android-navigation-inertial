@@ -47,8 +47,8 @@ import java.lang.management.ManagementFactory
  *
  * **Timings are printed, never asserted**: they depend on the machine. The allocation of the
  * processing loop is measured with `com.sun.management.ThreadMXBean` (bytes allocated by the
- * thread while the segment is open, per sample); only a generous bound is asserted, and only
- * when the JVM supports it.
+ * thread while the segment is open, per sample); the excess over the processor without the
+ * feature is asserted to be almost zero, when the JVM supports it.
  */
 @RunWith(RobolectricTestRunner::class)
 class DistanceCostBenchmarkTest {
@@ -80,27 +80,34 @@ class DistanceCostBenchmarkTest {
         val bean = ManagementFactory.getThreadMXBean() as? com.sun.management.ThreadMXBean
         val supported = bean != null && bean.isThreadAllocatedMemorySupported
         val stream = Stream.build()
-        // The absolute figure depends on the environment (a coverage agent instruments the code and
-        // allocates), so the bound is on the excess over the feature-off configuration.
+        // The bound is on the excess over the feature-off configuration. Classes mocked by other
+        // tests of the same JVM stay instrumented by MockK and allocate on every call, so when the
+        // feature-off configuration allocates (the whole suite) the bound is looser. The best run
+        // is used: a real allocation is in every run, while those that the JIT removes are not.
         var baseline = Double.NaN
         for (configuration in CONFIGURATIONS) {
             repeat(WARM_UP_RUNS) { run(configuration, stream) }
-            var worst = 0.0
+            var best = Double.MAX_VALUE
             repeat(RUNS) {
-                worst = maxOf(worst, run(configuration, stream).bytesPerSample)
+                best = minOf(best, run(configuration, stream).bytesPerSample)
             }
             println(
-                "COST|allocation|%s|supported=%s|worst=%.2f bytes/sample".format(
-                    configuration.name, supported, worst
+                "COST|allocation|%s|supported=%s|best=%.2f bytes/sample".format(
+                    configuration.name, supported, best
                 )
             )
             if (baseline.isNaN()) {
-                baseline = worst
+                baseline = best
             }
             if (supported) {
+                val limit = if (baseline <= MAX_BYTES_PER_SAMPLE) {
+                    MAX_BYTES_PER_SAMPLE
+                } else {
+                    MAX_BYTES_PER_SAMPLE_INSTRUMENTED
+                }
                 assertTrue(
-                    "${configuration.name}: $worst bytes per sample (off: $baseline)",
-                    worst <= baseline + MAX_BYTES_PER_SAMPLE
+                    "${configuration.name}: $best bytes per sample (off: $baseline)",
+                    best <= baseline + limit
                 )
             }
         }
@@ -124,7 +131,7 @@ class DistanceCostBenchmarkTest {
                 processor.markDistanceStart()
             }
             val open = i in stream.startIndex until stream.queryIndex
-            val bytesBefore = if (measureBytes && open) bean!!.getThreadAllocatedBytes(threadId) else 0L
+            val bytesBefore = if (measureBytes && open) bean.getThreadAllocatedBytes(threadId) else 0L
             val t0 = System.nanoTime()
             processor.process(
                 stream.attitudes[i], stream.accelerometers[i], stream.gyroscopes[i],
@@ -133,7 +140,7 @@ class DistanceCostBenchmarkTest {
             elapsed += System.nanoTime() - t0
             timedSamples++
             if (measureBytes && open) {
-                bytes += bean!!.getThreadAllocatedBytes(threadId) - bytesBefore
+                bytes += bean.getThreadAllocatedBytes(threadId) - bytesBefore
             }
             if (marks && i == stream.endIndex) {
                 processor.markDistanceEnd()
@@ -196,8 +203,11 @@ class DistanceCostBenchmarkTest {
         const val WARM_UP_RUNS = 3
         const val RUNS = 7
 
-        /** Generous bound of the allocation per sample while the segment is open, in bytes. */
-        const val MAX_BYTES_PER_SAMPLE = 512.0
+        /** Bound of the excess allocation per sample while the segment is open, in bytes. */
+        const val MAX_BYTES_PER_SAMPLE = 16.0
+
+        /** The same bound when the code is instrumented by the mocks of other tests, in bytes. */
+        const val MAX_BYTES_PER_SAMPLE_INSTRUMENTED = 512.0
 
         val CONFIGURATIONS = listOf(
             Configuration("off (distanceSettings = null)", null),
@@ -206,7 +216,7 @@ class DistanceCostBenchmarkTest {
                 DistanceSettings(pathLengthEnabled = false, pathLengthInterval = 0.0)
             ),
             Configuration(
-                "start/end only, interval 0.1 (chord clone counted)",
+                "start/end only, interval 0.1",
                 DistanceSettings(pathLengthEnabled = false)
             ),
             Configuration(

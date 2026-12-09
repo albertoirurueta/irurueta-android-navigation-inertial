@@ -92,7 +92,7 @@ class DistanceSettingsTest {
                 .augmentedColumnCount
         )
         assertEquals(
-            9,
+            6,
             DistanceSettings(pathLengthEnabled = false).augmentedColumnCount
         )
         assertEquals(

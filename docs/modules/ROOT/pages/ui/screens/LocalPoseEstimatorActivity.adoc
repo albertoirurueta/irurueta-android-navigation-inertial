@@ -22,6 +22,9 @@ in the light and dark themes, and the diagnostics and controls are white
 
 == Regions
 
+The text fields and the Measure region scroll together (`readouts`) and end above the controls, so they never overlap
+them; on a small or landscape screen, scroll down to reach the Measure region.
+
 [cols="2,5",options="header"]
 |===
 |Region

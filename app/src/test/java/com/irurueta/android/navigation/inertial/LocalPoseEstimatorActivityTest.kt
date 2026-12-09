@@ -1119,7 +1119,38 @@ class LocalPoseEstimatorActivityTest {
     }
 
     @Test
+    fun readouts_portraitAndLandscape_endAboveTheControlsAndScrollToTheMeasureRegion() {
+        for (size in listOf("+w320dp-h470dp-port", "+w640dp-h360dp-land")) {
+            RuntimeEnvironment.setQualifiers(size)
+            for (state in STATES) {
+                val activity = launchState(state)
+                val readouts = activity.findViewById<View>(R.id.readouts)
+
+                val controls = listOf(
+                    R.id.attitude_source_label, R.id.attitude_source, R.id.use_magnetometer,
+                    R.id.use_calibration, R.id.render_mode_label, R.id.render_mode, R.id.reset
+                ).map { activity.findViewById<View>(it) }.filter { it.visibility == View.VISIBLE }
+                for (control in controls) {
+                    assertTrue("$size, $state", readouts.bottom <= control.top)
+                }
+
+                // every button can be scrolled into the visible area
+                val minimum = MIN_TOUCH_TARGET_DP * activity.resources.displayMetrics.density
+                assertTrue("$size, $state: ${readouts.height}", readouts.height >= minimum)
+                showMeasureRegion(activity)
+                val content = (readouts as ViewGroup).getChildAt(0)
+                val measure = activity.findViewById<View>(R.id.measure_region)
+                assertTrue("$size, $state", measure.bottom <= content.height)
+                assertTrue("$size, $state", readouts.scrollY > 0)
+                calibrationStore().clear()
+            }
+        }
+    }
+
+    @Test
     fun capture_everyStateDirectionAndTheme() {
+        // size of a typical phone, so that the captures of the documentation are legible
+        RuntimeEnvironment.setQualifiers("+w411dp-h891dp-port-hdpi")
         for (state in STATES) {
             for (rtl in listOf(false, true)) {
                 for (dark in listOf(false, true)) {
@@ -1131,6 +1162,11 @@ class LocalPoseEstimatorActivityTest {
                     val visibilities = glViews.map { it.visibility }
                     glViews.forEach { it.visibility = View.INVISIBLE }
 
+                    if (state.startsWith(MEASURE_PREFIX)) {
+                        showMeasureRegion(activity)
+                    }
+                    // end the animations of the radio buttons and switches
+                    activity.window.decorView.jumpDrawablesToCurrentState()
                     val file = UiScreenshots.capture(
                         activity.window.decorView, "screen", "LocalPoseEstimatorActivity", state,
                         if (rtl) "rtl" else "ltr", if (dark) "dark" else "light"
@@ -1198,6 +1234,14 @@ class LocalPoseEstimatorActivityTest {
             (if (rtl) "+ldrtl" else "+ldltr") + (if (dark) "-night" else "-notnight")
         )
         return Robolectric.buildActivity(LocalPoseEstimatorActivity::class.java).setup()
+    }
+
+    /**
+     * Scrolls the readouts so that the measure region is visible.
+     */
+    private fun showMeasureRegion(activity: LocalPoseEstimatorActivity) {
+        val top = activity.findViewById<View>(R.id.measure_region).top
+        activity.findViewById<View>(R.id.readouts).scrollTo(0, top)
     }
 
     /**
@@ -1457,6 +1501,7 @@ class LocalPoseEstimatorActivityTest {
             RELATIVE, ABSOLUTE, STATIONARY, CUBE_MODE, CALIBRATION_AVAILABLE, MEASURE_STARTED,
             MEASURE_RESOLVED, MEASURE_NOT_RESOLVED
         )
+        const val MEASURE_PREFIX = "measure"
         const val MIN_TOUCH_TARGET_DP = 48
         const val START_NANOS = 1_000_000_000L
         const val SECOND_NANOS = 1_000_000_000L

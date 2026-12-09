@@ -103,11 +103,9 @@ data class DistanceSettings(
 
     /**
      * Number of columns that the augmentation adds to the filter covariance: 6 for the start and
-     * end clones when [straightLineEnabled], 3 for the rolling clone when [isChordMode] and 1
-     * for the path length state when [pathLengthEnabled]. Zero when [needsAugmentation] is false.
-     *
-     * Note that the chord clone is counted whenever [isChordMode], as in the specification of
-     * the settings, even if [pathLengthEnabled] is false.
+     * end clones when [straightLineEnabled], 1 for the path length state when [pathLengthEnabled]
+     * and, in that case, 3 more for the rolling clone when [isChordMode]. Zero when
+     * [needsAugmentation] is false.
      */
     val augmentedColumnCount: Int
         get() {
@@ -118,7 +116,7 @@ data class DistanceSettings(
             if (straightLineEnabled) {
                 count += START_END_COLUMNS
             }
-            if (isChordMode) {
+            if (pathLengthEnabled && isChordMode) {
                 count += CHORD_COLUMNS
             }
             if (pathLengthEnabled) {

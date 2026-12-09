@@ -160,39 +160,6 @@ class DistanceMathTest {
         }
     }
 
-    @Test
-    fun displacementCovariance_combinesBlocks() {
-        val p = diag(1.0, 2.0, 3.0)
-        val sigma = diag(0.5, 0.5, 0.5)
-        val c = doubleArrayOf(0.1, 0.2, 0.0, 0.0, 0.1, 0.0, 0.3, 0.0, 0.1)
-        val result = DoubleArray(9)
-
-        DistanceMath.displacementCovariance(p, c, sigma, result)
-
-        assertEquals(1.5 - 0.2, result[0], 1e-12)
-        assertEquals(2.5 - 0.2, result[4], 1e-12)
-        assertEquals(3.5 - 0.2, result[8], 1e-12)
-        assertEquals(-0.2, result[1], 1e-12)
-        assertEquals(-0.2, result[3], 1e-12)
-        assertEquals(-0.3, result[2], 1e-12)
-        assertEquals(-0.3, result[6], 1e-12)
-        assertEquals(0.0, result[5], 1e-12)
-        assertEquals(0.0, result[7], 1e-12)
-        assertThrows(IllegalArgumentException::class.java) {
-            DistanceMath.displacementCovariance(p, c, sigma, DoubleArray(8))
-        }
-    }
-
-    @Test
-    fun displacementCovariance_fullyCorrelatedStartCancels() {
-        val p = diag(1.0, 1.0, 1.0)
-        val result = DoubleArray(9)
-
-        DistanceMath.displacementCovariance(p, p, p, result)
-
-        assertTrue(result.all { it == 0.0 })
-    }
-
     private fun diag(a: Double, b: Double, c: Double): DoubleArray {
         return doubleArrayOf(a, 0.0, 0.0, 0.0, b, 0.0, 0.0, 0.0, c)
     }

@@ -651,7 +651,7 @@ class PoseErrorStateKalmanFilter(
      * @throws IllegalArgumentException if [slot] is not in 0 to 3 or [positionEstimate] is not
      * `null` and does not have 3 elements.
      */
-    fun markClone(slot: Int, positionEstimate: DoubleArray? = null): Boolean {
+    internal fun markClone(slot: Int, positionEstimate: DoubleArray? = null): Boolean {
         require(slot in FilterAugmentation.START..FilterAugmentation.PATH) {
             "slot must be in 0..3"
         }
@@ -669,7 +669,7 @@ class PoseErrorStateKalmanFilter(
      * [FilterAugmentation.ROLLING] or [FilterAugmentation.PATH] (0 to 3).
      * @throws IllegalArgumentException if [slot] is not in 0 to 3.
      */
-    fun releaseClone(slot: Int) {
+    internal fun releaseClone(slot: Int) {
         require(slot in FilterAugmentation.START..FilterAugmentation.PATH) {
             "slot must be in 0..3"
         }
@@ -688,7 +688,7 @@ class PoseErrorStateKalmanFilter(
      * path or rolling slots are not active.
      * @throws IllegalArgumentException if [direction] has fewer than 3 elements.
      */
-    fun addPathChord(direction: DoubleArray): Boolean {
+    internal fun addPathChord(direction: DoubleArray): Boolean {
         return augmentation?.applyPathChord(p, direction) ?: false
     }
 
@@ -701,7 +701,7 @@ class PoseErrorStateKalmanFilter(
      * (after [reset]) or the start clone is not active; [result] is then untouched.
      * @throws IllegalArgumentException if [result] does not have 9 elements.
      */
-    fun getDisplacementCovariance(result: DoubleArray): Boolean {
+    internal fun getDisplacementCovariance(result: DoubleArray): Boolean {
         require(result.size == MEASUREMENT_SIZE * MEASUREMENT_SIZE) {
             "result must have 9 elements"
         }
@@ -714,7 +714,7 @@ class PoseErrorStateKalmanFilter(
      * @return the variance in m², or `NaN` when there is no augmentation, the path state is not
      * active or the augmentation is not valid.
      */
-    fun getAugmentedVariance(): Double = augmentation?.getPathVariance() ?: Double.NaN
+    internal fun getAugmentedVariance(): Double = augmentation?.getPathVariance() ?: Double.NaN
 
     /**
      * Copies the transition matrix `Φ` built by the last propagation that had a non-zero

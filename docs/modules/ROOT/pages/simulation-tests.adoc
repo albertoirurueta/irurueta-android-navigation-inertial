@@ -246,7 +246,8 @@ xref:stationarity-zero-updates.adoc#drift[Measured drift (simulation)].
 straight move, an L, a 90 degree arc, an out and back and a long rest after the end mark, with the true, Kalman and
 complementary attitude, 20 seeds, `TYPICAL_PHONE` errors, 50, 200 and 500 Hz; the naive margins (`P11 + P22`, `P22`)
 next to the cloned one; the tremor scenario for `pathLengthInterval` 0, 0.05, 0.1 and 0.5 s; and the sweep of the
-defaults (`minimumSpeed`, `pathLengthInterval`). Prints `DISTANCE` lines.
+defaults (`minimumSpeed`, `pathLengthInterval`). The tables (`DISTANCE` lines) and the 20 seeds
+need the environment variable `DISTANCE_TABLES=true` (about 15 minutes); otherwise 5 seeds and only the assertions.
 |Share of runs inside the 95% margin of the distance, of the path length and of the displacement ellipsoid, and the bias
 of the path length. The complementary source (error 0.24 to 0.42 m, tilt read from linear acceleration) and the Kalman
 source on the longer curved paths (path length short by up to 7.7 cm) are `@Ignore`d known limits that assert the correct

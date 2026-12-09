@@ -34,7 +34,7 @@ import kotlin.math.sqrt
  * Matrices are 3x3, row-major, in `DoubleArray`s of at least 9 elements. The object is stateless
  * and thread safe.
  *
- * @see "Distance estimation page (distance-estimation.adoc), added by Task 13, of the documentation site."
+ * @see "Distance and path length" page (distance-estimation.adoc) of the documentation site.
  */
 object DistanceMath {
 
@@ -120,40 +120,6 @@ object DistanceMath {
     fun biasCorrected(distance: Double, covariance: DoubleArray, horizontal: Boolean = false): Double {
         require(covariance.size >= 9)
         return sqrt(max(distance * distance - trace(covariance, if (horizontal) 2 else 3), 0.0))
-    }
-
-    /**
-     * Computes the covariance of a displacement from the current position to the start position:
-     * `Σ_Δ = P_pp + Σ_SS − C_p − C_pᵀ`, where `P_pp` is the covariance of the current position,
-     * `Σ_SS` that of the cloned start and `C_p` their cross-covariance. The result is symmetric;
-     * arrays may alias.
-     *
-     * @param pCurrent 3x3 row-major covariance of the current position.
-     * @param cStart 3x3 row-major cross-covariance between the current position and the start.
-     * @param sigmaStart 3x3 row-major covariance of the start.
-     * @param result 3x3 row-major array where the covariance is stored.
-     * @throws IllegalArgumentException if an array has fewer than 9 elements.
-     */
-    @Throws(IllegalArgumentException::class)
-    fun displacementCovariance(
-        pCurrent: DoubleArray,
-        cStart: DoubleArray,
-        sigmaStart: DoubleArray,
-        result: DoubleArray
-    ) {
-        require(
-            pCurrent.size >= 9 && cStart.size >= 9 && sigmaStart.size >= 9 && result.size >= 9
-        )
-        for (i in 0 until 3) {
-            for (j in i until 3) {
-                val ij = i * 3 + j
-                val ji = j * 3 + i
-                val value = pCurrent[ij] + sigmaStart[ij] - cStart[ij] - cStart[ji]
-                val mirror = pCurrent[ji] + sigmaStart[ji] - cStart[ji] - cStart[ij]
-                result[ij] = 0.5 * (value + mirror)
-                result[ji] = result[ij]
-            }
-        }
     }
 
     /**

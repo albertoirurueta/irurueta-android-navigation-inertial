@@ -1448,7 +1448,7 @@ class LocalPoseProcessor(
         val pathActive = settings != null && settings.pathLengthEnabled &&
                 segmentStarted && !segmentEnded
         if (pathActive && settings != null && !settings.isChordMode) {
-            integrateSpeed(dt, drift?.filter, settings)
+            integrateSpeed(dt, settings)
         } else {
             pathStepActive = false
         }
@@ -1750,32 +1750,20 @@ class LocalPoseProcessor(
      * Adds the path length travelled during the sample in the velocity mode (trapezoidal rule on
      * the rectified speed) and prepares the row `g = [0, τ uᵀ, 0, 0, 0]` of the path state for
      * the covariance propagation of the sample. A speed below [DistanceSettings.minimumSpeed]
-     * counts as zero, and the path does not grow while the previous sample was stationary. With a
-     * filter the speed is also reduced by the variance of the velocity,
-     * `sqrt(max(‖v‖² − tr P_vv, 0))`.
+     * counts as zero, and the path does not grow while the previous sample was stationary.
+     *
+     * The speed is not reduced by the variance of the velocity: that variance is larger than the
+     * error it stands for, so subtracting it removes real movement.
      *
      * @param dt interval since the previous sample in seconds.
-     * @param filter filter of the processor, or `null` without filter.
      * @param settings distance settings.
      */
     private fun integrateSpeed(
         dt: Double,
-        filter: PoseErrorStateKalmanFilter?,
         settings: DistanceSettings
     ) {
-        val speedSquared = vn * vn + ve * ve + vd * vd
-        var effective = speedSquared
-        if (filter != null) {
-            val velocity = PoseErrorStateKalmanFilter.VELOCITY_INDEX
-            for (i in 0 until COMPONENTS) {
-                effective -= filter.getCovarianceAt(velocity + i, velocity + i)
-            }
-        }
-        val speed = sqrt(speedSquared)
-        var rectified = sqrt(maxOf(effective, 0.0))
-        if (isStationary || rectified < settings.minimumSpeed) {
-            rectified = 0.0
-        }
+        val speed = sqrt(vn * vn + ve * ve + vd * vd)
+        val rectified = if (isStationary || speed < settings.minimumSpeed) 0.0 else speed
         val scale = if (speed > 0.0) rectified / speed else 0.0
         val horizontal = sqrt(vn * vn + ve * ve) * scale
 

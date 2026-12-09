@@ -58,7 +58,7 @@ enum class DistanceKind {
  * are not thread safe.
  *
  * @see DistanceMath
- * @see "Distance estimation page (distance-estimation.adoc), added by Task 13, of the documentation site."
+ * @see "Distance and path length" page (distance-estimation.adoc) of the documentation site.
  */
 class DistanceEstimate {
 
