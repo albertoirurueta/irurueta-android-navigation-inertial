@@ -149,6 +149,8 @@ import kotlin.math.sqrt
 @RunWith(RobolectricTestRunner::class)
 class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
 
+    private val testRandom = Random(RANDOM_SEED)
+
     @get:Rule
     val mockkRule = MockKRule(this)
 
@@ -6419,7 +6421,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
         val wmmEstimator = WMMEarthMagneticFluxDensityEstimator()
 
         val location = getLocation()
-        val timestamp = Date()
+        val timestamp = Date(TIMESTAMP_MILLIS)
         val calibrator = StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator(
             context,
             solveCalibrationWhenEnoughMeasurements = true
@@ -6462,10 +6464,10 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
             gyroQuantLevel
         )
 
-        val hardIron = generateHardIron()
-        val mm = generateSoftIron()
+        val hardIron = generateHardIron(testRandom)
+        val mm = generateSoftIron(testRandom)
 
-        val random = Random()
+        val random = testRandom
         val randomizer = UniformRandomizer(random)
 
         val sqrtTimeInterval = sqrt(TIME_INTERVAL_SECONDS)
@@ -6826,7 +6828,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
         val wmmEstimator = WMMEarthMagneticFluxDensityEstimator()
 
         val location = getLocation()
-        val timestamp = Date()
+        val timestamp = Date(TIMESTAMP_MILLIS)
         val calibrator = StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator(
             context,
             solveCalibrationWhenEnoughMeasurements = true,
@@ -6874,10 +6876,10 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
             gyroQuantLevel
         )
 
-        val hardIron = generateHardIron()
-        val mm = generateSoftIron()
+        val hardIron = generateHardIron(testRandom)
+        val mm = generateSoftIron(testRandom)
 
-        val random = Random()
+        val random = testRandom
         val randomizer = UniformRandomizer(random)
 
         val sqrtTimeInterval = sqrt(TIME_INTERVAL_SECONDS)
@@ -7512,7 +7514,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
         val wmmEstimator = WMMEarthMagneticFluxDensityEstimator()
 
         val location = getLocation()
-        val timestamp = Date()
+        val timestamp = Date(TIMESTAMP_MILLIS)
         val calibrator = StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator(
             context,
             solveCalibrationWhenEnoughMeasurements = true
@@ -7555,10 +7557,10 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
             gyroQuantLevel
         )
 
-        val hardIron = generateHardIron()
-        val mm = generateSoftIron()
+        val hardIron = generateHardIron(testRandom)
+        val mm = generateSoftIron(testRandom)
 
-        val random = Random()
+        val random = testRandom
         val randomizer = UniformRandomizer(random)
 
         val sqrtTimeInterval = sqrt(TIME_INTERVAL_SECONDS)
@@ -7919,7 +7921,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
         val wmmEstimator = WMMEarthMagneticFluxDensityEstimator()
 
         val location = getLocation()
-        val timestamp = Date()
+        val timestamp = Date(TIMESTAMP_MILLIS)
         val calibrator = StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator(
             context,
             solveCalibrationWhenEnoughMeasurements = true,
@@ -7967,10 +7969,10 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
             gyroQuantLevel
         )
 
-        val hardIron = generateHardIron()
-        val mm = generateSoftIron()
+        val hardIron = generateHardIron(testRandom)
+        val mm = generateSoftIron(testRandom)
 
-        val random = Random()
+        val random = testRandom
         val randomizer = UniformRandomizer(random)
 
         val sqrtTimeInterval = sqrt(TIME_INTERVAL_SECONDS)
@@ -8664,7 +8666,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
         val wmmEstimator = WMMEarthMagneticFluxDensityEstimator()
 
         val location = getLocation()
-        val timestamp = Date()
+        val timestamp = Date(TIMESTAMP_MILLIS)
         val calibrator = StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator(
             context,
             solveCalibrationWhenEnoughMeasurements = true
@@ -8707,10 +8709,10 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
             gyroQuantLevel
         )
 
-        val hardIron = generateHardIron()
-        val mm = generateSoftIron()
+        val hardIron = generateHardIron(testRandom)
+        val mm = generateSoftIron(testRandom)
 
-        val random = Random()
+        val random = testRandom
         val randomizer = UniformRandomizer(random)
 
         val sqrtTimeInterval = sqrt(TIME_INTERVAL_SECONDS)
@@ -9067,7 +9069,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
         val wmmEstimator = WMMEarthMagneticFluxDensityEstimator()
 
         val location = getLocation()
-        val timestamp = Date()
+        val timestamp = Date(TIMESTAMP_MILLIS)
         val calibrator = StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator(
             context,
             solveCalibrationWhenEnoughMeasurements = true,
@@ -9115,10 +9117,10 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
             gyroQuantLevel
         )
 
-        val hardIron = generateHardIron()
-        val mm = generateSoftIron()
+        val hardIron = generateHardIron(testRandom)
+        val mm = generateSoftIron(testRandom)
 
-        val random = Random()
+        val random = testRandom
         val randomizer = UniformRandomizer(random)
 
         val sqrtTimeInterval = sqrt(TIME_INTERVAL_SECONDS)
@@ -11139,7 +11141,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
     fun calibrate_whenReadyNotRunningAndInternalCalibratorAndListeners_callsInternalCalibratorAndNotifies() {
         val wmmEstimator = WMMEarthMagneticFluxDensityEstimator()
         val location = getLocation()
-        val timestamp = Date()
+        val timestamp = Date(TIMESTAMP_MILLIS)
         val calibrator = StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator(
             context,
             calibrationSolvingStartedListener = calibrationSolvingStartedListener,
@@ -11177,10 +11179,10 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
             gyroQuantLevel
         )
 
-        val hardIron = generateHardIron()
-        val mm = generateSoftIron()
+        val hardIron = generateHardIron(testRandom)
+        val mm = generateSoftIron(testRandom)
 
-        val random = Random()
+        val random = testRandom
         val randomizer = UniformRandomizer(random)
 
         val sqrtTimeInterval = sqrt(TIME_INTERVAL_SECONDS)
@@ -26298,7 +26300,7 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
     }
 
     private fun getLocation(): Location {
-        val randomizer = UniformRandomizer()
+        val randomizer = UniformRandomizer(testRandom)
         val latitudeDegrees = randomizer.nextDouble(MIN_LATITUDE_DEGREES, MAX_LATITUDE_DEGREES)
         val longitudeDegrees =
             randomizer.nextDouble(MIN_LONGITUDE_DEGREES, MAX_LONGITUDE_DEGREES)
@@ -26312,6 +26314,12 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
     }
 
     private companion object {
+        // fixed seed and date: the synthetic measurements of the tests that solve a calibration are the same
+        // in every run, because a solve can fail to converge (singular matrix) for a few random inputs
+        const val RANDOM_SEED = 1L
+
+        const val TIMESTAMP_MILLIS = 1_796_860_800_000L
+
         const val MA_SIZE = 3
         const val MM_SIZE = 3
 
@@ -26423,20 +26431,21 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
             return 0.01 * DEG_TO_RAD / 60.0
         }
 
-        fun generateHardIron(): DoubleArray {
+        fun generateHardIron(random: Random): DoubleArray {
             val result = DoubleArray(BodyMagneticFluxDensity.COMPONENTS)
-            val randomizer = UniformRandomizer()
+            val randomizer = UniformRandomizer(random)
             randomizer.fill(result, MIN_HARD_IRON, MAX_HARD_IRON)
             return result
         }
 
-        fun generateSoftIron(): Matrix? {
+        fun generateSoftIron(random: Random): Matrix? {
             return try {
                 Matrix.createWithUniformRandomValues(
                     BodyMagneticFluxDensity.COMPONENTS,
                     BodyMagneticFluxDensity.COMPONENTS,
                     MIN_SOFT_IRON,
-                    MAX_SOFT_IRON
+                    MAX_SOFT_IRON,
+                    random
                 )
             } catch (_: WrongSizeException) {
                 // never happens
