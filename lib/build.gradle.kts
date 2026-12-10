@@ -14,7 +14,7 @@ plugins {
     alias(libs.plugins.publish)
 }
 
-val libraryVersion = "1.1.0-SNAPSHOT"
+val libraryVersion = "1.1.0"
 
 android {
     namespace = "com.irurueta.android.navigation.inertial"

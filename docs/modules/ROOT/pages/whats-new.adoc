@@ -1,0 +1,24 @@
+= What's new
+
+NOTE: This documentation was generated with the assistance of AI. Please report any inaccuracies.
+
+== 1.1.0
+
+First published version. It is experimental: the accuracy of its estimators has been measured in simulation only, see
+xref:performance-and-limits.adoc[Measured performance and limits].
+
+* ✨ Sensor collectors for a single sensor or for several synchronized ones, delivering on a background thread. See
+xref:sensor-collectors.adoc[Sensor collectors].
+* ✨ Attitude (3DoF): leveling, geomagnetic and gyroscope attitude, one complementary filter and one error-state Kalman
+filter. See xref:attitude-estimators.adoc[Attitude estimators].
+* ✨ Pose (6DoF): `LocalPoseEstimator`, with a 15-state error-state Kalman filter that bounds drift with zero-velocity
+updates while the device is at rest. It can also run without a magnetometer. See xref:pose-estimators.adoc[Pose estimators].
+* ✨ Covariances and error margins of attitude and position. See xref:uncertainty.adoc[Uncertainty].
+* ✨ Distance and path length between two marked points, with their error. See
+xref:distance-estimation.adoc[Distance and path length].
+* ✨ Accelerometer, gyroscope and magnetometer calibration, with results that can be saved and applied to the estimators.
+See xref:calibration.adoc[Calibration].
+* ♻️ Code built from earlier sources of the repository must be adapted: see xref:migration.adoc[Migration].
+
+The complete list of changes is in the
+https://github.com/albertoirurueta/irurueta-android-navigation-inertial/blob/main/CHANGELOG.md[changelog].
