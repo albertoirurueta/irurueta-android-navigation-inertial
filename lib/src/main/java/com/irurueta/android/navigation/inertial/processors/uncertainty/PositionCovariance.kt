@@ -91,6 +91,24 @@ class PositionCovariance {
     }
 
     /**
+     * Copies a 3x3 covariance and sets its frame.
+     *
+     * @param source covariance to be copied.
+     * @param frame frame of the covariance axes.
+     * @throws IllegalArgumentException if [source] is not 3x3.
+     */
+    @Throws(IllegalArgumentException::class)
+    fun set(source: Matrix, frame: PositionFrame) {
+        require(source.rows == 3 && source.columns == 3)
+        for (i in 0 until 3) {
+            for (j in 0 until 3) {
+                covariance[i * 3 + j] = source.getElementAt(i, j)
+            }
+        }
+        this.frame = frame
+    }
+
+    /**
      * Copies this instance into [result].
      *
      * @param result instance where data is copied to.

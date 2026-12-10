@@ -171,6 +171,14 @@ before changing an area.
     filter models only white magnetometer noise), not for pitch under rotation, and not for the position with the
     complementary attitude (the 0.27 to 0.30 m error is not in the covariance); a share of 1.000 shows only that the
     region is not over-confident. The confidence level of Android's heading accuracy is undocumented.
+  - the distance and the path length between two marked points (#53, `processors.distance`, optional `DistanceSettings`
+    of `LocalPoseProcessor` and `LocalPoseEstimator`, off by default) come from the same filter augmented with clones of
+    the position at the marks and a path-length state (`FilterAugmentation`, up to 10 columns). In simulation with the true
+    or the Kalman attitude, a 0.5 m move has an error of 1 to 5 mm with covering margins that are 3 to 4 times tighter than
+    two independent position variances, and no drift in 60 s of rest after the end mark; it costs 4 to 24% of a processor
+    step (none when off). Known limits: the complementary source (0.24 to 0.42 m, not in the covariance) and the Kalman source
+    on a 3 s arc (2.5 to 6 cm short: it takes acceleration as tilt), fixed in simulation by the opt-in
+    `LocalPoseEstimator.maxTiltCorrectionPauseSeconds` (about 1 cm, inside of the margin). The default `minimumSpeed` is 0.01 m/s. Not measured on a device (the sample app has a Measure region for it).
 
   The filter is to be replaced by the upstream one (#35). The device figures of #17 are still
   to be measured (slot in `docs/modules/ROOT/pages/stationarity-zero-updates.adoc`).

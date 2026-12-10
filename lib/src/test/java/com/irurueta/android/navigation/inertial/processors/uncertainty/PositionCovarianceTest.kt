@@ -18,6 +18,7 @@ package com.irurueta.android.navigation.inertial.processors.uncertainty
 
 import com.irurueta.algebra.Matrix
 import com.irurueta.geometry.InhomogeneousPoint2D
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -55,6 +56,21 @@ class PositionCovarianceTest {
         assertEquals(PositionFrame.ECEF, result.frame)
         assertThrows(IllegalArgumentException::class.java) {
             covariance.set(DoubleArray(8), PositionFrame.POSE)
+        }
+    }
+
+    @Test
+    fun set_fromMatrix_copiesCovarianceAndChecksSize() {
+        val source = Matrix(3, 3)
+        source.fromArray(DoubleArray(9) { it.toDouble() }, false)
+        val covariance = PositionCovariance()
+
+        covariance.set(source, PositionFrame.ECEF)
+
+        assertArrayEquals(DoubleArray(9) { it.toDouble() }, covariance.covariance, 0.0)
+        assertEquals(PositionFrame.ECEF, covariance.frame)
+        assertThrows(IllegalArgumentException::class.java) {
+            covariance.set(Matrix(3, 2), PositionFrame.ECEF)
         }
     }
 

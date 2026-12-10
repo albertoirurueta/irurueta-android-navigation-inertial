@@ -76,4 +76,30 @@ class ConfidenceFactorTest {
         assertThrows(IllegalArgumentException::class.java) { ConfidenceFactor.joint(0.95, 0) }
         assertThrows(IllegalArgumentException::class.java) { ConfidenceFactor.joint(Double.NaN, 2) }
     }
+
+    @Test
+    fun perAxisConfidence_returnsExpectedProbabilities() {
+        assertEquals(0.0, ConfidenceFactor.perAxisConfidence(0.0), 0.0)
+        assertEquals(0.6826894921370859, ConfidenceFactor.perAxisConfidence(1.0), 1e-9)
+        assertEquals(0.9544997361036416, ConfidenceFactor.perAxisConfidence(2.0), 1e-9)
+        assertEquals(0.95, ConfidenceFactor.perAxisConfidence(ConfidenceFactor.perAxis(0.95)), 1e-8)
+    }
+
+    @Test
+    fun jointConfidence_isTheInverseOfJoint() {
+        for (n in 1..5) {
+            for (c in doubleArrayOf(0.1, 0.5, 0.9, 0.95, 0.99)) {
+                assertEquals(c, ConfidenceFactor.jointConfidence(ConfidenceFactor.joint(c, n), n), 1e-8)
+            }
+        }
+    }
+
+    @Test
+    fun confidence_invalidArguments_throw() {
+        for (k in doubleArrayOf(-0.1, Double.NaN, Double.POSITIVE_INFINITY)) {
+            assertThrows(IllegalArgumentException::class.java) { ConfidenceFactor.perAxisConfidence(k) }
+            assertThrows(IllegalArgumentException::class.java) { ConfidenceFactor.jointConfidence(k, 2) }
+        }
+        assertThrows(IllegalArgumentException::class.java) { ConfidenceFactor.jointConfidence(1.0, 0) }
+    }
 }

@@ -39,8 +39,11 @@ import com.irurueta.android.navigation.inertial.collectors.measurements.SensorTy
 import com.irurueta.android.navigation.inertial.processors.attitude.AttitudeProcessor
 import com.irurueta.android.navigation.inertial.processors.attitude.ComplementaryAttitudeProcessor
 import com.irurueta.android.navigation.inertial.processors.attitude.KalmanAbsoluteAttitudeProcessor
+import com.irurueta.android.navigation.inertial.processors.distance.DistanceEstimate
+import com.irurueta.android.navigation.inertial.processors.distance.DistanceSettings
 import com.irurueta.android.navigation.inertial.processors.pose.LocalPoseProcessor
 import com.irurueta.android.navigation.inertial.processors.pose.PoseFilterSettings
+import com.irurueta.android.navigation.inertial.processors.pose.TiltCorrectionPause
 import com.irurueta.android.navigation.inertial.processors.pose.zupt.StationarityDetector
 import com.irurueta.android.navigation.inertial.processors.pose.zupt.StationarityDetectorSettings
 import com.irurueta.android.navigation.inertial.processors.uncertainty.AttitudeCovariance
@@ -64,6 +67,9 @@ import kotlin.math.sin
  * can tell settings the caller did not give from settings the caller gave with default values.
  */
 private val DEFAULT_POSE_FILTER_SETTINGS = PoseFilterSettings()
+
+/** Conversion factor from nanoseconds to seconds. */
+private const val NANOS_TO_SECONDS = 1e-9
 
 /**
  * Default stationarity detector settings of [LocalPoseEstimator]. A single instance, for the same
@@ -306,6 +312,10 @@ private val DEFAULT_STATIONARITY_DETECTOR_SETTINGS = StationarityDetectorSetting
  * at rest (window length, thresholds as multiples of the sensor noise, hysteresis). Only used
  * when [poseFilterSettings] is not `null`. When they carry neither a gravity norm nor a location
  * and [initialLocation] is given, a copy of that location is added to them.
+ * @property distanceSettings settings of the estimation of the straight-line distance and the
+ * path length between two marks (see [markDistanceStart], [markDistanceEnd] and [getDistance]),
+ * or `null` (default) to not estimate them, with no cost per sample. It is passed to the pose
+ * processor, which needs the drift filter ([poseFilterSettings]) for the variances.
  * @property poseAvailableListener listener notified when a new pose is available.
  * @property accuracyChangedListener listener notified when the accuracy of a sensor changes.
  * @throws IllegalArgumentException if [attitudeSource] is [AttitudeSource.COMPLEMENTARY] and
@@ -343,7 +353,8 @@ class LocalPoseEstimator(
     stationarityDetectorSettings: StationarityDetectorSettings =
         DEFAULT_STATIONARITY_DETECTOR_SETTINGS,
     @Volatile var poseAvailableListener: OnPoseAvailableListener? = null,
-    @Volatile var accuracyChangedListener: OnAccuracyChangedListener? = null
+    @Volatile var accuracyChangedListener: OnAccuracyChangedListener? = null,
+    val distanceSettings: DistanceSettings? = null
 ) {
     /**
      * Velocity of the device when the estimator starts, in the local navigation frame (NED) and
@@ -448,6 +459,15 @@ class LocalPoseEstimator(
     var uncertaintyListener: OnUncertaintyAvailableListener? = null
 
     /**
+     * Listener notified right after [uncertaintyListener] with the distance and the path length of
+     * the current segment (see [markDistanceStart]), or `null` (default) to not be notified. It
+     * is notified at most every [DistanceSettings.updateInterval] seconds, only while a segment is
+     * started and until [clearDistance] or a restart.
+     */
+    @Volatile
+    var distanceListener: OnDistanceAvailableListener? = null
+
+    /**
      * Indicates whether the covariance of the attitude must be estimated (default `false`). It
      * is only available with [AttitudeSource.KALMAN], the other sources have no statistical model
      * for the attitude (the rotation vector one only reports [headingAccuracy]). It adds no work
@@ -487,6 +507,30 @@ class LocalPoseEstimator(
                 cachedErrorMarginFactor3d = joint3d
                 field = value
             }
+        }
+
+    /**
+     * Longest time, in seconds, during which the Kalman attitude filter stops correcting the tilt
+     * with the accelerometer while the device moves after a rest. Zero (default) never stops it.
+     *
+     * The filter takes part of the acceleration of a move as tilt, and gravity then leaks into the
+     * position. With a value of about 5 s the tilt of a short move is given by the gyroscope and
+     * its estimated bias instead. In simulation, an arc of 0.8 m in 3 s goes from a distance error
+     * of 2.5 to 6 cm, outside of its margin, to about 1 cm, inside. If the device does not rest
+     * again within this time the correction is resumed, because the gyroscope drifts.
+     *
+     * It only has effect with [AttitudeSource.KALMAN] and when [isFilterEnabled] is `true` (the
+     * rest is detected by the drift filter). It has not been validated on a device. It can be
+     * changed at any time.
+     *
+     * @throws IllegalArgumentException if the value is negative or not finite.
+     */
+    @Volatile
+    var maxTiltCorrectionPauseSeconds: Double = 0.0
+        @Throws(IllegalArgumentException::class)
+        set(value) {
+            require(value >= 0.0 && value.isFinite())
+            field = value
         }
 
     /**
@@ -626,6 +670,17 @@ class LocalPoseEstimator(
     private val attitudeCovariance = AttitudeCovariance()
 
     /**
+     * Instance reused to deliver the distance to [distanceListener].
+     */
+    private val distanceEstimate = DistanceEstimate()
+
+    /**
+     * Timestamp of the last notification to [distanceListener], or [Long.MIN_VALUE] when none was
+     * made for the current segment. Guarded by [lock].
+     */
+    private var lastDistanceNotification = Long.MIN_VALUE
+
+    /**
      * Instance reused to deliver the position covariance to [uncertaintyListener] and to derive
      * position margins.
      */
@@ -736,6 +791,12 @@ class LocalPoseEstimator(
         }
 
     /**
+     * Decides when the tilt correction of [kalmanProcessor] is paused, see
+     * [maxTiltCorrectionPauseSeconds]. Guarded by [lock].
+     */
+    private val tiltCorrectionPause = TiltCorrectionPause()
+
+    /**
      * Collector of the Android rotation vector (the game rotation vector when [useMagnetometer] is
      * `false`), the accelerometer and the gyroscope. Only created for
      * [AttitudeSource.ROTATION_VECTOR].
@@ -829,6 +890,53 @@ class LocalPoseEstimator(
             ?: fusedCollector?.start(startTimestamp)
             ?: fusedWithoutMagnetometerCollector?.start(startTimestamp) ?: false
         return running
+    }
+
+    /**
+     * Marks the last processed sample as the start of a segment whose distance and path length are
+     * estimated (see [getDistance]). A segment that is already open is restarted. Does nothing
+     * (returns `false`) without [distanceSettings] or before the first sample.
+     *
+     * @return `true` when the start was marked, `false` otherwise.
+     */
+    fun markDistanceStart(): Boolean {
+        return synchronized(lock) {
+            lastDistanceNotification = Long.MIN_VALUE
+            poseProcessor.markDistanceStart()
+        }
+    }
+
+    /**
+     * Marks the last processed sample as the end of the segment. The values stay available through
+     * [getDistance] until [clearDistance] or a restart.
+     *
+     * @return `true` when the end was marked, `false` when there is no distance estimation, the
+     * start was not marked or the end is already marked.
+     */
+    fun markDistanceEnd(): Boolean {
+        return synchronized(lock) { poseProcessor.markDistanceEnd() }
+    }
+
+    /**
+     * Discards the segment (marks, path length and cloned states). Does nothing when there is no
+     * segment.
+     */
+    fun clearDistance() {
+        synchronized(lock) { poseProcessor.clearDistance() }
+    }
+
+    /**
+     * Gets the distance and the path length of the segment between the marks (or up to the current
+     * position while the end is not marked), with their variances. It can be called from any
+     * thread and sees the state of a complete sample.
+     *
+     * @param result instance where the estimate is stored.
+     * @return `true` when [result] was filled, `false` when there is no distance estimation or no
+     * start mark ([result] is untouched).
+     * @see LocalPoseProcessor.getDistance
+     */
+    fun getDistance(result: DistanceEstimate): Boolean {
+        return synchronized(lock) { poseProcessor.getDistance(result) }
     }
 
     /**
@@ -1092,7 +1200,7 @@ class LocalPoseEstimator(
      * @param velocity velocity of the device when the estimator starts, in NED and m/s.
      * @param filterSettings settings of the drift filter, or `null` to disable it.
      * @param detectorSettings settings of the stationarity detector.
-     * @return a new pose processor.
+     * @return a new pose processor, with [distanceSettings].
      */
     private fun createPoseProcessor(
         location: Location?,
@@ -1112,7 +1220,8 @@ class LocalPoseEstimator(
             location,
             velocity,
             filterSettings = filterSettings,
-            stationarityDetectorSettings = settings
+            stationarityDetectorSettings = settings,
+            distanceSettings = distanceSettings
         )
     }
 
@@ -1170,9 +1279,11 @@ class LocalPoseEstimator(
     private fun reset() {
         synchronized(lock) {
             poseProcessor.reset()
+            lastDistanceNotification = Long.MIN_VALUE
             headingAccuracy = null
             complementaryProcessor?.reset()
             kalmanProcessor?.reset()
+            tiltCorrectionPause.reset()
         }
     }
 
@@ -1276,6 +1387,14 @@ class LocalPoseEstimator(
         synchronized(lock) {
             val complementary = complementaryProcessor
             val kalman = kalmanProcessor
+            if (kalman != null) {
+                // isStationary is that of the previous sample
+                kalman.isAccelerometerCorrectionEnabled = !tiltCorrectionPause.update(
+                    poseProcessor.isStationary,
+                    timestamp,
+                    maxTiltCorrectionPauseSeconds
+                )
+            }
             val attitude = when {
                 complementary != null && updateComplementary(complementary) ->
                     complementary.fusedAttitude
@@ -1321,6 +1440,29 @@ class LocalPoseEstimator(
                 poseProcessor.poseTransformation
             )
             notifyUncertainty(timestamp)
+            notifyDistance(timestamp)
+        }
+    }
+
+    /**
+     * Notifies the distance of the current segment, when a listener is set, a segment is started
+     * and at least [DistanceSettings.updateInterval] seconds have passed since the last
+     * notification.
+     *
+     * @param timestamp time of the sample in nanoseconds.
+     */
+    private fun notifyDistance(timestamp: Long) {
+        val listener = distanceListener ?: return
+        val settings = distanceSettings ?: return
+        val last = lastDistanceNotification
+        if (last != Long.MIN_VALUE &&
+            (timestamp - last) * NANOS_TO_SECONDS < settings.updateInterval
+        ) {
+            return
+        }
+        if (poseProcessor.getDistance(distanceEstimate)) {
+            lastDistanceNotification = timestamp
+            listener.onDistanceAvailable(this, timestamp, distanceEstimate)
         }
     }
 
@@ -1438,6 +1580,32 @@ class LocalPoseEstimator(
             timestamp: Long,
             attitudeCovariance: AttitudeCovariance?,
             positionCovariance: PositionCovariance?
+        )
+    }
+
+    /**
+     * Listener notified right after [OnUncertaintyAvailableListener] with the distance and path
+     * length of the current segment. It is called on the background thread of the sensor collector
+     * that drives the estimator, not on the main thread, with the estimator lock held.
+     *
+     * @see "Pose estimators" page (pose-estimators.adoc) of the documentation site.
+     */
+    fun interface OnDistanceAvailableListener {
+        /**
+         * Called on the thread of the sensor collector, at most every
+         * [DistanceSettings.updateInterval] seconds, while a segment is started and
+         * [distanceListener] is set.
+         *
+         * @param estimator pose estimator that raised this event.
+         * @param timestamp time in nanoseconds of the sample, as in
+         * [OnPoseAvailableListener.onPoseAvailable].
+         * @param distance distance and path length of the segment. The instance is reused: copy it
+         * (see [DistanceEstimate.copyTo]) if it must outlive the call.
+         */
+        fun onDistanceAvailable(
+            estimator: LocalPoseEstimator,
+            timestamp: Long,
+            distance: DistanceEstimate
         )
     }
 

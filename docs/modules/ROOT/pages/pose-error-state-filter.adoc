@@ -414,6 +414,19 @@ measured error. `getPositionCovariance` returns the full 3x3 position block in t
 No method of the filter allocates. The class is not thread-safe.
 
 [#limits]
+[#augmented]
+== Augmented states (optional)
+
+The filter can carry up to ten extra error states next to the 15 above, with their joint covariance: *clones* of the
+position error at marked instants (stem:[\delta a = \delta p(t_{mark})], no dynamics, no noise) and the error of an
+accumulated path length. They exist so that a quantity that involves two instants, such as the distance between two points,
+has the covariance that includes the correlation between the errors at both. They are off by default (`augmentation = null`,
+one null check per call, bit-identical results) and are switched on by the `DistanceSettings` of `LocalPoseProcessor`.
+Propagation and update act on the cross covariance stem:[C] (15 x m) and on stem:[\Sigma] (m x m) only; the 15 states and
+their gain, including the zero heading row, are never altered. The equations, the slots, the cost (4 to 24% of a processor
+step, measured) and the checks against a brute-force reference are on
+xref:distance-estimation.adoc[Distance and path length].
+
 == Assumptions and limits
 
 * *Simulation only.* The filter was checked against hand-computed steps, against injected biases and on the simulated

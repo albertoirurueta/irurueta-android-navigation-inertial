@@ -22,6 +22,9 @@ in the light and dark themes, and the diagnostics and controls are white
 
 == Regions
 
+The text fields and the Measure region scroll together (`readouts`) and end above the controls, so they never overlap
+them; on a small or landscape screen, scroll down to reach the Measure region.
+
 [cols="2,5",options="header"]
 |===
 |Region
@@ -74,8 +77,20 @@ xref:calibration-application.adoc[Applying a calibration].
 |Renderer selector
 |A `RadioGroup` with *Scene* (default) and *Cube*.
 
+|Measure region
+|Estimates the distance between two points (see xref:distance-estimation.adoc[Distance and path length]). Three buttons:
+*Start* (`measure_start`) marks the start point with `LocalPoseEstimator.markDistanceStart`, *Mark end* (`measure_end`)
+marks the end point with `markDistanceEnd` and *Clear* (`measure_clear`) calls `clearDistance`. Below, one line per value,
+formatted as `value ± margin m` with the margin at the estimator's `errorMarginConfidence` (the confidence is in the
+title): *Straight distance*, *Horizontal distance*, *Path length* and *Horizontal path length*, then
+*Distinguishable from zero: yes/no* (`DistanceEstimate.isResolved`) and *Duration* in seconds. Before the first mark every
+value reads "—". A hint line says what to do: stand still at the first point and press Start; move to the second point,
+stand still there and press Mark end; done. If the estimate is not valid (`isValid` false after a filter fault) the hint
+says so and asks to press Clear. The values update while the segment is open, as the distance from the start to the
+current position, and freeze at the end mark.
+
 |Reset pose
-|A button that restarts the estimator.
+|A button that restarts the estimator (it also clears the segment).
 |===
 
 == Scene anchors
@@ -134,6 +149,11 @@ the pose to the start.
 |`RenderMode` (`SCENE` or `CUBE`)
 |The user picks another renderer. The visible view is swapped, the OpenGL thread of the hidden view is paused and the
 last pose is drawn again with the new renderer. The estimator is not restarted, so the pose and the anchors are kept.
+
+|measure start / end / clear pressed
+|none
+|The matching mark or clear of the estimator. *Start* is enabled unless a segment is open and not ended, *Mark end* only
+while a segment is open, *Clear* once there is a segment.
 
 |reset pressed
 |none
@@ -244,16 +264,65 @@ A calibration result is stored: the *Use stored calibration* switch is visible.
 | image::ui/screen/LocalPoseEstimatorActivity/calibration-available--rtl--dark.png[Pose estimator screen, stored calibration switch visible, right-to-left, dark theme]
 |===
 
+=== Measure started
+
+The start was marked: the values show the distance from the start to the current position, the hint asks to move and
+mark the end, and *Mark end* and *Clear* are enabled.
+
+[cols="1h,2a,2a",options="header",frame=none,grid=none]
+|===
+| | Light | Dark
+| Left-to-right
+| image::ui/screen/LocalPoseEstimatorActivity/measure-started--ltr--light.png[Pose estimator screen, measure started, left-to-right, light theme]
+| image::ui/screen/LocalPoseEstimatorActivity/measure-started--ltr--dark.png[Pose estimator screen, measure started, left-to-right, dark theme]
+| Right-to-left
+| image::ui/screen/LocalPoseEstimatorActivity/measure-started--rtl--light.png[Pose estimator screen, measure started, right-to-left, light theme]
+| image::ui/screen/LocalPoseEstimatorActivity/measure-started--rtl--dark.png[Pose estimator screen, measure started, right-to-left, dark theme]
+|===
+
+=== Measure resolved
+
+Both points are marked and the distance is distinguishable from zero (larger than three standard deviations): the four
+values have their margin, and the hint says it is done.
+
+[cols="1h,2a,2a",options="header",frame=none,grid=none]
+|===
+| | Light | Dark
+| Left-to-right
+| image::ui/screen/LocalPoseEstimatorActivity/measure-resolved--ltr--light.png[Pose estimator screen, distance measured and resolved, left-to-right, light theme]
+| image::ui/screen/LocalPoseEstimatorActivity/measure-resolved--ltr--dark.png[Pose estimator screen, distance measured and resolved, left-to-right, dark theme]
+| Right-to-left
+| image::ui/screen/LocalPoseEstimatorActivity/measure-resolved--rtl--light.png[Pose estimator screen, distance measured and resolved, right-to-left, light theme]
+| image::ui/screen/LocalPoseEstimatorActivity/measure-resolved--rtl--dark.png[Pose estimator screen, distance measured and resolved, right-to-left, dark theme]
+|===
+
+=== Measure not resolved
+
+Both points are marked but the distance is not larger than three standard deviations: the values are shown with their
+margin and the line "Distinguishable from zero: no" warns that the distance cannot be told from zero.
+
+[cols="1h,2a,2a",options="header",frame=none,grid=none]
+|===
+| | Light | Dark
+| Left-to-right
+| image::ui/screen/LocalPoseEstimatorActivity/measure-not-resolved--ltr--light.png[Pose estimator screen, distance measured and not resolved, left-to-right, light theme]
+| image::ui/screen/LocalPoseEstimatorActivity/measure-not-resolved--ltr--dark.png[Pose estimator screen, distance measured and not resolved, left-to-right, dark theme]
+| Right-to-left
+| image::ui/screen/LocalPoseEstimatorActivity/measure-not-resolved--rtl--light.png[Pose estimator screen, distance measured and not resolved, right-to-left, light theme]
+| image::ui/screen/LocalPoseEstimatorActivity/measure-not-resolved--rtl--dark.png[Pose estimator screen, distance measured and not resolved, right-to-left, dark theme]
+|===
+
 == Accessibility
 
 The scene view has the content description "Virtual scene with a floor grid and a cube fixed in the world, seen from the
 estimated pose" and the cube view "Cube fixed in the virtual scene, seen from the estimated pose". The two selectors are
 labelled "Attitude source" and "Renderer" (a visible label linked with `labelFor`, and the same content description on
-the group), and each option, the switch and the button carry their own text. The automated check (level `report`) found
+the group), and each option, the switch and the buttons carry their own text. The three buttons of the Measure region have content descriptions ("Mark the start point of the distance to measure", "Mark the end point of the distance to measure" and "Discard the measured distance"). The automated check (level `report`) found
 no violation. No device or screen reader run was done.
 
 == Limits
 
 Nothing on this screen has been validated on a device. The floor height is assumed, the position drifts as described in
 xref:pose-estimators.adoc[Pose estimators], and the scene only shows that drift: a cube that slides away is the
-estimated position error, not a rendering fault.
+estimated position error, not a rendering fault. The Measure region has not been compared with a tape measure; its margin
+is only honest when the device stands still at both points (see xref:distance-estimation.adoc#limits[Distance and path length, limits]).

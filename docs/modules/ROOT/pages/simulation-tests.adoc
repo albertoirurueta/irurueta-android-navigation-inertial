@@ -136,7 +136,9 @@ net translation) and `moveAndStop(distanceMeters, moveSeconds, restSeconds, dura
 one smooth straight move and rest again: with stem:[s] the fraction of the move elapsed, the position along the
 direction is stem:[D\,(s - \sin(2\pi s)/2\pi)], so the device starts and stops with zero velocity and zero
 acceleration; attitude and angular rate are taken from the `orientation` trajectory, a constant attitude or a hand
-tremor). `TrajectoriesTest` checks that finite differences of attitude and position match the analytic rates and
+tremor), and, with an analytic displacement and path length (`PathTrajectory`) and a rest at both ends,
+`lShapedMove(firstLegMeters, secondLegMeters, ...)` (two perpendicular legs), `circularArc(...)` and
+`outAndBack(...)` (path length twice the leg, displacement zero). `TrajectoriesTest` checks that finite differences of attitude and position match the analytic rates and
 that the start attitude is honoured.
 
 == Metrics
@@ -238,6 +240,24 @@ xref:stationarity-zero-updates.adoc#drift[Measured drift (simulation)].
 |`UncertaintyScenariosTest`
 |Consistency of the reported covariances with the true error (see xref:uncertainty.adoc[Uncertainty of attitude and position]): Kalman attitude at rest and under a 2 deg/s rotation, and the 6DoF position ellipsoid at rest for 60 s and after a 0.5 m move, with the true, Kalman and complementary attitudes; 20 seeds, `TYPICAL_PHONE`, 50, 200 and 500 Hz, one check every 0.5 s after 10 s.
 |Share of checks inside the 95% region of at least 0.80. Twelve tests: eight pass (roll and pitch at rest, roll under rotation, position with the true and Kalman attitude); four are `@Ignore`d known limits (yaw and the 3x3 NEES of the Kalman attitude, pitch under rotation, position with the complementary attitude) and assert the correct behaviour with the measured figures in the message.
+
+|`DistanceScenariosTest`
+|Distance and path length between two marked points (see xref:distance-estimation.adoc[Distance and path length]): a 0.5 m
+straight move, an L, a 90 degree arc, an out and back and a long rest after the end mark, with the true, Kalman and
+complementary attitude, 20 seeds, `TYPICAL_PHONE` errors, 50, 200 and 500 Hz; the naive margins (`P11 + P22`, `P22`)
+next to the cloned one; the tremor scenario for `pathLengthInterval` 0, 0.05, 0.1 and 0.5 s; and the sweep of the
+defaults (`minimumSpeed`, `pathLengthInterval`). The tables (`DISTANCE` lines) and the 20 seeds
+need the environment variable `DISTANCE_TABLES=true` (about 15 minutes); otherwise 5 seeds and only the assertions.
+|Share of runs inside the 95% margin of the distance, of the path length and of the displacement ellipsoid, and the bias
+of the path length. The complementary source (error 0.24 to 0.42 m, tilt read from linear acceleration) and the Kalman
+source on the arc are known limits that are only printed. With the tilt correction of the Kalman source paused while moving
+(`maxTiltCorrectionPauseSeconds`) every path is asserted to be inside of its margins.
+
+|`DistanceCostBenchmarkTest`
+|Time per `LocalPoseProcessor.process` at 500 Hz with the distance feature off, start and end only, path only (velocity and
+chord) and everything on, and the heap allocated per sample while a segment is open.
+|Prints `COST` lines, never asserts a timing; asserts only a generous allocation bound (512 B/sample). The figures are in
+xref:distance-estimation.adoc#cost[Distance and path length, cost].
 
 |`KalmanScenariosTest`
 |Acceptance scenarios of the Kalman filter at 50, 200 and 500 Hz with the same tuning: static face-up converges to identity, tilted static to the true roll and pitch, estimated gyroscope bias converges to the injected one (with and without magnetometer, with and without noise), heading converges from a 90° start with the magnetometer, and 10 minute runs at 50 and 500 Hz, with and without magnetometer, keep the covariance symmetric and positive semi-definite. A static high-dip scenario (70° dip, 20° initial heading offset, 60 s) compares the library's yaw-only magnetometer update with Suh's projected gain on the same inputs, at start-up and after a 2° heading step once converged.

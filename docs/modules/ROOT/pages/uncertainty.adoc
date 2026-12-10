@@ -36,6 +36,11 @@ xref:pose-error-state-filter.adoc[Pose error-state Kalman filter]). This page ex
 |Only `headingAccuracy`, as Android gives it (see <<heading-accuracy>>).
 |As above.
 
+|`LocalPoseEstimator` with a `DistanceSettings`, any source
+|Not applicable.
+|Variance, standard deviation and margin of the straight-line distance and of the path length between two marked points,
+and the covariance of the displacement (see xref:distance-estimation.adoc[Distance and path length]).
+
 |`LocalPoseEstimator`, source `COMPLEMENTARY`
 |Nothing: the complementary filter has no covariance model.
 |As above, but see <<limits>>: the position covariance does not contain the error caused by the attitude source.
@@ -44,6 +49,11 @@ xref:pose-error-state-filter.adoc[Pose error-state Kalman filter]). This page ex
 |Nothing. No figure is invented for an algorithm without a statistical model.
 |Not applicable.
 |===
+
+The distance and the path length between two marked points are a separate output with their own variance, standard
+deviation and margin, obtained from the same filter augmented with clones of the position (see
+xref:distance-estimation.adoc[Distance and path length]); `LocalPoseEstimator` reports them through `getDistance` and
+`distanceListener`, whether or not `estimatePositionCovariance` is on. Their consistency figures are on that page.
 
 Velocity keeps its per-axis standard deviations (`velocityStandardDeviation`); a velocity covariance is not offered.
 
@@ -171,6 +181,10 @@ probability stem:[c] (`errorMarginConfidence`, default 0.95):
 * *Joint region* of stem:[n] axes, the ellipse or ellipsoid stem:[\{e : e^T \Sigma^{-1} e \le k^2\}]:
   stem:[k = \sqrt{\chi^{2\,-1}_n(c)}] (`ConfidenceFactor.joint`), about 2.448 for the ellipse (stem:[n = 2]) and 2.795 for
   the ellipsoid (stem:[n = 3]) at 95%.
+
+`ConfidenceFactor.perAxisConfidence(k)` and `ConfidenceFactor.jointConfidence(k, n)` do the opposite: the probability
+stem:[c = \chi^2_n(k^2)] of a factor stem:[k]. For one axis both formulas of stem:[k] agree, because the square of a
+standard normal variable follows stem:[\chi^2_1].
 
 Using the 1D factor 1.960 for a region is a common mistake: it contains the true error only with probability
 stem:[1 - e^{-1.96^2/2} \approx 85\%] in 2D and about 72% in 3D, not 95%. The upstream `Accuracy2D` / `Accuracy3D`
@@ -356,6 +370,7 @@ because the attitude error comes from linear acceleration read as tilt, which th
 * P. D. Groves, _Principles of GNSS, Inertial, and Multisensor Integrated Navigation Systems_, 2nd ed.: eqs. 2.105 and
   2.106 (radii of curvature), 2.118 and 2.119 (position in curvilinear coordinates and its rate), 2.150 (NED to ECEF
   matrix), chapter 14 (error-state Kalman filter and its covariance).
+* xref:distance-estimation.adoc[Distance and path length] (the covariance of a difference of two positions).
 * xref:kalman-attitude.adoc[Kalman attitude filter], xref:pose-error-state-filter.adoc[Pose error-state Kalman filter],
   xref:attitude-estimators.adoc[Attitude estimators], xref:pose-estimators.adoc[Pose estimators],
   xref:simulation-tests.adoc[Simulation tests] and xref:conventions.adoc[Conventions].

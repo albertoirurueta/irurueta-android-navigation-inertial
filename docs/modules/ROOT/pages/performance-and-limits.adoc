@@ -174,6 +174,17 @@ pose during motion: 1.97 to 1.99 m (translation and return) and 3.64 to 3.68 m (
 complementary source, 1.28 to 1.29 m with the Kalman source, against 0.008 mm for a static device
 (xref:pose-estimators.adoc#accuracy[Pose estimators, measured accuracy]).
 
+=== Distance and path length
+
+Between two marked points (xref:distance-estimation.adoc[Distance and path length], 20 seeds, 50 to 500 Hz, `TYPICAL_PHONE`):
+with the true or the Kalman attitude, a 0.5 m straight move has a distance error of 1 to 5 mm and the margins and the
+ellipsoid cover (share 1.00), and the end point does not drift in 60 s of rest. The standard deviation from the cloned
+filter is 3 to 4 times smaller than the naive sum of two position variances with the same coverage. The path length of
+3 s curves is 0.10 to 0.25 cm short with the true attitude and the new default `minimumSpeed` of 0.01 m/s (1.05 to 1.07 cm
+at the former 0.05). Known limits: the complementary source, 0.24 to 0.42 m, not in the covariance; and the Kalman source
+on the 3 s arc, 2.5 to 6 cm short, because it takes part of the acceleration as tilt, unless
+`maxTiltCorrectionPauseSeconds` is set (about 1 cm, inside of the margin). Cost when on: 4 to 24% of a processor step, no allocation; free when off or without uncertainty.
+
 [#pose-limits]
 === Known limits
 
@@ -408,6 +419,10 @@ removed if they show no measurable gain. The removal is deferred to a follow-up 
 |6DoF drift at rest and after a move
 |xref:stationarity-zero-updates.adoc#device[Device figures]: record with the Sensor Recorder, replay with
 `DeviceRecordingReplayTest`.
+
+|Distance and path length between two marked points
+|The *Measure* region of the pose screen (xref:ui/screens/LocalPoseEstimatorActivity.adoc[Pose estimator screen]) against a
+tape measure at known distances; nothing is recorded yet.
 
 |Benefit of calibration, per sensor, cold and warm
 |xref:calibration-experiment.adoc[Calibration experiment], on at least two devices.
