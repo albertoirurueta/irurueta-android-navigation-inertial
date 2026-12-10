@@ -182,8 +182,8 @@ ellipsoid cover (share 1.00), and the end point does not drift in 60 s of rest. 
 filter is 3 to 4 times smaller than the naive sum of two position variances with the same coverage. The path length of
 3 s curves is 0.10 to 0.25 cm short with the true attitude and the new default `minimumSpeed` of 0.01 m/s (1.05 to 1.07 cm
 at the former 0.05). Known limits: the complementary source, 0.24 to 0.42 m, not in the covariance; and the Kalman source
-on the 3 s L, arc and out-and-back paths, path length short by 0.8 to 7.7 cm, because its tilt error leaks gravity while
-moving. Cost when on: 4 to 24% of a processor step, no allocation; free when off or without uncertainty.
+on the 3 s arc, 2.5 to 6 cm short, because it takes part of the acceleration as tilt, unless
+`maxTiltCorrectionPauseSeconds` is set (about 1 cm, inside of the margin). Cost when on: 4 to 24% of a processor step, no allocation; free when off or without uncertainty.
 
 [#pose-limits]
 === Known limits

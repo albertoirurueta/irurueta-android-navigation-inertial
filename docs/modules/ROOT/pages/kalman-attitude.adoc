@@ -134,6 +134,13 @@ priors let the filter explain tilt prediction errors and slow external accelerat
 drift in the earlier versions. Both are properties of the processor and take effect the next time the filter is
 initialised.
 
+=== Disabling the accelerometer correction
+
+`isAccelerometerCorrectionEnabled` (default `true`) can be set to `false` between samples to skip the accelerometer update,
+for instance while the device is known to be moving. The tilt is then given by the gyroscope, compensated with the bias
+estimated so far, and drifts until the correction is enabled again. `LocalPoseEstimator` uses it for
+`maxTiltCorrectionPauseSeconds`.
+
 === Time handling
 
 stem:[\Delta t] is the difference between the timestamps of consecutive samples.

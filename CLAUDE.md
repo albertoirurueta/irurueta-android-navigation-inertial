@@ -176,9 +176,9 @@ before changing an area.
     the position at the marks and a path-length state (`FilterAugmentation`, up to 10 columns). In simulation with the true
     or the Kalman attitude, a 0.5 m move has an error of 1 to 5 mm with covering margins that are 3 to 4 times tighter than
     two independent position variances, and no drift in 60 s of rest after the end mark; it costs 4 to 24% of a processor
-    step (none when off). Known limits, `@Ignore`d: the complementary source (0.24 to 0.42 m, not in the covariance) and the
-    Kalman source on 3 s L, arc and out-and-back paths (path length short by up to 7.7 cm, tilt leaks gravity). The default
-    `minimumSpeed` is 0.01 m/s. Not measured on a device (the sample app has a Measure region for it).
+    step (none when off). Known limits: the complementary source (0.24 to 0.42 m, not in the covariance) and the Kalman source
+    on a 3 s arc (2.5 to 6 cm short: it takes acceleration as tilt), fixed in simulation by the opt-in
+    `LocalPoseEstimator.maxTiltCorrectionPauseSeconds` (about 1 cm, inside of the margin). The default `minimumSpeed` is 0.01 m/s. Not measured on a device (the sample app has a Measure region for it).
 
   The filter is to be replaced by the upstream one (#35). The device figures of #17 are still
   to be measured (slot in `docs/modules/ROOT/pages/stationarity-zero-updates.adoc`).

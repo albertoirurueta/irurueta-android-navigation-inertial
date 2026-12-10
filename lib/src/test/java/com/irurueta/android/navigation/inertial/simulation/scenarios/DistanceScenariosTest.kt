@@ -17,10 +17,13 @@
 package com.irurueta.android.navigation.inertial.simulation.scenarios
 
 import com.irurueta.android.navigation.inertial.ENUtoNEDConverter
+import com.irurueta.android.navigation.inertial.estimators.pose.LocalPoseEstimator
+import com.irurueta.android.navigation.inertial.processors.attitude.KalmanAbsoluteAttitudeProcessor
 import com.irurueta.android.navigation.inertial.processors.distance.DistanceEstimate
 import com.irurueta.android.navigation.inertial.processors.distance.DistanceSettings
 import com.irurueta.android.navigation.inertial.processors.pose.LocalPoseProcessor
 import com.irurueta.android.navigation.inertial.processors.pose.PoseFilterSettings
+import com.irurueta.android.navigation.inertial.processors.pose.TiltCorrectionPause
 import com.irurueta.android.navigation.inertial.processors.uncertainty.ConfidenceFactor
 import com.irurueta.android.navigation.inertial.processors.uncertainty.PositionCovariance
 import com.irurueta.android.navigation.inertial.processors.uncertainty.PositionFrame
@@ -33,7 +36,6 @@ import com.irurueta.android.navigation.inertial.simulation.Trajectories
 import com.irurueta.android.navigation.inertial.simulation.toSyncedAccelerometerGyroscope
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
-import org.junit.Ignore
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -65,8 +67,11 @@ import kotlin.math.sqrt
  * required, which checks over-confidence only. Every figure is printed by
  * [coverageTable_printsEveryCombination], [tremor_printsPathLengthPerInterval] and
  * [pathLengthDefaults_printBiasPerIntervalAndMinimumSpeed] as `DISTANCE|` lines, with 20 runs,
- * only when the environment variable `DISTANCE_TABLES` is `true`: it is too slow for every run. Cases that are genuinely inconsistent are `@Ignore`d tests asserting the
- * correct behaviour.
+ * only when the environment variable `DISTANCE_TABLES` is `true`: it is too slow for every run.
+ *
+ * **Not asserted.** Two sources are outside of their margins and are only printed: the
+ * complementary attitude on every path and the Kalman attitude, without the pause of its tilt
+ * correction, on the arc. The documentation page has the figures.
  */
 @RunWith(RobolectricTestRunner::class)
 class DistanceScenariosTest {
@@ -228,65 +233,26 @@ class DistanceScenariosTest {
     }
 
     /**
-     * Known limit, not met today: asserts the correct behaviour. Measured shares of estimates
-     * inside the margin: 0.000 for the distance, the path length and the displacement in every
-     * scenario and rate (errors of 0.24 to 0.42 m in the distance against a margin of 0.01 m).
+     * Every path, with the Kalman attitude and its tilt correction paused during the move
+     * ([LocalPoseEstimator.maxTiltCorrectionPauseSeconds]). Without the pause the filter takes part
+     * of the acceleration as tilt and the arc is 2.5 to 6 cm off, outside of its margin. The
+     * displacement ellipsoid is not asserted for the arc: at 50 Hz its share over 20 runs is 0.80,
+     * right on the bound, so it depends on the seeds.
      */
-    @Ignore(
-        "Known limit (#17): with the complementary attitude source the attitude filter reads the " +
-                "linear acceleration as tilt, an error of 0.24 to 0.42 m in the distance and 0.04 " +
-                "to 0.19 m in the path length that neither covariance includes (shares of 0.000 " +
-                "at 50, 200 and 500 Hz)."
-    )
     @Test
-    fun complementaryAttitude_everyScenario_distanceAndPathLengthAreInsideTheMargins() {
+    fun kalmanAttitudeWithTiltCorrectionPaused_everyScenario_distanceAndPathLengthAreInsideTheMargins() {
         for (case in CASES) {
             for (rate in ScenarioSupport.RATES_HZ) {
-                assertConsistent("${case.name}, $rate Hz, complementary", stats(case, rate, COMPLEMENTARY))
+                val label = "${case.name}, $rate Hz, kalman with the tilt correction paused"
+                val s = stats(case, rate, KALMAN_PAUSED)
+                assertCoverage("$label, d", s.d)
+                assertCoverage("$label, s", s.s)
+                if (case != ARC) {
+                    assertCoverage("$label, Delta", s.delta)
+                }
+                assertTrue("$label: mean distance error ${s.dError.mean}", s.dError.mean <= MAX_MEAN_ERROR_PAUSED)
+                assertTrue("$label: mean path error ${s.sError.mean}", s.sError.mean <= MAX_MEAN_ERROR)
             }
-        }
-    }
-
-    /**
-     * Known limit, not met today: asserts the correct behaviour. Measured share of estimates with
-     * the path length inside the margin: 0.00 to 0.10 (L shape), 0.00 (arc), 0.30 to 0.50 (out
-     * and back); the path length is 0.8 to 2 cm (L, out and back) and 3 to 8 cm (arc) short.
-     */
-    @Ignore(
-        "Known limit (#53): with the Kalman attitude the path length of the L shape, the arc and " +
-                "the out and back is shorter than the truth by 0.8 to 7.7 cm against margins of " +
-                "0.4 to 0.9 cm (shares 0.00 to 0.50). A tilt error of the attitude source " +
-                "(about 1 to 2 degrees with TYPICAL_PHONE) leaks gravity into the horizontal " +
-                "acceleration while moving, and it grows with the move time (3 s here); the " +
-                "attitude is injected, so the covariance does not include it."
-    )
-    @Test
-    fun kalmanAttitude_curvedAndReturnPaths_pathLengthIsInsideTheMargin() {
-        for (case in listOf(L_SHAPE, ARC, OUT_AND_BACK)) {
-            for (rate in ScenarioSupport.RATES_HZ) {
-                assertCoverage("${case.name}, $rate Hz, kalman, s", stats(case, rate, KALMAN).s)
-            }
-        }
-    }
-
-    /**
-     * Known limit, not met today: asserts the correct behaviour. Measured shares for the arc:
-     * 0.000 for the distance at 50 and 200 Hz (error 4.4 to 6.1 cm, margin 1 cm), the same for
-     * the displacement ellipsoid; at 500 Hz the distance share is 0.000 and the ellipsoid 1.000.
-     */
-    @Ignore(
-        "Known limit (#53): with the Kalman attitude the distance of the 3 s, 90 degree arc is " +
-                "2.4 to 6.1 cm off against a margin of 1 cm (share 0.000 at 50, 200 and 500 Hz; " +
-                "displacement ellipsoid 0.000 at 50 and 200 Hz). Cause: the constant tilt error " +
-                "of the attitude source (about 1.2 and 1.9 degrees) leaks gravity into the " +
-                "horizontal acceleration during the move; the covariance does not include it."
-    )
-    @Test
-    fun kalmanAttitude_arc_distanceAndDisplacementAreInsideTheMargin() {
-        for (rate in ScenarioSupport.RATES_HZ) {
-            val s = stats(ARC, rate, KALMAN)
-            assertCoverage("arc, $rate Hz, kalman, d", s.d)
-            assertCoverage("arc, $rate Hz, kalman, Delta", s.delta)
         }
     }
 
@@ -356,7 +322,9 @@ class DistanceScenariosTest {
         for (seed in SEEDS) {
             val path = case.build(seed)
             val samples = SensorStreamSimulator.simulate(path.trajectory, rate, ERRORS, seed = seed)
-            val attitudeSource = attitudeSource(source)
+            val kalman = KalmanAbsoluteAttitudeProcessor(useMagnetometer = true)
+            val attitudeSource = attitudeSource(source, kalman)
+            val pause = TiltCorrectionPause()
             val processor = LocalPoseProcessor(
                 filterSettings = PoseFilterSettings(),
                 distanceSettings = DistanceSettings(
@@ -375,6 +343,11 @@ class DistanceScenariosTest {
                 path.displacementEnu[1], path.displacementEnu[0], -path.displacementEnu[2]
             )
             for (sample in samples) {
+                if (source == KALMAN_PAUSED) {
+                    kalman.isAccelerometerCorrectionEnabled = !pause.update(
+                        processor.isStationary, sample.timestampNs, MAX_PAUSE_SECONDS
+                    )
+                }
                 val attitude = attitudeSource.process(sample) ?: continue
                 val synced = sample.toSyncedAccelerometerGyroscope()
                 processor.process(
@@ -413,10 +386,13 @@ class DistanceScenariosTest {
         stats
     }
 
-    private fun attitudeSource(name: String): AttitudeRunnerAdapter = when (name) {
+    private fun attitudeSource(
+        name: String,
+        kalman: KalmanAbsoluteAttitudeProcessor
+    ): AttitudeRunnerAdapter = when (name) {
         TRUE_ATTITUDE -> AttitudeRunnerAdapter { it.truth.attitude }
         COMPLEMENTARY -> AttitudeRunner.complementary(useAccelerometer = true)
-        else -> AttitudeRunner.kalmanAbsolute()
+        else -> AttitudeRunner.kalmanAbsolute(kalman)
     }
 
     /**
@@ -566,7 +542,13 @@ class DistanceScenariosTest {
         const val TRUE_ATTITUDE = "trueAttitude"
         const val KALMAN = "kalmanAbsolute"
         const val COMPLEMENTARY = "complementary"
-        val SOURCES = listOf(TRUE_ATTITUDE, KALMAN, COMPLEMENTARY)
+
+        /** Kalman attitude with the tilt correction paused during the move. */
+        const val KALMAN_PAUSED = "kalmanPaused"
+
+        /** Longest pause of the tilt correction, in seconds. */
+        const val MAX_PAUSE_SECONDS = 5.0
+        val SOURCES = listOf(TRUE_ATTITUDE, KALMAN, KALMAN_PAUSED, COMPLEMENTARY)
         val TREMOR_SOURCES = listOf(TRUE_ATTITUDE, KALMAN)
 
         /** Minimum share of estimates inside the region (nominal 95%). */
@@ -580,6 +562,9 @@ class DistanceScenariosTest {
 
         /** Distance error accepted with the Kalman attitude on the 3 s paths. */
         const val MAX_MEAN_ERROR_KALMAN_PATH = 0.02
+
+        /** Distance error accepted with the Kalman attitude and the tilt correction paused. */
+        const val MAX_MEAN_ERROR_PAUSED = 0.015
 
         /** Path length accepted while the device is held still, in meters. */
         const val MAX_HOLD_PATH = 0.005

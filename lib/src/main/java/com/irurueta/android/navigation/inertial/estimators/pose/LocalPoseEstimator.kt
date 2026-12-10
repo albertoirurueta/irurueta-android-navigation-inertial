@@ -43,6 +43,7 @@ import com.irurueta.android.navigation.inertial.processors.distance.DistanceEsti
 import com.irurueta.android.navigation.inertial.processors.distance.DistanceSettings
 import com.irurueta.android.navigation.inertial.processors.pose.LocalPoseProcessor
 import com.irurueta.android.navigation.inertial.processors.pose.PoseFilterSettings
+import com.irurueta.android.navigation.inertial.processors.pose.TiltCorrectionPause
 import com.irurueta.android.navigation.inertial.processors.pose.zupt.StationarityDetector
 import com.irurueta.android.navigation.inertial.processors.pose.zupt.StationarityDetectorSettings
 import com.irurueta.android.navigation.inertial.processors.uncertainty.AttitudeCovariance
@@ -509,6 +510,30 @@ class LocalPoseEstimator(
         }
 
     /**
+     * Longest time, in seconds, during which the Kalman attitude filter stops correcting the tilt
+     * with the accelerometer while the device moves after a rest. Zero (default) never stops it.
+     *
+     * The filter takes part of the acceleration of a move as tilt, and gravity then leaks into the
+     * position. With a value of about 5 s the tilt of a short move is given by the gyroscope and
+     * its estimated bias instead. In simulation, an arc of 0.8 m in 3 s goes from a distance error
+     * of 2.5 to 6 cm, outside of its margin, to about 1 cm, inside. If the device does not rest
+     * again within this time the correction is resumed, because the gyroscope drifts.
+     *
+     * It only has effect with [AttitudeSource.KALMAN] and when [isFilterEnabled] is `true` (the
+     * rest is detected by the drift filter). It has not been validated on a device. It can be
+     * changed at any time.
+     *
+     * @throws IllegalArgumentException if the value is negative or not finite.
+     */
+    @Volatile
+    var maxTiltCorrectionPauseSeconds: Double = 0.0
+        @Throws(IllegalArgumentException::class)
+        set(value) {
+            require(value >= 0.0 && value.isFinite())
+            field = value
+        }
+
+    /**
      * Factor `Φ⁻¹((1 + c) / 2)` that multiplies a standard deviation to obtain the margin of a
      * single axis or angle at the confidence [errorMarginConfidence] (about 1.96 for 95%).
      */
@@ -764,6 +789,12 @@ class LocalPoseEstimator(
         } else {
             null
         }
+
+    /**
+     * Decides when the tilt correction of [kalmanProcessor] is paused, see
+     * [maxTiltCorrectionPauseSeconds]. Guarded by [lock].
+     */
+    private val tiltCorrectionPause = TiltCorrectionPause()
 
     /**
      * Collector of the Android rotation vector (the game rotation vector when [useMagnetometer] is
@@ -1252,6 +1283,7 @@ class LocalPoseEstimator(
             headingAccuracy = null
             complementaryProcessor?.reset()
             kalmanProcessor?.reset()
+            tiltCorrectionPause.reset()
         }
     }
 
@@ -1355,6 +1387,14 @@ class LocalPoseEstimator(
         synchronized(lock) {
             val complementary = complementaryProcessor
             val kalman = kalmanProcessor
+            if (kalman != null) {
+                // isStationary is that of the previous sample
+                kalman.isAccelerometerCorrectionEnabled = !tiltCorrectionPause.update(
+                    poseProcessor.isStationary,
+                    timestamp,
+                    maxTiltCorrectionPauseSeconds
+                )
+            }
             val attitude = when {
                 complementary != null && updateComplementary(complementary) ->
                     complementary.fusedAttitude

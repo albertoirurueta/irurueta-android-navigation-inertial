@@ -25,8 +25,10 @@ lists every removed class with its replacement.
   New package `processors.distance` (`DistanceSettings`, `DistanceEstimate`, `DistanceKind`, `DistanceMath`); the sample
   app gets a *Measure* region on the pose screen; `DistanceScenariosTest` and `DistanceCostBenchmarkTest` document the
   consistency and the cost (4 to 24% of a processor step when on, none when off); the "Distance and path length" page
-  explains it. The default `minimumSpeed` is 0.01 m/s. Not measured on a device; the complementary attitude source and
-  the Kalman source on longer curved paths are known limits.
+  explains it. The default `minimumSpeed` is 0.01 m/s. Not measured on a device; the complementary attitude source is a
+  known limit, and so is the Kalman source on curved paths unless the new `LocalPoseEstimator.maxTiltCorrectionPauseSeconds`
+  (off by default) makes it ignore the accelerometer while moving
+  (`KalmanAbsoluteAttitudeProcessor.isAccelerometerCorrectionEnabled`).
 - Covariances and error margins (issue #51): `AttitudeCovariance`, `PositionCovariance`, `ConfidenceFactor` and
   `CovarianceTransforms` (package `processors.uncertainty`); `KalmanAbsoluteAttitudeEstimator` gets
   `errorMarginConfidence`, `getAttitudeCovariance`, `getEulerAnglesErrorMargins` and `getRotationVectorErrorMargins`;

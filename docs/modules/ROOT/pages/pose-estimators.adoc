@@ -232,6 +232,12 @@ stationarity detector.
 |Sensor variants. Uncalibrated types also deliver the bias estimated by Android, which is subtracted. The magnetometer
 is ignored by `ROTATION_VECTOR`.
 
+|`maxTiltCorrectionPauseSeconds` (default 0, off)
+|Property, only used by `KALMAN` with the drift filter. Longest time during which the attitude filter ignores the
+accelerometer while the device moves after a rest, so that the acceleration of the move is not taken as tilt. About 5 s suits
+short moves; after that time the correction is resumed, because the gyroscope drifts. See
+xref:distance-estimation.adoc#tilt-pause[Pausing the tilt correction while moving]. Not validated on a device.
+
 |`tiltTimeConstant`, `headingTimeConstant`, `stepType`, `accelerationGate`, `magnetometerNormTolerance`
 |Tuning of the complementary filter, only used by `COMPLEMENTARY`; see
 xref:complementary-attitude.adoc[Complementary attitude filter]. A longer `tiltTimeConstant` makes the tilt follow the

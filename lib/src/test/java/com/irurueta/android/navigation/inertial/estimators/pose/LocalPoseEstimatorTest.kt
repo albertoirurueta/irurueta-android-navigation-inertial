@@ -1995,6 +1995,51 @@ class LocalPoseEstimatorTest {
     }
 
     @Test
+    fun maxTiltCorrectionPauseSeconds_whenInvalid_throws() {
+        val estimator = LocalPoseEstimator(context, attitudeSource = AttitudeSource.KALMAN)
+
+        assertEquals(0.0, estimator.maxTiltCorrectionPauseSeconds, 0.0)
+        for (value in doubleArrayOf(-1.0, Double.NaN, Double.POSITIVE_INFINITY)) {
+            assertThrows(IllegalArgumentException::class.java) {
+                estimator.maxTiltCorrectionPauseSeconds = value
+            }
+        }
+    }
+
+    @Test
+    fun maxTiltCorrectionPauseSeconds_whenMovingAfterARest_pausesTheAccelerometerCorrection() {
+        for (seconds in doubleArrayOf(0.0, 5.0)) {
+            val estimator = LocalPoseEstimator(context, attitudeSource = AttitudeSource.KALMAN)
+            estimator.maxTiltCorrectionPauseSeconds = seconds
+            spyCollector(estimator, true)
+            assertTrue(estimator.start(START_TIMESTAMP))
+            val kalman = requireNotNull(estimator.kalmanProcessor())
+
+            feed(estimator, 0.0)
+            assertTrue(estimator.isStationary)
+            assertTrue(kalman.isAccelerometerCorrectionEnabled)
+
+            // the device rotates: no longer at rest
+            val moving = (SAMPLES until 2 * SAMPLES).map {
+                SensorFrame(
+                    timestamp(it), flatForce(0.0), doubleArrayOf(0.0, 0.0, ROTATION_RATE),
+                    doubleArrayOf(0.0, 25.0, -40.0)
+                ).toAccelerometerGyroscopeMagnetometer()
+            }
+            feedFused(estimator, moving)
+            assertFalse(estimator.isStationary)
+            assertEquals(seconds == 0.0, kalman.isAccelerometerCorrectionEnabled)
+
+            // a restart forgets the rest
+            estimator.stop()
+            assertTrue(estimator.start(START_TIMESTAMP))
+            feedFused(estimator, moving)
+            assertTrue(kalman.isAccelerometerCorrectionEnabled)
+            estimator.stop()
+        }
+    }
+
+    @Test
     fun attitudeCovariance_whenKalmanConverges_traceShrinks() {
         val estimator = LocalPoseEstimator(context, attitudeSource = AttitudeSource.KALMAN)
         estimator.estimateAttitudeCovariance = true

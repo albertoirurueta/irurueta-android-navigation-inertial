@@ -590,6 +590,28 @@ class KalmanAbsoluteAttitudeProcessorTest {
     }
 
     @Test
+    fun process_whenAccelerometerCorrectionDisabled_tiltIsNotCorrected() {
+        val samples = SensorStreamSimulator.simulate(Trajectories.staticFlat(5.0), 50)
+        // a horizontal acceleration of 0.1 m/s^2 for the last second: an apparent tilt of 0.6 degrees
+        val moving = samples.mapIndexed { i, it ->
+            if (i < 200) it else it.copy(accelerometer = doubleArrayOf(0.1, 0.0, it.accelerometer[2]))
+        }
+        val errors = listOf(true, false).map { enabled ->
+            val processor = KalmanAbsoluteAttitudeProcessor()
+            assertTrue(processor.isAccelerometerCorrectionEnabled)
+            for ((i, sample) in moving.withIndex()) {
+                processor.isAccelerometerCorrectionEnabled = enabled || i < 200
+                assertTrue(feed(processor, sample))
+            }
+            assertEquals(enabled, processor.isLastAccelerometerUpdateAccepted)
+            errorDeg(processor, moving.last())
+        }
+
+        assertTrue("${errors[0]} degrees", errors[0] > 0.05)
+        assertTrue("${errors[1]} degrees", errors[1] < 0.01)
+    }
+
+    @Test
     fun process_whenMagnetometerNormIsWrong_magnetometerIsIgnored() {
         val start = ScenarioSupport.distinctStart()
         val samples = SensorStreamSimulator.simulate(Trajectories.staticAt(start, 5.0), 50)

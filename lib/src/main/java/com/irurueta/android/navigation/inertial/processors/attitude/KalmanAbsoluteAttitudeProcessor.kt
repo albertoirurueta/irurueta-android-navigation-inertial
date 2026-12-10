@@ -270,6 +270,15 @@ class KalmanAbsoluteAttitudeProcessor(
         }
 
     /**
+     * Indicates whether the accelerometer corrects the attitude (`true` by default). When `false`
+     * the accelerometer update is skipped, as with [accelerationGate], and the tilt is given by
+     * the gyroscope, compensated with the bias estimated so far. It can be changed between
+     * samples, for instance to ignore the accelerometer while the device is known to be moving.
+     * The first sample still initialises the attitude with the accelerometer.
+     */
+    var isAccelerometerCorrectionEnabled: Boolean = true
+
+    /**
      * Maximum allowed difference between the norm of the measured specific force and the expected
      * gravity norm, expressed in m/s^2. When exceeded (free fall, large dynamic acceleration) the
      * accelerometer update is skipped and the external acceleration estimate is frozen. The
@@ -1198,7 +1207,9 @@ class KalmanAbsoluteAttitudeProcessor(
         predict()
         symmetrize(kalmanErrorCovCorrected)
 
-        if (abs(accelerationNorm() - gravityNorm) <= accelerationGate) {
+        if (isAccelerometerCorrectionEnabled &&
+            abs(accelerationNorm() - gravityNorm) <= accelerationGate
+        ) {
             correctAccelerometer()
             isLastAccelerometerUpdateAccepted = true
         } else {

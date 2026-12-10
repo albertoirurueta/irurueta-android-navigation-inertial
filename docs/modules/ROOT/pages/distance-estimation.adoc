@@ -441,8 +441,8 @@ Findings:
   coverage wherever it can be measured (1.00 where the cloned one has 1.00, 0.00 where it has 0.00; naive shares equal
   the cloned ones in every case). The cross covariance gives tighter, still honest margins: the naive margins are
   conservative, not wrong. The benefit is a tighter margin, not a different one.
-. *Not covered* (known limits, `@Ignore`d tests asserting the correct behaviour, see <<limits>>): the complementary
-  source, and the Kalman source on the 3 s L, arc and out-and-back paths.
+. *Not covered* (see <<limits>>): the complementary source on every path, and the Kalman source on the arc unless its tilt
+  correction is paused while moving (see <<tilt-pause>>).
 . With the true attitude the path length of the 3 s L and arc moves is 1.0 to 1.1 cm (1.3%) short at the old default
   `minimumSpeed` of 0.05 m/s because it dropped the slow start and end of the move; this is what the new default fixes (see
   <<measured-defaults>>).
@@ -452,6 +452,49 @@ Findings:
   (maximum 0.7 mm) for every interval, with stem:[\sigma_s] reported as 0 (no step was active). At this tremor the
   interval does not matter. A tremor of 1.15 degrees at 8 Hz is never detected as rest and drifts to 1.1 to 1.5 m in 12 s
   with every interval (the detector limit of the zero updates, not repeated as a test).
+
+[#tilt-pause]
+=== Pausing the tilt correction while moving
+
+The Kalman attitude has a nearly constant heading error (about 5.9 degrees, from the magnetometer bias), which does not
+change a length, and a tilt error of only about 0.2 degrees. But the filter takes part of the acceleration of a move as
+tilt, so this error changes by 0.1 to 0.3 degrees during the move and gravity leaks into the horizontal acceleration. A
+constant tilt error would not matter: the accelerometer bias that the pose filter estimates at rest compensates it.
+
+`LocalPoseEstimator.maxTiltCorrectionPauseSeconds` (default 0, off) makes the Kalman attitude ignore the accelerometer while
+the device moves after a rest, for at most that time. The tilt is then given by the gyroscope, with the bias estimated so
+far. With 5 s (20 seeds, 50, 200 and 500 Hz):
+
+[cols="2,2,2,2",options="header"]
+|===
+|Path
+|Mean distance error
+|Mean path-length error
+|Share d / s
+
+|move 0.5 m
+|0.0011-0.0020
+|0.0011-0.0020
+|1.00 / 1.00
+
+|L 0.5 + 0.3 m
+|0.0042-0.0060
+|0.0008-0.0024
+|1.00 / 1.00
+
+|arc r 0.5 m, 90 degrees
+|0.0075-0.0088
+|0.0019-0.0028
+|1.00 / 1.00
+
+|out and back 0.5 m
+|0.0045-0.0082
+|0.0019-0.0025
+|1.00 / 1.00
+|===
+
+It is off by default because it changes the attitude and has not been tried on a device. The displacement ellipsoid of the
+arc has a share of only 0.80 at 50 Hz.
 
 [#measured-defaults]
 === Defaults: `minimumSpeed` and `pathLengthInterval`
@@ -584,12 +627,10 @@ relative column is what transfers. The cost on a phone is not measured.
   sample ("now"); marking by a past timestamp is not offered.
 * *Complementary attitude source.* The error is 0.24 to 0.42 m, because the filter reads linear acceleration as tilt
   (the same limit as the position, see xref:performance-and-limits.adoc#pose-limits[Known limits]), and it is *not* in the
-  covariance (share 0.00). The `@Ignore`d tests in `DistanceScenariosTest` record it.
-* *Tilt error of the Kalman attitude during longer moves.* On the 3 s L, arc and out-and-back paths the path length is 0.8
-  to 7.7 cm short and the arc distance 2.4 to 6.1 cm off, with margins of about 1 cm. A diagnostic run showed the attitude
-  error is constant during the move (about 1.2 and -1.9 degrees of tilt, -5.4 degrees of heading): the heading error does not
-  change a distance, but the tilt error leaks gravity into the horizontal acceleration while moving and grows with the move
-  time. `@Ignore`d.
+  covariance (share 0.00). Pausing its tilt correction while moving would reduce it to about 6 cm on the arc, still outside
+  of the margin, because this filter does not estimate the gyroscope bias.
+* *Kalman attitude during longer moves.* On the 3 s arc the distance is 2.5 to 6 cm short with a margin of about 2 cm. The
+  filter takes part of the acceleration of the move as tilt; pausing its tilt correction fixes it, see <<tilt-pause>>.
 * *Heading.* It is a consider state of the filter, never corrected, so the direction of the displacement is as good as the
   attitude source, but its length is not affected by a heading error.
 * *Linearisation.* The variance is first order. For distances of the order of the standard deviation use `isResolved`.

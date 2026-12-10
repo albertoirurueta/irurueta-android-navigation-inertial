@@ -250,8 +250,8 @@ defaults (`minimumSpeed`, `pathLengthInterval`). The tables (`DISTANCE` lines) a
 need the environment variable `DISTANCE_TABLES=true` (about 15 minutes); otherwise 5 seeds and only the assertions.
 |Share of runs inside the 95% margin of the distance, of the path length and of the displacement ellipsoid, and the bias
 of the path length. The complementary source (error 0.24 to 0.42 m, tilt read from linear acceleration) and the Kalman
-source on the longer curved paths (path length short by up to 7.7 cm) are `@Ignore`d known limits that assert the correct
-behaviour.
+source on the arc are known limits that are only printed. With the tilt correction of the Kalman source paused while moving
+(`maxTiltCorrectionPauseSeconds`) every path is asserted to be inside of its margins.
 
 |`DistanceCostBenchmarkTest`
 |Time per `LocalPoseProcessor.process` at 500 Hz with the distance feature off, start and end only, path only (velocity and
