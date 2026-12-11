@@ -21,14 +21,34 @@ import android.view.Surface
 import android.view.WindowManager
 
 /**
- * Helper class to obtain UI display orientation respect to the device screen.
+ * Obtains the rotation of the user interface (the display) with respect to the natural
+ * orientation of the device screen.
+ *
+ * Android reports sensor values in the device frame, which is fixed to the hardware and does not
+ * turn when the user interface rotates to landscape. The library therefore never applies the
+ * display rotation: attitudes and poses always refer to the device frame. An application that
+ * draws a result needs this rotation to build its view matrix so that the scene stays upright
+ * on screen.
+ *
+ * The functions read the rotation of the display associated to the provided context each time
+ * they are called (nothing is cached), so they follow configuration changes.
+ *
+ * @see "Conventions" page (conventions.adoc, section "Display rotation") of the documentation site.
  */
 object DisplayOrientationHelper {
 
     /**
-     * Gets UI display orientation respect to the device screen.
+     * Gets the rotation of the display with respect to the natural orientation of the device
+     * screen, expressed in degrees.
      *
-     * @return orientation expressed in degrees. Can be either 0.0, 90.0, 180.0 or 270.0 degrees.
+     * On SDK 30 or later the rotation is read from the display of the provided context (which
+     * must therefore be associated to a display, such as an activity); on older versions it is
+     * read from the default display of the window manager.
+     *
+     * @param context Android context used to obtain the display.
+     * @return rotation expressed in degrees. Can be either 0.0, 90.0, 180.0 or 270.0 degrees
+     * (`Surface.ROTATION_0` to `Surface.ROTATION_270`); 0.0 for any other value reported by the
+     * platform.
      */
     @Suppress("DEPRECATION")
     fun getDisplayRotationDegrees(context: Context): Double {
@@ -53,9 +73,11 @@ object DisplayOrientationHelper {
     }
 
     /**
-     * Gets UI display orientation respect to the device screen.
+     * Gets the rotation of the display with respect to the natural orientation of the device
+     * screen, expressed in radians.
      *
-     * @return orientation expressed in radians.
+     * @param context Android context used to obtain the display.
+     * @return rotation expressed in radians: 0, π/2, π or 3π/2.
      * @see [getDisplayRotationDegrees]
      */
     fun getDisplayRotationRadians(context: Context): Double {

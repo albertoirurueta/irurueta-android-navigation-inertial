@@ -356,4 +356,39 @@ class GravitySensorMeasurementCoordinateSystemConverterTest {
         )
         assertEquals(enuMeasurement1, enuMeasurement2)
     }
+
+    @Test
+    fun toNedAndToEnu_whenInputAndOutputAreSameInstance_returnsSameValuesAsDistinctOutput() {
+        val randomizer = UniformRandomizer()
+        val enu = GravitySensorMeasurement(randomizer.nextFloat(), randomizer.nextFloat(), randomizer.nextFloat(), System.nanoTime(), SensorAccuracy.HIGH, SensorCoordinateSystem.ENU)
+
+        // expected values using distinct output
+        val expectedNed = GravitySensorMeasurementCoordinateSystemConverter.toNed(enu)
+
+        // convert in place
+        val inPlace = enu.copy()
+        GravitySensorMeasurementCoordinateSystemConverter.toNed(inPlace, inPlace)
+        assertEquals(expectedNed, inPlace)
+        assertEquals(SensorCoordinateSystem.NED, inPlace.sensorCoordinateSystem)
+
+        // convert back in place restores original
+        GravitySensorMeasurementCoordinateSystemConverter.toEnu(inPlace, inPlace)
+        assertEquals(enu, inPlace)
+        assertEquals(SensorCoordinateSystem.ENU, inPlace.sensorCoordinateSystem)
+    }
+
+    @Test
+    fun toNedOrThrowAndToEnuOrThrow_whenInputAndOutputAreSameInstance_returnsSameValuesAsDistinctOutput() {
+        val randomizer = UniformRandomizer()
+        val enu = GravitySensorMeasurement(randomizer.nextFloat(), randomizer.nextFloat(), randomizer.nextFloat(), System.nanoTime(), SensorAccuracy.HIGH, SensorCoordinateSystem.ENU)
+
+        val expectedNed = GravitySensorMeasurementCoordinateSystemConverter.toNedOrThrow(enu)
+
+        val inPlace = enu.copy()
+        GravitySensorMeasurementCoordinateSystemConverter.toNedOrThrow(inPlace, inPlace)
+        assertEquals(expectedNed, inPlace)
+
+        GravitySensorMeasurementCoordinateSystemConverter.toEnuOrThrow(inPlace, inPlace)
+        assertEquals(enu, inPlace)
+    }
 }

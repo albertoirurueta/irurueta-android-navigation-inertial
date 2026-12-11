@@ -58,6 +58,8 @@ import com.irurueta.units.Time
  * @param U type of unit.
  * @param M a type of measurement.
  * @param T a triad type.
+ * @see "Calibrators" page (calibrators.adoc) of the documentation site.
+ * @see "Calibration" page (calibration.adoc, section "Lifecycle") of the documentation site.
  */
 abstract class SingleSensorStaticIntervalCalibrator<
         C : SingleSensorStaticIntervalCalibrator<C, R, I, U, M, T>,
@@ -78,7 +80,7 @@ abstract class SingleSensorStaticIntervalCalibrator<
     var calibrationCompletedListener: OnCalibrationCompletedListener<C>?,
     var stoppedListener: OnStoppedListener<C>?,
     val qualityScoreMapper: QualityScoreMapper<R>
-) {
+) : BackgroundSolvingCalibrator() {
 
     /**
      * Listener used by interval detector to handle events when initialization starts.
@@ -86,7 +88,7 @@ abstract class SingleSensorStaticIntervalCalibrator<
     protected val intervalDetectorInitializationStartedListener =
         IntervalDetector.OnInitializationStartedListener<I> {
             @Suppress("UNCHECKED_CAST")
-            initializationStartedListener?.onInitializationStarted(this as C)
+            this@SingleSensorStaticIntervalCalibrator.initializationStartedListener?.onInitializationStarted(this as C)
         }
 
     /**
@@ -96,7 +98,7 @@ abstract class SingleSensorStaticIntervalCalibrator<
     protected open val intervalDetectorInitializationCompletedListener =
         IntervalDetector.OnInitializationCompletedListener<I> { _, _ ->
             @Suppress("UNCHECKED_CAST")
-            initializationCompletedListener?.onInitializationCompleted(this as C)
+            this@SingleSensorStaticIntervalCalibrator.initializationCompletedListener?.onInitializationCompleted(this as C)
         }
 
     /**
@@ -106,7 +108,7 @@ abstract class SingleSensorStaticIntervalCalibrator<
         IntervalDetector.OnErrorListener<I> { _, reason ->
             stop()
             @Suppress("UNCHECKED_CAST")
-            errorListener?.onError(
+            this@SingleSensorStaticIntervalCalibrator.errorListener?.onError(
                 this as C,
                 CalibratorErrorReason.mapErrorReason(reason)
             )
@@ -132,9 +134,12 @@ abstract class SingleSensorStaticIntervalCalibrator<
         get() = measurements.size >= requiredMeasurements.coerceAtLeast(minimumRequiredMeasurements)
 
     /**
-     * Indicates whether calibrator is running.
+     * Indicates whether calibrator is running, that is, collecting measurements.
      * While calibrator is running, calibrator parameters cannot be changed.
+     * Once enough measurements are collected and calibrator stops automatically, this is false and
+     * calibration can be solved with [calibrate] without calling [stop].
      */
+    @Volatile
     var running: Boolean = false
         protected set
 
@@ -205,8 +210,17 @@ abstract class SingleSensorStaticIntervalCalibrator<
     /**
      * Gets or sets overall absolute threshold to determine whether there has been excessive motion
      * during the whole initialization phase. Failure will be detected if estimated base noise level
-     * exceeds this threshold when initialization completes. This threshold is expressed in meters
-     * per squared second (m/s^2) for accelerometer or Teslas (T) for magnetometer.
+     * exceeds this threshold when initialization completes.
+     *
+     * This raw value is variance based, like the base noise level it is compared with: the norm of the
+     * per-axis variances, `sqrt(varX^2 + varY^2 + varZ^2)`, over the initial static samples (in the
+     * squared sensor unit, (m/s^2)^2 for the accelerometer and T^2 for the magnetometer). Each
+     * calibrator sets a default for its sensor:
+     * [SingleSensorStaticIntervalAccelerometerCalibrator.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD]
+     * and [SingleSensorStaticIntervalMagnetometerCalibrator.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD].
+     * Without a limit (`Double.MAX_VALUE`, the upstream default) a device that moves from the start
+     * of the initialization is not detected, because the sudden-movement check compares each window
+     * with noise that already contains the motion.
      *
      * @throws IllegalArgumentException if provided value is zero or negative.
      * @throws IllegalStateException if calibrator is currently running.
@@ -224,6 +238,11 @@ abstract class SingleSensorStaticIntervalCalibrator<
      * during the whole initialization phase. Failure will be detected if estimated base noise level
      * exceeds this threshold when initialization completes.
      *
+     * The measurement is the square root of the raw `baseNoiseLevelAbsoluteThreshold`, expressed in
+     * the sensor unit (for example m/s^2 for acceleration), so by default it reads
+     * the square root of the default of the calibrator.
+     * Setting it stores the square of the provided value as the raw threshold.
+     *
      * @throws IllegalArgumentException if provided value is zero or negative.
      * @throws IllegalStateException if calibrator is currently running.
      */
@@ -240,6 +259,10 @@ abstract class SingleSensorStaticIntervalCalibrator<
      * the whole initialization phase. Failure will be detected if estimated base noise level
      * exceeds this threshold when initialization completes.
      *
+     * The measurement is the square root of the raw `baseNoiseLevelAbsoluteThreshold`, expressed in
+     * the sensor unit (for example m/s^2 for acceleration), so by default it reads
+     * the square root of the default of the calibrator.
+     *
      * @param result instance where result will be stored.
      */
     fun getBaseNoiseLevelAbsoluteThresholdAsMeasurement(result: M) {
@@ -247,9 +270,11 @@ abstract class SingleSensorStaticIntervalCalibrator<
     }
 
     /**
-     * Gets sensor measurement base noise level that has been detected during initialization
-     * expressed in meters per squared second (m/s^2) for accelerometer or Teslas (T) for
-     * magnetometer.
+     * Gets sensor measurement base noise level that has been detected during initialization.
+     * The raw value is variance based: it is the norm of the per-axis variances measured during the
+     * initialization period, so it is expressed in the squared unit of the sensor: (m/s^2)^2 for
+     * accelerometer or T^2 for magnetometer, and not in the unit of the sensor. The measurement
+     * variant of this value returns its square root, in the unit of the sensor.
      * This is only available once initialization is completed.
      */
     val baseNoiseLevel
@@ -290,8 +315,11 @@ abstract class SingleSensorStaticIntervalCalibrator<
         get() = intervalDetector.baseNoiseLevelRootPsd
 
     /**
-     * Gets estimated threshold to determine static/dynamic period changes expressed in meters per
-     * squared second (m/s^2) for accelerometer or Teslas (T) for magnetometer.
+     * Gets estimated threshold to determine static/dynamic period changes.
+     * The raw value is variance based: it is the base noise level multiplied by the threshold
+     * factor, so it is expressed in the squared unit of the sensor: (m/s^2)^2 for accelerometer or
+     * T^2 for magnetometer, and not in the unit of the sensor. The measurement variant of this
+     * value returns its square root, in the unit of the sensor.
      * This is only available once initialization is completed.
      */
     val threshold
@@ -781,8 +809,8 @@ abstract class SingleSensorStaticIntervalCalibrator<
      * Gets estimated covariance matrix for estimated sensor parameters or null if not
      * available.
      * When bias or hard iron is known, diagonal elements of the covariance matrix contains variance
-     * for the following parameters (following indicated order): sx, sy, sz, mxy, mxz, myz, mzx,
-     * mzy.
+     * for the following parameters (following indicated order): sx, sy, sz, mxy, mxz, myx,
+     * myz, mzx, mzy.
      * When bias or hard iron is not known, diagonal elements of the covariance matrix contains
      * variance for the following parameters (following indicated order): bx, by, bz, sx, sy, sz,
      * mxy, mxz, myx, myz, mzx, mzy, where bx, by, bz corresponds to bias or hard iron coordinates.
@@ -839,71 +867,135 @@ abstract class SingleSensorStaticIntervalCalibrator<
      * once enough measurements are collected, otherwise a call to [calibrate] must be done to solve
      * calibration.
      *
-     * @throws IllegalStateException if calibrator is already running or magnetometer sensor is
-     * missing.
+     * Starting is atomic: if it fails, calibrator is left stopped, with nothing registered.
+     *
+     * @throws IllegalStateException if calibrator is already running, a calibration solve is in
+     * progress or a sensor is missing.
      */
     @Throws(IllegalStateException::class)
     open fun start() {
         check(!running)
+        check(!isSolving)
 
-        reset()
+        // auxiliary estimators are started first, so that a missing sensor leaves nothing running
+        startAuxiliaryEstimators()
+
+        // a cancelled solve that is still executing cannot publish into this run
+        resetForNewRun()
 
         running = true
-        intervalDetector.start()
+        try {
+            intervalDetector.start()
+        } catch (e: Exception) {
+            // start must be atomic: leave nothing running or registered
+            intervalDetector.stop()
+            stopAuxiliaryEstimators()
+            running = false
+            throw e
+        }
     }
 
     /**
      * Stops calibrator.
      * When this is called, no more sensor measurements are collected.
+     * If a calibration solve is in progress, its result is discarded and neither completion nor
+     * error is notified.
+     * The discarded solve is not considered in progress anymore, so calibrator can be started
+     * again right away (a discarded solve that is already executing finishes silently).
+     * The default solve executor is released when idle.
      */
     fun stop() {
+        // a solve in progress is discarded: its result is never notified nor exposed
+        discardSolveInProgress()
         internalStop(false)
+        releaseSolveExecutorIfIdle()
     }
 
     /**
-     * Solves calibration using collected measurements.
+     * Starts solving calibration using collected measurements on [solveExecutor], so that the
+     * calling thread is not blocked.
      * This must be explicitly called after enough measurements are collected if
      * [solveCalibrationWhenEnoughMeasurements] is false.
+     * Solving started, completion and numerical errors are notified on [callbackHandler] using
+     * [calibrationSolvingStartedListener], [calibrationCompletedListener] and [errorListener].
+     * Calibration can be solved whenever enough measurements have been collected and calibrator is
+     * not collecting measurements anymore (either because [stop] was called or because calibrator
+     * automatically stopped once enough measurements were collected), without needing to call
+     * [stop] first.
      *
-     * @return true if calibration completes successfully, false if a numerical error occurs while
-     * solving calibration (which is notified using provided [errorListener].
-     * @throws IllegalStateException if calibrator is already running or not enough measurements
-     * have already been collected.
+     * @return true when solving has been started. Its outcome is notified using listeners.
+     *
+     * @throws IllegalStateException if calibrator is still collecting measurements ([running]),
+     * not enough measurements have been collected or a solve is already in progress, or if no
+     * suitable internal calibrator can be built with current settings (for instance when gravity
+     * norm or location is still unknown).
      */
     @Throws(IllegalStateException::class)
     fun calibrate(): Boolean {
         check(!running)
         check(isReadyToSolveCalibration)
-        return internalCalibrate()
+        check(!isSolving)
+
+        return solve()
     }
 
     /**
      * Stops calibrator.
      * When this is called, no more sensor measurements are collected.
      *
-     * @param running specifies the running parameter to be set. This is true when stop occurs
-     * internally during measurement collection to start solving calibration, otherwise is false
+     * After this call [running] is always false, since it only means "collecting measurements".
+     *
+     * @param automatic true when stop occurs internally during measurement collection because
+     * enough measurements were collected (calibrator is then stopped and ready to solve), false
      * when calling public [stop] method.
      */
-    protected open fun internalStop(running: Boolean) {
+    protected open fun internalStop(automatic: Boolean) {
+        stopAuxiliaryEstimators()
         intervalDetector.stop()
-        this.running = running
+        running = false
 
         @Suppress("UNCHECKED_CAST")
-        stoppedListener?.onStopped(this as C)
+        val calibrator = this as C
+        if (automatic) {
+            // notified once collection has stopped, so that calibrate() can be called from the
+            // listener
+            notifyOnCallbackThread {
+                readyToSolveCalibrationListener?.onReadyToSolveCalibration(calibrator)
+            }
+        }
+        notifyOnCallbackThread { stoppedListener?.onStopped(calibrator) }
     }
 
     /**
-     * Internally solves calibration using collected measurements without checking pre-requisites
-     * (if either calibrator is already running or enough measurements are available).
+     * Notifies that solving has started.
      */
-    @Throws(IllegalStateException::class)
-    protected abstract fun internalCalibrate(): Boolean
+    override fun notifySolvingStarted() {
+        @Suppress("UNCHECKED_CAST")
+        calibrationSolvingStartedListener?.onCalibrationSolvingStarted(this as C)
+    }
+
+    /**
+     * Notifies the outcome of a solve: completion, or a numerical instability error.
+     *
+     * @param success true if calibration was solved, false if a numerical error occurred.
+     */
+    override fun notifySolved(success: Boolean) {
+        @Suppress("UNCHECKED_CAST")
+        val calibrator = this as C
+        if (success) {
+            calibrationCompletedListener?.onCalibrationCompleted(calibrator)
+        } else {
+            errorListener?.onError(
+                calibrator,
+                CalibratorErrorReason.NUMERICAL_INSTABILITY_DURING_CALIBRATION
+            )
+        }
+    }
 
     /**
      * Resets calibrator to its initial state.
      */
-    protected open fun reset() {
+    override fun reset() {
         measurements.clear()
     }
 

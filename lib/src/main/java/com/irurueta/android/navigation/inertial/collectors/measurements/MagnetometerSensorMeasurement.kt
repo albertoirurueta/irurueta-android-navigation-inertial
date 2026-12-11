@@ -23,7 +23,9 @@ import com.irurueta.navigation.inertial.calibration.MagneticFluxDensityTriad
 import java.util.Objects
 
 /**
- * Magnetometer sensor measurement.
+ * Magnetometer sensor measurement holding the magnetic field sensed by the magnetometer, expressed
+ * in micro-Teslas (µT) in device coordinates. Uncalibrated readings may include a hard iron offset,
+ * see the hardIron properties.
  *
  * @property bx magnetic field on device x-axis expressed in micro-Teslas (µT) and in ENU
  * coordinates system.
@@ -37,7 +39,7 @@ import java.util.Objects
  * @property hardIronY hard iron on device y-axis expressed in micro-Teslas (µT) and in ENU
  * coordinates system. Only available when using [MagnetometerSensorType.MAGNETOMETER_UNCALIBRATED].
  * If available, this value remains constant with calibrated bias value.
- * @property hardIronZ hard iron on device y-axis expressed in micro-Teslas (µT) and in ENU
+ * @property hardIronZ hard iron on device z-axis expressed in micro-Teslas (µT) and in ENU
  * coordinates system. Only available when using [MagnetometerSensorType.MAGNETOMETER_UNCALIBRATED].
  * If available, this value remains constant with calibrated bias value.
  * @property timestamp relative timestamp in nanoseconds at which the measurement was made. Each
@@ -46,6 +48,9 @@ import java.util.Objects
  * @property accuracy sensor accuracy.
  * @property sensorType magnetometer sensor type.
  * @property sensorCoordinateSystem coordinate system in which sensor measurements are expressed.
+ * @see "Sensor collectors" page (sensor-collectors.adoc, section "Measurements and converters") of
+ * the documentation site.
+ * @see "Conventions" page (conventions.adoc) of the documentation site.
  */
 class MagnetometerSensorMeasurement(
     var bx: Float = 0.0f,
@@ -102,7 +107,8 @@ class MagnetometerSensorMeasurement(
      * Converts this measurement to North-East-Down (NED) coordinates system.
      *
      * @param result instance where converted measurement will be stored.
-     * @throws IllegalArgumentException if current coordinate system is not supported.
+     * @throws IllegalArgumentException if this measurement is not expressed in ENU coordinates
+     * system. Use [toNed] to obtain a copy instead when it is already converted.
      */
     @Throws(IllegalArgumentException::class)
     override fun toNedOrThrow(result: MagnetometerSensorMeasurement) {
@@ -110,10 +116,11 @@ class MagnetometerSensorMeasurement(
     }
 
     /**
-     * Converts this measurement to East-North-Up (ENU) coordinates system.
+     * Converts this measurement to North-East-Down (NED) coordinates system.
      *
      * @return a new instance containing converted measurement.
-     * @throws IllegalArgumentException if current coordinate system is not supported.
+     * @throws IllegalArgumentException if this measurement is not expressed in ENU coordinates
+     * system. Use [toNed] to obtain a copy instead when it is already converted.
      */
     @Throws(IllegalArgumentException::class)
     override fun toNedOrThrow(): MagnetometerSensorMeasurement {
@@ -124,7 +131,8 @@ class MagnetometerSensorMeasurement(
      * Converts this measurement to East-North-Up (ENU) coordinates system.
      *
      * @param result instance where converted measurement will be stored.
-     * @throws IllegalArgumentException if current coordinate system is not supported.
+     * @throws IllegalArgumentException if this measurement is not expressed in NED coordinates
+     * system. Use [toEnu] to obtain a copy instead when it is already converted.
      */
     @Throws(IllegalArgumentException::class)
     override fun toEnuOrThrow(result: MagnetometerSensorMeasurement) {
@@ -135,7 +143,8 @@ class MagnetometerSensorMeasurement(
      * Converts this measurement to East-North-Up (ENU) coordinates system.
      *
      * @return a new instance containing converted measurement.
-     * @throws IllegalArgumentException if current coordinate system is not supported.
+     * @throws IllegalArgumentException if this measurement is not expressed in NED coordinates
+     * system. Use [toEnu] to obtain a copy instead when it is already converted.
      */
     @Throws(IllegalArgumentException::class)
     override fun toEnuOrThrow(): MagnetometerSensorMeasurement {
@@ -195,8 +204,8 @@ class MagnetometerSensorMeasurement(
     /**
      * Converts this measurement into a triad and stores the result in the provided output
      * instance.
-     * Conversion keeps into account any available sensor bias data, and preserves coordinates
-     * system.
+     * Any available hard iron is subtracted from the field (field - hardIron), and
+     * coordinates system is preserved.
      *
      * @param result instance where converted measurement will be stored.
      */
@@ -206,8 +215,8 @@ class MagnetometerSensorMeasurement(
 
     /**
      * Converts this measurement into a triad and returns a new instance containing the result.
-     * Conversion keeps into account any available sensor bias data, and preserves coordinates
-     * system.
+     * Any available hard iron is subtracted from the field (field - hardIron), and
+     * coordinates system is preserved.
      *
      * @return a new instance containing converted measurement.
      */
@@ -216,8 +225,28 @@ class MagnetometerSensorMeasurement(
     }
 
     /**
+     * Converts this measurement into a triad without removing any hard iron, and stores the
+     * result in the provided output instance.
+     *
+     * @param result instance where raw measurement will be stored.
+     */
+    fun toRawTriad(result: MagneticFluxDensityTriad) {
+        MagnetometerSensorMeasurementTriadConverter.convertRaw(this, result)
+    }
+
+    /**
+     * Converts this measurement into a triad without removing any hard iron, and returns a
+     * new instance containing the result.
+     *
+     * @return a new instance containing the raw measurement.
+     */
+    fun toRawTriad(): MagneticFluxDensityTriad {
+        return MagnetometerSensorMeasurementTriadConverter.convertRaw(this)
+    }
+
+    /**
      * Converts this measurement into its norm value.
-     * Conversion keeps into account any available sensor bias (hard iron) data.
+     * Any available hard iron is subtracted from the field (field - hardIron).
      *
      * @return norm value.
      */

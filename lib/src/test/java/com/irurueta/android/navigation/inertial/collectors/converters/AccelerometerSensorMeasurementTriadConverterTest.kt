@@ -57,9 +57,48 @@ class AccelerometerSensorMeasurementTriadConverterTest {
         AccelerometerSensorMeasurementTriadConverter.convert(measurement, triad1)
         val triad2 = AccelerometerSensorMeasurementTriadConverter.convert(measurement)
 
-        assertEquals(ax.toDouble() + bx.toDouble(), triad1.valueX, 0.0)
-        assertEquals(ay.toDouble() + by.toDouble(), triad1.valueY, 0.0)
-        assertEquals(az.toDouble() + bz.toDouble(), triad1.valueZ, 0.0)
+        assertEquals(ax.toDouble() - bx.toDouble(), triad1.valueX, 0.0)
+        assertEquals(ay.toDouble() - by.toDouble(), triad1.valueY, 0.0)
+        assertEquals(az.toDouble() - bz.toDouble(), triad1.valueZ, 0.0)
+        assertEquals(AccelerationUnit.METERS_PER_SQUARED_SECOND, triad1.unit)
+        assertEquals(triad1, triad2)
+    }
+
+    @Test
+    fun convert_whenUncalibratedEqualsCalibratedPlusBias_returnsCalibrated() {
+        val cx = 1.5f
+        val cy = -2.25f
+        val cz = 9.75f
+        val bx = 0.5f
+        val by = -0.25f
+        val bz = 0.125f
+        val measurement =
+            AccelerometerSensorMeasurement(cx + bx, cy + by, cz + bz, bx, by, bz)
+
+        val triad = AccelerometerSensorMeasurementTriadConverter.convert(measurement)
+
+        assertEquals(cx.toDouble(), triad.valueX, 0.0)
+        assertEquals(cy.toDouble(), triad.valueY, 0.0)
+        assertEquals(cz.toDouble(), triad.valueZ, 0.0)
+    }
+
+    @Test
+    fun convertRaw_ignoresBias() {
+        val randomizer = UniformRandomizer()
+        val ax = randomizer.nextFloat()
+        val ay = randomizer.nextFloat()
+        val az = randomizer.nextFloat()
+        val bx = randomizer.nextFloat()
+        val by = randomizer.nextFloat()
+        val bz = randomizer.nextFloat()
+        val measurement = AccelerometerSensorMeasurement(ax, ay, az, bx, by, bz)
+        val triad1 = AccelerationTriad()
+        AccelerometerSensorMeasurementTriadConverter.convertRaw(measurement, triad1)
+        val triad2 = AccelerometerSensorMeasurementTriadConverter.convertRaw(measurement)
+
+        assertEquals(ax.toDouble(), triad1.valueX, 0.0)
+        assertEquals(ay.toDouble(), triad1.valueY, 0.0)
+        assertEquals(az.toDouble(), triad1.valueZ, 0.0)
         assertEquals(AccelerationUnit.METERS_PER_SQUARED_SECOND, triad1.unit)
         assertEquals(triad1, triad2)
     }

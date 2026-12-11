@@ -1,0 +1,76 @@
+= User interface
+
+NOTE: This documentation was generated with the assistance of AI. Please report any inaccuracies.
+
+The library module has no user interface of its own. The repository's sample app (`app/`) has four screens behind a
+launcher: two built with Android Views and OpenGL (the 3DoF attitude as a rotating cube and the 6DoF pose as a scene
+fixed in the world) and two built with Jetpack Compose (the sensor recorder and the calibration experiment). See
+xref:sample-app.adoc[Sample app] for how the screens work.
+
+== Screens
+
+[cols="2,3,2",options="header"]
+|===
+|Screen
+|Purpose
+|Entry point
+
+|`MainActivity`
+|Launcher with one button per screen. See xref:ui/screens/MainActivity.adoc[Launcher screen].
+|Launcher activity
+
+|`AttitudeActivity`
+|Attitude (3DoF) as a rotating cube, with a source selector (Android rotation vector, complementary or Kalman), the
+sample rate, the angle to the Android rotation vector and a switch to apply the stored calibration. See
+xref:ui/screens/AttitudeActivity.adoc[Attitude screen].
+|`MainActivity` "3DoF Attitude" button
+
+|`LocalPoseEstimatorActivity`
+|Pose (6DoF) as a scene fixed in the world (floor grid and cubes, or a single cube), with an attitude-source selector, a
+reset button and a switch to apply the stored calibration; shows the relative position, the velocity, the sample rate,
+the time since reset, whether the device is detected at rest, the position standard deviation estimated by the drift
+filter and, with a location, latitude, longitude and height. See
+xref:ui/screens/LocalPoseEstimatorActivity.adoc[Pose estimator screen].
+|`MainActivity` "Local Pose Estimator" button
+
+|`SensorRecorderActivity` (`SensorRecorderScreen`, Compose)
+|Records raw sensor streams to CSV for the test fixture. See xref:ui/screens/SensorRecorderScreen.adoc[Sensor recorder screen].
+|`MainActivity` "Sensor Recorder" button
+
+|`CalibrationExperimentActivity` (`CalibrationExperimentScreen`, Compose)
+|Runs a calibrator, saves and restores its result and compares Android calibrated sensors, Android bias and the library
+calibration on the same motion. See xref:ui/screens/CalibrationExperimentScreen.adoc[Calibration experiment screen].
+|`MainActivity` "Calibration Experiment" button
+|===
+
+== Components
+
+[cols="2,3,2",options="header"]
+|===
+|Component
+|Purpose
+|Used by
+
+|`CubeTextureView` (`com.irurueta:irurueta-android-gl-cube`)
+|Renders a 3D cube. In the attitude screen the cube is rotated with the estimated attitude; in the pose screen its
+camera follows the estimated pose, so the cube stays fixed in the virtual scene.
+|`AttitudeActivity`, `LocalPoseEstimatorActivity` (cube renderer)
+
+|`PoseSceneView` (OpenGL ES 2.0, a `GLTextureView` of `irurueta-android-glutils`)
+|Renders a floor grid and three reference cubes seen from the estimated pose. It receives a new `PoseSceneState`
+(pinhole camera, cube centres, floor height) per update. It has no page of its own: the JVM UI tests cannot capture an
+OpenGL surface; see xref:ui/screens/LocalPoseEstimatorActivity.adoc[Pose estimator screen].
+|`LocalPoseEstimatorActivity` (scene renderer, default)
+
+|`VariantMetricsRow` (Compose)
+|Name and attitude drift and position error of one experiment variant. See
+xref:ui/components/VariantMetricsRow.adoc[Variant metrics row].
+|`CalibrationExperimentScreen`
+|===
+
+== Accessibility
+
+The project's `.ui-quality.yml` sets `accessibility: report`: accessibility violations are listed by the UI tests
+but never fail them.
+
+See xref:ui/navigation.adoc[Navigation flows] for how screens are reached.

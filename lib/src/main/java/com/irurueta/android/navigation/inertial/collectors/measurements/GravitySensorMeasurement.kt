@@ -23,7 +23,14 @@ import com.irurueta.navigation.inertial.calibration.AccelerationTriad
 import java.util.Objects
 
 /**
- * Gravity sensor measurement.
+ * Gravity sensor measurement, holding the value of the Android gravity sensor
+ * (`Sensor.TYPE_GRAVITY`) expressed in device coordinates.
+ *
+ * Android computes it by fusing its sensors to isolate the low-frequency part of the
+ * accelerometer reading, so it follows the same sign convention as the accelerometer: with the
+ * device at rest it equals the specific force (the reaction to gravity, about 9.81 m/s² along
+ * the axis that points up), not the downwards gravity vector. It can therefore replace the
+ * accelerometer for leveling. It has no bias fields.
  *
  * @property gx gravity acceleration on device x-axis expressed in meters per squared second
  * (m/s^2) and in ENU coordinates system.
@@ -36,6 +43,9 @@ import java.util.Objects
  * [android.os.SystemClock.elapsedRealtimeNanos].
  * @property accuracy sensor accuracy.
  * @property sensorCoordinateSystem coordinate system in which sensor measurements are expressed.
+ * @see "Sensor collectors" page (sensor-collectors.adoc, section "Measurements and converters") of
+ * the documentation site.
+ * @see "Conventions" page (conventions.adoc) of the documentation site.
  */
 class GravitySensorMeasurement(
     var gx: Float = 0.0f,
@@ -84,7 +94,8 @@ class GravitySensorMeasurement(
      * Converts this measurement to North-East-Down (NED) coordinates system.
      *
      * @param result instance where converted measurement will be stored.
-     * @throws IllegalArgumentException if current coordinate system is not supported.
+     * @throws IllegalArgumentException if this measurement is not expressed in ENU coordinates
+     * system. Use [toNed] to obtain a copy instead when it is already converted.
      */
     @Throws(IllegalArgumentException::class)
     override fun toNedOrThrow(result: GravitySensorMeasurement) {
@@ -92,10 +103,11 @@ class GravitySensorMeasurement(
     }
 
     /**
-     * Converts this measurement to East-North-Up (ENU) coordinates system.
+     * Converts this measurement to North-East-Down (NED) coordinates system.
      *
      * @return a new instance containing converted measurement.
-     * @throws IllegalArgumentException if current coordinate system is not supported.
+     * @throws IllegalArgumentException if this measurement is not expressed in ENU coordinates
+     * system. Use [toNed] to obtain a copy instead when it is already converted.
      */
     @Throws(IllegalArgumentException::class)
     override fun toNedOrThrow(): GravitySensorMeasurement {
@@ -106,7 +118,8 @@ class GravitySensorMeasurement(
      * Converts this measurement to East-North-Up (ENU) coordinates system.
      *
      * @param result instance where converted measurement will be stored.
-     * @throws IllegalArgumentException if current coordinate system is not supported.
+     * @throws IllegalArgumentException if this measurement is not expressed in NED coordinates
+     * system. Use [toEnu] to obtain a copy instead when it is already converted.
      */
     @Throws(IllegalArgumentException::class)
     override fun toEnuOrThrow(result: GravitySensorMeasurement) {
@@ -117,7 +130,8 @@ class GravitySensorMeasurement(
      * Converts this measurement to East-North-Up (ENU) coordinates system.
      *
      * @return a new instance containing converted measurement.
-     * @throws IllegalArgumentException if current coordinate system is not supported.
+     * @throws IllegalArgumentException if this measurement is not expressed in NED coordinates
+     * system. Use [toEnu] to obtain a copy instead when it is already converted.
      */
     @Throws(IllegalArgumentException::class)
     override fun toEnuOrThrow(): GravitySensorMeasurement {

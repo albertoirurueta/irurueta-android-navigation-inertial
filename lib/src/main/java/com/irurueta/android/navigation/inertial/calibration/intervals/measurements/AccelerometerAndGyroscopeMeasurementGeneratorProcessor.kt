@@ -62,6 +62,8 @@ import com.irurueta.units.AngularSpeedUnit
  * @property generatedGyroscopeMeasurementListener listener to notify when a new gyroscope
  * calibration measurement is generated.
  * @property resetListener listener to notify when generator is restarted.
+ * @see "Static interval detection" page (static-interval-detection.adoc, section "From intervals to
+ * calibration measurements") of the documentation site.
  */
 class AccelerometerAndGyroscopeMeasurementGeneratorProcessor(
     var initializationStartedListener: OnInitializationStartedListener? = null,
@@ -248,8 +250,7 @@ class AccelerometerAndGyroscopeMeasurementGeneratorProcessor(
     /**
      * Gets or sets overall absolute threshold to determine whether there has been excessive motion
      * during the whole initialization phase. Failure will be detected if estimated base noise level
-     * exceeds this threshold when initialization completes. This threshold is expressed in meters
-     * per squared second (m/s^2).
+     * exceeds this threshold when initialization completes.
      *
      * @throws IllegalArgumentException if provided value is zero or negative.
      */
@@ -287,8 +288,10 @@ class AccelerometerAndGyroscopeMeasurementGeneratorProcessor(
     }
 
     /**
-     * Gets accelerometer measurement base noise level that has been detected during initialization
-     * expressed in meters per squared second (m/s^2).
+     * Gets accelerometer measurement base noise level that has been detected during initialization.
+     * The raw value is variance based: it is the norm of the per-axis variances measured during the
+     * initialization period, so it is expressed in (m/s^2)^2, the squared unit of the sensor, and
+     * not in m/s^2. The measurement variant of this value returns its square root, in m/s^2.
      * This is only available once detector completes initialization.
      */
     override val accelerometerBaseNoiseLevel: Double?
@@ -348,8 +351,10 @@ class AccelerometerAndGyroscopeMeasurementGeneratorProcessor(
         }
 
     /**
-     * Gets estimated threshold to determine static/dynamic period changes expressed in meters per
-     * squared second (m/s^2).
+     * Gets estimated threshold to determine static/dynamic period changes.
+     * The raw value is variance based: it is the base noise level multiplied by the threshold
+     * factor, so it is expressed in (m/s^2)^2, the squared unit of the sensor, and not in m/s^2.
+     * The measurement variant of this value returns its square root, in m/s^2.
      * This is only available once detector completes initialization.
      */
     override val threshold: Double?
@@ -524,8 +529,8 @@ class AccelerometerAndGyroscopeMeasurementGeneratorProcessor(
     ) {
         // convert from device ENU coordinates to local plane NED coordinates
         measurement.toNed(nedMeasurement)
-        // convert to triad taking into account measurement bias if available
-        nedMeasurement.toTriad(accelerationTriad)
+        // convert to triad using raw (uncompensated) values, since calibration estimates the bias
+        nedMeasurement.toRawTriad(accelerationTriad)
 
         kinematics.specificForceTriad = accelerationTriad
         result.kinematics = kinematics
@@ -540,9 +545,11 @@ class AccelerometerAndGyroscopeMeasurementGeneratorProcessor(
     fun processGyroscopeMeasurement(
         measurement: GyroscopeSensorMeasurement
     ) {
+        initialBiasSeeder?.onGyroscopeMeasurement(measurement)
+
         // convert from device ENU coordinates to local plane NED coordinates
         measurement.toNed(nedGyroscopeMeasurement)
-        nedGyroscopeMeasurement.toTriad(angularSpeedTriad)
+        nedGyroscopeMeasurement.toRawTriad(angularSpeedTriad)
 
         // set gyroscope information
         kinematics.angularRateTriad = angularSpeedTriad
@@ -599,8 +606,9 @@ class AccelerometerAndGyroscopeMeasurementGeneratorProcessor(
          * level is estimated so that static and dynamic periods can be detected.
          *
          * @param processor processor that raised the event.
-         * @param baseNoiseLevel base measurement noise level expressed in meters per squared second
-         * (m/s^2).
+         * @param baseNoiseLevel accelerometer base noise level measured during initialization. It
+         * is variance based (the norm of the per-axis variances), so it is expressed in (m/s^2)^2,
+         * the squared unit of the sensor.
          */
         fun onInitializationCompleted(
             processor: AccelerometerAndGyroscopeMeasurementGeneratorProcessor,

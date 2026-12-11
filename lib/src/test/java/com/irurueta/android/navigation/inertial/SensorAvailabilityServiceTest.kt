@@ -20,7 +20,7 @@ import android.hardware.Sensor
 import android.hardware.SensorManager
 import android.os.Build
 import androidx.test.core.app.ApplicationProvider
-import com.irurueta.android.navigation.inertial.old.collectors.SensorType
+import com.irurueta.android.navigation.inertial.collectors.measurements.SensorType
 import io.mockk.every
 import io.mockk.impl.annotations.SpyK
 import io.mockk.junit4.MockKRule

@@ -1,9 +1,14 @@
 import com.vanniktech.maven.publish.AndroidSingleVariantLibrary
+import org.gradle.testing.jacoco.plugins.JacocoTaskExtension
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
+// Android SDK level used for compileSdk, targetSdk and the Sonar android.jar path.
+val androidSdkLevel = 37
+// Minor API level of the compile SDK: Compose 1.13 (BOM 2026.12.00) requires android-37.1
+val androidSdkMinorLevel = 1
 
 plugins {
     alias(libs.plugins.android.library)
-    alias(libs.plugins.kotlin.android)
     alias(libs.plugins.dokka)
     alias(libs.plugins.sonarqube)
     alias(libs.plugins.publish)
@@ -13,11 +18,13 @@ val libraryVersion = "1.1.0"
 
 android {
     namespace = "com.irurueta.android.navigation.inertial"
-    compileSdk = 36
+    compileSdk {
+        version = release(androidSdkLevel) { minorApiLevel = androidSdkMinorLevel }
+    }
 
     defaultConfig {
         minSdk = 26
-        testOptions.targetSdk = 36
+        testOptions.targetSdk = androidSdkLevel
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -49,6 +56,14 @@ android {
     testOptions {
         unitTests {
             isIncludeAndroidResources = true
+            all {
+                // classes loaded by Robolectric's sandbox class loader have no code source and
+                // are otherwise missing from the unit test coverage report
+                it.extensions.configure(JacocoTaskExtension::class.java) {
+                    isIncludeNoLocationClasses = true
+                    excludes = listOf("jdk.internal.*")
+                }
+            }
         }
     }
     packaging {
@@ -72,21 +87,24 @@ sonar {
         property("sonar.organization", "albertoirurueta-github")
         property("sonar.host.url", "https://sonarcloud.io")
 
-        property("sonar.tests", listOf("src/test/java", "src/androidTest/java"))
+        // Absolute paths: the Sonar plugin appends the Android source directories as absolute paths and
+        // de-duplicates by resolving each path against the working directory (the root project), so
+        // relative paths here would be indexed twice ("can't be indexed twice").
+        property("sonar.tests", listOf(file("src/test/java"), file("src/androidTest/java")))
         property("sonar.test.inclusions",
             listOf("**/*Test*/**", "src/androidTest/**", "src/test/**"))
         property("sonar.test.exclusions",
             listOf("**/*Test*/**", "src/androidTest/**", "src/test/**"))
         property("sonar.sourceEncoding", "UTF-8")
-        property("sonar.sources", "src/main/java")
+        property("sonar.sources", file("src/main/java"))
         property("sonar.exclusions", "**/*Test*/**,*.json,'**/*test*/**,**/.gradle/**,**/R.class")
 
-        val libraries = project.android.sdkDirectory.path + "/platforms/android-36/android.jar"
+        val libraries = androidComponents.sdkComponents.sdkDirectory.get().asFile.path + "/platforms/android-$androidSdkLevel.$androidSdkMinorLevel/android.jar"
         property("sonar.libraries", libraries)
         property("sonar.java.libraries", libraries)
         property("sonar.java.test.libraries", libraries)
-        property("sonar.binaries", "build/intermediates/javac/debug/compileDebugJavaWithJavac/classes,build/tmp/kotlin-classes/debug")
-        property("sonar.java.binaries", "build/intermediates/javac/debug/compileDebugJavaWithJavac/classes,build/tmp/kotlin-classes/debug")
+        property("sonar.binaries", "build/intermediates/javac/debug/compileDebugJavaWithJavac/classes,build/intermediates/built_in_kotlinc/debug/compileDebugKotlin/classes")
+        property("sonar.java.binaries", "build/intermediates/javac/debug/compileDebugJavaWithJavac/classes,build/intermediates/built_in_kotlinc/debug/compileDebugKotlin/classes")
 
         property("sonar.coverage.jacoco.xmlReportPaths",
             listOf("build/reports/coverage/androidTest/debug/connected/report.xml",
@@ -105,7 +123,6 @@ dependencies {
     api(libs.irurueta.navigation.inertial)
     api(libs.irurueta.navigation.inertial.extra)
     implementation(libs.play.services.location)
-    implementation(libs.androidx.rules)
     testImplementation(libs.junit)
     testImplementation(libs.mockk.android)
     testImplementation(libs.robolectric)
@@ -113,6 +130,7 @@ dependencies {
     testImplementation(libs.kotlin.reflect)
     testImplementation(libs.irurueta.test.utils)
     androidTestImplementation(libs.androidx.junit)
+    androidTestImplementation(libs.androidx.rules)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(libs.androidx.test.core.ktx)
     androidTestImplementation(libs.androidx.test.ext.junit.ktx)
@@ -159,6 +177,15 @@ mavenPublishing {
             url.set("https://github.com/albertoirurueta/irurueta-android-navigation-inertial/")
             connection.set("scm:git:github.com/albertoirurueta/irurueta-android-navigation-inertial.git")
             developerConnection.set("scm:git:ssh://github.com/albertoirurueta/irurueta-android-navigation-inertial.git")
+        }
+    }
+}
+
+dokka {
+    dokkaSourceSets {
+        // Built-in Kotlin (AGP 9) no longer registers a source set named "main"
+        configureEach {
+            includes.from("module.md")
         }
     }
 }

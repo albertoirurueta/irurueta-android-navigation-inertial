@@ -1,0 +1,647 @@
+= Calibrators
+:stem: latexmath
+
+NOTE: This documentation was generated with the assistance of AI. Please report any inaccuracies.
+
+A calibrator estimates the deterministic errors of a sensor (bias, scale factors and cross-coupling) from data taken
+on the phone, with no equipment: the user leaves the device at rest in several orientations and turns it by hand in
+between. This page explains what each calibrator solves, from which measurements, which unknowns the data can
+determine and which it cannot. How to run a calibrator (lifecycle, listeners, solve thread) is in
+xref:calibration.adoc[Calibration]; how a solved calibration reaches the estimators is in
+xref:calibration-application.adoc[Applying a calibration]; frames, signs and units are in
+xref:conventions.adoc[Conventions].
+
+Whether calibration improves attitude or pose on a phone is *not measured on a device*. Every figure quoted here
+comes from the simulation tests (xref:simulation-tests.adoc[Simulation tests]) and the procedure to measure a device is
+in xref:calibration-experiment.adoc[Calibration experiment].
+
+== Problem, inputs and outputs
+
+[cols="1,3",options="header"]
+|===
+|Item
+|Description
+
+|Inputs
+|Raw sensor samples (`toRawTriad()`, the bias Android reports is *not* subtracted) converted to the body frame with NED
+axes: specific force in m/s^2^, angular rate in rad/s, magnetic flux density in tesla (Android reports microtesla; the
+library converts). Timestamps are nanoseconds.
+
+|Reference
+|A quantity whose true value is known without equipment: the norm of gravity (from a `Location` through the WGS84
+model, or from the Android gravity sensor), the norm of the Earth magnetic field (from the world magnetic model at a
+location and date, or measured), and, for the gyroscope, the direction of gravity before and after each rotation.
+
+|Outputs
+|Per sensor: a bias vector (hard iron for the magnetometer), a 3x3 matrix of scale and cross-coupling errors, for the
+gyroscope optionally a 3x3 matrix of sensitivity to specific force, the covariance of the estimate, its mean square
+error and chi-square statistics. Everything is expressed in the NED body frame.
+|===
+
+== Data flow
+
+[mermaid]
+....
+flowchart TD
+    ACC["Accelerometer (raw, NED)"] --> DET["Static / dynamic interval detection"]
+    GYR["Gyroscope (raw, NED)"] --> GEN
+    MAG["Magnetometer (raw, NED)"] --> GEN
+    DET --> GEN["Measurement generators"]
+    ACC --> SEED["InitialBiasSeeder"]
+    GYR --> SEED
+    MAG --> SEED
+    GEN -- "one averaged triad per static interval" --> MEAS["Measurement lists"]
+    GEN -- "one gyroscope sequence per dynamic interval" --> MEAS
+    REF["Reference: gravity norm, magnetic field norm"] --> BUILD
+    SEED -- "initial bias / hard iron" --> BUILD["Internal calibrator builders"]
+    MEAS --> BUILD
+    BUILD --> SOLVE["Upstream calibrator: Levenberg-Marquardt, optionally robust"]
+    SOLVE --> EST["Estimated bias, M, Gg, covariance"]
+    EST --> RES["CalibrationResult"]
+....
+
+. The accelerometer drives the detection of static and dynamic intervals
+(xref:static-interval-detection.adoc[Static interval detection]). The single-sensor calibrators use the detector of
+their own sensor instead.
+. Each static interval yields one measurement for the accelerometer and one for the magnetometer: the average of the
+raw samples of the interval and the standard deviation of that average. Each dynamic interval yields one gyroscope sequence: the
+timed samples of the rotation plus the mean specific force of the static intervals before and after it.
+. When `requiredMeasurements` exist, the calibrator stops collecting and builds the upstream solver with an internal
+builder (see <<builders>>). The solver is created when the solve starts, so the settings in force at that moment are
+used.
+. After the solve the estimates are read from the calibrator properties, or packed into a `CalibrationResult` with
+`CalibrationResult.fromAccelerometerCalibrator`, `fromGyroscopeCalibrator`, `fromMagnetometerCalibrator`,
+`fromAccelerometerAndGyroscopeCalibrator` or `fromAccelerometerGyroscopeAndMagnetometerCalibrator`.
+
+== Measurement model
+
+The three sensors share one error model (Groves section 4.4). A measurement stem:[y] of a true quantity stem:[x] is
+
+[stem]
+++++
+y = b + (I + M)\, x + w, \qquad
+M = \begin{bmatrix} s_x & m_{xy} & m_{xz} \\ m_{yx} & s_y & m_{yz} \\ m_{zx} & m_{zy} & s_z \end{bmatrix}
+++++
+
+where stem:[b] is the bias, the diagonal of stem:[M] holds the scale-factor errors, the rest of stem:[M] the
+cross-coupling errors (axis misalignment and non-orthogonality) and stem:[w] is white noise. stem:[M] has no unit. Per
+sensor:
+
+[stem]
+++++
+\tilde{f} = b_a + (I + M_a)\, f + w_a, \qquad
+\tilde{\omega} = b_g + (I + M_g)\, \omega + G_g\, f + w_g, \qquad
+\tilde{m} = h + (I + M_m)\, m + w_m
+++++
+
+with stem:[f] the specific force, stem:[\omega] the angular rate, stem:[m] the magnetic flux density, stem:[h] the
+hard iron, stem:[M_m] the soft iron and stem:[G_g] the gyroscope bias induced by specific force (rad/s per m/s^2^).
+A perfect sensor has stem:[b = 0], stem:[M = 0], stem:[G_g = 0]. The property names follow the model:
+`estimatedAccelerometerBiasX`, `estimatedAccelerometerSx`, `estimatedAccelerometerMxy`, `estimatedAccelerometerMa`,
+`estimatedGyroscopeMg`, `estimatedGyroscopeGg`, `estimatedMagnetometerHardIronX`, `estimatedMagnetometerMm`.
+
+With `isAccelerometerCommonAxisUsed`, `isGyroscopeCommonAxisUsed` or `isMagnetometerCommonAxisUsed` set, the sensor z axis is assumed to be the body z axis and the matrix is upper
+triangular (stem:[m_{yx} = m_{zx} = m_{zy} = 0]), which removes three unknowns.
+
+[#correction]
+=== Correcting a measurement with the solved parameters
+
+Once the parameters are solved, `MeasurementCorrector` (built by `CalibrationResult.toMeasurementCorrector()`) inverts
+the model for every sample:
+
+[stem]
+++++
+f = M_a^{-1}\,(\tilde{f} - b_a), \qquad
+\omega = M_g^{-1}\,(\tilde{\omega} - b_g - G_g\, f), \qquad
+m = M_m^{-1}\,(\tilde{m} - h)
+++++
+
+The corrected specific force stem:[f] of the same sample is the one used in the gyroscope term. The matrix inverses
+are computed once, in closed form, when the parameters are set; a singular matrix is rejected. stem:[M_a], stem:[M_g]
+and stem:[M_m] in these three expressions are the full matrices handed over by the calibrators, that is
+stem:[I + M] of the model above: the identity when nothing was estimated, and the zero matrix for stem:[G_g]. When
+the correction is applied, which bias it replaces and how sensor types are checked is in
+xref:calibration-application.adoc[Applying a calibration].
+
+[#accelerometer]
+== StaticIntervalAccelerometerCalibrator
+
+*Measurements.* One `StandardDeviationBodyKinematics` per static interval: the mean raw specific force of the
+stem:[N] samples of the interval, weighted in the fit by the standard deviation of that mean,
+stem:[\bar{\sigma} / \sqrt{N}], with stem:[\bar{\sigma}] the average of the three per-axis standard deviations of
+the samples. The device is at rest, so the only true quantity acting on it is the reaction to
+gravity, whose direction in the body frame is unknown (the attitude is not known) but whose norm is.
+
+*Equation.* Solving the model for the true specific force and imposing its norm gives one scalar equation per static
+interval:
+
+[stem]
+++++
+\left\| (I + M_a)^{-1} \left( \tilde{f}_k - b_a \right) \right\|^2 = g^2
+++++
+
+The upstream solver minimises the sum of the squared differences between both sides with the Levenberg-Marquardt
+algorithm, starting from the initial bias and the initial matrix. Internally it uses the equivalent form
+stem:[\tilde{f} = (I + M_a)(f + b')] with stem:[b_a = (I + M_a)\, b'], which converges better.
+
+*Reference.* stem:[g] is the gravity norm at `location` (WGS84 model, through `GravityHelper`) when a location is
+given. Otherwise `isGravityNormEstimated` is `true` and the norm is the average of the Android gravity sensor measured
+by a `GravityNormEstimator` during initialization (see xref:noise-estimation.adoc[Noise estimation]); if that sensor
+becomes unreliable, `accelerometerResultUnreliable` is set and the result should be discarded.
+
+*Unknowns.*
+
+[cols="2,1,1",options="header"]
+|===
+|Case
+|Unknowns
+|Minimum measurements
+
+|Bias unknown, general matrix (default)
+|12
+|13
+
+|Bias unknown, common z axis
+|9
+|10
+
+|Bias known (`isAccelerometerGroundTruthInitialBias`), general matrix
+|9
+|10
+
+|Bias known, common z axis
+|6
+|7
+|===
+
+*Observability.* The equation only constrains a norm. For any rotation stem:[Q],
+stem:[\|((I + M_a) Q)^{-1} v\| = \|Q^T (I + M_a)^{-1} v\| = \|(I + M_a)^{-1} v\|], so stem:[I + M_a] is determined
+only up to a rotation of the sensor axes with respect to the body. For small errors that rotation is the antisymmetric
+part of stem:[M_a], which is therefore *not observable*: an accelerometer alone cannot tell how its triad is rotated
+inside the phone. The bias, the scale factors and the symmetric part of the cross-coupling are observable when the
+static orientations cover the sphere; the six faces of the device pointing up are the minimum that determines them. The
+common z axis option removes the ambiguity by convention.
+
+[#gyroscope]
+== StaticIntervalGyroscopeCalibrator
+
+*Measurements.* One `BodyKinematicsSequence` per dynamic interval: the timed accelerometer and gyroscope samples of
+the rotation, the mean specific force of the static interval before it and of the one after it. Static and dynamic
+intervals are detected with the accelerometer.
+
+*Equation.* The method follows Tedaldi, Pretto and Menegatti. The gravity direction (unit vector) before the rotation,
+stem:[u_k^-], is known from the accelerometer at rest, and so is the direction after it, stem:[u_k^+]. The gyroscope
+samples of the sequence are corrected with the current estimate of the parameters,
+
+[stem]
+++++
+\omega = (I + M_g)^{-1} \left( \tilde{\omega} - b_g - G_g\, f \right)
+++++
+
+and integrated into the rotation stem:[R_k(b_g, M_g, G_g)] of the body during the sequence. A correct calibration
+rotates the first gravity direction onto the second, which gives three equations per sequence, weighted by the
+standard deviation of the gravity direction:
+
+[stem]
+++++
+u_k^+ = R_k(b_g, M_g, G_g)^T\, u_k^-
+++++
+
+*The accelerometer is an input.* The gravity directions and the specific force of the stem:[G_g] term come from the
+accelerometer, so its errors must be removed first. This calibrator does not estimate them: it takes
+`accelerometerInitialBiasX`, `accelerometerInitialBiasY`, `accelerometerInitialBiasZ` (m/s^2^, NED; explicit, or seeded
+from the bias Android reports, zero for the calibrated sensor type) and `accelerometerMa` (or `accelerometerSx`, ...,
+`accelerometerMzy`; zero by default). `estimatedAccelerometerBiasX` and its siblings are simply that input. Without
+them the accelerometer errors leak into the gyroscope estimate: in simulation the gyroscope bias error is
+4.8e-3 rad/s without them (xref:simulation-tests.adoc[Simulation tests], section "Gyroscope and accelerometer
+pairing"). `StaticIntervalGyroscopeCalibratorSimulationTest` asserts a bias error below 5e-4 rad/s with the true
+accelerometer bias and stem:[M_a], and below 1e-3 rad/s with only the bias Android reports (bounds asserted by the
+test, not measured values).
+
+*Unknowns.*
+
+[cols="2,1,1",options="header"]
+|===
+|Case
+|Unknowns
+|Minimum sequences
+
+|Bias unknown, general matrix (default)
+|12
+|13
+
+|Bias unknown, common z axis
+|9
+|10
+
+|Bias unknown, general matrix, stem:[G_g] estimated
+|21
+|22
+
+|Bias unknown, common z axis, stem:[G_g] estimated
+|18
+|19
+
+|Bias known (`isGyroscopeGroundTruthInitialBias`), general matrix
+|9
+|10
+
+|Bias known, common z axis
+|6
+|7
+
+|Bias known, general matrix, stem:[G_g] estimated
+|18
+|19
+
+|Bias known, common z axis, stem:[G_g] estimated
+|15
+|16
+|===
+
+*Observability.* The gravity direction says nothing about a rotation around gravity, so each sequence constrains two
+of the three rotation angles; rotations about different body axes and with different gravity directions are needed for
+every unknown to appear. The scale factors are only excited by actual rotation: a session with small rotations leaves
+them poorly determined. stem:[G_g] is off by default (`isGDependentCrossBiasesEstimated` is `false`); the simulated
+error model has no such term, so its estimation is only checked not to degrade the other unknowns.
+
+[#magnetometer]
+== StaticIntervalMagnetometerCalibrator
+
+*Measurements.* One `StandardDeviationBodyMagneticFluxDensity` per static interval (detected with the accelerometer):
+the mean raw magnetic flux density of the interval, in tesla, with the standard deviation of that mean computed as
+for the accelerometer.
+
+*Equation.* As for the accelerometer, the direction of the Earth field in the body frame is unknown and its norm is
+the reference:
+
+[stem]
+++++
+\left\| (I + M_m)^{-1} \left( \tilde{m}_k - h \right) \right\|^2 = B^2
+++++
+
+*Reference.* When both `location` and `timestamp` are set (the constructor defaults `timestamp` to the current date),
+stem:[B] is the norm given by the world magnetic model (`worldMagneticModel`, `null` for the default model) at that
+place and date. When either is missing, `isInitialMagneticFluxDensityNormMeasured` is `true` and stem:[B] is the norm
+measured at the start of the session (`initialMagneticFluxDensityNorm`), which still contains the hard iron.
+
+*Unknowns.* Same counts as the accelerometer: 12 (13 measurements) or 9 with a common z axis (10); with a known hard
+iron (`isMagnetometerGroundTruthInitialHardIron`) 9 (10) or 6 (7).
+
+*Observability.*
+
+* The hard iron is observable: it is the centre of the ellipsoid that the measurements describe. In simulation it is
+recovered to about 1e-8 T (`StaticIntervalMagnetometerCalibratorSimulationTest`).
+* The soft iron is observable only up to a *global scale*. If the reference norm is stem:[B] and the true local norm
+is stem:[B_{true}], the solver returns stem:[I + M_m] multiplied by stem:[k = B_{true} / B]. Indoors the field differs
+from the model, and a measured norm includes the hard iron, so in practice stem:[k \neq 1]. This is inherent to a norm
+reference, not a defect. The shape of the ellipsoid (ratios between axes and symmetric cross-coupling) is recovered. A
+global scale does not change the direction of the corrected field, which is what attitude estimation uses.
+* As for the accelerometer, the antisymmetric part of stem:[M_m] (a rotation of the magnetometer triad) is not
+observable from a norm.
+
+[#accelerometer-and-gyroscope]
+== StaticIntervalAccelerometerAndGyroscopeCalibrator
+
+One session, two solves in sequence on the same static and dynamic intervals:
+
+. the accelerometer is solved as in <<accelerometer>>;
+. the gyroscope solver is then built with the *estimated* accelerometer bias and stem:[M_a] and solved as in
+<<gyroscope>>.
+
+This removes the precondition of the gyroscope-only calibrator: the accelerometer errors are estimated from the same
+data instead of being supplied. `minimumRequiredMeasurements` is the larger of
+`minimumRequiredAccelerometerMeasurements` and `minimumRequiredGyroscopeMeasurements` (13 by default). In simulation
+with `TYPICAL_PHONE` errors at 50, 200 and 500 Hz, `StaticIntervalAccelerometerAndGyroscopeCalibratorSimulationTest`
+asserts these bounds on the recovered parameters (bounds, not measured values): accelerometer bias error below
+2e-3 m/s^2^, gyroscope bias error below 5e-4 rad/s, and error of the symmetric part of each scale and cross-coupling
+matrix below 4e-4. The accelerometer-only calibrator (`StaticIntervalAccelerometerCalibratorSimulationTest`) measures
+a bias error of 4.5e-4 to 9e-4 m/s^2^ and a scale and cross-coupling error of 1e-3 to 1.6e-3.
+
+[#accelerometer-gyroscope-and-magnetometer]
+== StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator
+
+The same as the previous calibrator plus the magnetometer solve of <<magnetometer>>, on the magnetometer averages of
+the same static intervals. The three solves run one after another (accelerometer, gyroscope with the estimated
+accelerometer parameters, magnetometer); the magnetometer solve does not use the other two. The required number of
+measurements is the largest of the three sensors. Its limits are the union of the limits of the three sections above.
+
+[#single-sensor]
+== SingleSensorStaticIntervalAccelerometerCalibrator and SingleSensorStaticIntervalMagnetometerCalibrator
+
+Both extend `SingleSensorStaticIntervalCalibrator` and solve the same norm equations as <<accelerometer>> and
+<<magnetometer>>, with the same unknown counts. They differ in where the measurements come from: there is no
+measurement generator. An interval detector of the calibrated sensor itself (`AccelerometerIntervalDetector` or
+`MagnetometerIntervalDetector`) reports the end of each static interval with the accumulated average and standard
+deviation of that interval, and the calibrator turns it directly into one measurement whose standard deviation is the
+norm of the three per-axis standard deviations of the samples,
+stem:[\sqrt{\sigma_x^2 + \sigma_y^2 + \sigma_z^2}]. Unlike the generator based calibrators it is *not* divided by
+stem:[\sqrt{N}], so the same interval enters the fit with a much larger standard deviation.
+
+* `SingleSensorStaticIntervalAccelerometerCalibrator` uses the accelerometer only. Its reference is the gravity norm,
+from `location` or from the gravity sensor, as above.
+* `SingleSensorStaticIntervalMagnetometerCalibrator` needs no accelerometer: an interval is static when the magnetic
+field is constant. Its reference is the world magnetic model norm when `location` and `timestamp` are set, otherwise
+the norm of the first static average.
+
+The class documentation of both states that they usually do not yield good results and recommends the generator based
+calibrators. They are kept until the device experiment decides (see
+xref:calibration-experiment.adoc[Calibration experiment]).
+
+[#initial-bias]
+== Initial bias seeding
+
+Levenberg-Marquardt needs a starting point. The initial matrix is zero by default; the initial bias is managed by the
+internal `InitialBiasSeeder`, shared by all calibrators, and exposed through the `AccelerometerInitialBias`,
+`GyroscopeInitialBias` and `MagnetometerInitialHardIron` interfaces.
+
+Android defines `uncalibrated = calibrated + bias` (xref:conventions.adoc[Conventions]), so the bias that an
+uncalibrated sensor reports is what the device itself would subtract, and it is the natural first guess:
+
+* Each sensor is seeded once, from the first measurement received after a reset, converted to NED (swap x and y,
+negate z) and to the calibrator units (m/s^2^, rad/s, tesla).
+* A calibrated sensor type carries no bias, so the seeded value is zero.
+* Until the first measurement arrives the value is `null`.
+* A value set by the caller wins over the seeded one and survives `reset()` and `start()`; setting `null` returns to
+the seeded value. Explicit values cannot be changed while the calibrator is running.
+
+The seed is only a starting point: the calibrator still receives raw values and estimates the bias itself.
+
+When `isAccelerometerGroundTruthInitialBias`, `isGyroscopeGroundTruthInitialBias` or
+`isMagnetometerGroundTruthInitialHardIron` is `true`, the initial
+value is taken as the true one and is not estimated, which removes three unknowns. In that case a missing value is an
+error: `requireGroundTruthInitialValue` (declared in the file GroundTruthInitialValue.kt of the `builder` package) throws `IllegalStateException` when the
+solver is built, instead of silently calibrating against zero.
+
+[#builders]
+== Builders
+
+`InternalAccelerometerCalibratorBuilder`, `InternalGyroscopeCalibratorBuilder` and
+`InternalMagnetometerCalibratorBuilder` choose and configure the upstream solver of `irurueta-navigation-inertial`
+from the calibrator settings. `build()` returns an `AccelerometerNonLinearCalibrator`, `GyroscopeNonLinearCalibrator`
+or `MagnetometerNonLinearCalibrator`.
+
+[cols="1,2,3",options="header"]
+|===
+|Sensor
+|Decision
+|Upstream solver
+
+.4+|Accelerometer
+|Bias unknown, location given
+|`KnownPositionAccelerometerCalibrator`
+
+|Bias unknown, no location (gravity norm required)
+|`KnownGravityNormAccelerometerCalibrator`
+
+|Bias known, location given
+|`KnownBiasAndPositionAccelerometerCalibrator`
+
+|Bias known, no location
+|`KnownBiasAndGravityNormAccelerometerCalibrator`
+
+.2+|Gyroscope
+|Bias unknown
+|`EasyGyroscopeCalibrator`
+
+|Bias known
+|`KnownBiasEasyGyroscopeCalibrator`
+
+.4+|Magnetometer
+|Hard iron unknown, location and timestamp given
+|`KnownPositionAndInstantMagnetometerCalibrator`
+
+|Hard iron unknown, otherwise (measured norm required)
+|`KnownMagneticFluxDensityNormMagnetometerCalibrator`
+
+|Hard iron known, location and timestamp given
+|`KnownHardIronPositionAndInstantMagnetometerCalibrator`
+
+|Hard iron known, otherwise
+|`KnownHardIronMagneticFluxDensityNormMagnetometerCalibrator`
+|===
+
+With a location the solver computes the gravity or field norm itself, so the equations are the same as with a given
+norm. When a robust method is selected (`RobustEstimatorMethod`: RANSAC, MSAC, PROSAC, LMedS or PROMedS) the builder
+creates the robust variant of the same solver (for example `RobustKnownGravityNormAccelerometerCalibrator`,
+`RobustEasyGyroscopeCalibrator`), which solves many subsets of measurements and keeps the solution that most
+measurements agree with, discarding outliers such as an interval where the device was not really at rest. PROSAC and
+PROMedS additionally use one quality score per measurement, computed by a `QualityScoreMapper` from its standard
+deviation (the larger the variability, the lower the score).
+
+`build()` throws `IllegalStateException` when no solver can be built: no location and no gravity norm, no field
+reference, a ground-truth initial value that is missing, or a robust method without a threshold and without a base
+noise level.
+
+== Parameters
+
+The names below are those of `StaticIntervalAccelerometerCalibrator`; the gyroscope and magnetometer calibrators have
+the same properties with the `gyroscope` or `magnetometer` prefix, the combined calibrators have all of them, and the
+single-sensor calibrators have them without prefix (`robustMethod`, `initialSx`, `isCommonAxisUsed`, ...). All of them
+are properties of the calibrator and none can be changed while it is running.
+
+[cols="3,3,2,4",options="header"]
+|===
+|Name
+|Meaning
+|Default
+|Effect
+
+|`accelerometerSensorType` (constructor)
+|Android sensor type
+|`ACCELEROMETER_UNCALIBRATED` (and the uncalibrated type of the other sensors)
+|The uncalibrated type carries the Android bias used as seed; the calibrated type seeds zero.
+
+|`accelerometerSensorDelay` (constructor)
+|Sensor rate
+|`SensorDelay.FASTEST`
+|More samples per interval lower the noise of each averaged measurement.
+
+|`solveCalibrationWhenEnoughMeasurements` (constructor)
+|Solve automatically when ready
+|`true`
+|With `false` the caller invokes `calibrate()`.
+
+|`location`
+|Device location
+|`null`
+|Accelerometer: gravity norm from WGS84 instead of the gravity sensor. Magnetometer: with `timestamp`, field norm from
+the world magnetic model instead of the measured norm.
+
+|`timestamp` (magnetometer)
+|Date for the world magnetic model
+|current date (constructor)
+|Only used together with `location`.
+
+|`worldMagneticModel` (magnetometer)
+|Magnetic model
+|`null` (default model)
+|Changes the reference norm.
+
+|`isAccelerometerGroundTruthInitialBias`
+|Take the initial bias as true
+|`false`
+|Removes three unknowns; the bias is not estimated.
+
+|`accelerometerInitialBiasX`, `...Y`, `...Z`
+|Initial bias (m/s^2^, rad/s or T, NED)
+|seeded from Android
+|Starting point of the solve, or the fixed bias when ground truth.
+
+|`accelerometerInitialSx` ... `accelerometerInitialMzy`, `accelerometerInitialMa`
+|Initial scale and cross-coupling
+|0.0
+|Starting point of the solve.
+
+|`isAccelerometerCommonAxisUsed`
+|Assume the sensor z axis is the body z axis
+|`false` (`DEFAULT_USE_COMMON_Z_AXIS`)
+|Upper triangular matrix, three unknowns fewer, removes the rotation ambiguity by convention.
+
+|`isGDependentCrossBiasesEstimated` (gyroscope)
+|Estimate stem:[G_g]
+|`false` (`DEFAULT_ESTIMATE_G_DEPENDENT_CROSS_BIASES`)
+|Adds nine unknowns.
+
+|`gyroscopeInitialGg` (gyroscope)
+|Initial stem:[G_g]
+|3x3 zero matrix
+|Starting point of the solve when stem:[G_g] is estimated; when it is not, the solver takes stem:[G_g = 0].
+
+|`accelerometerMa`, `accelerometerSx` ... `accelerometerMzy` (gyroscope-only calibrator)
+|Known accelerometer scale and cross-coupling
+|0.0
+|Compensates the accelerometer samples of the sequences.
+
+|`requiredMeasurements`
+|Measurements collected before solving
+|`minimumRequiredMeasurements` (set by the constructor)
+|More measurements over-determine the solve and average noise; the effective value is never below the minimum.
+
+|`accelerometerRobustMethod`
+|Robust method
+|`null` (plain least squares)
+|Rejects outlier intervals at the cost of many more solves.
+
+|`accelerometerRobustConfidence`
+|Probability that the robust result is free of outliers
+|0.99 (`ROBUST_DEFAULT_CONFIDENCE`)
+|Higher values need more iterations.
+
+|`accelerometerRobustMaxIterations`
+|Iteration limit of the robust method
+|5000 (`ROBUST_DEFAULT_MAX_ITERATIONS`)
+|Bounds the solve time.
+
+|`accelerometerRobustPreliminarySubsetSize`
+|Measurements per robust subset
+|the minimum for the sensor (set by the constructor)
+|Never below the minimum number of measurements.
+
+|`accelerometerRobustThreshold`
+|Error above which a measurement is an outlier
+|`null`
+|When `null` the threshold is `accelerometerRobustThresholdFactor` times the base noise level measured during
+initialization.
+
+|`accelerometerRobustThresholdFactor`
+|Factor on the base noise level
+|3.0 (`DEFAULT_ROBUST_THRESHOLD_FACTOR`)
+|Not the same rule for every sensor. Accelerometer: 3 times the base noise level of the interval detector, which is
+the norm of the per-axis *variances* of the initialization, in (m/s^2^)^2^, compared with the *squared* gravity-norm
+residual of each measurement; it is not a three standard deviation rule. Gyroscope and magnetometer: 3 times the norm
+of the per-axis standard deviations of the initialization (rad/s, T).
+
+|`accelerometerRobustStopThresholdFactor`
+|Extra factor for LMedS and PROMedS
+|1e-2 (`DEFAULT_ROBUST_STOP_THRESHOLD_FACTOR`)
+|Their stop threshold is the product of both factors and the base noise level.
+
+|`windowSize`, `initialStaticSamples`, `thresholdFactor`, `instantaneousNoiseLevelFactor`,
+`baseNoiseLevelAbsoluteThreshold`
+|Interval detection
+|see xref:static-interval-detection.adoc[Static interval detection]
+|Decide what counts as a static interval.
+|===
+
+== Covariance and fit quality
+
+Each solve reports `estimatedAccelerometerCovariance` (and the gyroscope and magnetometer equivalents), the covariance
+of the estimated parameters given by the Levenberg-Marquardt fit. With an unknown bias the order of the parameters is
+stem:[b_x, b_y, b_z, s_x, s_y, s_z, m_{xy}, m_{xz}, m_{yx}, m_{yz}, m_{zx}, m_{zy}] (followed by the nine terms of
+stem:[G_g], by columns, when the gyroscope estimates them); with a known bias the three bias terms are absent.
+`estimatedAccelerometerBiasStandardDeviationNorm` summarises the bias part. The fit quality is given by
+`estimatedAccelerometerMse`, `estimatedAccelerometerChiSq`, `estimatedAccelerometerReducedChiSq` (close to 1 for a
+consistent fit), `estimatedAccelerometerP` and `estimatedAccelerometerQ`.
+
+The covariance only propagates the white noise of the measurements through the fit. It is a lower bound of the real
+error (a bias that drifts during the session is not modelled), and the simulation shows where it cannot be trusted:
+
+* Generator based accelerometer and combined calibrators: the bias and matrix errors are within a few reported
+standard deviations or a small absolute floor.
+* `SingleSensorStaticIntervalAccelerometerCalibrator`: the reported bias standard deviation is on a different scale
+from its real error. The test `singleSensorAccelerometerCalibrator_recoversBiasWithinReportedCovariance` of
+`StaticIntervalAccelerometerCalibratorSimulationTest` asserts the correct behaviour and is `@Ignore`d. The cause has
+not been isolated; the different weighting of its measurements (see <<single-sensor>>) is a candidate that has not been
+tested.
+* Magnetometer: the reported covariance of the soft iron terms is orders of magnitude larger than their actual error,
+so the tests use an absolute tolerance for them.
+* Gyroscope-only calibrator without the accelerometer inputs: the bias error is about 30 reported standard deviations,
+because the error comes from the uncompensated accelerometer, which the covariance does not know about.
+
+Do not use these covariances as the uncertainty of a filter state without checking them against the experiment.
+
+== Assumptions, failure modes and limits
+
+* *The device is really at rest in every static interval and does not translate.* A linear acceleration changes the
+norm of the specific force and biases the accelerometer equation. A robust method limits the effect of a few bad
+intervals.
+* *Enough different orientations.* The minimum number of measurements only makes the system determined. Orientations
+that do not cover the sphere (for example the phone always flat) leave scale factors and bias inseparable along the
+unexcited axes.
+* *The device is kept static during initialization*, otherwise the calibrator fails with a `CalibratorErrorReason`
+(see xref:calibration.adoc[Calibration]), reports it to `errorListener` and stops collecting. Only a movement that
+starts after the beginning of the initialization is detected by default (sudden movement): motion present from the
+start is part of the accumulated noise and is only caught by `baseNoiseLevelAbsoluteThreshold`. Upstream disables it
+(`Double.MAX_VALUE`), and then the threshold derived from the motion is never crossed and no measurement is generated.
+The calibrators therefore set a default (issue #49): static intervals of the generator-based calibrators are always
+detected from the accelerometer, even when the gyroscope or the magnetometer is calibrated, so they all use
+`BaseStaticIntervalWithMeasurementGeneratorCalibrator.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD` = (0.1 m/s²)²
+(about 0.076 m/s² of standard deviation per axis; phones at rest read about 0.01 to 0.05 m/s², moving by hand 0.3 m/s²
+or more). `SingleSensorStaticIntervalAccelerometerCalibrator` uses the same value, and
+`SingleSensorStaticIntervalMagnetometerCalibrator`, which detects intervals from the magnetometer, uses
+(2 µT)² = 4·10⁻¹² T² (phones at rest read about 0.2 to 0.8 µT; rotating by hand changes the measured field by tens of
+µT). Both are orders of magnitude still to be validated on devices; set the property to `Double.MAX_VALUE` to disable
+the check. See xref:calibration-experiment.adoc#calibration-steps[Calibration experiment].
+* *Listeners can be set after construction.* Before issue #49 the internal forwarders of the static interval calibrators
+captured the listeners given to the constructor, so `errorListener`, the initialization, interval, skipped and
+generated-measurement listeners (and `newCalibrationMeasurementAvailableListener` of the single-sensor calibrators) set
+later through their property were never called. They now read the current property.
+* *The reference is right.* An error in the gravity norm scales stem:[I + M_a] by the ratio of norms, exactly as the
+magnetic norm does with the soft iron. `StaticIntervalAccelerometerCalibratorSimulationTest` runs at a location whose
+gravity is not the one of the simulator and accepts a scale and cross-coupling error of up to 3e-3
+(`ABSOLUTE_SCALE_TOLERANCE`), while the combined test, which uses a location with the gravity of the simulator,
+asserts 4e-4 on the symmetric part.
+* *The magnetic field is uniform and constant during the session.* Indoors, moving the phone near metal changes the
+field itself and no ellipsoid fits.
+* *The errors are constant.* The model has no temperature dependence and no bias drift; a calibration describes the
+sensor at the time and temperature of the session.
+* *Not observable*: the rotation of each triad with respect to the body (antisymmetric cross-coupling) from norm
+equations, the global scale of the soft iron, and anything about the gyroscope without the accelerometer bias and
+stem:[M_a].
+* *Solve failure.* A solve that does not converge is reported as `NUMERICAL_INSTABILITY_DURING_CALIBRATION`.
+* *Nothing here is validated on a device.* Phone sensors are factory calibrated and Android already removes most of the
+bias; the simulated benefit (attitude error from about 5.9 to 0.7 degrees, 6DoF drift at rest to about a third, see
+xref:calibration-experiment.adoc[Calibration experiment]) is not measured on a device.
+
+== References
+
+* P. D. Groves, _Principles of GNSS, Inertial, and Multisensor Integrated Navigation Systems_, 2nd ed., section 4.4
+(sensor error model: bias, scale factor and cross-coupling, g-dependent gyroscope bias).
+* D. Tedaldi, A. Pretto, E. Menegatti, "A Robust and Easy to Implement Method for IMU Calibration without External
+Equipments", IEEE International Conference on Robotics and Automation (ICRA), 2014, pp. 3042-3049 (static intervals, accelerometer norm equation, gyroscope calibration from gravity directions).
+* `irurueta-navigation-inertial`, packages `calibration.accelerometer`, `calibration.gyroscope` and
+`calibration.magnetometer` (the solvers named in <<builders>>).
+* xref:calibration.adoc[Calibration] (lifecycle and usage), xref:calibration-application.adoc[Applying a calibration],
+xref:static-interval-detection.adoc[Static interval detection], xref:noise-estimation.adoc[Noise estimation],
+xref:simulation-tests.adoc[Simulation tests].

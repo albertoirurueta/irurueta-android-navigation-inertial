@@ -19,6 +19,7 @@ import android.content.Context
 import com.irurueta.android.navigation.inertial.calibration.intervals.Status
 import com.irurueta.android.navigation.inertial.collectors.AccelerometerSensorCollector
 import com.irurueta.android.navigation.inertial.collectors.SensorCollector
+import com.irurueta.android.navigation.inertial.calibration.InitialBiasSeeder
 import com.irurueta.android.navigation.inertial.collectors.SensorDelay
 import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorType
@@ -42,6 +43,8 @@ import com.irurueta.units.Time
  * @property accelerometerSensorDelay Delay of sensor between samples.
  * @param I type of input data to be processed.
  * @param P type of internal processor.
+ * @see "Static interval detection" page (static-interval-detection.adoc, section "From intervals to
+ * calibration measurements") of the documentation site.
  */
 abstract class CalibrationMeasurementGenerator<I, P : CalibrationMeasurementGeneratorProcessor<I>>(
     val context: Context,
@@ -53,6 +56,16 @@ abstract class CalibrationMeasurementGenerator<I, P : CalibrationMeasurementGene
      * Internal processor to process sensor measurements.
      */
     protected abstract val processor: P
+
+    /**
+     * Seeder notified with the first measurement of each sensor, so that initial biases can be
+     * taken from the bias reported by Android.
+     */
+    internal var initialBiasSeeder: InitialBiasSeeder?
+        get() = processor.initialBiasSeeder
+        set(value) {
+            processor.initialBiasSeeder = value
+        }
 
     /**
      * Gets or sets minimum number of samples required in a static interval to be taken into
@@ -150,8 +163,13 @@ abstract class CalibrationMeasurementGenerator<I, P : CalibrationMeasurementGene
     /**
      * Gets or sets overall absolute threshold to determine whether there has been excessive motion
      * during the whole initialization phase. Failure will be detected if estimated base noise level
-     * exceeds this threshold when initialization completes. This threshold is expressed in meters
-     * per squared second (m/s^2).
+     * exceeds this threshold when initialization completes.
+     *
+     * This raw value is variance based, like the base noise level it is compared with: the norm of the
+     * per-axis variances, `sqrt(varX^2 + varY^2 + varZ^2)`, over the initial static samples (in the
+     * squared sensor unit, e.g. (m/s^2)^2 for acceleration). It defaults to
+     * `TriadStaticIntervalDetector.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD` (`Double.MAX_VALUE`),
+     * i.e. no limit.
      *
      * @throws IllegalArgumentException if provided value is zero or negative.
      * @throws IllegalStateException if detector is currently running.
@@ -169,6 +187,11 @@ abstract class CalibrationMeasurementGenerator<I, P : CalibrationMeasurementGene
      * during the whole initialization phase. Failure will be detected if estimated base noise level
      * exceeds this threshold when initialization completes.
      *
+     * The measurement is the square root of the raw `baseNoiseLevelAbsoluteThreshold`, expressed in
+     * the sensor unit (for example m/s^2 for acceleration), so by default it reads
+     * `sqrt(Double.MAX_VALUE)`.
+     * Setting it stores the square of the provided value as the raw threshold.
+     *
      * @throws IllegalArgumentException if provided value is zero or negative.
      * @throws IllegalStateException if detector is currently running.
      */
@@ -185,6 +208,10 @@ abstract class CalibrationMeasurementGenerator<I, P : CalibrationMeasurementGene
      * the whole initialization phase. Failure will be detected if estimated base noise level
      * exceeds this threshold when initialization completes.
      *
+     * The measurement is the square root of the raw `baseNoiseLevelAbsoluteThreshold`, expressed in
+     * the sensor unit (for example m/s^2 for acceleration), so by default it reads
+     * `sqrt(Double.MAX_VALUE)`.
+     *
      * @param result instance where result will be stored.
      */
     fun getBaseNoiseLevelAbsoluteThresholdAsMeasurement(result: Acceleration) {
@@ -192,8 +219,10 @@ abstract class CalibrationMeasurementGenerator<I, P : CalibrationMeasurementGene
     }
 
     /**
-     * Gets accelerometer measurement base noise level that has been detected during initialization
-     * expressed in meters per squared second (m/s^2).
+     * Gets accelerometer measurement base noise level that has been detected during initialization.
+     * The raw value is variance based: it is the norm of the per-axis variances measured during the
+     * initialization period, so it is expressed in (m/s^2)^2, the squared unit of the sensor, and
+     * not in m/s^2. The measurement variant of this value returns its square root, in m/s^2.
      * This is only available once detector completes initialization.
      */
     val accelerometerBaseNoiseLevel: Double?
@@ -233,8 +262,10 @@ abstract class CalibrationMeasurementGenerator<I, P : CalibrationMeasurementGene
         get() = processor.accelerometerBaseNoiseLevelRootPsd
 
     /**
-     * Gets estimated threshold to determine static/dynamic period changes expressed in meters per
-     * squared second (m/s^2).
+     * Gets estimated threshold to determine static/dynamic period changes.
+     * The raw value is variance based: it is the base noise level multiplied by the threshold
+     * factor, so it is expressed in (m/s^2)^2, the squared unit of the sensor, and not in m/s^2.
+     * The measurement variant of this value returns its square root, in m/s^2.
      * This is only available once detector completes initialization.
      */
     val threshold: Double?

@@ -20,9 +20,18 @@ import com.irurueta.android.navigation.inertial.collectors.measurements.GravityA
 import com.irurueta.android.navigation.inertial.collectors.measurements.GravitySensorMeasurement
 
 /**
- * Estimates leveled absolute attitude using gravity and magnetometer sensors.
- * Roll and pitch Euler angles are leveled using gravity sensor.
- * Yaw angle is obtained from magnetometer once the leveling is estimated.
+ * Estimates the absolute attitude of the device from the Android gravity sensor and the
+ * magnetometer, without gyroscope.
+ *
+ * Roll and pitch come from the direction of the gravity sensor measurement (which Android has
+ * already filtered, see [GravityProcessor]) and yaw from the magnetometer, conditioned and
+ * tilt-compensated as described in [BaseGeomagneticAttitudeProcessor]. The result is the
+ * body-to-navigation (NED) quaternion `fusedAttitude`.
+ *
+ * @param processorListener listener notified, on the calling thread, of each new absolute
+ * attitude, or `null` for none.
+ * @see AccelerometerGeomagneticAttitudeProcessor
+ * @see "Leveling and geomagnetic attitude" page (leveling.adoc) of the documentation site.
  */
 class GeomagneticAttitudeProcessor(
     processorListener: OnProcessedListener<GravitySensorMeasurement, GravityAndMagnetometerSyncedSensorMeasurement>? = null
@@ -30,15 +39,18 @@ class GeomagneticAttitudeProcessor(
     processorListener
 ) {
     /**
-     * Internal processor to estimate gravity from gravity sensor measurements.
+     * Internal processor that converts gravity sensor measurements to NED and validates them.
      */
     override val gravityProcessor = GravityProcessor()
 
     /**
-     * Processes provided synced measurement to estimated fused leveled absolute attitude.
+     * Processes a synced gravity and magnetometer measurement to estimate the absolute attitude,
+     * updating `fusedAttitude` and notifying the listener.
      *
-     * @param syncedMeasurement synced measurement to be processed.
-     * @return true if a new leveled absolute attitude is processed, false otherwise.
+     * @param syncedMeasurement synced measurement with the gravity sample (m/s^2) and the
+     * magnetometer sample (microtesla), in ENU (as collected) or NED coordinates.
+     * @return `true` if a new attitude was estimated and notified; `false` if either sample is
+     * missing, the gravity sample is degenerate or no magnetometer sample has been accepted yet.
      */
     override fun process(
         syncedMeasurement: GravityAndMagnetometerSyncedSensorMeasurement

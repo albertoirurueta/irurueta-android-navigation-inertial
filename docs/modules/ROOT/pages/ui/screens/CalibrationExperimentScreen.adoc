@@ -1,0 +1,221 @@
+= Calibration experiment screen
+
+NOTE: This documentation was generated with the assistance of AI. Please report any inaccuracies.
+
+`CalibrationExperimentScreen` (hosted by `CalibrationExperimentActivity`, state kept by `CalibrationExperimentViewModel`)
+runs one static interval calibrator, saves and restores its `CalibrationResult`, and compares on the same motion the
+three sensor configurations that decide whether calibration helps: Android calibrated sensor types, uncalibrated types
+with the Android bias, and the library calibration. It exports the metrics so they can be pasted into
+xref:calibration-experiment.adoc[Calibration experiment]. Device figures are produced here; none has been measured yet.
+
+== Where it is used
+
+Reached from the *Calibration Experiment* button of `MainActivity` (see xref:ui/navigation.adoc[Navigation flows]). It
+takes no `Intent` extras.
+
+The screen has no title bar (it shows its own title), and the content starts below the status bar: `CalibrationExperimentActivity` pads
+its content view by the system-bar, display-cutout and keyboard insets (`SystemBarInsets`), so on Android 15 (API 35)
+and later neither the status bar nor the navigation bar covers the screen. See xref:sample-app.adoc#edge-to-edge[Edge-to-edge and system bars].
+
+== Regions
+
+[cols="2,5",options="header"]
+|===
+|Region
+|Content
+
+|Calibrate
+|Start or stop the calibrator, a status text (a polite live region), *Save result* and *Restore result*. The result is
+stored in the private storage of the app by `CalibrationResultStore`; a storage failure is shown in the error colour.
+While the calibrator is not running, a "Calibration result" card below the buttons shows the result in memory (see
+<<_result>>).
+While the calibrator runs, a progress block between the status text and the buttons tells the user what to do in each
+step (`calibrationStep`, see xref:calibration-experiment.adoc#calibration-steps[Calibration steps]):
+
+* *Initializing*: a warning icon and text in the error colour, "Keep the device completely still", and a determinate
+  progress bar "Initializing: n %". Positions are not mentioned yet.
+* *Waiting for position*: "Initialization complete", with the orientations to use. It stays until the device first
+  moves, even though the library reports the device as still right after initialization.
+* *Moving* and *Still*: a chip with an icon and the state name (tertiary container colours when moving, secondary when
+  still) and what to do in that state. While moving away from a position that was just counted, the text is
+  "Position n recorded" instead of the generic moving text, because a position is counted when the device moves away.
+* *Solving*: "All positions recorded" with an indeterminate progress bar. *Stop calibration* is disabled, so the
+  solved result cannot be discarded.
+
+Outside initialization, once the number of required positions is known, a determinate bar and "Positions recorded:
+n of N" follow, and a note in the error colour when the last still interval was too short to be counted.
+
+|Experiment
+|Protocol selector (*At rest, attitude (300 s)*, *At rest, 6DoF (60 s)*, *Move 0.5 m and stop (15 s)*), start or stop,
+elapsed seconds, the *Share as text* and *Share as JSON* buttons (enabled when a variant has metrics) and one
+xref:ui/components/VariantMetricsRow.adoc[Variant metrics row] per variant, in a lazy list keyed by variant id.
+|===
+
+== Inputs
+
+[cols="2,2,4",options="header"]
+|===
+|Name
+|Type
+|Meaning
+
+|`state`
+|`CalibrationExperimentUiState`
+|Calibrator phase (`IDLE`, `RUNNING`, `DONE`, `ERROR`) and error, whether a result is in memory or stored, storage error,
+selected `ExperimentProtocol`, running flag, elapsed seconds and the `VariantMetricsState` of each variant. The progress
+of a running calibration is read from the fields below.
+
+|`state.calibrationStep`
+|`CalibrationStep`
+|Step of the running calibration: `INITIALIZING`, `WAITING_FOR_POSITION`, `MOVING`, `STILL` or `SOLVING`. Meaningful
+only while the calibrator phase is `RUNNING`.
+
+|`state.initializationProgress`
+|`Float`
+|Fraction of the initialization at rest completed, from 0 to 1, shown as a percentage.
+
+|`state.measurementsFound`
+|`Int`
+|Number of positions recorded so far.
+
+|`state.measurementsRequired`
+|`Int`
+|Number of positions required to solve the calibration (13 with the default model), zero while unknown; while zero no
+positions count is shown.
+
+|`state.lastPositionSkipped`
+|`Boolean`
+|True when the last still interval was too short to be counted as a position. Kept until the next position is
+recorded, so the note is still shown once the device is held still again.
+
+|`state.lastPositionRecorded`
+|`Boolean`
+|True when a position was just recorded and no new still interval has started; the moving step then shows "Position n
+recorded".
+
+|`state.resultSummary`
+|`CalibrationResultSummary?`
+|Calibration result in memory (solved or restored), in device axes, shown in the result card; null when there is none.
+
+|`state.resultSaved`
+|`Boolean`
+|True when the result in memory is the stored one (saved or restored), which the 3DoF and 6DoF screens use.
+|===
+
+== Events
+
+[cols="2,2,4",options="header"]
+|===
+|Name
+|Payload
+|When it fires
+
+|`onStartCalibration`, `onStopCalibration`
+|none
+|The user starts or stops the calibrator (the start button becomes stop while it runs).
+
+|`onSaveResult`, `onRestoreResult`
+|none
+|The user saves the result in memory or restores the stored one.
+
+|`onProtocolSelected`
+|`ExperimentProtocol`
+|The user picks a protocol.
+
+|`onStartExperiment`, `onStopExperiment`
+|none
+|The user starts or stops a run.
+
+|`onExportText`, `onExportJson`
+|none
+|The user shares the report (device model, Android version, timestamp, battery temperature and metrics per variant).
+|===
+
+== Composed of
+
+* xref:ui/components/VariantMetricsRow.adoc[Variant metrics row] (one per variant).
+
+== States
+
+=== Default
+
+Metrics available for the variants (three variants, typical size).
+
+[cols="1h,2a,2a",options="header",frame=none,grid=none]
+|===
+| | Light | Dark
+| Left-to-right
+| image::ui/screen/CalibrationExperimentScreen/default--ltr--light--typical.png[Calibration experiment screen, default state, left-to-right, light theme]
+| image::ui/screen/CalibrationExperimentScreen/default--ltr--dark--typical.png[Calibration experiment screen, default state, left-to-right, dark theme]
+| Right-to-left
+| image::ui/screen/CalibrationExperimentScreen/default--rtl--light--typical.png[Calibration experiment screen, default state, right-to-left, light theme]
+| image::ui/screen/CalibrationExperimentScreen/default--rtl--dark--typical.png[Calibration experiment screen, default state, right-to-left, dark theme]
+|===
+
+With many variants in the list (left-to-right, light):
+
+image::ui/screen/CalibrationExperimentScreen/default--ltr--light--many.png[Calibration experiment screen, default state, left-to-right, light theme]
+
+=== Running
+
+An experiment is running and partial metrics are shown.
+
+image::ui/screen/CalibrationExperimentScreen/running--ltr--light--typical.png[Calibration experiment screen, running state, left-to-right, light theme]
+
+=== Calibrating: initializing
+
+The calibrator is measuring the noise at rest (40 % done). The warning carries an icon as well as the error colour,
+so the light theme is enough.
+
+image::ui/screen/CalibrationExperimentScreen/calibrating-initializing--ltr--light--typical.png[Calibration experiment screen, calibrating while initializing at 40 percent, left-to-right, light theme]
+
+=== Calibrating: still
+
+The device is holding a position, with 3 of 13 positions recorded. The chip and the progress bar are
+direction-sensitive, so the right-to-left layout is shown too.
+
+[cols="1h,2a",options="header",frame=none,grid=none]
+|===
+| | Light
+| Left-to-right
+| image::ui/screen/CalibrationExperimentScreen/calibrating-still--ltr--light--typical.png[Calibration experiment screen, calibrating with the device still and 3 of 13 positions recorded, left-to-right, light theme]
+| Right-to-left
+| image::ui/screen/CalibrationExperimentScreen/calibrating-still--rtl--light--typical.png[Calibration experiment screen, calibrating with the device still and 3 of 13 positions recorded, right-to-left, light theme]
+|===
+
+=== Calibrating: solving
+
+All 13 positions are recorded and the calibrator is solving, shown with an indeterminate progress bar.
+
+image::ui/screen/CalibrationExperimentScreen/calibrating-solving--ltr--light--typical.png[Calibration experiment screen, calibrating while solving with 13 of 13 positions recorded, left-to-right, light theme]
+
+=== Result
+
+A calibration was solved and not saved yet: the result card shows when it was solved, the temperature, the sensor type,
+that it is not saved, the bias in m/s² and the scale and cross-coupling matrix in units of 10⁻³, in device axes.
+
+image::ui/screen/CalibrationExperimentScreen/result--ltr--light--typical.png[Calibration experiment screen, solved result shown in the result card, left-to-right, light theme]
+
+=== Empty
+
+No run has produced metrics yet; the status text explains how to calibrate (keep the device still until initialization
+completes, then hold it in several different positions).
+
+image::ui/screen/CalibrationExperimentScreen/empty--ltr--light--typical.png[Calibration experiment screen, empty state, left-to-right, light theme]
+
+=== Error
+
+A variant or the calibrator failed. The colour carries the state, so the dark theme is shown too.
+
+image::ui/screen/CalibrationExperimentScreen/error--ltr--light--typical.png[Calibration experiment screen, error state, left-to-right, light theme]
+
+image::ui/screen/CalibrationExperimentScreen/error--ltr--dark--typical.png[Calibration experiment screen, error state, left-to-right, dark theme]
+
+== Accessibility
+
+The project's `.ui-quality.yml` sets `accessibility: report`. The headings are marked as headings, the calibration
+status is a polite live region, the progress block of a running calibration is a polite live region too (step changes
+and the positions count are announced), each progress text is merged with its bar into one node, the keep-still warning
+and the still or moving chip carry an icon and text so the state does not rely on colour alone, the region titles carry descriptions and every row is one accessibility node whose
+description reads the variant name followed by its content. The report level of the UI test run listed no violations on
+the new screen and component.

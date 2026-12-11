@@ -1,0 +1,246 @@
+= Conventions
+:stem: latexmath
+
+NOTE: This documentation was generated with the assistance of AI. Please report any inaccuracies.
+
+Every algorithm of the library shares the conventions of this page: frames, attitude, the sign of the accelerometer,
+units, bias compensation and how gains depend on the sample rate. Most errors made when porting a formula from a paper,
+or when feeding the processors with data from another source, are a mismatch in one of them.
+
+== Frames
+
+[cols="1,4",options="header"]
+|===
+|Frame
+|Definition
+
+|Android device frame
+|Fixed to the phone: x to the right of the screen, y to its top, z out of the screen (with the phone in its natural
+orientation). Android reports the accelerometer, gyroscope, magnetometer and gravity sensors in this frame.
+
+|Android world frame (ENU)
+|East, North, Up. The Android rotation vector sensors give the attitude of the device frame with respect to it.
+
+|Body frame stem:[b]
+|The device frame with NED-style axes: x to the top of the screen, y to its right, z into the screen. It is what a
+measurement holds after `toNed()`.
+
+|Local navigation frame stem:[n] (NED)
+|North, East, Down (Groves section 2.1.3). The processors work in this frame.
+|===
+
+Measurements arrive from the collectors as Android reports them (`SensorCoordinateSystem.ENU`) and the processors
+convert them before using them. Both changes of axes, device to body and ENU to NED, are the same operation: *swap x
+and y, negate z*.
+
+[stem]
+++++
+C = \begin{bmatrix} 0 & 1 & 0 \\ 1 & 0 & 0 \\ 0 & 0 & -1 \end{bmatrix}, \qquad C = C^{-1}, \qquad
+v_{NED} = C\, v_{ENU}, \qquad R_{NED} = C\, R_{ENU}\, C
+++++
+
+Because stem:[C] is its own inverse, the same code converts in both directions.
+
+[mermaid]
+....
+flowchart LR
+    subgraph AND["Android: device frame, ENU world"]
+        AX["x: right of the screen / East"]
+        AY["y: top of the screen / North"]
+        AZ["z: out of the screen / Up"]
+    end
+    subgraph LIB["Library: body frame, NED world"]
+        NX["x: top of the screen / North"]
+        NY["y: right of the screen / East"]
+        NZ["z: into the screen / Down"]
+    end
+    AY -- "x = y" --> NX
+    AX -- "y = x" --> NY
+    AZ -- "z = -z" --> NZ
+....
+
+The classes that do it:
+
+* `ENUtoNEDConverter` (root package) converts triads, points (`convertPoint`), quaternions and
+  `EuclideanTransformation3D` instances (`convert`), with `convertAndReturnNew` and `convertPointAndReturnNew` variants
+  that allocate the result. For a
+  quaternion stem:[(a, b, c, d)] the result is stem:[(-a, -c, -b, d)], which is the rotation stem:[C R C].
+* Every measurement has `toNed()` and `toEnu()` (and `toNed(result)` / `toEnu(result)`, which do not allocate). They
+  swap and negate the values and the bias, set `sensorCoordinateSystem`, and copy the measurement when it is already in
+  the requested system. `toNedOrThrow()` and `toEnuOrThrow()` throw `IllegalArgumentException` instead of copying. The
+  synced measurements convert every measurement they hold. They are implemented by the
+  `*SensorMeasurementCoordinateSystemConverter` objects of `collectors.converters`; the attitude one delegates the
+  quaternion to `ENUtoNEDConverter`.
+* `AttitudeProcessor` converts the attitude of the Android rotation vector sensors to NED.
+
+Results are expressed in NED, with two exceptions that are stated where they apply: the pose published by
+`LocalPoseProcessor` and `LocalPoseEstimator` uses ENU-style axes (z up) in a frame fixed at the start, because that is
+what a renderer expects (see xref:pose-estimators.adoc[Pose estimators]), and calibration parameters are reported for
+NED body axes (see xref:calibration.adoc[Calibration]).
+
+=== Display rotation
+
+The device frame is fixed to the hardware: it does not turn when the user interface rotates to landscape. The library
+therefore never applies the display rotation; the attitude and the pose always refer to the device frame.
+An application that draws the result needs it. `DisplayOrientationHelper.getDisplayRotationDegrees(context)` returns
+the rotation of the display (0, 90, 180 or 270 degrees) and `getDisplayRotationRadians(context)` the same angle in
+radians. The sample app applies it when it builds the view matrix from the pose (`PoseViewTransform`, see
+xref:sample-app.adoc[Sample app]).
+
+== Attitude
+
+* A quaternion is *body to navigation*: it rotates a vector expressed in the body frame into the navigation frame,
+  stem:[v_n = C_b^n\, v_b] with stem:[C_b^n = C(q)]. It is a Hamilton quaternion stem:[(a, b, c, d)] with the real part
+  first (`Quaternion` of `irurueta-geometry`).
+* A gyroscope sample is a rotation of the body frame, so its increment multiplies on the *right* (Groves eq. 5.7,
+  stem:[\dot{C} = C\, \Omega^b], with the skew-symmetric matrix of the body rate on the right):
++
+[stem]
+++++
+q_{new} = q \otimes \delta q_{body}(\omega, \Delta t)
+++++
++
+A correction expressed in the navigation frame (for example a heading correction about the down axis) multiplies on
+the left.
+* Euler angles are returned in the order *roll, pitch, yaw*, in radians, as computed by `Quaternion.toEulerAngles`:
+  roll about the body x axis in stem:[(-\pi, \pi]], pitch about the y axis in stem:[[-\pi/2, \pi/2]] and yaw about the
+  z (down) axis in stem:[(-\pi, \pi]]. They compose as yaw, then pitch, then roll (Groves section 2.2.1),
+  stem:[C_b^n = R_z(yaw)\, R_y(pitch)\, R_x(roll)]. With NED axes a positive yaw turns from north towards east, and
+  yaw is zero when the top of the screen points north. Roll and yaw are not defined at a pitch of ±90° (phone
+  upright); use the quaternion there.
+
+== Accelerometer: specific force
+
+An accelerometer measures specific force, not acceleration. At rest it reads the reaction to gravity, so in NED the
+specific force is stem:[-g] on the down axis (Groves eq. 5.100):
+
+[stem]
+++++
+f_n = C_b^n\, f_b = \begin{bmatrix} 0 \\ 0 \\ -g \end{bmatrix} \quad \text{at rest}, \qquad
+a_n = C_b^n\, f_b + \begin{bmatrix} 0 \\ 0 \\ g \end{bmatrix}
+++++
+
+For a phone lying flat with the screen up, Android reports about +9.81 m/s^2^ on the device z axis, which is
+-9.81 m/s^2^ on the body z axis after the conversion.
+
+WARNING: Some papers model the accelerometer at rest as stem:[+g] (for example Suh's indirect Kalman filter). Check the
+sign of every gravity term when porting a formula; a wrong sign does not fail, it turns the tilt upside down. For Suh's
+filter the two models give the same attitude correction and an accelerometer-bias state of opposite sign (derivation in
+xref:kalman-attitude.adoc#deliberate-differences[Kalman attitude filter, Deliberate differences]).
+
+The Android gravity sensor follows the same convention as the accelerometer (it is the low-frequency part of the
+specific force), so `GravitySensorMeasurement` can replace the accelerometer for leveling.
+
+== Units
+
+[cols="2,2,4",options="header"]
+|===
+|Quantity
+|Unit
+|Notes
+
+|Timestamp
+|nanoseconds
+|`SensorEvent.timestamp`, the time base of `SystemClock.elapsedRealtimeNanos()`. stem:[\Delta t] is always derived
+from two timestamps and converted to seconds; it is never assumed constant.
+
+|Acceleration, specific force, gravity
+|m/s^2^
+|
+
+|Angular speed
+|rad/s
+|
+
+|Magnetic flux density from Android
+|microtesla (µT)
+|`MagnetometerSensorMeasurement` keeps the Android values. `toTriad()` returns a `MagneticFluxDensityTriad` tagged
+with `MagneticFluxDensityUnit.MICROTESLA`.
+
+|Magnetic flux density from the World Magnetic Model, magnetometer noise, hard iron
+|tesla (T)
+|The upstream `WMMEarthMagneticFluxDensityEstimator` returns tesla. Calibrators, `CalibrationResult` and
+`KalmanAbsoluteAttitudeProcessor.magnetometerNoiseStandardDeviation` use tesla.
+
+|Angles
+|radians
+|Euler angles, latitude and longitude of `NEDFrame`. An Android `Location` is in degrees; `toNEDPosition` converts.
+
+|Position, velocity
+|m, m/s
+|
+|===
+
+Where the library converts between microtesla and tesla, so that the caller does not have to:
+
+* `KalmanAbsoluteAttitudeProcessor` converts the magnetometer triad to tesla before the correction, whatever its unit.
+  `KalmanMagnetometerCorrector` used on its own expects tesla.
+* `ComplementaryAttitudeProcessor` and the geomagnetic processors work in microtesla and convert the intensity of the
+  World Magnetic Model to microtesla to compare norms.
+* `MagnetometerNormEstimator` reports the norm in tesla.
+* The calibrators seed the initial hard iron from the Android value converted to tesla.
+* `MeasurementCorrector` converts any input triad to SI units, corrects it and writes the result in the unit of the
+  result triad, so a microtesla sample is corrected properly with a hard iron in tesla.
+
+== Bias compensation
+
+Android defines the uncalibrated sensor types as the calibrated value plus the bias the system estimates:
+
+[stem]
+++++
+x_{uncalibrated} = x_{calibrated} + b \quad \Rightarrow \quad x_{compensated} = x_{uncalibrated} - b
+++++
+
+A measurement of an uncalibrated type carries both the reading and that bias (`bx`, `by`, `bz` for the accelerometer
+and the gyroscope, `hardIronX`, `hardIronY`, `hardIronZ` for the magnetometer; `null` for the calibrated types):
+
+* `toTriad()` and `toNorm()` return the compensated value, stem:[x - b]. This is what the attitude and pose processors
+  use by default.
+* `toRawTriad()` returns the reading without subtracting the bias. Calibrators use it, because they estimate the bias
+  themselves.
+
+See xref:sensor-collectors.adoc[Sensor collectors] for the measurement classes.
+
+When a `CalibrationResult` is set on an estimator (`estimator.calibration = result`), a `MeasurementCorrector` built
+from it *replaces* the Android bias, it is not applied on top of it. For each sensor the result has parameters for, the
+processor takes the raw NED triad and inverts the calibrated error model:
+
+[stem]
+++++
+f = M_a^{-1}\,(\tilde{f} - b_a), \qquad
+\omega = M_g^{-1}\,(\tilde{\omega} - b_g - G_g\, f), \qquad
+m = M_m^{-1}\,(\tilde{m} - h)
+++++
+
+A sensor the result has no parameters for keeps the Android bias. The parameters must have been solved with the same
+sensor type the estimator uses, because a bias solved from the uncalibrated type includes the bias Android removes in
+the calibrated one. See xref:calibration-application.adoc[Applying a calibration].
+
+== Rates and gains
+
+Sensor rates depend on the device and on the requested `SensorDelay`, from about 50 Hz to 500 Hz, and they are not
+perfectly regular. A filter must behave the same at any of them, so no gain is a fixed per-sample factor:
+
+* Gains are given as *time constants* in seconds and the per-sample factor is derived from the measured
+  stem:[\Delta t]. The complementary filter uses stem:[\alpha = 1 - e^{-\Delta t / \tau}] (`tiltTimeConstant`,
+  `headingTimeConstant`) and `LowPassAveragingFilter` uses stem:[\tau / (\tau + \Delta t)] for the previous value.
+* Noise is given as a *power spectral density* and multiplied by stem:[\Delta t] in the Kalman filters
+  (`gyroscopeNoisePsd`, `PoseFilterSettings`); a per-sample standard deviation stem:[\sigma] measured at an interval
+  stem:[\tau_i] converts with stem:[S = \sigma^2 \tau_i].
+* Windows are given as durations, not as sample counts (`StationarityDetectorSettings.windowNanoseconds`, the
+  synchronisation window of the synced collectors).
+
+A per-sample factor tuned at one rate becomes a different filter at another: a low-pass factor of 0.9 is a time
+constant of 0.18 s at 50 Hz and of 0.018 s at 500 Hz.
+
+== References
+
+* P. D. Groves, _Principles of GNSS, Inertial, and Multisensor Integrated Navigation Systems_, 2nd ed., Artech House,
+  2013: sections 2.1 (coordinate frames, 2.1.3 for the local navigation frame) and 2.2.1 (Euler attitude); sections
+  4.4.1 to 4.4.3 (sensor error model inverted by the corrector); sections 5.2 to 5.4 (navigation equations, eq. 5.7 for
+  the attitude update); section 5.6.2 (attitude initialization by leveling, eq. 5.100 for the specific force at rest).
+* Android sensor coordinate system and uncalibrated sensor types:
+  https://developer.android.com/develop/sensors-and-location/sensors/sensors_overview and
+  https://developer.android.com/develop/sensors-and-location/sensors/sensors_motion.
+* xref:sensor-collectors.adoc[Sensor collectors], xref:attitude-estimators.adoc[Attitude estimators],
+  xref:pose-estimators.adoc[Pose estimators] and xref:calibration-application.adoc[Applying a calibration].

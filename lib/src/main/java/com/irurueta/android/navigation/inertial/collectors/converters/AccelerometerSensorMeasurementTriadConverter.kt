@@ -23,6 +23,14 @@ import com.irurueta.units.AccelerationUnit
 /**
  * Converts [com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorMeasurement] into [com.irurueta.navigation.inertial.calibration.AccelerationTriad].
  * Conversion keeps into account any available sensor bias data, and preserves coordinates system.
+ * Android defines uncalibrated = calibrated + bias, hence bias compensated values are obtained as
+ * compensated = uncalibrated - bias.
+ * The triad is expressed in meters per squared second (m/s²). `convertRaw` keeps the reading as
+ * reported by the sensor, without subtracting anything.
+ *
+ * @see "Sensor collectors" page (sensor-collectors.adoc, section "Measurements and converters") of
+ * the documentation site.
+ * @see "Conventions" page (conventions.adoc) of the documentation site.
  */
 object AccelerometerSensorMeasurementTriadConverter :
     SensorMeasurementTriadConverter<AccelerometerSensorMeasurement, AccelerationTriad> {
@@ -45,9 +53,9 @@ object AccelerometerSensorMeasurementTriadConverter :
         val by = input.by?.toDouble()
         val bz = input.bz?.toDouble()
 
-        val x = if (bx != null) ax + bx else ax
-        val y = if (by != null) ay + by else ay
-        val z = if (bz != null) az + bz else az
+        val x = if (bx != null) ax - bx else ax
+        val y = if (by != null) ay - by else ay
+        val z = if (bz != null) az - bz else az
         output.setValueCoordinates(x, y, z)
         output.unit = AccelerationUnit.METERS_PER_SQUARED_SECOND
     }
@@ -62,6 +70,36 @@ object AccelerometerSensorMeasurementTriadConverter :
     override fun convert(input: AccelerometerSensorMeasurement): AccelerationTriad {
         val triad = AccelerationTriad()
         convert(input, triad)
+        return triad
+    }
+
+    /**
+     * Converts provided sensor measurement into a triad without compensating any bias
+     * (raw values are copied as reported by the sensor) and stores the result in the provided
+     * output instance.
+     *
+     * @param input input measurement to be converted.
+     * @param output instance where converted measurement will be stored.
+     */
+    fun convertRaw(input: AccelerometerSensorMeasurement, output: AccelerationTriad) {
+        output.setValueCoordinates(
+            input.ax.toDouble(),
+            input.ay.toDouble(),
+            input.az.toDouble()
+        )
+        output.unit = AccelerationUnit.METERS_PER_SQUARED_SECOND
+    }
+
+    /**
+     * Converts provided sensor measurement into a triad without compensating any bias
+     * and returns a new instance containing the result.
+     *
+     * @param input input measurement to be converted.
+     * @return a new instance containing raw converted measurement.
+     */
+    fun convertRaw(input: AccelerometerSensorMeasurement): AccelerationTriad {
+        val triad = AccelerationTriad()
+        convertRaw(input, triad)
         return triad
     }
 }

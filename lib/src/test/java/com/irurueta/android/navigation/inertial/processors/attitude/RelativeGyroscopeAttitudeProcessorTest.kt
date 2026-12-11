@@ -21,12 +21,11 @@ import com.irurueta.android.navigation.inertial.collectors.measurements.SensorAc
 import com.irurueta.android.testutils.getPrivateProperty
 import com.irurueta.android.testutils.setPrivateProperty
 import com.irurueta.geometry.Quaternion
-import com.irurueta.navigation.inertial.calibration.AngularSpeedTriad
 import com.irurueta.statistics.UniformRandomizer
 import io.mockk.Called
 import io.mockk.impl.annotations.MockK
 import io.mockk.junit4.MockKRule
-import io.mockk.spyk
+import io.mockk.mockk
 import io.mockk.verify
 import org.junit.Assert.*
 import org.junit.Rule
@@ -108,233 +107,208 @@ class RelativeGyroscopeAttitudeProcessorTest {
     }
 
     @Test
-    fun process_whenNotFirstMeasurement_setsExpectedAttitudeAndNotifies() {
-        val processor = RelativeGyroscopeAttitudeProcessor(listener)
-
-        val timestamp = System.nanoTime()
-        val previousTimestamp = timestamp - INTERVAL_NANOS
-        setPrivateProperty(
-            BaseRelativeGyroscopeAttitudeProcessor::class,
-            processor,
-            "previousTimestamp",
-            previousTimestamp
+    fun constructor_setsDefaultStepType() {
+        assertEquals(
+            RelativeGyroscopeAttitudeProcessor.StepType.RUNGE_KUTTA,
+            RelativeGyroscopeAttitudeProcessor().stepType
         )
-
-        val triad: AngularSpeedTriad? = getPrivateProperty(
-            BaseRelativeGyroscopeAttitudeProcessor::class,
-            processor,
-            "triad"
+        assertEquals(
+            RelativeGyroscopeAttitudeProcessor.StepType.EULER,
+            RelativeGyroscopeAttitudeProcessor(
+                stepType = RelativeGyroscopeAttitudeProcessor.StepType.EULER
+            ).stepType
         )
-        requireNotNull(triad)
-        val triadSpy = spyk(triad)
-        setPrivateProperty(
-            BaseRelativeGyroscopeAttitudeProcessor::class,
-            processor,
-            "triad",
-            triadSpy
-        )
+    }
 
-        val deltaAttitude: Quaternion? = processor.getPrivateProperty("deltaAttitude")
-        requireNotNull(deltaAttitude)
-        val deltaAttitudeSpy = spyk(deltaAttitude)
-        processor.setPrivateProperty("deltaAttitude", deltaAttitudeSpy)
+    @Test
+    fun stepType_setsExpectedValue() {
+        val processor = RelativeGyroscopeAttitudeProcessor()
 
-        val randomizer = UniformRandomizer()
-        val wx = randomizer.nextFloat()
-        val wy = randomizer.nextFloat()
-        val wz = randomizer.nextFloat()
-        val measurement = GyroscopeSensorMeasurement(
-            wy,
-            wx,
-            -wz,
-            null,
-            null,
-            null,
-            timestamp,
-            SensorAccuracy.HIGH
-        )
-        assertTrue(processor.process(measurement))
+        processor.stepType = RelativeGyroscopeAttitudeProcessor.StepType.EULER
 
-        // check
-        verify(exactly = 1) {
-            triadSpy.setValueCoordinates(
-                wx.toDouble(),
-                wy.toDouble(),
-                wz.toDouble()
+        assertEquals(RelativeGyroscopeAttitudeProcessor.StepType.EULER, processor.stepType)
+    }
+
+    @Test
+    fun process_whenNotFirstMeasurement_notifiesAndIntegratesExpectedAttitude() {
+        for (stepType in RelativeGyroscopeAttitudeProcessor.StepType.values()) {
+            val localListener =
+                mockk<BaseRelativeGyroscopeAttitudeProcessor.OnProcessedListener>(
+                    relaxUnitFun = true
+                )
+            val processor = RelativeGyroscopeAttitudeProcessor(localListener, stepType)
+
+            val wx = 0.3
+            val wy = -0.2
+            val wz = 0.5
+            val timestamp = System.nanoTime()
+
+            // first sample only stores timestamp and angular speed
+            assertFalse(processor.process(enuMeasurement(wx, wy, wz, timestamp)))
+            assertTrue(
+                processor.process(
+                    enuMeasurement(wx, wy, wz, timestamp + INTERVAL_NANOS, SensorAccuracy.HIGH)
+                )
             )
+
+            // constant angular speed along a fixed axis is a single body rotation
+            val expected = rotation(wx, wy, wz, INTERVAL_SECONDS)
+            assertQuaternionEquals(expected, processor.attitude)
+            assertEquals(INTERVAL_SECONDS, processor.timeIntervalSeconds, 1e-12)
+
+            verify(exactly = 1) {
+                localListener.onProcessed(processor, processor.attitude, SensorAccuracy.HIGH)
+            }
         }
+    }
 
-        val expectedRoll = wx.toDouble() * INTERVAL_SECONDS
-        val expectedPitch = wy.toDouble() * INTERVAL_SECONDS
-        val expectedYaw = wz.toDouble() * INTERVAL_SECONDS
-        verify(exactly = 1) {
-            deltaAttitudeSpy.setFromEulerAngles(
-                expectedRoll,
-                expectedPitch,
-                expectedYaw
-            )
-        }
+    @Test
+    fun process_whenMultiAxisRotations_composesIncrementOnTheRight() {
+        for (stepType in RelativeGyroscopeAttitudeProcessor.StepType.values()) {
+            val processor = RelativeGyroscopeAttitudeProcessor(stepType = stepType)
+            val timestamp = System.nanoTime()
 
-        val expectedAttitude = Quaternion(expectedRoll, expectedPitch, expectedYaw)
-        assertEquals(expectedAttitude, processor.attitude)
+            // rotate about x for a while and then about y: q = qx ⊗ qy (not qy ⊗ qx)
+            val rate = 1.0
+            val steps = 100
+            var t = timestamp
+            processor.process(enuMeasurement(rate, 0.0, 0.0, t))
+            repeat(steps) {
+                t += INTERVAL_NANOS
+                processor.process(enuMeasurement(rate, 0.0, 0.0, t))
+            }
+            // previous rate of the first y step is still x, which makes Runge-Kutta use a mix
+            // of both: use zero rate sample to settle it
+            t += INTERVAL_NANOS
+            processor.process(enuMeasurement(0.0, 0.0, 0.0, t))
+            val afterX = Quaternion(processor.attitude)
+            t += INTERVAL_NANOS
+            processor.process(enuMeasurement(0.0, 0.0, 0.0, t))
+            repeat(steps) {
+                t += INTERVAL_NANOS
+                processor.process(enuMeasurement(0.0, rate, 0.0, t))
+            }
 
-        verify(exactly = 1) {
-            listener.onProcessed(
-                processor,
-                expectedAttitude,
-                SensorAccuracy.HIGH
+            val qy = rotation(0.0, rate, 0.0, steps * INTERVAL_SECONDS)
+            val expected = Quaternion()
+            Quaternion.product(afterX, qy, expected)
+            // the settling step of Runge-Kutta/Euler adds a small error, hence the tolerance
+            assertQuaternionEquals(expected, processor.attitude, 2e-2)
+
+            val wrongOrder = Quaternion()
+            Quaternion.product(qy, afterX, wrongOrder)
+            assertTrue(
+                quaternionDistance(wrongOrder, processor.attitude) >
+                        quaternionDistance(expected, processor.attitude)
             )
         }
     }
 
     @Test
-    fun process_whenNotFirstMeasurementWithBias_setsExpectedAttitudeAndNotifies() {
-        val processor = RelativeGyroscopeAttitudeProcessor(listener)
-
+    fun process_whenRungeKuttaFirstStep_usesCurrentRateAsPreviousRate() {
+        val processor = RelativeGyroscopeAttitudeProcessor(
+            stepType = RelativeGyroscopeAttitudeProcessor.StepType.RUNGE_KUTTA
+        )
         val timestamp = System.nanoTime()
-        val previousTimestamp = timestamp - INTERVAL_NANOS
-        setPrivateProperty(
-            BaseRelativeGyroscopeAttitudeProcessor::class,
-            processor,
-            "previousTimestamp",
-            previousTimestamp
-        )
 
-        val triad: AngularSpeedTriad? = getPrivateProperty(
-            BaseRelativeGyroscopeAttitudeProcessor::class,
-            processor,
-            "triad"
-        )
-        requireNotNull(triad)
-        val triadSpy = spyk(triad)
-        setPrivateProperty(
-            BaseRelativeGyroscopeAttitudeProcessor::class,
-            processor,
-            "triad",
-            triadSpy
-        )
+        // constant rate from the very first sample: a zero previous rate would halve the rotation
+        processor.process(enuMeasurement(1.0, 0.0, 0.0, timestamp))
+        processor.process(enuMeasurement(1.0, 0.0, 0.0, timestamp + INTERVAL_NANOS))
 
-        val deltaAttitude: Quaternion? = processor.getPrivateProperty("deltaAttitude")
-        requireNotNull(deltaAttitude)
-        val deltaAttitudeSpy = spyk(deltaAttitude)
-        processor.setPrivateProperty("deltaAttitude", deltaAttitudeSpy)
-
-        val randomizer = UniformRandomizer()
-        val wx = randomizer.nextFloat()
-        val wy = randomizer.nextFloat()
-        val wz = randomizer.nextFloat()
-        val bx = randomizer.nextFloat()
-        val by = randomizer.nextFloat()
-        val bz = randomizer.nextFloat()
-        val measurement =
-            GyroscopeSensorMeasurement(wy, wx, -wz, by, bx, -bz, timestamp, SensorAccuracy.HIGH)
-        assertTrue(processor.process(measurement))
-
-        // check
-        verify(exactly = 1) {
-            triadSpy.setValueCoordinates(
-                wx.toDouble() + bx.toDouble(),
-                wy.toDouble() + by.toDouble(),
-                wz.toDouble() + bz.toDouble()
-            )
-        }
-
-        val expectedRoll = (wx.toDouble() + bx.toDouble()) * INTERVAL_SECONDS
-        val expectedPitch = (wy.toDouble() + by.toDouble()) * INTERVAL_SECONDS
-        val expectedYaw = (wz.toDouble() + bz.toDouble()) * INTERVAL_SECONDS
-        verify(exactly = 1) {
-            deltaAttitudeSpy.setFromEulerAngles(
-                expectedRoll,
-                expectedPitch,
-                expectedYaw
-            )
-        }
-
-        val expectedAttitude = Quaternion(expectedRoll, expectedPitch, expectedYaw)
-        assertEquals(expectedAttitude, processor.attitude)
-
-        verify(exactly = 1) {
-            listener.onProcessed(
-                processor,
-                expectedAttitude,
-                SensorAccuracy.HIGH
-            )
-        }
+        assertQuaternionEquals(rotation(1.0, 0.0, 0.0, INTERVAL_SECONDS), processor.attitude)
     }
 
     @Test
-    fun process_whenProvidedTimestamp_setsExpectedAttitudeAndNotifies() {
-        val processor = RelativeGyroscopeAttitudeProcessor(listener)
-
+    fun process_whenBias_subtractsBias() {
+        val processor = RelativeGyroscopeAttitudeProcessor()
         val timestamp = System.nanoTime()
-        val previousTimestamp = timestamp - INTERVAL_NANOS
-        setPrivateProperty(
-            BaseRelativeGyroscopeAttitudeProcessor::class,
-            processor,
-            "previousTimestamp",
-            previousTimestamp
+
+        // ENU measurement (y, x, -z) with bias (by, bx, -bz)
+        val wx = 0.5
+        val bx = 0.2
+        processor.process(
+            GyroscopeSensorMeasurement(
+                0.0f, wx.toFloat(), 0.0f, 0.0f, bx.toFloat(), 0.0f, timestamp
+            )
+        )
+        processor.process(
+            GyroscopeSensorMeasurement(
+                0.0f, wx.toFloat(), 0.0f, 0.0f, bx.toFloat(), 0.0f, timestamp + INTERVAL_NANOS
+            )
         )
 
-        val triad: AngularSpeedTriad? = getPrivateProperty(
-            BaseRelativeGyroscopeAttitudeProcessor::class,
-            processor,
-            "triad"
+        assertQuaternionEquals(
+            rotation(wx - bx, 0.0, 0.0, INTERVAL_SECONDS),
+            processor.attitude,
+            1e-6
         )
-        requireNotNull(triad)
-        val triadSpy = spyk(triad)
-        setPrivateProperty(
-            BaseRelativeGyroscopeAttitudeProcessor::class,
-            processor,
-            "triad",
-            triadSpy
+    }
+
+    @Test
+    fun process_whenProvidedTimestamp_usesProvidedTimestamp() {
+        val processor = RelativeGyroscopeAttitudeProcessor(listener)
+        val timestamp = System.nanoTime()
+
+        val measurement = enuMeasurement(0.0, 1.0, 0.0, 1L)
+        assertFalse(processor.process(measurement, timestamp))
+        assertTrue(processor.process(measurement, timestamp + INTERVAL_NANOS))
+
+        assertEquals(INTERVAL_SECONDS, processor.timeIntervalSeconds, 1e-12)
+        assertQuaternionEquals(rotation(0.0, 1.0, 0.0, INTERVAL_SECONDS), processor.attitude)
+    }
+
+    @Test
+    fun reset_clearsPreviousAngularSpeed() {
+        val processor = RelativeGyroscopeAttitudeProcessor()
+        val timestamp = System.nanoTime()
+
+        processor.process(enuMeasurement(2.0, 0.0, 0.0, timestamp))
+        processor.process(enuMeasurement(2.0, 0.0, 0.0, timestamp + INTERVAL_NANOS))
+        processor.reset()
+
+        assertEquals(Quaternion(), processor.attitude)
+        for (name in listOf("previousWx", "previousWy", "previousWz")) {
+            val value: Double? = processor.getPrivateProperty(name)
+            requireNotNull(value)
+            assertEquals(0.0, value, 0.0)
+        }
+
+        // after reset first sample does not produce an attitude again
+        assertFalse(processor.process(enuMeasurement(2.0, 0.0, 0.0, timestamp + 2 * INTERVAL_NANOS)))
+    }
+
+    private fun enuMeasurement(
+        wx: Double,
+        wy: Double,
+        wz: Double,
+        timestamp: Long,
+        accuracy: SensorAccuracy? = null
+    ) = GyroscopeSensorMeasurement(
+        wy.toFloat(), wx.toFloat(), -wz.toFloat(), null, null, null, timestamp, accuracy
+    )
+
+    private fun rotation(wx: Double, wy: Double, wz: Double, dt: Double): Quaternion {
+        val norm = Math.sqrt(wx * wx + wy * wy + wz * wz)
+        val half = norm * dt / 2.0
+        val s = Math.sin(half) / norm
+        return Quaternion(Math.cos(half), wx * s, wy * s, wz * s)
+    }
+
+    private fun quaternionDistance(expected: Quaternion, actual: Quaternion): Double {
+        val dot = expected.a * actual.a + expected.b * actual.b + expected.c * actual.c +
+                expected.d * actual.d
+        return 1.0 - Math.abs(dot)
+    }
+
+    private fun assertQuaternionEquals(
+        expected: Quaternion,
+        actual: Quaternion,
+        tolerance: Double = 1e-5
+    ) {
+        assertTrue(
+            "expected $expected but was $actual",
+            quaternionDistance(expected, actual) < tolerance
         )
-
-        val deltaAttitude: Quaternion? = processor.getPrivateProperty("deltaAttitude")
-        requireNotNull(deltaAttitude)
-        val deltaAttitudeSpy = spyk(deltaAttitude)
-        processor.setPrivateProperty("deltaAttitude", deltaAttitudeSpy)
-
-        val randomizer = UniformRandomizer()
-        val wx = randomizer.nextFloat()
-        val wy = randomizer.nextFloat()
-        val wz = randomizer.nextFloat()
-        val bx = randomizer.nextFloat()
-        val by = randomizer.nextFloat()
-        val bz = randomizer.nextFloat()
-        val measurement =
-            GyroscopeSensorMeasurement(wy, wx, -wz, by, bx, -bz, timestamp, SensorAccuracy.HIGH)
-        assertTrue(processor.process(measurement, timestamp))
-
-        // check
-        verify(exactly = 1) {
-            triadSpy.setValueCoordinates(
-                wx.toDouble() + bx.toDouble(),
-                wy.toDouble() + by.toDouble(),
-                wz.toDouble() + bz.toDouble()
-            )
-        }
-
-        val expectedRoll = (wx.toDouble() + bx.toDouble()) * INTERVAL_SECONDS
-        val expectedPitch = (wy.toDouble() + by.toDouble()) * INTERVAL_SECONDS
-        val expectedYaw = (wz.toDouble() + bz.toDouble()) * INTERVAL_SECONDS
-        verify(exactly = 1) {
-            deltaAttitudeSpy.setFromEulerAngles(
-                expectedRoll,
-                expectedPitch,
-                expectedYaw
-            )
-        }
-
-        val expectedAttitude = Quaternion(expectedRoll, expectedPitch, expectedYaw)
-        assertEquals(expectedAttitude, processor.attitude)
-
-        verify(exactly = 1) {
-            listener.onProcessed(
-                processor,
-                expectedAttitude,
-                SensorAccuracy.HIGH
-            )
-        }
     }
 
     @Test

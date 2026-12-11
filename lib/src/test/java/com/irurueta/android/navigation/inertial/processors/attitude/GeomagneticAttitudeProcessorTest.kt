@@ -72,7 +72,6 @@ class GeomagneticAttitudeProcessorTest {
         assertNull(processor.location)
         assertTrue(processor.adjustGravityNorm)
         assertNull(processor.currentDate)
-        assertFalse(processor.useAccurateLevelingProcessor)
         assertNull(processor.worldMagneticModel)
         assertFalse(processor.useWorldMagneticModel)
     }
@@ -94,7 +93,6 @@ class GeomagneticAttitudeProcessorTest {
         assertNull(processor.location)
         assertTrue(processor.adjustGravityNorm)
         assertNull(processor.currentDate)
-        assertFalse(processor.useAccurateLevelingProcessor)
         assertNull(processor.worldMagneticModel)
         assertFalse(processor.useWorldMagneticModel)
     }
@@ -260,71 +258,6 @@ class GeomagneticAttitudeProcessorTest {
 
         // check
         assertSame(currentDate, processor.currentDate)
-    }
-
-    @Test(expected = IllegalStateException::class)
-    fun useAccurateLevelingProcessor_whenTrueAndLocationUnavailable_throwsIllegalStateException() {
-        val processor = GeomagneticAttitudeProcessor()
-
-        // check default value
-        assertNull(processor.location)
-        assertFalse(processor.useAccurateLevelingProcessor)
-
-        // set new value
-        processor.useAccurateLevelingProcessor = true
-    }
-
-    @Test
-    fun useAccurateLevelingProcessor_whenValid_setsExpectedValue() {
-        val processor = GeomagneticAttitudeProcessor()
-
-        // check default value
-        assertNull(processor.location)
-        assertFalse(processor.useAccurateLevelingProcessor)
-
-        val levelingProcessor1: BaseLevelingProcessor? =
-            getPrivateProperty(
-                BaseGeomagneticAttitudeProcessor::class,
-                processor,
-                "levelingProcessor"
-            )
-        requireNotNull(levelingProcessor1)
-        assertTrue(levelingProcessor1 is LevelingProcessor)
-
-        // set location
-        val location = getLocation()
-        processor.location = location
-
-        // set to true
-        processor.useAccurateLevelingProcessor = true
-
-        // check
-        assertSame(location, processor.location)
-        assertTrue(processor.useAccurateLevelingProcessor)
-
-        val levelingProcessor2: BaseLevelingProcessor? =
-            getPrivateProperty(
-                BaseGeomagneticAttitudeProcessor::class,
-                processor,
-                "levelingProcessor"
-            )
-        requireNotNull(levelingProcessor2)
-        assertTrue(levelingProcessor2 is AccurateLevelingProcessor)
-
-        // set to false
-        processor.useAccurateLevelingProcessor = false
-
-        // check
-        assertFalse(processor.useAccurateLevelingProcessor)
-
-        val levelingProcessor3: BaseLevelingProcessor? =
-            getPrivateProperty(
-                BaseGeomagneticAttitudeProcessor::class,
-                processor,
-                "levelingProcessor"
-            )
-        requireNotNull(levelingProcessor3)
-        assertTrue(levelingProcessor3 is LevelingProcessor)
     }
 
     @Test
@@ -503,17 +436,17 @@ class GeomagneticAttitudeProcessorTest {
             getPrivateProperty(BaseGeomagneticAttitudeProcessor::class, processor, "triad")
         requireNotNull(triad)
         assertEquals(
-            bx.toDouble() + hardIronX.toDouble(),
+            bx.toDouble() - hardIronX.toDouble(),
             triad.valueY,
             0.0
         )
         assertEquals(
-            by.toDouble() + hardIronY.toDouble(),
+            by.toDouble() - hardIronY.toDouble(),
             triad.valueX,
             0.0
         )
         assertEquals(
-            bz.toDouble() + hardIronZ.toDouble(),
+            bz.toDouble() - hardIronZ.toDouble(),
             -triad.valueZ,
             0.0
         )
@@ -655,6 +588,8 @@ class GeomagneticAttitudeProcessorTest {
         val location = getLocation()
         processor.location = location
         processor.useWorldMagneticModel = true
+        // random test field is far from the field of the model, so the norm gate is disabled
+        processor.magnetometerNormTolerance = 1e9
 
         val gravityProcessor: GravityProcessor? = processor.getPrivateProperty("gravityProcessor")
         requireNotNull(gravityProcessor)
@@ -764,6 +699,8 @@ class GeomagneticAttitudeProcessorTest {
         val location = getLocation()
         processor.location = location
         processor.useWorldMagneticModel = true
+        // random test field is far from the field of the model, so the norm gate is disabled
+        processor.magnetometerNormTolerance = 1e9
 
         val gravityProcessor: GravityProcessor? = processor.getPrivateProperty("gravityProcessor")
         requireNotNull(gravityProcessor)

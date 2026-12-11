@@ -21,11 +21,13 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.os.Handler
 import android.os.SystemClock
 import com.irurueta.android.navigation.inertial.collectors.measurements.GyroscopeSensorType
 import com.irurueta.android.navigation.inertial.collectors.measurements.MagnetometerSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.MagnetometerSensorType
 import com.irurueta.android.navigation.inertial.collectors.measurements.SensorAccuracy
+import com.irurueta.android.navigation.inertial.collectors.measurements.SensorCoordinateSystem
 import com.irurueta.android.testutils.getPrivateProperty
 import com.irurueta.android.testutils.setPrivateProperty
 import com.irurueta.statistics.UniformRandomizer
@@ -38,9 +40,13 @@ import io.mockk.mockkStatic
 import io.mockk.slot
 import io.mockk.verify
 import org.junit.Assert.*
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 
+@RunWith(RobolectricTestRunner::class)
 class MagnetometerSensorCollectorTest {
 
     @get:Rule
@@ -65,6 +71,12 @@ class MagnetometerSensorCollectorTest {
 
     @MockK
     private lateinit var sensorManager: SensorManager
+
+    @Before
+    fun setUp() {
+        justRun { sensorManager.unregisterListener(any(), any<Sensor>()) }
+        justRun { sensorManager.unregisterListener(any<SensorEventListener>()) }
+    }
 
     @Test
     fun constructor_whenRequiredParameters_setsDefaultValues() {
@@ -256,7 +268,7 @@ class MagnetometerSensorCollectorTest {
 
             every { sensorManager.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD_UNCALIBRATED) }
                 .returns(null)
-            every { sensorManager.registerListener(any(), any<Sensor>(), any()) }.returns(true)
+            every { sensorManager.registerListener(any(), any<Sensor>(), any(), any<Handler>()) }.returns(true)
             every { context.getSystemService(Context.SENSOR_SERVICE) }.returns(sensorManager)
 
             val collector = MagnetometerSensorCollector(context)
@@ -268,7 +280,8 @@ class MagnetometerSensorCollectorTest {
                 sensorManager.registerListener(
                     any(),
                     any<Sensor>(),
-                    collector.sensorDelay.value
+                    collector.sensorDelay.value,
+                    any<Handler>()
                 )
             }
 
@@ -284,7 +297,7 @@ class MagnetometerSensorCollectorTest {
 
             every { sensorManager.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD_UNCALIBRATED) }
                 .returns(sensor)
-            every { sensorManager.registerListener(any(), any<Sensor>(), any()) }.returns(false)
+            every { sensorManager.registerListener(any(), any<Sensor>(), any(), any<Handler>()) }.returns(false)
             every { context.getSystemService(Context.SENSOR_SERVICE) }.returns(sensorManager)
 
             val collector = MagnetometerSensorCollector(context)
@@ -297,7 +310,8 @@ class MagnetometerSensorCollectorTest {
                 sensorManager.registerListener(
                     capture(slot),
                     sensor,
-                    collector.sensorDelay.value
+                    collector.sensorDelay.value,
+                    any<Handler>()
                 )
             }
 
@@ -320,7 +334,7 @@ class MagnetometerSensorCollectorTest {
 
             every { sensorManager.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD_UNCALIBRATED) }
                 .returns(sensor)
-            every { sensorManager.registerListener(any(), any<Sensor>(), any()) }.returns(true)
+            every { sensorManager.registerListener(any(), any<Sensor>(), any(), any<Handler>()) }.returns(true)
             every { context.getSystemService(Context.SENSOR_SERVICE) }.returns(sensorManager)
 
             val collector = MagnetometerSensorCollector(context)
@@ -333,7 +347,8 @@ class MagnetometerSensorCollectorTest {
                 sensorManager.registerListener(
                     capture(slot),
                     sensor,
-                    collector.sensorDelay.value
+                    collector.sensorDelay.value,
+                    any<Handler>()
                 )
             }
 
@@ -353,7 +368,7 @@ class MagnetometerSensorCollectorTest {
     fun start_whenStartTimestampProvided_registersListenerAndSetsStartTimestamp() {
         every { sensorManager.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD_UNCALIBRATED) }
             .returns(sensor)
-        every { sensorManager.registerListener(any(), any<Sensor>(), any()) }.returns(true)
+        every { sensorManager.registerListener(any(), any<Sensor>(), any(), any<Handler>()) }.returns(true)
         every { context.getSystemService(Context.SENSOR_SERVICE) }.returns(sensorManager)
 
         val collector = MagnetometerSensorCollector(context)
@@ -367,7 +382,8 @@ class MagnetometerSensorCollectorTest {
             sensorManager.registerListener(
                 capture(slot),
                 sensor,
-                collector.sensorDelay.value
+                collector.sensorDelay.value,
+                any<Handler>()
             )
         }
 
@@ -500,7 +516,7 @@ class MagnetometerSensorCollectorTest {
         every { sensor.type }.returns(Sensor.TYPE_GYROSCOPE)
         every { sensorManager.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD_UNCALIBRATED) }
             .returns(sensor)
-        every { sensorManager.registerListener(any(), any<Sensor>(), any()) }.returns(true)
+        every { sensorManager.registerListener(any(), any<Sensor>(), any(), any<Handler>()) }.returns(true)
         every { context.getSystemService(Context.SENSOR_SERVICE) }.returns(sensorManager)
 
         val collector = MagnetometerSensorCollector(
@@ -527,7 +543,7 @@ class MagnetometerSensorCollectorTest {
         every { sensor.type }.returns(Sensor.TYPE_MAGNETIC_FIELD_UNCALIBRATED)
         every { sensorManager.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD_UNCALIBRATED) }
             .returns(sensor)
-        every { sensorManager.registerListener(any(), any<Sensor>(), any()) }.returns(true)
+        every { sensorManager.registerListener(any(), any<Sensor>(), any(), any<Handler>()) }.returns(true)
         every { context.getSystemService(Context.SENSOR_SERVICE) }.returns(sensorManager)
 
         val collector = MagnetometerSensorCollector(
@@ -570,6 +586,7 @@ class MagnetometerSensorCollectorTest {
         assertEquals(event.timestamp, measurement.timestamp)
         assertEquals(SensorAccuracy.HIGH, measurement.accuracy)
         assertEquals(MagnetometerSensorType.MAGNETOMETER_UNCALIBRATED, measurement.sensorType)
+        assertEquals(SensorCoordinateSystem.ENU, measurement.sensorCoordinateSystem)
 
         assertEquals(1, collector.numberOfProcessedMeasurements)
         assertEquals(measurement.timestamp, collector.mostRecentTimestamp)

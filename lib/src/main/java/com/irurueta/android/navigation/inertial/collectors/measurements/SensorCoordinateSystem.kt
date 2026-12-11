@@ -18,15 +18,27 @@ package com.irurueta.android.navigation.inertial.collectors.measurements
 
 /**
  * Defines coordinate system used in device sensors and measurements.
+ *
+ * Android reports sensor values in a device frame whose axes match an East-North-Up world frame
+ * when the device lies flat with its top pointing north, while the navigation algorithms of the
+ * library work in North-East-Down. Both conventions describe the same physical quantity; one is
+ * obtained from the other by swapping x and y and negating z.
+ *
+ * @see "Sensor collectors" page (sensor-collectors.adoc, section "Measurements and converters") of
+ * the documentation site.
+ * @see "Conventions" page (conventions.adoc) of the documentation site.
  */
 enum class SensorCoordinateSystem {
     /**
-     * East-North-Up coordinate system.
+     * East-North-Up coordinate system, used by Android. For a value in the device frame: x points
+     * to the right of the screen, y to its top and z out of the screen.
      */
     ENU,
 
     /**
-     * North-East-Down coordinate system.
+     * North-East-Down coordinate system, used by the navigation algorithms. For a value in the
+     * device (body) frame: x points to the top of the screen, y to its right and z into the
+     * screen.
      */
     NED
 }

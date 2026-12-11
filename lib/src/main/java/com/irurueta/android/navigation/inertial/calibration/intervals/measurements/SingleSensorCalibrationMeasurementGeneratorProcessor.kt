@@ -50,6 +50,8 @@ import com.irurueta.units.Acceleration
  * @param G type of internal generator.
  * @param L type of listener.
  * @param I type of input data to be processed.
+ * @see "Static interval detection" page (static-interval-detection.adoc, section "From intervals to
+ * calibration measurements") of the documentation site.
  */
 abstract class SingleSensorCalibrationMeasurementGeneratorProcessor<
         P : SingleSensorCalibrationMeasurementGeneratorProcessor<P, T, G, L, I>,
@@ -177,8 +179,13 @@ abstract class SingleSensorCalibrationMeasurementGeneratorProcessor<
     /**
      * Gets or sets overall absolute threshold to determine whether there has been excessive motion
      * during the whole initialization phase. Failure will be detected if estimated base noise level
-     * exceeds this threshold when initialization completes. This threshold is expressed in meters
-     * per squared second (m/s^2).
+     * exceeds this threshold when initialization completes.
+     *
+     * This raw value is variance based, like the base noise level it is compared with: the norm of the
+     * per-axis variances, `sqrt(varX^2 + varY^2 + varZ^2)`, over the initial static samples (in the
+     * squared sensor unit, e.g. (m/s^2)^2 for acceleration). It defaults to
+     * `TriadStaticIntervalDetector.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD` (`Double.MAX_VALUE`),
+     * i.e. no limit.
      *
      * @throws IllegalArgumentException if provided value is zero or negative.
      */
@@ -194,6 +201,11 @@ abstract class SingleSensorCalibrationMeasurementGeneratorProcessor<
      * during the whole initialization phase. Failure will be detected if estimated base noise level
      * exceeds this threshold when initialization completes.
      *
+     * The measurement is the square root of the raw `baseNoiseLevelAbsoluteThreshold`, expressed in
+     * the sensor unit (for example m/s^2 for acceleration), so by default it reads
+     * `sqrt(Double.MAX_VALUE)`.
+     * Setting it stores the square of the provided value as the raw threshold.
+     *
      * @throws IllegalArgumentException if provided value is zero or negative.
      */
     override var baseNoiseLevelAbsoluteThresholdAsMeasurement: Acceleration
@@ -208,6 +220,10 @@ abstract class SingleSensorCalibrationMeasurementGeneratorProcessor<
      * the whole initialization phase. Failure will be detected if estimated base noise level
      * exceeds this threshold when initialization completes.
      *
+     * The measurement is the square root of the raw `baseNoiseLevelAbsoluteThreshold`, expressed in
+     * the sensor unit (for example m/s^2 for acceleration), so by default it reads
+     * `sqrt(Double.MAX_VALUE)`.
+     *
      * @param result instance where result will be stored.
      */
     override fun getBaseNoiseLevelAbsoluteThresholdAsMeasurement(result: Acceleration) {
@@ -215,8 +231,10 @@ abstract class SingleSensorCalibrationMeasurementGeneratorProcessor<
     }
 
     /**
-     * Gets accelerometer measurement base noise level that has been detected during initialization
-     * expressed in meters per squared second (m/s^2).
+     * Gets accelerometer measurement base noise level that has been detected during initialization.
+     * The raw value is variance based: it is the norm of the per-axis variances measured during the
+     * initialization period, so it is expressed in (m/s^2)^2, the squared unit of the sensor, and
+     * not in m/s^2. The measurement variant of this value returns its square root, in m/s^2.
      * This is only available once detector completes initialization.
      */
     override val accelerometerBaseNoiseLevel
@@ -276,8 +294,10 @@ abstract class SingleSensorCalibrationMeasurementGeneratorProcessor<
         }
 
     /**
-     * Gets estimated threshold to determine static/dynamic period changes expressed in meters per
-     * squared second (m/s^2).
+     * Gets estimated threshold to determine static/dynamic period changes.
+     * The raw value is variance based: it is the base noise level multiplied by the threshold
+     * factor, so it is expressed in (m/s^2)^2, the squared unit of the sensor, and not in m/s^2.
+     * The measurement variant of this value returns its square root, in m/s^2.
      * This is only available once detector completes initialization.
      */
     override val threshold
@@ -388,8 +408,9 @@ abstract class SingleSensorCalibrationMeasurementGeneratorProcessor<
          * level is estimated so that static and dynamic periods can be detected.
          *
          * @param processor processor that raised the event.
-         * @param baseNoiseLevel base measurement noise level expressed in meters per squared second
-         * (m/s^2).
+         * @param baseNoiseLevel accelerometer base noise level measured during initialization. It
+         * is variance based (the norm of the per-axis variances), so it is expressed in (m/s^2)^2,
+         * the squared unit of the sensor.
          */
         fun onInitializationCompleted(processor: P, baseNoiseLevel: Double)
     }

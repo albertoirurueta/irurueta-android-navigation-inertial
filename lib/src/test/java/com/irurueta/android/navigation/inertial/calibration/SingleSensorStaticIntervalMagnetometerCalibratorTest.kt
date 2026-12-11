@@ -20,11 +20,13 @@ import android.content.Context
 import android.hardware.Sensor
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.os.Handler
 import android.location.Location
 import android.os.SystemClock
 import android.util.Log
 import com.irurueta.algebra.Matrix
 import com.irurueta.algebra.WrongSizeException
+import com.irurueta.android.navigation.inertial.calibration.builder.InternalMagnetometerCalibratorBuilder
 import com.irurueta.android.navigation.inertial.calibration.intervals.ErrorReason
 import com.irurueta.android.navigation.inertial.calibration.intervals.IntervalDetector
 import com.irurueta.android.navigation.inertial.calibration.intervals.MagnetometerIntervalDetector
@@ -74,12 +76,16 @@ import io.mockk.every
 import io.mockk.impl.annotations.MockK
 import io.mockk.junit4.MockKRule
 import io.mockk.justRun
+import io.mockk.mockkConstructor
 import io.mockk.mockkStatic
 import io.mockk.spyk
 import io.mockk.verify
+import java.util.concurrent.Executor
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 import java.lang.reflect.InvocationTargetException
 import java.util.Date
 import java.util.GregorianCalendar
@@ -87,7 +93,10 @@ import java.util.Random
 import kotlin.math.pow
 import kotlin.math.sqrt
 
+@RunWith(RobolectricTestRunner::class)
 class SingleSensorStaticIntervalMagnetometerCalibratorTest {
+
+    private val testRandom = Random(RANDOM_SEED)
 
     @get:Rule
     val mockkRule = MockKRule(this)
@@ -218,13 +227,13 @@ class SingleSensorStaticIntervalMagnetometerCalibratorTest {
             0.0
         )
         assertEquals(
-            TriadStaticIntervalDetector.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD,
+            SingleSensorStaticIntervalMagnetometerCalibrator.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD,
             calibrator.baseNoiseLevelAbsoluteThreshold,
             0.0
         )
         val baseNoiseLevel1 = calibrator.baseNoiseLevelAbsoluteThresholdAsMeasurement
         assertEquals(
-            calibrator.baseNoiseLevelAbsoluteThreshold,
+            sqrt(calibrator.baseNoiseLevelAbsoluteThreshold),
             baseNoiseLevel1.value.toDouble(),
             0.0
         )
@@ -421,13 +430,13 @@ class SingleSensorStaticIntervalMagnetometerCalibratorTest {
             0.0
         )
         assertEquals(
-            TriadStaticIntervalDetector.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD,
+            SingleSensorStaticIntervalMagnetometerCalibrator.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD,
             calibrator.baseNoiseLevelAbsoluteThreshold,
             0.0
         )
         val baseNoiseLevel1 = calibrator.baseNoiseLevelAbsoluteThresholdAsMeasurement
         assertEquals(
-            calibrator.baseNoiseLevelAbsoluteThreshold,
+            sqrt(calibrator.baseNoiseLevelAbsoluteThreshold),
             baseNoiseLevel1.value.toDouble(),
             0.0
         )
@@ -931,7 +940,7 @@ class SingleSensorStaticIntervalMagnetometerCalibratorTest {
 
         // check default value
         assertEquals(
-            TriadStaticIntervalDetector.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD,
+            SingleSensorStaticIntervalMagnetometerCalibrator.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD,
             calibrator.baseNoiseLevelAbsoluteThreshold,
             0.0
         )
@@ -974,7 +983,7 @@ class SingleSensorStaticIntervalMagnetometerCalibratorTest {
         // check default value
         val value1 = calibrator.baseNoiseLevelAbsoluteThresholdAsMeasurement
         assertEquals(
-            TriadStaticIntervalDetector.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD,
+            sqrt(SingleSensorStaticIntervalMagnetometerCalibrator.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD),
             value1.value.toDouble(),
             0.0
         )
@@ -1022,7 +1031,7 @@ class SingleSensorStaticIntervalMagnetometerCalibratorTest {
         calibrator.getBaseNoiseLevelAbsoluteThresholdAsMeasurement(value1)
 
         assertEquals(
-            TriadStaticIntervalDetector.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD,
+            sqrt(SingleSensorStaticIntervalMagnetometerCalibrator.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD),
             value1.value.toDouble(),
             0.0
         )
@@ -2334,7 +2343,7 @@ class SingleSensorStaticIntervalMagnetometerCalibratorTest {
     }
 
     @Test
-    fun onDynamicIntervalDetected_whenEnoughMeasurementsAndNotSolveCalibrator_stopsCollectorAndBuildInternalCalibrator() {
+    fun onDynamicIntervalDetected_whenEnoughMeasurementsAndNotSolveCalibrator_stopsCollectorAndDoesNotBuildInternalCalibrator() {
         every { context.getSystemService(Context.SENSOR_SERVICE) }
             .returns(sensorManager)
         every {
@@ -2393,12 +2402,13 @@ class SingleSensorStaticIntervalMagnetometerCalibratorTest {
         }
 
         assertEquals(reqMeasurements, calibrator.measurements.size)
-        assertTrue(calibrator.running)
+        assertFalse(calibrator.running)
         verify(exactly = 1) { intervalDetectorSpy.stop() }
 
+        // internal calibrators are not built until calibration is solved
         val internalCalibrator2: MagnetometerNonLinearCalibrator? =
             calibrator.getPrivateProperty("internalCalibrator")
-        assertNotNull(internalCalibrator2)
+        assertNull(internalCalibrator2)
 
         assertTrue(calibrator.isReadyToSolveCalibration)
     }
@@ -2465,7 +2475,7 @@ class SingleSensorStaticIntervalMagnetometerCalibratorTest {
         }
 
         assertEquals(reqMeasurements, calibrator.measurements.size)
-        assertTrue(calibrator.running)
+        assertFalse(calibrator.running)
         verify(exactly = 1) { readyToSolveCalibrationListener.onReadyToSolveCalibration(calibrator) }
         verify(exactly = 1) { stoppedListener.onStopped(calibrator) }
 
@@ -2488,11 +2498,12 @@ class SingleSensorStaticIntervalMagnetometerCalibratorTest {
         val wmmEstimator = WMMEarthMagneticFluxDensityEstimator()
 
         val location = getLocation()
-        val timestamp = Date()
+        val timestamp = Date(TIMESTAMP_MILLIS)
         val calibrator = SingleSensorStaticIntervalMagnetometerCalibrator(
             context,
             solveCalibrationWhenEnoughMeasurements = true
         )
+        calibrator.solveExecutor = Executor { it.run() }
 
         assertFalse(calibrator.isCommonAxisUsed)
         assertFalse(calibrator.isGroundTruthInitialHardIron)
@@ -2513,10 +2524,10 @@ class SingleSensorStaticIntervalMagnetometerCalibratorTest {
             calibrator.getPrivateProperty("intervalDetectorDynamicIntervalDetectedListener")
         requireNotNull(intervalDetectorDynamicIntervalDetectedListener)
 
-        val hardIron = generateHardIron()
-        val mm = generateSoftIron()
+        val hardIron = generateHardIron(testRandom)
+        val mm = generateSoftIron(testRandom)
 
-        val randomizer = UniformRandomizer()
+        val randomizer = UniformRandomizer(testRandom)
 
         (1..reqMeasurements).forEach { _ ->
             val roll = Math.toRadians(randomizer.nextDouble(MIN_ANGLE_DEGREES, MAX_ANGLE_DEGREES))
@@ -2535,7 +2546,7 @@ class SingleSensorStaticIntervalMagnetometerCalibratorTest {
             val measuredMagnetic =
                 BodyMagneticFluxDensityGenerator.generate(truthMagnetic, hardIron, mm)
 
-            val noiseRandomizer = GaussianRandomizer(Random(), 0.0,
+            val noiseRandomizer = GaussianRandomizer(testRandom, 0.0,
                 MAGNETOMETER_NOISE_STD
             )
             measuredMagnetic.bx += noiseRandomizer.nextDouble()
@@ -2611,7 +2622,7 @@ class SingleSensorStaticIntervalMagnetometerCalibratorTest {
         val wmmEstimator = WMMEarthMagneticFluxDensityEstimator()
 
         val location = getLocation()
-        val timestamp = Date()
+        val timestamp = Date(TIMESTAMP_MILLIS)
         val calibrator = SingleSensorStaticIntervalMagnetometerCalibrator(
             context,
             solveCalibrationWhenEnoughMeasurements = true,
@@ -2621,6 +2632,7 @@ class SingleSensorStaticIntervalMagnetometerCalibratorTest {
             calibrationCompletedListener = calibrationCompletedListener,
             errorListener = errorListener
         )
+        calibrator.solveExecutor = Executor { it.run() }
 
         assertFalse(calibrator.isCommonAxisUsed)
         assertFalse(calibrator.isGroundTruthInitialHardIron)
@@ -2641,10 +2653,10 @@ class SingleSensorStaticIntervalMagnetometerCalibratorTest {
             calibrator.getPrivateProperty("intervalDetectorDynamicIntervalDetectedListener")
         requireNotNull(intervalDetectorDynamicIntervalDetectedListener)
 
-        val hardIron = generateHardIron()
-        val mm = generateSoftIron()
+        val hardIron = generateHardIron(testRandom)
+        val mm = generateSoftIron(testRandom)
 
-        val randomizer = UniformRandomizer()
+        val randomizer = UniformRandomizer(testRandom)
 
         (1..reqMeasurements).forEach { _ ->
             val roll = Math.toRadians(randomizer.nextDouble(MIN_ANGLE_DEGREES, MAX_ANGLE_DEGREES))
@@ -2663,7 +2675,7 @@ class SingleSensorStaticIntervalMagnetometerCalibratorTest {
             val measuredMagnetic =
                 BodyMagneticFluxDensityGenerator.generate(truthMagnetic, hardIron, mm)
 
-            val noiseRandomizer = GaussianRandomizer(Random(), 0.0,
+            val noiseRandomizer = GaussianRandomizer(testRandom, 0.0,
                 MAGNETOMETER_NOISE_STD
             )
             measuredMagnetic.bx += noiseRandomizer.nextDouble()
@@ -3590,7 +3602,8 @@ class SingleSensorStaticIntervalMagnetometerCalibratorTest {
         every {
             sensorManager.registerListener(
                 any<SensorEventListener>(), any(),
-                any()
+                any(),
+                any<Handler>()
             )
         }.returns(true)
 
@@ -3681,21 +3694,36 @@ class SingleSensorStaticIntervalMagnetometerCalibratorTest {
     }
 
     @Test
-    fun calibrate_whenReadyNotRunningAndNoInternalCalibrator_makesNoAction() {
+    fun calibrate_whenReadyNotRunning_buildsInternalCalibratorFromCollectedMeasurements() {
         val calibrator = SingleSensorStaticIntervalMagnetometerCalibrator(
-            context
+            context,
+            location = getLocation()
         )
+        // the solve is held, so that only what calibrate() builds is checked
+        val pending = mutableListOf<Runnable>()
+        calibrator.solveExecutor = Executor { pending.add(it) }
 
-        (1..13).forEach { _ ->
+        (1..calibrator.requiredMeasurements).forEach { _ ->
             calibrator.measurements.add(measurement)
         }
 
         assertTrue(calibrator.isReadyToSolveCalibration)
         assertFalse(calibrator.running)
 
+        // internal calibrator is not built while measurements are collected
+        assertNull(calibrator.getPrivateProperty("internalCalibrator"))
+
         assertTrue(calibrator.calibrate())
 
         assertFalse(calibrator.running)
+        assertTrue(calibrator.isSolving)
+        assertEquals(1, pending.size)
+
+        val builtCalibrator: MagnetometerNonLinearCalibrator? =
+            calibrator.getPrivateProperty("internalCalibrator")
+        requireNotNull(builtCalibrator)
+        val builtCalibrator2 = builtCalibrator as KnownPositionAndInstantMagnetometerCalibrator
+        assertSame(calibrator.measurements, builtCalibrator2.measurements)
     }
 
     @Test
@@ -3705,6 +3733,7 @@ class SingleSensorStaticIntervalMagnetometerCalibratorTest {
             calibrationSolvingStartedListener = calibrationSolvingStartedListener,
             calibrationCompletedListener = calibrationCompletedListener
         )
+        calibrator.solveExecutor = Executor { it.run() }
 
         (1..13).forEach { _ ->
             calibrator.measurements.add(measurement)
@@ -3714,9 +3743,15 @@ class SingleSensorStaticIntervalMagnetometerCalibratorTest {
         assertFalse(calibrator.running)
 
         justRun { internalCalibrator.calibrate() }
-        calibrator.setPrivateProperty("internalCalibrator", internalCalibrator)
+        // internal calibrator is built from current settings when the solve starts
+        mockkConstructor(InternalMagnetometerCalibratorBuilder::class) {
+            every { anyConstructed<InternalMagnetometerCalibratorBuilder>().build() }.returns(internalCalibrator)
 
-        assertTrue(calibrator.calibrate())
+            assertTrue(calibrator.calibrate())
+        }
+
+        assertSame(internalCalibrator, calibrator.getPrivateProperty("internalCalibrator"))
+        verify(exactly = 1) { internalCalibrator.calibrate() }
 
         assertFalse(calibrator.running)
         verify(exactly = 1) {
@@ -3741,6 +3776,7 @@ class SingleSensorStaticIntervalMagnetometerCalibratorTest {
             val calibrator = SingleSensorStaticIntervalMagnetometerCalibrator(
                 context
             )
+            calibrator.solveExecutor = Executor { it.run() }
 
             (1..13).forEach { _ ->
                 calibrator.measurements.add(measurement)
@@ -3750,9 +3786,15 @@ class SingleSensorStaticIntervalMagnetometerCalibratorTest {
             assertFalse(calibrator.running)
 
             every { internalCalibrator.calibrate() }.throws(CalibrationException())
-            calibrator.setPrivateProperty("internalCalibrator", internalCalibrator)
+            // internal calibrator is built from current settings when the solve starts
+            mockkConstructor(InternalMagnetometerCalibratorBuilder::class) {
+                every { anyConstructed<InternalMagnetometerCalibratorBuilder>().build() }.returns(internalCalibrator)
 
-            assertFalse(calibrator.calibrate())
+                assertTrue(calibrator.calibrate())
+            }
+
+            assertSame(internalCalibrator, calibrator.getPrivateProperty("internalCalibrator"))
+            verify(exactly = 1) { internalCalibrator.calibrate() }
 
             assertFalse(calibrator.running)
         }
@@ -3773,6 +3815,7 @@ class SingleSensorStaticIntervalMagnetometerCalibratorTest {
                 context,
                 errorListener = errorListener
             )
+            calibrator.solveExecutor = Executor { it.run() }
 
             (1..13).forEach { _ ->
                 calibrator.measurements.add(measurement)
@@ -3782,9 +3825,15 @@ class SingleSensorStaticIntervalMagnetometerCalibratorTest {
             assertFalse(calibrator.running)
 
             every { internalCalibrator.calibrate() }.throws(CalibrationException())
-            calibrator.setPrivateProperty("internalCalibrator", internalCalibrator)
+            // internal calibrator is built from current settings when the solve starts
+            mockkConstructor(InternalMagnetometerCalibratorBuilder::class) {
+                every { anyConstructed<InternalMagnetometerCalibratorBuilder>().build() }.returns(internalCalibrator)
 
-            assertFalse(calibrator.calibrate())
+                assertTrue(calibrator.calibrate())
+            }
+
+            assertSame(internalCalibrator, calibrator.getPrivateProperty("internalCalibrator"))
+            verify(exactly = 1) { internalCalibrator.calibrate() }
 
             assertFalse(calibrator.running)
             verify(exactly = 1) {
@@ -8568,7 +8617,7 @@ class SingleSensorStaticIntervalMagnetometerCalibratorTest {
     }
 
     private fun getLocation(): Location {
-        val randomizer = UniformRandomizer()
+        val randomizer = UniformRandomizer(testRandom)
         val latitudeDegrees = randomizer.nextDouble(MIN_LATITUDE_DEGREES, MAX_LATITUDE_DEGREES)
         val longitudeDegrees =
             randomizer.nextDouble(MIN_LONGITUDE_DEGREES, MAX_LONGITUDE_DEGREES)
@@ -8582,6 +8631,12 @@ class SingleSensorStaticIntervalMagnetometerCalibratorTest {
     }
 
     private companion object {
+        // fixed seed and date: the synthetic measurements of the tests that solve a calibration are the same
+        // in every run, because a solve can fail to converge (singular matrix) for a few random inputs
+        const val RANDOM_SEED = 1L
+
+        const val TIMESTAMP_MILLIS = 1_796_860_800_000L
+
         const val MM_SIZE = 3
 
         const val INITIAL_STATIC_SAMPLES = 2500
@@ -8630,18 +8685,19 @@ class SingleSensorStaticIntervalMagnetometerCalibratorTest {
 
         const val ABSOLUTE_ERROR = 1e-6
 
-        fun generateHardIron(): DoubleArray {
+        fun generateHardIron(random: Random): DoubleArray {
             val result = DoubleArray(BodyMagneticFluxDensity.COMPONENTS)
-            val randomizer = UniformRandomizer()
+            val randomizer = UniformRandomizer(random)
             randomizer.fill(result, MIN_HARD_IRON, MAX_HARD_IRON)
             return result
         }
 
-        fun generateSoftIron(): Matrix? {
+        fun generateSoftIron(random: Random): Matrix? {
             return try {
                 Matrix.createWithUniformRandomValues(
                     BodyMagneticFluxDensity.COMPONENTS,
-                    BodyMagneticFluxDensity.COMPONENTS, MIN_SOFT_IRON, MAX_SOFT_IRON
+                    BodyMagneticFluxDensity.COMPONENTS, MIN_SOFT_IRON, MAX_SOFT_IRON,
+                    random
                 )
             } catch (_: WrongSizeException) {
                 // never happens

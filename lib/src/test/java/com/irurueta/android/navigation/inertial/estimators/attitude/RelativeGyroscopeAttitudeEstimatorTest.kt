@@ -19,6 +19,7 @@ package com.irurueta.android.navigation.inertial.estimators.attitude
 import android.content.Context
 import android.hardware.Sensor
 import android.hardware.SensorManager
+import android.os.Handler
 import android.os.SystemClock
 import com.irurueta.android.navigation.inertial.collectors.GyroscopeSensorCollector
 import com.irurueta.android.navigation.inertial.collectors.SensorDelay
@@ -44,7 +45,10 @@ import io.mockk.verify
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 
+@RunWith(RobolectricTestRunner::class)
 class RelativeGyroscopeAttitudeEstimatorTest {
 
     @get:Rule
@@ -103,6 +107,30 @@ class RelativeGyroscopeAttitudeEstimatorTest {
         assertSame(attitudeAvailableListener, estimator.attitudeAvailableListener)
         assertSame(accuracyChangedListener, estimator.accuracyChangedListener)
         assertFalse(estimator.running)
+    }
+
+    @Test
+    fun stepType_whenDefault_isRungeKutta() {
+        val estimator = RelativeGyroscopeAttitudeEstimator(context)
+
+        assertEquals(RelativeGyroscopeAttitudeProcessor.StepType.RUNGE_KUTTA, estimator.stepType)
+    }
+
+    @Test
+    fun stepType_whenConstructedAndSet_isForwardedToProcessor() {
+        val estimator = RelativeGyroscopeAttitudeEstimator(
+            context,
+            stepType = RelativeGyroscopeAttitudeProcessor.StepType.EULER
+        )
+        val processor: RelativeGyroscopeAttitudeProcessor? =
+            estimator.getPrivateProperty("processor")
+        requireNotNull(processor)
+        assertEquals(RelativeGyroscopeAttitudeProcessor.StepType.EULER, estimator.stepType)
+        assertEquals(RelativeGyroscopeAttitudeProcessor.StepType.EULER, processor.stepType)
+
+        estimator.stepType = RelativeGyroscopeAttitudeProcessor.StepType.RUNGE_KUTTA
+
+        assertEquals(RelativeGyroscopeAttitudeProcessor.StepType.RUNGE_KUTTA, processor.stepType)
     }
 
     @Test
@@ -180,7 +208,7 @@ class RelativeGyroscopeAttitudeEstimatorTest {
             every { context.getSystemService(Context.SENSOR_SERVICE) }.returns(sensorManager)
             every { sensorManager.getDefaultSensor(GyroscopeSensorType.GYROSCOPE_UNCALIBRATED.value) }
                 .returns(gyroscopeSensor)
-            every { sensorManager.registerListener(any(), any<Sensor>(), any()) }.returns(true)
+            every { sensorManager.registerListener(any(), any<Sensor>(), any(), any<Handler>()) }.returns(true)
 
             val estimator = RelativeGyroscopeAttitudeEstimator(context)
 
@@ -246,7 +274,7 @@ class RelativeGyroscopeAttitudeEstimatorTest {
         every { context.getSystemService(Context.SENSOR_SERVICE) }.returns(sensorManager)
         every { sensorManager.getDefaultSensor(GyroscopeSensorType.GYROSCOPE_UNCALIBRATED.value) }
             .returns(gyroscopeSensor)
-        every { sensorManager.registerListener(any(), any<Sensor>(), any()) }.returns(true)
+        every { sensorManager.registerListener(any(), any<Sensor>(), any(), any<Handler>()) }.returns(true)
         justRun { sensorManager.unregisterListener(any(), any<Sensor>()) }
 
         val estimator = RelativeGyroscopeAttitudeEstimator(context)

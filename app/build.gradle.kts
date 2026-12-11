@@ -2,9 +2,13 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import java.text.SimpleDateFormat
 import java.util.Date
 
+// Android SDK level used for compileSdk, targetSdk and the Sonar android.jar path.
+val androidSdkLevel = 37
+// Minor API level of the compile SDK: Compose 1.13 (BOM 2026.12.00) requires android-37.1
+val androidSdkMinorLevel = 1
+
 plugins {
     alias(libs.plugins.android.application)
-    alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.dokka)
     alias(libs.plugins.sonarqube)
@@ -12,13 +16,15 @@ plugins {
 
 android {
     namespace = "com.irurueta.android.navigation.inertial.app"
-    compileSdk = 36
+    compileSdk {
+        version = release(androidSdkLevel) { minorApiLevel = androidSdkMinorLevel }
+    }
 
     defaultConfig {
         applicationId = "com.irurueta.android.navigation.inertial.app"
         minSdk = 26
-        targetSdk = 36
-        versionCode = 2
+        targetSdk = androidSdkLevel
+        versionCode = 3
         versionName = "1.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -59,6 +65,11 @@ android {
         compose = true
         buildConfig = true
     }
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+        }
+    }
 }
 
 sonar {
@@ -69,21 +80,24 @@ sonar {
         property("sonar.organization", "albertoirurueta-github")
         property("sonar.host.url", "https://sonarcloud.io")
 
-        property("sonar.tests", listOf("src/test/java", "src/androidTest/java"))
+        // Absolute paths: the Sonar plugin appends the Android source directories as absolute paths and
+        // de-duplicates by resolving each path against the working directory (the root project), so
+        // relative paths here would be indexed twice ("can't be indexed twice").
+        property("sonar.tests", listOf(file("src/test/java"), file("src/androidTest/java")))
         property("sonar.test.inclusions",
             listOf("**/*Test*/**", "src/androidTest/**", "src/test/**"))
         property("sonar.test.exclusions",
             listOf("**/*Test*/**", "src/androidTest/**", "src/test/**"))
         property("sonar.sourceEncoding", "UTF-8")
-        property("sonar.sources", "src/main/java")
+        property("sonar.sources", file("src/main/java"))
         property("sonar.exclusions", "**/*Test*/**,*.json,'**/*test*/**,**/.gradle/**,**/R.class")
 
-        val libraries = project.android.sdkDirectory.path + "/platforms/android-36/android.jar"
+        val libraries = androidComponents.sdkComponents.sdkDirectory.get().asFile.path + "/platforms/android-$androidSdkLevel.$androidSdkMinorLevel/android.jar"
         property("sonar.libraries", libraries)
         property("sonar.java.libraries", libraries)
         property("sonar.java.test.libraries", libraries)
-        property("sonar.binaries", "build/intermediates/javac/debug/compileDebugJavaWithJavac/classes,build/tmp/kotlin-classes/debug")
-        property("sonar.java.binaries", "build/intermediates/javac/compileDebugJavaWithJavac/debug/classes,build/tmp/kotlin-classes/debug")
+        property("sonar.binaries", "build/intermediates/javac/debug/compileDebugJavaWithJavac/classes,build/intermediates/built_in_kotlinc/debug/compileDebugKotlin/classes")
+        property("sonar.java.binaries", "build/intermediates/javac/compileDebugJavaWithJavac/debug/classes,build/intermediates/built_in_kotlinc/debug/compileDebugKotlin/classes")
 
         property("sonar.coverage.jacoco.xmlReportPaths",
             listOf("build/reports/coverage/androidTest/debug/connected/report.xml",
@@ -100,11 +114,26 @@ dependencies {
     implementation(project(":lib"))
     implementation(libs.material)
     implementation(platform(libs.androidx.compose.bom))
+    implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.material3)
     implementation(libs.irurueta.gl.utils)
     implementation(libs.irurueta.gl.cube)
     testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
+    testImplementation(platform(libs.androidx.compose.bom))
+    testImplementation(libs.androidx.compose.ui.test.junit4)
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
+    androidTestImplementation(libs.androidx.uiautomator)
     androidTestImplementation(platform(libs.androidx.compose.bom))
+    androidTestImplementation(libs.androidx.compose.ui.test.junit4)
+}
+
+dokka {
+    dokkaSourceSets {
+        configureEach {
+            includes.from("module.md")
+        }
+    }
 }

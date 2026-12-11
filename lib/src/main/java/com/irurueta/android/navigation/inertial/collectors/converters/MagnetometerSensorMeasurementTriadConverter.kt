@@ -22,7 +22,15 @@ import com.irurueta.units.MagneticFluxDensityUnit
 
 /**
  * Converts [com.irurueta.android.navigation.inertial.collectors.measurements.MagnetometerSensorMeasurement] into [com.irurueta.navigation.inertial.calibration.MagneticFluxDensityTriad].
- * Conversion keeps into account any available sensor bias data, and preserves coordinates system.
+ * Conversion removes any available sensor bias (hard iron) data, and preserves coordinates system.
+ * Android defines uncalibrated = calibrated + bias, hence the compensated value is
+ * uncalibrated - bias.
+ * The triad is expressed in micro-Teslas (µT). `convertRaw` keeps the reading as
+ * reported by the sensor, without subtracting anything.
+ *
+ * @see "Sensor collectors" page (sensor-collectors.adoc, section "Measurements and converters") of
+ * the documentation site.
+ * @see "Conventions" page (conventions.adoc) of the documentation site.
  */
 object MagnetometerSensorMeasurementTriadConverter :
     SensorMeasurementTriadConverter<MagnetometerSensorMeasurement, MagneticFluxDensityTriad> {
@@ -30,6 +38,7 @@ object MagnetometerSensorMeasurementTriadConverter :
     /**
      * Converts provided sensor measurement into a triad and stores the result
      * in the provided output instance.
+     * Any available hard iron is subtracted from the measured field (field - hardIron).
      *
      * @param input input measurement to be converted.
      * @param output instance where converted measurement will be stored.
@@ -45,9 +54,9 @@ object MagnetometerSensorMeasurementTriadConverter :
         val hardIronY = input.hardIronY?.toDouble()
         val hardIronZ = input.hardIronZ?.toDouble()
 
-        val x = if (hardIronX != null) bx + hardIronX else bx
-        val y = if (hardIronY != null) by + hardIronY else by
-        val z = if (hardIronZ != null) bz + hardIronZ else bz
+        val x = if (hardIronX != null) bx - hardIronX else bx
+        val y = if (hardIronY != null) by - hardIronY else by
+        val z = if (hardIronZ != null) bz - hardIronZ else bz
         output.setValueCoordinates(x, y, z)
         output.unit = MagneticFluxDensityUnit.MICROTESLA
     }
@@ -62,6 +71,39 @@ object MagnetometerSensorMeasurementTriadConverter :
     override fun convert(input: MagnetometerSensorMeasurement): MagneticFluxDensityTriad {
         val triad = MagneticFluxDensityTriad()
         convert(input, triad)
+        return triad
+    }
+
+    /**
+     * Converts provided sensor measurement into a triad without removing any hard iron, and
+     * stores the result in the provided output instance.
+     * Values are the raw field readings expressed in micro-Teslas (µT).
+     *
+     * @param input input measurement to be converted.
+     * @param output instance where converted measurement will be stored.
+     */
+    fun convertRaw(
+        input: MagnetometerSensorMeasurement,
+        output: MagneticFluxDensityTriad
+    ) {
+        output.setValueCoordinates(
+            input.bx.toDouble(),
+            input.by.toDouble(),
+            input.bz.toDouble()
+        )
+        output.unit = MagneticFluxDensityUnit.MICROTESLA
+    }
+
+    /**
+     * Converts provided sensor measurement into a triad without removing any hard iron, and
+     * returns a new instance containing the result.
+     *
+     * @param input input measurement to be converted.
+     * @return a new instance containing raw converted measurement.
+     */
+    fun convertRaw(input: MagnetometerSensorMeasurement): MagneticFluxDensityTriad {
+        val triad = MagneticFluxDensityTriad()
+        convertRaw(input, triad)
         return triad
     }
 }

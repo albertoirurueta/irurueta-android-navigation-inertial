@@ -1,0 +1,139 @@
+<?xml version="1.0" encoding="utf-8"?>
+<androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <!-- Cube rotated with the estimated attitude -->
+    <com.irurueta.android.gl.cube.CubeTextureView
+        android:id="@+id/cube"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:contentDescription="@string/attitude_cube_description"/>
+
+    <!-- Diagnostics region -->
+    <androidx.appcompat.widget.AppCompatTextView
+        android:id="@+id/roll"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="24dp"
+        android:layout_marginTop="24dp"
+        tools:text="@string/roll_degrees"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent" />
+    <androidx.appcompat.widget.AppCompatTextView
+        android:id="@+id/pitch"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="24dp"
+        tools:text="@string/pitch_degrees"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/roll" />
+    <androidx.appcompat.widget.AppCompatTextView
+        android:id="@+id/yaw"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="24dp"
+        tools:text="@string/yaw_degrees"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/pitch" />
+    <androidx.appcompat.widget.AppCompatTextView
+        android:id="@+id/heading_accuracy"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="24dp"
+        android:visibility="gone"
+        tools:text="@string/heading_accuracy_degrees"
+        tools:visibility="visible"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/yaw" />
+    <androidx.appcompat.widget.AppCompatTextView
+        android:id="@+id/sample_rate"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="24dp"
+        tools:text="@string/sample_rate_hz"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/heading_accuracy" />
+    <androidx.appcompat.widget.AppCompatTextView
+        android:id="@+id/angle_to_rotation_vector"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="24dp"
+        android:visibility="gone"
+        tools:text="@string/angle_to_rotation_vector_degrees"
+        tools:visibility="visible"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/sample_rate" />
+
+    <!-- Controls region, start side: attitude source -->
+    <androidx.appcompat.widget.AppCompatTextView
+        android:id="@+id/attitude_source_label"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="24dp"
+        android:labelFor="@id/attitude_source"
+        android:text="@string/attitude_source_label"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintBottom_toTopOf="@id/attitude_source"/>
+    <RadioGroup
+        android:id="@+id/attitude_source"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="24dp"
+        android:layout_marginBottom="24dp"
+        android:orientation="vertical"
+        android:contentDescription="@string/attitude_source_label"
+        android:checkedButton="@id/attitude_source_rotation_vector"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintBottom_toBottomOf="parent">
+        <androidx.appcompat.widget.AppCompatRadioButton
+            android:id="@+id/attitude_source_rotation_vector"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:minHeight="48dp"
+            android:minWidth="48dp"
+            android:text="@string/attitude_source_rotation_vector"/>
+        <androidx.appcompat.widget.AppCompatRadioButton
+            android:id="@+id/attitude_source_complementary"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:minHeight="48dp"
+            android:minWidth="48dp"
+            android:text="@string/attitude_source_complementary"/>
+        <androidx.appcompat.widget.AppCompatRadioButton
+            android:id="@+id/attitude_source_kalman"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:minHeight="48dp"
+            android:minWidth="48dp"
+            android:text="@string/attitude_source_kalman"/>
+    </RadioGroup>
+
+    <!-- Controls region, end side: magnetometer and calibration -->
+    <androidx.appcompat.widget.SwitchCompat
+        android:id="@+id/use_magnetometer"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginEnd="24dp"
+        android:minHeight="48dp"
+        android:minWidth="48dp"
+        android:checked="true"
+        android:text="@string/use_magnetometer"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintBottom_toTopOf="@id/use_calibration"/>
+    <androidx.appcompat.widget.SwitchCompat
+        android:id="@+id/use_calibration"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginEnd="24dp"
+        android:layout_marginBottom="24dp"
+        android:minHeight="48dp"
+        android:minWidth="48dp"
+        android:text="@string/use_calibration"
+        android:visibility="gone"
+        tools:visibility="visible"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintBottom_toBottomOf="parent"/>
+</androidx.constraintlayout.widget.ConstraintLayout>

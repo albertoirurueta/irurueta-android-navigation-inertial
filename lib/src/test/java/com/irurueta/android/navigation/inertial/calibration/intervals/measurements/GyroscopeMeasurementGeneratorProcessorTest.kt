@@ -54,6 +54,7 @@ import io.mockk.verify
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
+import kotlin.math.sqrt
 
 class GyroscopeMeasurementGeneratorProcessorTest {
 
@@ -157,7 +158,7 @@ class GyroscopeMeasurementGeneratorProcessorTest {
         val baseNoiseLevelAbsoluteThreshold1 =
             processor.baseNoiseLevelAbsoluteThresholdAsMeasurement
         assertEquals(
-            processor.baseNoiseLevelAbsoluteThreshold,
+            sqrt(processor.baseNoiseLevelAbsoluteThreshold),
             baseNoiseLevelAbsoluteThreshold1.value.toDouble(),
             0.0
         )
@@ -258,7 +259,7 @@ class GyroscopeMeasurementGeneratorProcessorTest {
         val baseNoiseLevelAbsoluteThreshold1 =
             processor.baseNoiseLevelAbsoluteThresholdAsMeasurement
         assertEquals(
-            processor.baseNoiseLevelAbsoluteThreshold,
+            sqrt(processor.baseNoiseLevelAbsoluteThreshold),
             baseNoiseLevelAbsoluteThreshold1.value.toDouble(),
             0.0
         )
@@ -650,7 +651,7 @@ class GyroscopeMeasurementGeneratorProcessorTest {
         val baseNoiseLevelAbsoluteThreshold1 =
             processor.baseNoiseLevelAbsoluteThresholdAsMeasurement
         assertEquals(
-            TriadStaticIntervalDetector.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD,
+            sqrt(TriadStaticIntervalDetector.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD),
             baseNoiseLevelAbsoluteThreshold1.value.toDouble(),
             0.0
         )
@@ -1786,15 +1787,15 @@ class GyroscopeMeasurementGeneratorProcessorTest {
 
         val timedBodyKinematics = slot.captured
         assertEquals(
-            ay.toDouble() + by.toDouble(), timedBodyKinematics.kinematics.fx,
+            ay.toDouble(), timedBodyKinematics.kinematics.fx,
             0.0
         )
         assertEquals(
-            ax.toDouble() + bx.toDouble(), timedBodyKinematics.kinematics.fy,
+            ax.toDouble(), timedBodyKinematics.kinematics.fy,
             0.0
         )
         assertEquals(
-            -az.toDouble() - bz.toDouble(), timedBodyKinematics.kinematics.fz,
+            -az.toDouble(), timedBodyKinematics.kinematics.fz,
             0.0
         )
         assertEquals(0.0, timedBodyKinematics.kinematics.angularRateX,
@@ -1878,13 +1879,13 @@ class GyroscopeMeasurementGeneratorProcessorTest {
         verify(exactly = 1) { measurementsGeneratorSpy.process(capture(slot)) }
 
         val timedBodyKinematics = slot.captured
-        assertEquals(ay.toDouble() + by.toDouble(),
+        assertEquals(ay.toDouble(),
             timedBodyKinematics.kinematics.fx,
             0.0)
-        assertEquals(ax.toDouble() + bx.toDouble(),
+        assertEquals(ax.toDouble(),
             timedBodyKinematics.kinematics.fy,
             0.0)
-        assertEquals(-az.toDouble() - bz.toDouble(),
+        assertEquals(-az.toDouble(),
             timedBodyKinematics.kinematics.fz,
             0.0)
         assertEquals(0.0, timedBodyKinematics.kinematics.angularRateX,
@@ -1957,13 +1958,13 @@ class GyroscopeMeasurementGeneratorProcessorTest {
         verify(exactly = 1) { measurementsGeneratorSpy.process(capture(slot)) }
 
         val timedBodyKinematics = slot.captured
-        assertEquals(ay.toDouble() + by.toDouble(),
+        assertEquals(ay.toDouble(),
             timedBodyKinematics.kinematics.fx,
             0.0)
-        assertEquals(ax.toDouble() + bx.toDouble(),
+        assertEquals(ax.toDouble(),
             timedBodyKinematics.kinematics.fy,
             0.0)
-        assertEquals(-az.toDouble() - bz.toDouble(),
+        assertEquals(-az.toDouble(),
             timedBodyKinematics.kinematics.fz,
             0.0)
         assertEquals(0.0, timedBodyKinematics.kinematics.angularRateX,
@@ -2045,13 +2046,13 @@ class GyroscopeMeasurementGeneratorProcessorTest {
         verify(exactly = 1) { measurementsGeneratorSpy.process(capture(slot)) }
 
         val timedBodyKinematics = slot.captured
-        assertEquals(ay.toDouble() + by.toDouble(),
+        assertEquals(ay.toDouble(),
             timedBodyKinematics.kinematics.fx,
             0.0)
-        assertEquals(ax.toDouble() + bx.toDouble(),
+        assertEquals(ax.toDouble(),
             timedBodyKinematics.kinematics.fy,
             0.0)
-        assertEquals(-az.toDouble() - bz.toDouble(),
+        assertEquals(-az.toDouble(),
             timedBodyKinematics.kinematics.fz,
             0.0)
         assertEquals(0.0, timedBodyKinematics.kinematics.angularRateX,
@@ -2133,13 +2134,13 @@ class GyroscopeMeasurementGeneratorProcessorTest {
         verify(exactly = 1) { measurementsGeneratorSpy.process(capture(slot)) }
 
         val timedBodyKinematics = slot.captured
-        assertEquals(ay.toDouble() + by.toDouble(),
+        assertEquals(ay.toDouble(),
             timedBodyKinematics.kinematics.fx,
             0.0)
-        assertEquals(ax.toDouble() + bx.toDouble(),
+        assertEquals(ax.toDouble(),
             timedBodyKinematics.kinematics.fy,
             0.0)
-        assertEquals(-az.toDouble() - bz.toDouble(),
+        assertEquals(-az.toDouble(),
             timedBodyKinematics.kinematics.fz,
             0.0)
         assertEquals(0.0, timedBodyKinematics.kinematics.angularRateX,
@@ -2222,13 +2223,13 @@ class GyroscopeMeasurementGeneratorProcessorTest {
         verify(exactly = 1) { measurementsGeneratorSpy.process(capture(slot)) }
 
         val timedBodyKinematics = slot.captured
-        assertEquals(ay.toDouble() + by.toDouble(),
+        assertEquals(ay.toDouble(),
             timedBodyKinematics.kinematics.fx,
             0.0)
-        assertEquals(ax.toDouble() + bx.toDouble(),
+        assertEquals(ax.toDouble(),
             timedBodyKinematics.kinematics.fy,
             0.0)
-        assertEquals(-az.toDouble() - bz.toDouble(),
+        assertEquals(-az.toDouble(),
             timedBodyKinematics.kinematics.fz,
             0.0)
         assertEquals(0.0, timedBodyKinematics.kinematics.angularRateX,
@@ -2710,9 +2711,9 @@ class GyroscopeMeasurementGeneratorProcessorTest {
         processor.processGyroscopeMeasurement(measurement)
 
         // check
-        assertEquals(wy.toDouble() + by.toDouble(), kinematics.angularRateX, 0.0)
-        assertEquals(wx.toDouble() + bx.toDouble(), kinematics.angularRateY, 0.0)
-        assertEquals(-wz.toDouble() - bz.toDouble(), kinematics.angularRateZ, 0.0)
+        assertEquals(wy.toDouble(), kinematics.angularRateX, 0.0)
+        assertEquals(wx.toDouble(), kinematics.angularRateY, 0.0)
+        assertEquals(-wz.toDouble(), kinematics.angularRateZ, 0.0)
         assertEquals(1, processor.numberOfProcessedGyroscopeMeasurements)
     }
 
@@ -2773,9 +2774,9 @@ class GyroscopeMeasurementGeneratorProcessorTest {
         processor.processGyroscopeMeasurement(measurement)
 
         // check
-        assertEquals(wy.toDouble() + by.toDouble(), kinematics.angularRateX, 0.0)
-        assertEquals(wx.toDouble() + bx.toDouble(), kinematics.angularRateY, 0.0)
-        assertEquals(-wz.toDouble() - bz.toDouble(), kinematics.angularRateZ, 0.0)
+        assertEquals(wy.toDouble(), kinematics.angularRateX, 0.0)
+        assertEquals(wx.toDouble(), kinematics.angularRateY, 0.0)
+        assertEquals(-wz.toDouble(), kinematics.angularRateZ, 0.0)
         assertEquals(1, processor.numberOfProcessedGyroscopeMeasurements)
 
         verify(exactly = 1) {
@@ -2848,9 +2849,9 @@ class GyroscopeMeasurementGeneratorProcessorTest {
         processor.processGyroscopeMeasurement(measurement)
 
         // check
-        assertEquals(wy.toDouble() + by.toDouble(), kinematics.angularRateX, 0.0)
-        assertEquals(wx.toDouble() + bx.toDouble(), kinematics.angularRateY, 0.0)
-        assertEquals(-wz.toDouble() - bz.toDouble(), kinematics.angularRateZ, 0.0)
+        assertEquals(wy.toDouble(), kinematics.angularRateX, 0.0)
+        assertEquals(wx.toDouble(), kinematics.angularRateY, 0.0)
+        assertEquals(-wz.toDouble(), kinematics.angularRateZ, 0.0)
         assertEquals(1, processor.numberOfProcessedGyroscopeMeasurements)
 
         verify(exactly = 1) {
@@ -2923,9 +2924,9 @@ class GyroscopeMeasurementGeneratorProcessorTest {
         processor.processGyroscopeMeasurement(measurement)
 
         // check
-        assertEquals(wy.toDouble() + by.toDouble(), kinematics.angularRateX, 0.0)
-        assertEquals(wx.toDouble() + bx.toDouble(), kinematics.angularRateY, 0.0)
-        assertEquals(-wz.toDouble() - bz.toDouble(), kinematics.angularRateZ, 0.0)
+        assertEquals(wy.toDouble(), kinematics.angularRateX, 0.0)
+        assertEquals(wx.toDouble(), kinematics.angularRateY, 0.0)
+        assertEquals(-wz.toDouble(), kinematics.angularRateZ, 0.0)
         assertEquals(1, processor.numberOfProcessedGyroscopeMeasurements)
 
         verify(exactly = 1) {
@@ -2998,9 +2999,9 @@ class GyroscopeMeasurementGeneratorProcessorTest {
         processor.processGyroscopeMeasurement(measurement)
 
         // check
-        assertEquals(wy.toDouble() + by.toDouble(), kinematics.angularRateX, 0.0)
-        assertEquals(wx.toDouble() + bx.toDouble(), kinematics.angularRateY, 0.0)
-        assertEquals(-wz.toDouble() - bz.toDouble(), kinematics.angularRateZ, 0.0)
+        assertEquals(wy.toDouble(), kinematics.angularRateX, 0.0)
+        assertEquals(wx.toDouble(), kinematics.angularRateY, 0.0)
+        assertEquals(-wz.toDouble(), kinematics.angularRateZ, 0.0)
         assertEquals(1, processor.numberOfProcessedGyroscopeMeasurements)
 
         verify(exactly = 0) {
@@ -3014,6 +3015,58 @@ class GyroscopeMeasurementGeneratorProcessorTest {
         val angularSpeed3 = AngularSpeed(0.0, AngularSpeedUnit.RADIANS_PER_SECOND)
         assertTrue(processor.getGyroscopeBaseNoiseLevelAsMeasurement(angularSpeed3))
         assertEquals(angularSpeed2, angularSpeed3)
+    }
+
+    @Test
+    fun processGyroscopeMeasurement_whenBiasPresent_usesRawAngularSpeed() {
+        val processor = GyroscopeMeasurementGeneratorProcessor()
+
+        val kinematics: BodyKinematics? = processor.getPrivateProperty("kinematics")
+        requireNotNull(kinematics)
+
+        val wx = 0.5f
+        val wy = 0.25f
+        val wz = 0.125f
+        // bias is different from zero and must not be subtracted from calibration measurements
+        val bx = 0.1f
+        val by = 0.2f
+        val bz = 0.3f
+        val measurement = GyroscopeSensorMeasurement(
+            wx, wy, wz, bx, by, bz, System.nanoTime(),
+            SensorAccuracy.HIGH, GyroscopeSensorType.GYROSCOPE_UNCALIBRATED
+        )
+        processor.processGyroscopeMeasurement(measurement)
+
+        // ENU to NED: x and y are swapped and z is negated
+        assertEquals(wy.toDouble(), kinematics.angularRateX, 0.0)
+        assertEquals(wx.toDouble(), kinematics.angularRateY, 0.0)
+        assertEquals(-wz.toDouble(), kinematics.angularRateZ, 0.0)
+    }
+
+    @Test
+    fun processAccelerometerMeasurement_whenBiasPresent_usesRawSpecificForce() {
+        val processor = GyroscopeMeasurementGeneratorProcessor()
+
+        val kinematics: BodyKinematics? = processor.getPrivateProperty("kinematics")
+        requireNotNull(kinematics)
+
+        val ax = 1.5f
+        val ay = 2.5f
+        val az = 9.5f
+        // bias is different from zero and must not be subtracted from calibration measurements
+        val bx = 0.1f
+        val by = 0.2f
+        val bz = 0.3f
+        val measurement = AccelerometerSensorMeasurement(
+            ax, ay, az, bx, by, bz, System.nanoTime(),
+            SensorAccuracy.HIGH, AccelerometerSensorType.ACCELEROMETER_UNCALIBRATED
+        )
+        processor.processAccelerometerMeasurement(measurement)
+
+        // ENU to NED: x and y are swapped and z is negated
+        assertEquals(ay.toDouble(), kinematics.fx, 0.0)
+        assertEquals(ax.toDouble(), kinematics.fy, 0.0)
+        assertEquals(-az.toDouble(), kinematics.fz, 0.0)
     }
 
     private companion object {

@@ -33,10 +33,17 @@ import com.irurueta.android.navigation.inertial.collectors.measurements.Gyroscop
 import com.irurueta.android.navigation.inertial.collectors.measurements.MagnetometerSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.MagnetometerSensorType
 import com.irurueta.android.navigation.inertial.collectors.measurements.SensorMeasurement
-import java.util.Queue
+import com.irurueta.android.navigation.inertial.collectors.measurements.SensorType
 
 /**
  * Collector that synchronizes accelerometer, gyroscope and magnetometer measurements.
+ *
+ * A synced measurement is emitted for each sample of the [primarySensor], containing that
+ * sample and the value of every other sensor interpolated at its timestamp (or held from its
+ * closest sample when it cannot be interpolated, see [SyncPolicy]). The sensors are sampled
+ * independently, each one at its own requested delay, so the rate of the primary sensor is
+ * the output rate. Buffering, emission policy, stalled sensor detection, threading and
+ * lifecycle are those of [SyncedSensorCollector].
  *
  * @property context Android context.
  * @property windowNanoseconds amount of time to keep measurements buffered expressed in
@@ -52,6 +59,8 @@ import java.util.Queue
  * @property interpolationEnabled indicates whether measurements interpolation is enabled or not.
  * @property measurementListener listener to notify new measurements.
  * @property accuracyChangedListener listener to notify changes in accuracy.
+ * @see "Sensor collectors" page (sensor-collectors.adoc, section "Synced collectors") of the
+ * documentation site.
  */
 class AccelerometerGyroscopeAndMagnetometerSyncedSensorCollector(
     context: Context,
@@ -222,99 +231,113 @@ class AccelerometerGyroscopeAndMagnetometerSyncedSensorCollector(
         get() = accelerometerSensorAvailable && gyroscopeSensorAvailable && magnetometerSensorAvailable
 
     /**
-     * Creates a new instance of [SensorMeasurement] from provided [SensorEvent].
+     * Creates a new empty measurement for provided sensor type.
      *
-     * @param event event to convert from.
-     * @return new instance of [SensorMeasurement] or null if conversion failed.
+     * @param sensorType sensor type (as in [Sensor.getType]) to create a measurement for.
+     * @return a new measurement, or null if the sensor type is not used by this collector.
      */
-    override fun createSensorMeasurement(event: SensorEvent?): SensorMeasurement<*>? {
-        return when (event?.sensor?.type) {
+    override fun newSensorMeasurement(sensorType: Int): SensorMeasurement<*>? {
+        return when (sensorType) {
+            accelerometerSensorType.value -> AccelerometerSensorMeasurement()
+            gyroscopeSensorType.value -> GyroscopeSensorMeasurement()
+            magnetometerSensorType.value -> MagnetometerSensorMeasurement()
+            else -> null
+        }
+    }
+
+    /**
+     * Updates provided measurement with the data of provided event, using the converter of the
+     * sensor that generated the event.
+     *
+     * @param event event containing data to update measurement.
+     * @param measurement measurement to be updated.
+     * @return true if measurement was updated, false if event or measurement is not supported.
+     */
+    override fun updateSensorMeasurement(
+        event: SensorEvent,
+        measurement: SensorMeasurement<*>
+    ): Boolean {
+        return when (event.sensor.type) {
             accelerometerSensorType.value -> {
-                AccelerometerSensorEventMeasurementConverter.convert(event)
+                measurement is AccelerometerSensorMeasurement &&
+                        AccelerometerSensorEventMeasurementConverter.convert(event, measurement)
             }
 
             gyroscopeSensorType.value -> {
-                GyroscopeSensorEventMeasurementConverter.convert(event)
+                measurement is GyroscopeSensorMeasurement &&
+                        GyroscopeSensorEventMeasurementConverter.convert(event, measurement)
             }
 
             magnetometerSensorType.value -> {
-                MagnetometerSensorEventMeasurementConverter.convert(event)
+                measurement is MagnetometerSensorMeasurement &&
+                        MagnetometerSensorEventMeasurementConverter.convert(event, measurement)
             }
 
-            else -> {
-                null
-            }
+            else -> false
         }
     }
 
     /**
      * Performs interpolation of buffered measurements at a given timestamp when measurement from
-     * primary sensor arrives.
+     * primary sensor arrives, and stores the age of the sample used for each sensor in
+     * [measurement].
      *
      * @param nowNanoSeconds timestamp expressed in nanoseconds from last received measurement in
      * primary sensor.
+     * @return true if every sensor had data and [measurement] was updated, false otherwise.
      */
-    @Suppress("UNCHECKED_CAST")
     override fun processSyncedSample(nowNanoSeconds: Long): Boolean {
-        val hasAccelerometer = buffer.containsKey(accelerometerSensorType.value)
-        val hasGyroscope = buffer.containsKey(gyroscopeSensorType.value)
-        val hasMagnetometer = buffer.containsKey(magnetometerSensorType.value)
+        val accelerometerQueue =
+            bufferedSamples<AccelerometerSensorMeasurement>(accelerometerSensorType.value) ?: return false
+        val gyroscopeQueue =
+            bufferedSamples<GyroscopeSensorMeasurement>(gyroscopeSensorType.value) ?: return false
+        val magnetometerQueue =
+            bufferedSamples<MagnetometerSensorMeasurement>(magnetometerSensorType.value) ?: return false
+
+        val hasAccelerometer = syncSample(
+            SensorType.from(accelerometerSensorType),
+            accelerometerQueue,
+            accelerometerInterpolator,
+            nowNanoSeconds,
+            accelerometerMeasurement
+        )
+        val hasGyroscope = syncSample(
+            SensorType.from(gyroscopeSensorType),
+            gyroscopeQueue,
+            gyroscopeInterpolator,
+            nowNanoSeconds,
+            gyroscopeMeasurement
+        )
+        val hasMagnetometer = syncSample(
+            SensorType.from(magnetometerSensorType),
+            magnetometerQueue,
+            magnetometerInterpolator,
+            nowNanoSeconds,
+            magnetometerMeasurement
+        )
+
         if (!hasAccelerometer || !hasGyroscope || !hasMagnetometer) {
             return false
         }
 
-        val accelerometerQueue =
-            buffer[accelerometerSensorType.value] as Queue<AccelerometerSensorMeasurement>
-        val gyroscopeQueue = buffer[gyroscopeSensorType.value] as Queue<GyroscopeSensorMeasurement>
-        val magnetometerQueue =
-            buffer[magnetometerSensorType.value] as Queue<MagnetometerSensorMeasurement>
-
-        val valid = if (interpolationEnabled) {
-            // interpolate measurements from buffers
-            accelerometerInterpolator.interpolate(
-                accelerometerQueue,
-                nowNanoSeconds,
-                accelerometerMeasurement
-            ) && gyroscopeInterpolator.interpolate(
-                gyroscopeQueue,
-                nowNanoSeconds,
-                gyroscopeMeasurement
-            ) && magnetometerInterpolator.interpolate(
-                magnetometerQueue,
-                nowNanoSeconds,
-                magnetometerMeasurement
-            )
-        } else {
-            // pick closest measurements from buffers
-            val accelerometerMeasurement =
-                accelerometerInterpolator.findClosest(accelerometerQueue, nowNanoSeconds)
-            val gyroscopeMeasurement =
-                gyroscopeInterpolator.findClosest(gyroscopeQueue, nowNanoSeconds)
-            val magnetometerMeasurement =
-                magnetometerInterpolator.findClosest(magnetometerQueue, nowNanoSeconds)
-            if (accelerometerMeasurement != null && gyroscopeMeasurement != null && magnetometerMeasurement != null) {
-                accelerometerMeasurement.copyTo(this.accelerometerMeasurement)
-                gyroscopeMeasurement.copyTo(this.gyroscopeMeasurement)
-                magnetometerMeasurement.copyTo(this.magnetometerMeasurement)
-                true
-            } else {
-                false
-            }
-        }
-
-        if (valid) {
-            measurement.accelerometerMeasurement = accelerometerMeasurement
-            measurement.gyroscopeMeasurement = gyroscopeMeasurement
-            measurement.magnetometerMeasurement = magnetometerMeasurement
-            measurement.timestamp = nowNanoSeconds
-            return true
-        }
-
-        return false
+        measurement.accelerometerMeasurement = accelerometerMeasurement
+        measurement.gyroscopeMeasurement = gyroscopeMeasurement
+        measurement.magnetometerMeasurement = magnetometerMeasurement
+        measurement.timestamp = nowNanoSeconds
+        return true
     }
 
     /**
      * Indicates the sensor type of the primary sensor being used for measurements synchronization.
+     *
+     * The primary sensor is the one that drives synchronization: a synced measurement is built
+     * for the timestamp of each of its samples, so its rate is the output rate of the collector
+     * and its values are never interpolated nor held (its sample age is always 0). The other
+     * sensors are interpolated at that timestamp. Choose the sensor the consuming algorithm
+     * integrates.
+     *
+     * @see "Sensor collectors" page (sensor-collectors.adoc, section "Synced collectors") of the
+     * documentation site.
      */
     enum class PrimarySensor {
         /**

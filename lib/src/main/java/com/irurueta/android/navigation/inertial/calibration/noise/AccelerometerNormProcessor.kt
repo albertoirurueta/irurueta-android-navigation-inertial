@@ -37,6 +37,7 @@ import com.irurueta.units.AccelerationUnit
  * before completion. This is only taken into account if using either [StopMode.MAX_DURATION_ONLY] or
  * [StopMode.MAX_SAMPLES_OR_DURATION].
  * @param stopMode Determines when this processor will consider its estimation completed.
+ * @see "Noise estimation" page (noise-estimation.adoc) of the documentation site.
  */
 class AccelerometerNormProcessor(
     maxSamples: Int = DEFAULT_MAX_SAMPLES,

@@ -21,6 +21,7 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.os.Handler
 import android.os.SystemClock
 import com.irurueta.android.navigation.inertial.collectors.measurements.GravityGyroscopeAndMagnetometerSyncedSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.GravitySensorMeasurement
@@ -47,12 +48,16 @@ import io.mockk.mockkStatic
 import io.mockk.slot
 import io.mockk.verify
 import org.junit.Assert.*
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 import java.util.LinkedList
 import java.util.Queue
 
 @Suppress("UNCHECKED_CAST")
+@RunWith(RobolectricTestRunner::class)
 class GravityGyroscopeAndMagnetometerSyncedSensorCollectorTest {
 
     @get:Rule
@@ -83,6 +88,15 @@ class GravityGyroscopeAndMagnetometerSyncedSensorCollectorTest {
 
     @MockK
     private lateinit var sensorManager: SensorManager
+
+    @Before
+    fun setUp() {
+        every { gravitySensor.type }.returns(Sensor.TYPE_GRAVITY)
+        every { gyroscopeSensor.type }.returns(Sensor.TYPE_GYROSCOPE_UNCALIBRATED)
+        every { magnetometerSensor.type }.returns(Sensor.TYPE_MAGNETIC_FIELD_UNCALIBRATED)
+        justRun { sensorManager.unregisterListener(any(), any<Sensor>()) }
+        justRun { sensorManager.unregisterListener(any<SensorEventListener>()) }
+    }
 
     @Test
     fun constructor_whenRequiredParameters_setsDefaultValues() {
@@ -734,133 +748,127 @@ class GravityGyroscopeAndMagnetometerSyncedSensorCollectorTest {
     }
 
     @Test
-    fun createSensorMeasurement_whenNoEvent_returnsNull() {
-        every { context.getSystemService(Context.SENSOR_SERVICE) }.returns(sensorManager)
-        every { sensorManager.getDefaultSensor(Sensor.TYPE_GRAVITY) }.returns(gravitySensor)
-        every { sensorManager.getDefaultSensor(GyroscopeSensorType.GYROSCOPE_UNCALIBRATED.value) }.returns(
-            gyroscopeSensor
-        )
-        every { sensorManager.getDefaultSensor(MagnetometerSensorType.MAGNETOMETER_UNCALIBRATED.value) }.returns(
-            magnetometerSensor
-        )
-
+    fun newSensorMeasurement_whenUnsupportedSensorType_returnsNull() {
         val collector = GravityGyroscopeAndMagnetometerSyncedSensorCollector(context)
 
         val result: SensorMeasurement<*>? =
-            collector.callPrivateFuncWithResult("createSensorMeasurement", null)
+            collector.callPrivateFuncWithResult("newSensorMeasurement", -1)
         assertNull(result)
     }
 
     @Test
-    fun createSensorMeasurement_whenNoEventSensor_returnsNull() {
-        every { context.getSystemService(Context.SENSOR_SERVICE) }.returns(sensorManager)
-        every { sensorManager.getDefaultSensor(Sensor.TYPE_GRAVITY) }.returns(gravitySensor)
-        every { sensorManager.getDefaultSensor(GyroscopeSensorType.GYROSCOPE_UNCALIBRATED.value) }.returns(
-            gyroscopeSensor
-        )
-        every { sensorManager.getDefaultSensor(MagnetometerSensorType.MAGNETOMETER_UNCALIBRATED.value) }.returns(
-            magnetometerSensor
-        )
-
-        event.sensor = null
-
+    fun newSensorMeasurement_whenGravitySensorType_returnsGravityMeasurement() {
         val collector = GravityGyroscopeAndMagnetometerSyncedSensorCollector(context)
 
         val result: SensorMeasurement<*>? =
-            collector.callPrivateFuncWithResult("createSensorMeasurement", event)
-        assertNull(result)
-    }
-
-    @Test
-    fun createSensorMeasurement_whenUnsupportedSensorEventType_returnsNull() {
-        every { context.getSystemService(Context.SENSOR_SERVICE) }.returns(sensorManager)
-        every { sensorManager.getDefaultSensor(Sensor.TYPE_GRAVITY) }.returns(gravitySensor)
-        every { sensorManager.getDefaultSensor(GyroscopeSensorType.GYROSCOPE_UNCALIBRATED.value) }.returns(
-            gyroscopeSensor
-        )
-        every { sensorManager.getDefaultSensor(MagnetometerSensorType.MAGNETOMETER_UNCALIBRATED.value) }.returns(
-            magnetometerSensor
-        )
-
-        event.sensor = gravitySensor
-        every { gravitySensor.type }.returns(-1)
-
-        val collector = GravityGyroscopeAndMagnetometerSyncedSensorCollector(context)
-
-        val result: SensorMeasurement<*>? =
-            collector.callPrivateFuncWithResult("createSensorMeasurement", event)
-        assertNull(result)
-    }
-
-    @Test
-    fun createSensorMeasurement_whenGravitySensorType_returnsExpectedResult() {
-        every { context.getSystemService(Context.SENSOR_SERVICE) }.returns(sensorManager)
-        every { sensorManager.getDefaultSensor(Sensor.TYPE_GRAVITY) }.returns(gravitySensor)
-        every { sensorManager.getDefaultSensor(GyroscopeSensorType.GYROSCOPE_UNCALIBRATED.value) }.returns(
-            gyroscopeSensor
-        )
-        every { sensorManager.getDefaultSensor(MagnetometerSensorType.MAGNETOMETER_UNCALIBRATED.value) }.returns(
-            magnetometerSensor
-        )
-
-        val collector = GravityGyroscopeAndMagnetometerSyncedSensorCollector(context)
-
-        setUpGravityEvent()
-
-        val result: SensorMeasurement<*>? =
-            collector.callPrivateFuncWithResult("createSensorMeasurement", event)
-        assertNotNull(result)
+            collector.callPrivateFuncWithResult("newSensorMeasurement", Sensor.TYPE_GRAVITY)
         assertTrue(result is GravitySensorMeasurement)
     }
 
     @Test
-    fun createSensorMeasurement_whenGyroscopeSensorType_returnsExpectedResult() {
-        every { context.getSystemService(Context.SENSOR_SERVICE) }.returns(sensorManager)
-        every { sensorManager.getDefaultSensor(Sensor.TYPE_GRAVITY) }.returns(gravitySensor)
-        every { sensorManager.getDefaultSensor(GyroscopeSensorType.GYROSCOPE_UNCALIBRATED.value) }.returns(
-            gyroscopeSensor
-        )
-        every { sensorManager.getDefaultSensor(MagnetometerSensorType.MAGNETOMETER_UNCALIBRATED.value) }.returns(
-            magnetometerSensor
-        )
+    fun newSensorMeasurement_whenGyroscopeSensorType_returnsGyroscopeMeasurement() {
+        val collector = GravityGyroscopeAndMagnetometerSyncedSensorCollector(context)
 
+        val result: SensorMeasurement<*>? =
+            collector.callPrivateFuncWithResult("newSensorMeasurement", collector.gyroscopeSensorType.value)
+        assertTrue(result is GyroscopeSensorMeasurement)
+    }
+
+    @Test
+    fun newSensorMeasurement_whenMagnetometerSensorType_returnsMagnetometerMeasurement() {
+        val collector = GravityGyroscopeAndMagnetometerSyncedSensorCollector(context)
+
+        val result: SensorMeasurement<*>? =
+            collector.callPrivateFuncWithResult("newSensorMeasurement", collector.magnetometerSensorType.value)
+        assertTrue(result is MagnetometerSensorMeasurement)
+    }
+
+    @Test
+    fun updateSensorMeasurement_whenUnsupportedSensorEventType_returnsFalse() {
+        val collector = GravityGyroscopeAndMagnetometerSyncedSensorCollector(context)
+
+        event.sensor = gravitySensor
+        every { gravitySensor.type }.returns(-1)
+
+        val measurement = GravitySensorMeasurement()
+        val result: Boolean? =
+            collector.callPrivateFuncWithResult("updateSensorMeasurement", event, measurement)
+        assertEquals(false, result)
+    }
+
+    @Test
+    fun updateSensorMeasurement_whenGravityEvent_updatesMeasurementAndReturnsTrue() {
+        val collector = GravityGyroscopeAndMagnetometerSyncedSensorCollector(context)
+
+        setUpGravityEvent()
+
+        val measurement = GravitySensorMeasurement()
+        val result: Boolean? =
+            collector.callPrivateFuncWithResult("updateSensorMeasurement", event, measurement)
+        assertEquals(true, result)
+        assertEquals(event.timestamp, measurement.timestamp)
+    }
+
+    @Test
+    fun updateSensorMeasurement_whenGravityEventAndMeasurementOfAnotherType_returnsFalse() {
+        val collector = GravityGyroscopeAndMagnetometerSyncedSensorCollector(context)
+
+        setUpGravityEvent()
+
+        val measurement = GyroscopeSensorMeasurement()
+        val result: Boolean? =
+            collector.callPrivateFuncWithResult("updateSensorMeasurement", event, measurement)
+        assertEquals(false, result)
+    }
+
+    @Test
+    fun updateSensorMeasurement_whenGyroscopeEvent_updatesMeasurementAndReturnsTrue() {
         val collector = GravityGyroscopeAndMagnetometerSyncedSensorCollector(context)
 
         setUpGyroscopeEvent()
 
-        val result: SensorMeasurement<*>? =
-            collector.callPrivateFuncWithResult("createSensorMeasurement", event)
-        assertNotNull(result)
-        val gyroscopeResult = result as GyroscopeSensorMeasurement
-        assertEquals(
-            GyroscopeSensorType.GYROSCOPE_UNCALIBRATED,
-            gyroscopeResult.sensorType
-        )
+        val measurement = GyroscopeSensorMeasurement()
+        val result: Boolean? =
+            collector.callPrivateFuncWithResult("updateSensorMeasurement", event, measurement)
+        assertEquals(true, result)
+        assertEquals(event.timestamp, measurement.timestamp)
     }
 
     @Test
-    fun createSensorMeasurement_whenMagnetometerSensorType_returnsExpectedResult() {
-        every { context.getSystemService(Context.SENSOR_SERVICE) }.returns(sensorManager)
-        every { sensorManager.getDefaultSensor(Sensor.TYPE_GRAVITY) }.returns(gravitySensor)
-        every { sensorManager.getDefaultSensor(GyroscopeSensorType.GYROSCOPE_UNCALIBRATED.value) }.returns(
-            gyroscopeSensor
-        )
-        every { sensorManager.getDefaultSensor(MagnetometerSensorType.MAGNETOMETER_UNCALIBRATED.value) }.returns(
-            magnetometerSensor
-        )
+    fun updateSensorMeasurement_whenGyroscopeEventAndMeasurementOfAnotherType_returnsFalse() {
+        val collector = GravityGyroscopeAndMagnetometerSyncedSensorCollector(context)
 
+        setUpGyroscopeEvent()
+
+        val measurement = MagnetometerSensorMeasurement()
+        val result: Boolean? =
+            collector.callPrivateFuncWithResult("updateSensorMeasurement", event, measurement)
+        assertEquals(false, result)
+    }
+
+    @Test
+    fun updateSensorMeasurement_whenMagnetometerEvent_updatesMeasurementAndReturnsTrue() {
         val collector = GravityGyroscopeAndMagnetometerSyncedSensorCollector(context)
 
         setUpMagnetometerEvent()
 
-        val result: SensorMeasurement<*>? =
-            collector.callPrivateFuncWithResult("createSensorMeasurement", event)
-        assertNotNull(result)
-        val magnetometerResult = result as MagnetometerSensorMeasurement
-        assertEquals(
-            MagnetometerSensorType.MAGNETOMETER_UNCALIBRATED,
-            magnetometerResult.sensorType
-        )
+        val measurement = MagnetometerSensorMeasurement()
+        val result: Boolean? =
+            collector.callPrivateFuncWithResult("updateSensorMeasurement", event, measurement)
+        assertEquals(true, result)
+        assertEquals(event.timestamp, measurement.timestamp)
+    }
+
+    @Test
+    fun updateSensorMeasurement_whenMagnetometerEventAndMeasurementOfAnotherType_returnsFalse() {
+        val collector = GravityGyroscopeAndMagnetometerSyncedSensorCollector(context)
+
+        setUpMagnetometerEvent()
+
+        val measurement = GravitySensorMeasurement()
+        val result: Boolean? =
+            collector.callPrivateFuncWithResult("updateSensorMeasurement", event, measurement)
+        assertEquals(false, result)
     }
 
     @Test
@@ -990,6 +998,18 @@ class GravityGyroscopeAndMagnetometerSyncedSensorCollectorTest {
         assertEquals(interpolatedMagnetometerMeasurement, measurement.magnetometerMeasurement)
         assertNotSame(interpolatedMagnetometerMeasurement, measurement.magnetometerMeasurement)
         assertEquals(timestamp, measurement.timestamp)
+        assertEquals(
+            timestamp - gravityMeasurement.timestamp,
+            measurement.sampleAgeNanoseconds(SensorType.GRAVITY)
+        )
+        assertEquals(
+            timestamp - gyroscopeMeasurement.timestamp,
+            measurement.sampleAgeNanoseconds(SensorType.from(collector.gyroscopeSensorType))
+        )
+        assertEquals(
+            timestamp - magnetometerMeasurement.timestamp,
+            measurement.sampleAgeNanoseconds(SensorType.from(collector.magnetometerSensorType))
+        )
     }
 
     @Test
@@ -1162,6 +1182,18 @@ class GravityGyroscopeAndMagnetometerSyncedSensorCollectorTest {
         assertEquals(magnetometerMeasurement, measurement.magnetometerMeasurement)
         assertNotSame(magnetometerMeasurement, measurement.magnetometerMeasurement)
         assertEquals(timestamp, measurement.timestamp)
+        assertEquals(
+            timestamp - gravityMeasurement.timestamp,
+            measurement.sampleAgeNanoseconds(SensorType.GRAVITY)
+        )
+        assertEquals(
+            timestamp - gyroscopeMeasurement.timestamp,
+            measurement.sampleAgeNanoseconds(SensorType.from(collector.gyroscopeSensorType))
+        )
+        assertEquals(
+            timestamp - magnetometerMeasurement.timestamp,
+            measurement.sampleAgeNanoseconds(SensorType.from(collector.magnetometerSensorType))
+        )
     }
 
     @Test
@@ -1674,11 +1706,11 @@ class GravityGyroscopeAndMagnetometerSyncedSensorCollectorTest {
 
         // check
         assertEquals(3, buffer.size)
-        assertTrue(gravityQueue.isEmpty())
-        assertEquals(1, gyroscopeQueue.size)
+        assertEquals(1, gravityQueue.size)
+        assertEquals(2, gyroscopeQueue.size)
         assertTrue(gyroscopeQueue.first() is GyroscopeSensorMeasurement)
-        assertNotEquals(gyroscopeMeasurement, gyroscopeQueue.first())
-        assertTrue(magnetometerQueue.isEmpty())
+        assertEquals(gyroscopeMeasurement, gyroscopeQueue.first())
+        assertEquals(1, magnetometerQueue.size)
 
         verify { measurementListener wasNot Called }
     }
@@ -1731,12 +1763,12 @@ class GravityGyroscopeAndMagnetometerSyncedSensorCollectorTest {
 
         // check
         assertEquals(3, buffer.size)
-        assertEquals(1, gravityQueue.size)
+        assertEquals(2, gravityQueue.size)
         assertTrue(gravityQueue.first() is GravitySensorMeasurement)
         // new primary measurement is stored in buffer
-        val primaryGravityMeasurement = gravityQueue.first() as GravitySensorMeasurement
-        // and does not match previous measurement
-        assertNotEquals(prevGravityMeasurement, gravityQueue.first())
+        val primaryGravityMeasurement = gravityQueue.last() as GravitySensorMeasurement
+        // and the previous (stale) measurement is retained as the first sample
+        assertEquals(prevGravityMeasurement, gravityQueue.first())
         assertEquals(1, gyroscopeQueue.size)
         assertTrue(gyroscopeQueue.first() is GyroscopeSensorMeasurement)
         assertEquals(prevGyroscopeMeasurement, gyroscopeQueue.first())
@@ -1811,11 +1843,11 @@ class GravityGyroscopeAndMagnetometerSyncedSensorCollectorTest {
 
         // check
         assertEquals(3, buffer.size)
-        assertEquals(1, gravityQueue.size)
+        assertEquals(2, gravityQueue.size)
         assertTrue(gravityQueue.first() is GravitySensorMeasurement)
         // new primary measurement is stored in buffer
-        // and does not match previous measurement
-        assertNotEquals(prevGravityMeasurement, gravityQueue.first())
+        // and the previous (stale) measurement is retained as the first sample
+        assertEquals(prevGravityMeasurement, gravityQueue.first())
         assertEquals(1, gyroscopeQueue.size)
         assertTrue(gyroscopeQueue.first() is GyroscopeSensorMeasurement)
         assertEquals(prevGyroscopeMeasurement, gyroscopeQueue.first())
@@ -2046,9 +2078,9 @@ class GravityGyroscopeAndMagnetometerSyncedSensorCollectorTest {
                 magnetometerSensor
             )
 
-            every { sensorManager.registerListener(any(), gravitySensor, any()) }.returns(false)
-            every { sensorManager.registerListener(any(), gyroscopeSensor, any()) }.returns(true)
-            every { sensorManager.registerListener(any(), magnetometerSensor, any()) }.returns(true)
+            every { sensorManager.registerListener(any(), gravitySensor, any(), any<Handler>()) }.returns(false)
+            every { sensorManager.registerListener(any(), gyroscopeSensor, any(), any<Handler>()) }.returns(true)
+            every { sensorManager.registerListener(any(), magnetometerSensor, any(), any<Handler>()) }.returns(true)
 
             val collector = GravityGyroscopeAndMagnetometerSyncedSensorCollector(context)
 
@@ -2060,7 +2092,8 @@ class GravityGyroscopeAndMagnetometerSyncedSensorCollectorTest {
                 sensorManager.registerListener(
                     capture(slot1),
                     gravitySensor,
-                    collector.gravitySensorDelay.value
+                    collector.gravitySensorDelay.value,
+                    any<Handler>()
                 )
             }
             val slot2 = slot<SensorEventListener>()
@@ -2068,7 +2101,8 @@ class GravityGyroscopeAndMagnetometerSyncedSensorCollectorTest {
                 sensorManager.registerListener(
                     capture(slot2),
                     gyroscopeSensor,
-                    collector.gyroscopeSensorDelay.value
+                    collector.gyroscopeSensorDelay.value,
+                    any<Handler>()
                 )
             }
             val slot3 = slot<SensorEventListener>()
@@ -2076,7 +2110,8 @@ class GravityGyroscopeAndMagnetometerSyncedSensorCollectorTest {
                 sensorManager.registerListener(
                     capture(slot3),
                     magnetometerSensor,
-                    collector.magnetometerSensorDelay.value
+                    collector.magnetometerSensorDelay.value,
+                    any<Handler>()
                 )
             }
 
@@ -2109,9 +2144,9 @@ class GravityGyroscopeAndMagnetometerSyncedSensorCollectorTest {
                 magnetometerSensor
             )
 
-            every { sensorManager.registerListener(any(), gravitySensor, any()) }.returns(true)
-            every { sensorManager.registerListener(any(), gyroscopeSensor, any()) }.returns(false)
-            every { sensorManager.registerListener(any(), magnetometerSensor, any()) }.returns(true)
+            every { sensorManager.registerListener(any(), gravitySensor, any(), any<Handler>()) }.returns(true)
+            every { sensorManager.registerListener(any(), gyroscopeSensor, any(), any<Handler>()) }.returns(false)
+            every { sensorManager.registerListener(any(), magnetometerSensor, any(), any<Handler>()) }.returns(true)
 
             val collector = GravityGyroscopeAndMagnetometerSyncedSensorCollector(context)
 
@@ -2123,7 +2158,8 @@ class GravityGyroscopeAndMagnetometerSyncedSensorCollectorTest {
                 sensorManager.registerListener(
                     capture(slot1),
                     gravitySensor,
-                    collector.gravitySensorDelay.value
+                    collector.gravitySensorDelay.value,
+                    any<Handler>()
                 )
             }
             val slot2 = slot<SensorEventListener>()
@@ -2131,7 +2167,8 @@ class GravityGyroscopeAndMagnetometerSyncedSensorCollectorTest {
                 sensorManager.registerListener(
                     capture(slot2),
                     gyroscopeSensor,
-                    collector.gyroscopeSensorDelay.value
+                    collector.gyroscopeSensorDelay.value,
+                    any<Handler>()
                 )
             }
             val slot3 = slot<SensorEventListener>()
@@ -2139,7 +2176,8 @@ class GravityGyroscopeAndMagnetometerSyncedSensorCollectorTest {
                 sensorManager.registerListener(
                     capture(slot3),
                     magnetometerSensor,
-                    collector.magnetometerSensorDelay.value
+                    collector.magnetometerSensorDelay.value,
+                    any<Handler>()
                 )
             }
 
@@ -2172,9 +2210,9 @@ class GravityGyroscopeAndMagnetometerSyncedSensorCollectorTest {
                 magnetometerSensor
             )
 
-            every { sensorManager.registerListener(any(), gravitySensor, any()) }.returns(true)
-            every { sensorManager.registerListener(any(), gyroscopeSensor, any()) }.returns(true)
-            every { sensorManager.registerListener(any(), magnetometerSensor, any()) }.returns(false)
+            every { sensorManager.registerListener(any(), gravitySensor, any(), any<Handler>()) }.returns(true)
+            every { sensorManager.registerListener(any(), gyroscopeSensor, any(), any<Handler>()) }.returns(true)
+            every { sensorManager.registerListener(any(), magnetometerSensor, any(), any<Handler>()) }.returns(false)
 
             val collector = GravityGyroscopeAndMagnetometerSyncedSensorCollector(context)
 
@@ -2186,7 +2224,8 @@ class GravityGyroscopeAndMagnetometerSyncedSensorCollectorTest {
                 sensorManager.registerListener(
                     capture(slot1),
                     gravitySensor,
-                    collector.gravitySensorDelay.value
+                    collector.gravitySensorDelay.value,
+                    any<Handler>()
                 )
             }
             val slot2 = slot<SensorEventListener>()
@@ -2194,7 +2233,8 @@ class GravityGyroscopeAndMagnetometerSyncedSensorCollectorTest {
                 sensorManager.registerListener(
                     capture(slot2),
                     gyroscopeSensor,
-                    collector.gyroscopeSensorDelay.value
+                    collector.gyroscopeSensorDelay.value,
+                    any<Handler>()
                 )
             }
             val slot3 = slot<SensorEventListener>()
@@ -2202,7 +2242,8 @@ class GravityGyroscopeAndMagnetometerSyncedSensorCollectorTest {
                 sensorManager.registerListener(
                     capture(slot3),
                     magnetometerSensor,
-                    collector.magnetometerSensorDelay.value
+                    collector.magnetometerSensorDelay.value,
+                    any<Handler>()
                 )
             }
 
@@ -2235,9 +2276,9 @@ class GravityGyroscopeAndMagnetometerSyncedSensorCollectorTest {
                 magnetometerSensor
             )
 
-            every { sensorManager.registerListener(any(), gravitySensor, any()) }.returns(true)
-            every { sensorManager.registerListener(any(), gyroscopeSensor, any()) }.returns(true)
-            every { sensorManager.registerListener(any(), magnetometerSensor, any()) }.returns(true)
+            every { sensorManager.registerListener(any(), gravitySensor, any(), any<Handler>()) }.returns(true)
+            every { sensorManager.registerListener(any(), gyroscopeSensor, any(), any<Handler>()) }.returns(true)
+            every { sensorManager.registerListener(any(), magnetometerSensor, any(), any<Handler>()) }.returns(true)
 
             val collector = GravityGyroscopeAndMagnetometerSyncedSensorCollector(context)
 
@@ -2249,7 +2290,8 @@ class GravityGyroscopeAndMagnetometerSyncedSensorCollectorTest {
                 sensorManager.registerListener(
                     capture(slot1),
                     gravitySensor,
-                    collector.gravitySensorDelay.value
+                    collector.gravitySensorDelay.value,
+                    any<Handler>()
                 )
             }
             val slot2 = slot<SensorEventListener>()
@@ -2257,7 +2299,8 @@ class GravityGyroscopeAndMagnetometerSyncedSensorCollectorTest {
                 sensorManager.registerListener(
                     capture(slot2),
                     gyroscopeSensor,
-                    collector.gyroscopeSensorDelay.value
+                    collector.gyroscopeSensorDelay.value,
+                    any<Handler>()
                 )
             }
             val slot3 = slot<SensorEventListener>()
@@ -2265,7 +2308,8 @@ class GravityGyroscopeAndMagnetometerSyncedSensorCollectorTest {
                 sensorManager.registerListener(
                     capture(slot3),
                     magnetometerSensor,
-                    collector.magnetometerSensorDelay.value
+                    collector.magnetometerSensorDelay.value,
+                    any<Handler>()
                 )
             }
 
@@ -2298,9 +2342,9 @@ class GravityGyroscopeAndMagnetometerSyncedSensorCollectorTest {
                 magnetometerSensor
             )
 
-            every { sensorManager.registerListener(any(), gravitySensor, any()) }.returns(true)
-            every { sensorManager.registerListener(any(), gyroscopeSensor, any()) }.returns(true)
-            every { sensorManager.registerListener(any(), magnetometerSensor, any()) }.returns(true)
+            every { sensorManager.registerListener(any(), gravitySensor, any(), any<Handler>()) }.returns(true)
+            every { sensorManager.registerListener(any(), gyroscopeSensor, any(), any<Handler>()) }.returns(true)
+            every { sensorManager.registerListener(any(), magnetometerSensor, any(), any<Handler>()) }.returns(true)
 
             val collector = GravityGyroscopeAndMagnetometerSyncedSensorCollector(context)
 
@@ -2312,7 +2356,8 @@ class GravityGyroscopeAndMagnetometerSyncedSensorCollectorTest {
                 sensorManager.registerListener(
                     capture(slot1),
                     gravitySensor,
-                    collector.gravitySensorDelay.value
+                    collector.gravitySensorDelay.value,
+                    any<Handler>()
                 )
             }
             val slot2 = slot<SensorEventListener>()
@@ -2320,7 +2365,8 @@ class GravityGyroscopeAndMagnetometerSyncedSensorCollectorTest {
                 sensorManager.registerListener(
                     capture(slot2),
                     gyroscopeSensor,
-                    collector.gyroscopeSensorDelay.value
+                    collector.gyroscopeSensorDelay.value,
+                    any<Handler>()
                 )
             }
             val slot3 = slot<SensorEventListener>()
@@ -2328,7 +2374,8 @@ class GravityGyroscopeAndMagnetometerSyncedSensorCollectorTest {
                 sensorManager.registerListener(
                     capture(slot3),
                     magnetometerSensor,
-                    collector.magnetometerSensorDelay.value
+                    collector.magnetometerSensorDelay.value,
+                    any<Handler>()
                 )
             }
 
@@ -2347,7 +2394,7 @@ class GravityGyroscopeAndMagnetometerSyncedSensorCollectorTest {
     }
 
     @Test
-    fun stop_whenNoSensorManager_makesNoAction() {
+    fun stop_whenNoSensorManager_resetsParameters() {
         every { context.getSystemService(Context.SENSOR_SERVICE) }.returns(null)
 
         val collector = GravityGyroscopeAndMagnetometerSyncedSensorCollector(context)
@@ -2375,9 +2422,9 @@ class GravityGyroscopeAndMagnetometerSyncedSensorCollectorTest {
 
         collector.stop()
 
-        assertEquals(1L, collector.numberOfProcessedMeasurements)
-        assertEquals(2L, collector.mostRecentTimestamp)
-        assertTrue(collector.running)
+        assertEquals(0L, collector.numberOfProcessedMeasurements)
+        assertEquals(0L, collector.mostRecentTimestamp)
+        assertFalse(collector.running)
     }
 
     @Test

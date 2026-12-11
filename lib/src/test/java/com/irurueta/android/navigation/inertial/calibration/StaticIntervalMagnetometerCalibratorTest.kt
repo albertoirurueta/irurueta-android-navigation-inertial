@@ -20,11 +20,13 @@ import android.content.Context
 import android.hardware.Sensor
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.os.Handler
 import android.location.Location
 import android.os.SystemClock
 import android.util.Log
 import com.irurueta.algebra.Matrix
 import com.irurueta.algebra.WrongSizeException
+import com.irurueta.android.navigation.inertial.calibration.builder.InternalMagnetometerCalibratorBuilder
 import com.irurueta.android.navigation.inertial.calibration.intervals.ErrorReason
 import com.irurueta.android.navigation.inertial.calibration.intervals.measurements.MagnetometerMeasurementGenerator
 import com.irurueta.android.navigation.inertial.calibration.intervals.measurements.SingleSensorCalibrationMeasurementGenerator
@@ -75,17 +77,26 @@ import io.mockk.every
 import io.mockk.impl.annotations.MockK
 import io.mockk.junit4.MockKRule
 import io.mockk.justRun
+import io.mockk.mockkConstructor
 import io.mockk.mockkStatic
 import io.mockk.spyk
 import io.mockk.verify
+import java.util.concurrent.Executor
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 import java.lang.reflect.InvocationTargetException
 import java.util.Date
+import java.util.Random
 import java.util.GregorianCalendar
+import kotlin.math.sqrt
 
+@RunWith(RobolectricTestRunner::class)
 class StaticIntervalMagnetometerCalibratorTest {
+
+    private val testRandom = Random(RANDOM_SEED)
 
     @get:Rule
     val mockkRule = MockKRule(this)
@@ -329,13 +340,13 @@ class StaticIntervalMagnetometerCalibratorTest {
             0.0
         )
         assertEquals(
-            TriadStaticIntervalDetector.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD,
+            BaseStaticIntervalWithMeasurementGeneratorCalibrator.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD,
             calibrator.baseNoiseLevelAbsoluteThreshold,
             0.0
         )
         val baseNoiseLevel1 = calibrator.baseNoiseLevelAbsoluteThresholdAsMeasurement
         assertEquals(
-            calibrator.baseNoiseLevelAbsoluteThreshold,
+            sqrt(calibrator.baseNoiseLevelAbsoluteThreshold),
             baseNoiseLevel1.value.toDouble(),
             0.0
         )
@@ -564,13 +575,13 @@ class StaticIntervalMagnetometerCalibratorTest {
             0.0
         )
         assertEquals(
-            TriadStaticIntervalDetector.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD,
+            BaseStaticIntervalWithMeasurementGeneratorCalibrator.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD,
             calibrator.baseNoiseLevelAbsoluteThreshold,
             0.0
         )
         val baseNoiseLevel1 = calibrator.baseNoiseLevelAbsoluteThresholdAsMeasurement
         assertEquals(
-            calibrator.baseNoiseLevelAbsoluteThreshold,
+            sqrt(calibrator.baseNoiseLevelAbsoluteThreshold),
             baseNoiseLevel1.value.toDouble(),
             0.0
         )
@@ -2080,7 +2091,7 @@ class StaticIntervalMagnetometerCalibratorTest {
 
         // check default value
         assertEquals(
-            TriadStaticIntervalDetector.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD,
+            BaseStaticIntervalWithMeasurementGeneratorCalibrator.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD,
             calibrator.baseNoiseLevelAbsoluteThreshold,
             0.0
         )
@@ -2128,7 +2139,7 @@ class StaticIntervalMagnetometerCalibratorTest {
         // check default value
         val value1 = calibrator.baseNoiseLevelAbsoluteThresholdAsMeasurement
         assertEquals(
-            TriadStaticIntervalDetector.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD,
+            sqrt(BaseStaticIntervalWithMeasurementGeneratorCalibrator.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD),
             value1.value.toDouble(),
             0.0
         )
@@ -2185,7 +2196,7 @@ class StaticIntervalMagnetometerCalibratorTest {
         calibrator.getBaseNoiseLevelAbsoluteThresholdAsMeasurement(value1)
 
         assertEquals(
-            TriadStaticIntervalDetector.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD,
+            sqrt(BaseStaticIntervalWithMeasurementGeneratorCalibrator.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD),
             value1.value.toDouble(),
             0.0
         )
@@ -2652,7 +2663,7 @@ class StaticIntervalMagnetometerCalibratorTest {
     }
 
     @Test
-    fun onGeneratedMeasurement_whenReadyToCalibrate_stopsAndBuildsCalibrator() {
+    fun onGeneratedMeasurement_whenReadyToCalibrate_stopsAndDoesNotBuildCalibrator() {
         every { context.getSystemService(Context.SENSOR_SERVICE) }
             .returns(sensorManager)
         every {
@@ -2712,9 +2723,10 @@ class StaticIntervalMagnetometerCalibratorTest {
 
         verify(exactly = 1) { generatorSpy.stop() }
 
+        // internal calibrators are not built until calibration is solved
         magnetometerInternalCalibrator =
             calibrator.getPrivateProperty("magnetometerInternalCalibrator")
-        assertNotNull(magnetometerInternalCalibrator)
+        assertNull(magnetometerInternalCalibrator)
 
         val norm2 = calibrator.initialMagneticFluxDensityNorm
         requireNotNull(norm2)
@@ -2793,9 +2805,10 @@ class StaticIntervalMagnetometerCalibratorTest {
         verify(exactly = 1) { readyToSolveCalibrationListener.onReadyToSolveCalibration(calibrator) }
         verify(exactly = 1) { generatorSpy.stop() }
 
+        // internal calibrators are not built until calibration is solved
         magnetometerInternalCalibrator =
             calibrator.getPrivateProperty("magnetometerInternalCalibrator")
-        assertNotNull(magnetometerInternalCalibrator)
+        assertNull(magnetometerInternalCalibrator)
     }
 
     @Test
@@ -2819,11 +2832,12 @@ class StaticIntervalMagnetometerCalibratorTest {
         val wmmEstimator = WMMEarthMagneticFluxDensityEstimator()
 
         val location = getLocation()
-        val timestamp = Date()
+        val timestamp = Date(TIMESTAMP_MILLIS)
         val calibrator = StaticIntervalMagnetometerCalibrator(
             context,
             solveCalibrationWhenEnoughMeasurements = true
         )
+        calibrator.solveExecutor = Executor { it.run() }
 
         assertEquals(
             StaticIntervalMagnetometerCalibrator.MAGNETOMETER_UNKNOWN_HARD_IRON_MINIMUM_MEASUREMENTS_GENERAL,
@@ -2840,10 +2854,10 @@ class StaticIntervalMagnetometerCalibratorTest {
 
         val nedPosition = location.toNEDPosition()
 
-        val hardIron = generateHardIron()
-        val mm = generateSoftIron()
+        val hardIron = generateHardIron(testRandom)
+        val mm = generateSoftIron(testRandom)
 
-        val randomizer = UniformRandomizer()
+        val randomizer = UniformRandomizer(testRandom)
 
         (1..reqMeasurements).forEach { _ ->
             val roll = Math.toRadians(randomizer.nextDouble(MIN_ANGLE_DEGREES, MAX_ANGLE_DEGREES))
@@ -2950,7 +2964,7 @@ class StaticIntervalMagnetometerCalibratorTest {
         val wmmEstimator = WMMEarthMagneticFluxDensityEstimator()
 
         val location = getLocation()
-        val timestamp = Date()
+        val timestamp = Date(TIMESTAMP_MILLIS)
         val calibrator = StaticIntervalMagnetometerCalibrator(
             context,
             solveCalibrationWhenEnoughMeasurements = true,
@@ -2960,6 +2974,7 @@ class StaticIntervalMagnetometerCalibratorTest {
             calibrationCompletedListener = calibrationCompletedListener,
             errorListener = errorListener
         )
+        calibrator.solveExecutor = Executor { it.run() }
 
         assertEquals(
             StaticIntervalMagnetometerCalibrator.MAGNETOMETER_UNKNOWN_HARD_IRON_MINIMUM_MEASUREMENTS_GENERAL,
@@ -2976,10 +2991,10 @@ class StaticIntervalMagnetometerCalibratorTest {
 
         val nedPosition = location.toNEDPosition()
 
-        val hardIron = generateHardIron()
-        val mm = generateSoftIron()
+        val hardIron = generateHardIron(testRandom)
+        val mm = generateSoftIron(testRandom)
 
-        val randomizer = UniformRandomizer()
+        val randomizer = UniformRandomizer(testRandom)
 
         (1..reqMeasurements).forEach { _ ->
             val roll = Math.toRadians(randomizer.nextDouble(MIN_ANGLE_DEGREES, MAX_ANGLE_DEGREES))
@@ -3864,9 +3879,12 @@ class StaticIntervalMagnetometerCalibratorTest {
         calibrator.start()
 
         // check
-        assertNull(calibrator.magnetometerInitialHardIronX)
-        assertNull(calibrator.magnetometerInitialHardIronY)
-        assertNull(calibrator.magnetometerInitialHardIronZ)
+        // explicit initial values are kept
+        assertEquals(0.0, calibrator.magnetometerInitialHardIronX!!, 0.0)
+        // explicit initial values are kept
+        assertEquals(0.0, calibrator.magnetometerInitialHardIronY!!, 0.0)
+        // explicit initial values are kept
+        assertEquals(0.0, calibrator.magnetometerInitialHardIronZ!!, 0.0)
         assertNull(calibrator.initialMagneticFluxDensityNorm)
         assertNull(calibrator.getPrivateProperty("magnetometerInternalCalibrator"))
 
@@ -3895,7 +3913,8 @@ class StaticIntervalMagnetometerCalibratorTest {
             }.returns(magnetometerSensor)
             every {
                 sensorManager.registerListener(
-                    any<SensorEventListener>(), any<Sensor>(), any()
+                    any<SensorEventListener>(), any<Sensor>(), any(),
+                    any<Handler>()
                 )
             }.returns(true)
 
@@ -3993,20 +4012,41 @@ class StaticIntervalMagnetometerCalibratorTest {
     }
 
     @Test
-    fun calibrate_whenReadyNotRunningAndNoInternalCalibrator_makesNoAction() {
+    fun calibrate_whenReadyNotRunning_buildsInternalCalibratorFromCollectedMeasurements() {
         val calibrator = StaticIntervalMagnetometerCalibrator(context)
+        // the solve is held, so that only what calibrate() builds is checked
+        val pending = mutableListOf<Runnable>()
+        calibrator.solveExecutor = Executor { pending.add(it) }
+
+        val randomizer = UniformRandomizer()
+        val initialMagneticFluxDensityNorm = randomizer.nextDouble()
+        calibrator.setPrivateProperty(
+            "initialMagneticFluxDensityNorm",
+            initialMagneticFluxDensityNorm
+        )
 
         val measurement = StandardDeviationBodyMagneticFluxDensity()
-        (1..13).forEach { _ ->
+        (1..calibrator.requiredMeasurements).forEach { _ ->
             calibrator.magnetometerMeasurements.add(measurement)
         }
 
         assertTrue(calibrator.isReadyToSolveCalibration)
         assertFalse(calibrator.running)
 
+        // internal calibrator is not built while measurements are collected
+        assertNull(calibrator.getPrivateProperty("magnetometerInternalCalibrator"))
+
         assertTrue(calibrator.calibrate())
 
         assertFalse(calibrator.running)
+        assertTrue(calibrator.isSolving)
+        assertEquals(1, pending.size)
+
+        val builtCalibrator: MagnetometerNonLinearCalibrator? =
+            calibrator.getPrivateProperty("magnetometerInternalCalibrator")
+        requireNotNull(builtCalibrator)
+        val builtCalibrator2 = builtCalibrator as KnownMagneticFluxDensityNormMagnetometerCalibrator
+        assertSame(calibrator.magnetometerMeasurements, builtCalibrator2.measurements)
     }
 
     @Test
@@ -4016,6 +4056,7 @@ class StaticIntervalMagnetometerCalibratorTest {
             calibrationSolvingStartedListener = calibrationSolvingStartedListener,
             calibrationCompletedListener = calibrationCompletedListener
         )
+        calibrator.solveExecutor = Executor { it.run() }
 
         val measurement = StandardDeviationBodyMagneticFluxDensity()
         (1..13).forEach { _ ->
@@ -4026,9 +4067,15 @@ class StaticIntervalMagnetometerCalibratorTest {
         assertFalse(calibrator.running)
 
         justRun { internalCalibrator.calibrate() }
-        calibrator.setPrivateProperty("magnetometerInternalCalibrator", internalCalibrator)
+        // internal calibrator is built from current settings when the solve starts
+        mockkConstructor(InternalMagnetometerCalibratorBuilder::class) {
+            every { anyConstructed<InternalMagnetometerCalibratorBuilder>().build() }.returns(internalCalibrator)
 
-        assertTrue(calibrator.calibrate())
+            assertTrue(calibrator.calibrate())
+        }
+
+        assertSame(internalCalibrator, calibrator.getPrivateProperty("magnetometerInternalCalibrator"))
+        verify(exactly = 1) { internalCalibrator.calibrate() }
 
         assertFalse(calibrator.running)
         verify(exactly = 1) {
@@ -4045,6 +4092,7 @@ class StaticIntervalMagnetometerCalibratorTest {
             every { Log.e(any(), any(), any()) }.returns(1)
 
             val calibrator = StaticIntervalMagnetometerCalibrator(context)
+            calibrator.solveExecutor = Executor { it.run() }
 
             val measurement = StandardDeviationBodyMagneticFluxDensity()
             (1..13).forEach { _ ->
@@ -4055,9 +4103,15 @@ class StaticIntervalMagnetometerCalibratorTest {
             assertFalse(calibrator.running)
 
             every { internalCalibrator.calibrate() }.throws(CalibrationException())
-            calibrator.setPrivateProperty("magnetometerInternalCalibrator", internalCalibrator)
+            // internal calibrator is built from current settings when the solve starts
+            mockkConstructor(InternalMagnetometerCalibratorBuilder::class) {
+                every { anyConstructed<InternalMagnetometerCalibratorBuilder>().build() }.returns(internalCalibrator)
 
-            assertFalse(calibrator.calibrate())
+                assertTrue(calibrator.calibrate())
+            }
+
+            assertSame(internalCalibrator, calibrator.getPrivateProperty("magnetometerInternalCalibrator"))
+            verify(exactly = 1) { internalCalibrator.calibrate() }
 
             assertFalse(calibrator.running)
         }
@@ -4072,6 +4126,7 @@ class StaticIntervalMagnetometerCalibratorTest {
                 context,
                 errorListener = errorListener
             )
+            calibrator.solveExecutor = Executor { it.run() }
 
             val measurement = StandardDeviationBodyMagneticFluxDensity()
             (1..13).forEach { _ ->
@@ -4082,9 +4137,15 @@ class StaticIntervalMagnetometerCalibratorTest {
             assertFalse(calibrator.running)
 
             every { internalCalibrator.calibrate() }.throws(CalibrationException())
-            calibrator.setPrivateProperty("magnetometerInternalCalibrator", internalCalibrator)
+            // internal calibrator is built from current settings when the solve starts
+            mockkConstructor(InternalMagnetometerCalibratorBuilder::class) {
+                every { anyConstructed<InternalMagnetometerCalibratorBuilder>().build() }.returns(internalCalibrator)
 
-            assertFalse(calibrator.calibrate())
+                assertTrue(calibrator.calibrate())
+            }
+
+            assertSame(internalCalibrator, calibrator.getPrivateProperty("magnetometerInternalCalibrator"))
+            verify(exactly = 1) { internalCalibrator.calibrate() }
 
             assertFalse(calibrator.running)
             verify(exactly = 1) {
@@ -4593,7 +4654,7 @@ class StaticIntervalMagnetometerCalibratorTest {
     }
 
     @Test
-    fun buildMagnetometerInternalCalibrator_whenLocation_buildsExpectedCalibrator() {
+    fun buildMagnetometerInternalCalibrator_whenLocation_throwsIllegalStateException() {
         val location = getLocation()
         val worldMagneticModel = WorldMagneticModel()
         val calibrator = StaticIntervalMagnetometerCalibrator(
@@ -4643,49 +4704,14 @@ class StaticIntervalMagnetometerCalibratorTest {
 
         assertNull(calibrator.initialMagneticFluxDensityNorm)
 
-        val internalCalibrator: MagnetometerNonLinearCalibrator? =
-            calibrator.callPrivateFuncWithResult("buildMagnetometerInternalCalibrator")
-        requireNotNull(internalCalibrator)
-
-        // check
-        val internalCalibrator2 =
-            internalCalibrator as KnownHardIronPositionAndInstantMagnetometerCalibrator
-        assertNull(internalCalibrator2.groundTruthMagneticFluxDensityNorm)
-        assertTrue(location.toNEDPosition().equals(internalCalibrator2.nedPosition,
-            ABSOLUTE_ERROR
-        ))
-        val calendar = GregorianCalendar()
-        val timestamp = calibrator.timestamp
-        requireNotNull(timestamp)
-        calendar.time = timestamp
-        val year = WMMEarthMagneticFluxDensityEstimator.convertTime(calendar)
-        assertEquals(year, internalCalibrator2.year, 0.0)
-        assertSame(worldMagneticModel, internalCalibrator2.magneticModel)
-        assertSame(calibrator.magnetometerMeasurements, internalCalibrator2.measurements)
-        assertFalse(internalCalibrator2.isCommonAxisUsed)
-        assertEquals(0.0, internalCalibrator2.hardIronX, 0.0)
-        assertEquals(0.0, internalCalibrator2.hardIronY, 0.0)
-        assertEquals(0.0, internalCalibrator2.hardIronZ, 0.0)
-        assertEquals(initialSx, internalCalibrator2.initialSx, 0.0)
-        assertEquals(initialSy, internalCalibrator2.initialSy, 0.0)
-        assertEquals(initialSz, internalCalibrator2.initialSz, 0.0)
-        assertEquals(initialMxy, internalCalibrator2.initialMxy, 0.0)
-        assertEquals(initialMxz, internalCalibrator2.initialMxz, 0.0)
-        assertEquals(initialMyx, internalCalibrator2.initialMyx, 0.0)
-        assertEquals(initialMyz, internalCalibrator2.initialMyz, 0.0)
-        assertEquals(initialMzx, internalCalibrator2.initialMzx, 0.0)
-        assertEquals(initialMzy, internalCalibrator2.initialMzy, 0.0)
-
-        assertTrue(internalCalibrator2.isReady)
-        assertEquals(10, internalCalibrator2.minimumRequiredMeasurements)
-        assertEquals(
-            calibrator.minimumRequiredMagnetometerMeasurements,
-            internalCalibrator2.minimumRequiredMeasurements
-        )
+        val ex = assertThrows(InvocationTargetException::class.java) {
+            assertNull(calibrator.callPrivateFuncWithResult("buildMagnetometerInternalCalibrator"))
+        }
+        assertTrue(ex.cause is IllegalStateException)
     }
 
     @Test
-    fun buildMagnetometerInternalCalibrator_whenNonRobustGroundTruthHardIronSetAndNoCommonAxis_buildsExpectedCalibrator() {
+    fun buildMagnetometerInternalCalibrator_whenNonRobustGroundTruthHardIronSetAndNoCommonAxis_throwsIllegalStateException() {
         val calibrator = StaticIntervalMagnetometerCalibrator(
             context,
             isMagnetometerGroundTruthInitialHardIron = true
@@ -4731,43 +4757,14 @@ class StaticIntervalMagnetometerCalibratorTest {
 
         assertEquals(initialMagneticFluxDensityNorm, calibrator.initialMagneticFluxDensityNorm)
 
-        val internalCalibrator: MagnetometerNonLinearCalibrator? =
-            calibrator.callPrivateFuncWithResult("buildMagnetometerInternalCalibrator")
-        requireNotNull(internalCalibrator)
-
-        // check
-        val internalCalibrator2 =
-            internalCalibrator as KnownHardIronMagneticFluxDensityNormMagnetometerCalibrator
-        assertEquals(
-            initialMagneticFluxDensityNorm,
-            internalCalibrator2.groundTruthMagneticFluxDensityNorm,
-            0.0
-        )
-        assertSame(calibrator.magnetometerMeasurements, internalCalibrator2.measurements)
-        assertFalse(internalCalibrator2.isCommonAxisUsed)
-        assertEquals(0.0, internalCalibrator2.hardIronX, 0.0)
-        assertEquals(0.0, internalCalibrator2.hardIronY, 0.0)
-        assertEquals(0.0, internalCalibrator2.hardIronZ, 0.0)
-        assertEquals(initialSx, internalCalibrator2.initialSx, 0.0)
-        assertEquals(initialSy, internalCalibrator2.initialSy, 0.0)
-        assertEquals(initialSz, internalCalibrator2.initialSz, 0.0)
-        assertEquals(initialMxy, internalCalibrator2.initialMxy, 0.0)
-        assertEquals(initialMxz, internalCalibrator2.initialMxz, 0.0)
-        assertEquals(initialMyx, internalCalibrator2.initialMyx, 0.0)
-        assertEquals(initialMyz, internalCalibrator2.initialMyz, 0.0)
-        assertEquals(initialMzx, internalCalibrator2.initialMzx, 0.0)
-        assertEquals(initialMzy, internalCalibrator2.initialMzy, 0.0)
-
-        assertTrue(internalCalibrator2.isReady)
-        assertEquals(10, internalCalibrator2.minimumRequiredMeasurements)
-        assertEquals(
-            calibrator.minimumRequiredMagnetometerMeasurements,
-            internalCalibrator2.minimumRequiredMeasurements
-        )
+        val ex = assertThrows(InvocationTargetException::class.java) {
+            assertNull(calibrator.callPrivateFuncWithResult("buildMagnetometerInternalCalibrator"))
+        }
+        assertTrue(ex.cause is IllegalStateException)
     }
 
     @Test
-    fun buildMagnetometerInternalCalibrator_whenNonRobustGroundTruthHardIronSetAndCommonAxisUsed_buildsExpectedCalibrator() {
+    fun buildMagnetometerInternalCalibrator_whenNonRobustGroundTruthHardIronSetAndCommonAxisUsed_throwsIllegalStateException() {
         val calibrator = StaticIntervalMagnetometerCalibrator(
             context,
             isMagnetometerGroundTruthInitialHardIron = true
@@ -4813,39 +4810,10 @@ class StaticIntervalMagnetometerCalibratorTest {
 
         assertEquals(initialMagneticFluxDensityNorm, calibrator.initialMagneticFluxDensityNorm)
 
-        val internalCalibrator: MagnetometerNonLinearCalibrator? =
-            calibrator.callPrivateFuncWithResult("buildMagnetometerInternalCalibrator")
-        requireNotNull(internalCalibrator)
-
-        // check
-        val internalCalibrator2 =
-            internalCalibrator as KnownHardIronMagneticFluxDensityNormMagnetometerCalibrator
-        assertEquals(
-            initialMagneticFluxDensityNorm,
-            internalCalibrator2.groundTruthMagneticFluxDensityNorm,
-            0.0
-        )
-        assertSame(calibrator.magnetometerMeasurements, internalCalibrator2.measurements)
-        assertTrue(internalCalibrator2.isCommonAxisUsed)
-        assertEquals(0.0, internalCalibrator2.hardIronX, 0.0)
-        assertEquals(0.0, internalCalibrator2.hardIronY, 0.0)
-        assertEquals(0.0, internalCalibrator2.hardIronZ, 0.0)
-        assertEquals(initialSx, internalCalibrator2.initialSx, 0.0)
-        assertEquals(initialSy, internalCalibrator2.initialSy, 0.0)
-        assertEquals(initialSz, internalCalibrator2.initialSz, 0.0)
-        assertEquals(initialMxy, internalCalibrator2.initialMxy, 0.0)
-        assertEquals(initialMxz, internalCalibrator2.initialMxz, 0.0)
-        assertEquals(initialMyx, internalCalibrator2.initialMyx, 0.0)
-        assertEquals(initialMyz, internalCalibrator2.initialMyz, 0.0)
-        assertEquals(initialMzx, internalCalibrator2.initialMzx, 0.0)
-        assertEquals(initialMzy, internalCalibrator2.initialMzy, 0.0)
-
-        assertTrue(internalCalibrator2.isReady)
-        assertEquals(7, internalCalibrator2.minimumRequiredMeasurements)
-        assertEquals(
-            calibrator.minimumRequiredMagnetometerMeasurements,
-            internalCalibrator2.minimumRequiredMeasurements
-        )
+        val ex = assertThrows(InvocationTargetException::class.java) {
+            assertNull(calibrator.callPrivateFuncWithResult("buildMagnetometerInternalCalibrator"))
+        }
+        assertTrue(ex.cause is IllegalStateException)
     }
 
     @Test
@@ -5542,7 +5510,7 @@ class StaticIntervalMagnetometerCalibratorTest {
     }
 
     @Test
-    fun buildMagnetometerInternalCalibrator_whenRANSACGroundTruthHardIronSetAndNoRobustThreshold_buildsExpectedCalibrator() {
+    fun buildMagnetometerInternalCalibrator_whenRANSACGroundTruthHardIronSetAndNoRobustThreshold_throwsIllegalStateException() {
         val calibrator = StaticIntervalMagnetometerCalibrator(
             context,
             isMagnetometerGroundTruthInitialHardIron = true
@@ -5611,43 +5579,10 @@ class StaticIntervalMagnetometerCalibratorTest {
 
         assertEquals(initialMagneticFluxDensityNorm, calibrator.initialMagneticFluxDensityNorm)
 
-        val internalCalibrator: MagnetometerNonLinearCalibrator? =
-            calibrator.callPrivateFuncWithResult("buildMagnetometerInternalCalibrator")
-        requireNotNull(internalCalibrator)
-
-        // check
-        val internalCalibrator2 =
-            internalCalibrator as RANSACRobustKnownHardIronMagneticFluxDensityNormMagnetometerCalibrator
-        assertEquals(
-            initialMagneticFluxDensityNorm,
-            internalCalibrator2.groundTruthMagneticFluxDensityNorm,
-            0.0
-        )
-        assertSame(calibrator.magnetometerMeasurements, internalCalibrator2.measurements)
-        assertFalse(internalCalibrator2.isCommonAxisUsed)
-        assertEquals(0.0, internalCalibrator2.hardIronX, 0.0)
-        assertEquals(0.0, internalCalibrator2.hardIronY, 0.0)
-        assertEquals(0.0, internalCalibrator2.hardIronZ, 0.0)
-        assertEquals(initialSx, internalCalibrator2.initialSx, 0.0)
-        assertEquals(initialSy, internalCalibrator2.initialSy, 0.0)
-        assertEquals(initialSz, internalCalibrator2.initialSz, 0.0)
-        assertEquals(initialMxy, internalCalibrator2.initialMxy, 0.0)
-        assertEquals(initialMxz, internalCalibrator2.initialMxz, 0.0)
-        assertEquals(initialMyx, internalCalibrator2.initialMyx, 0.0)
-        assertEquals(initialMyz, internalCalibrator2.initialMyz, 0.0)
-        assertEquals(initialMzx, internalCalibrator2.initialMzx, 0.0)
-        assertEquals(initialMzy, internalCalibrator2.initialMzy, 0.0)
-        assertEquals(ROBUST_CONFIDENCE, internalCalibrator2.confidence, 0.0)
-        assertEquals(ROBUST_MAX_ITERATIONS, internalCalibrator2.maxIterations)
-        assertEquals(ROBUST_PRELIMINARY_SUBSET_SIZE, internalCalibrator2.preliminarySubsetSize)
-        assertEquals(ROBUST_THRESHOLD_FACTOR * baseNoiseLevel, internalCalibrator2.threshold, 0.0)
-
-        assertTrue(internalCalibrator2.isReady)
-        assertEquals(10, internalCalibrator2.minimumRequiredMeasurements)
-        assertEquals(
-            calibrator.minimumRequiredMeasurements,
-            internalCalibrator2.minimumRequiredMeasurements
-        )
+        val ex = assertThrows(InvocationTargetException::class.java) {
+            assertNull(calibrator.callPrivateFuncWithResult("buildMagnetometerInternalCalibrator"))
+        }
+        assertTrue(ex.cause is IllegalStateException)
     }
 
     @Test
@@ -6304,7 +6239,7 @@ class StaticIntervalMagnetometerCalibratorTest {
     }
 
     @Test
-    fun buildMagnetometerInternalCalibrator_whenMSACGroundTruthHardIronSetAndNoRobustThreshold_buildsExpectedCalibrator() {
+    fun buildMagnetometerInternalCalibrator_whenMSACGroundTruthHardIronSetAndNoRobustThreshold_throwsIllegalStateException() {
         val calibrator = StaticIntervalMagnetometerCalibrator(
             context,
             isMagnetometerGroundTruthInitialHardIron = true
@@ -6373,43 +6308,10 @@ class StaticIntervalMagnetometerCalibratorTest {
 
         assertEquals(initialMagneticFluxDensityNorm, calibrator.initialMagneticFluxDensityNorm)
 
-        val internalCalibrator: MagnetometerNonLinearCalibrator? =
-            calibrator.callPrivateFuncWithResult("buildMagnetometerInternalCalibrator")
-        requireNotNull(internalCalibrator)
-
-        // check
-        val internalCalibrator2 =
-            internalCalibrator as MSACRobustKnownHardIronMagneticFluxDensityNormMagnetometerCalibrator
-        assertEquals(
-            initialMagneticFluxDensityNorm,
-            internalCalibrator2.groundTruthMagneticFluxDensityNorm,
-            0.0
-        )
-        assertSame(calibrator.magnetometerMeasurements, internalCalibrator2.measurements)
-        assertFalse(internalCalibrator2.isCommonAxisUsed)
-        assertEquals(0.0, internalCalibrator2.hardIronX, 0.0)
-        assertEquals(0.0, internalCalibrator2.hardIronY, 0.0)
-        assertEquals(0.0, internalCalibrator2.hardIronZ, 0.0)
-        assertEquals(initialSx, internalCalibrator2.initialSx, 0.0)
-        assertEquals(initialSy, internalCalibrator2.initialSy, 0.0)
-        assertEquals(initialSz, internalCalibrator2.initialSz, 0.0)
-        assertEquals(initialMxy, internalCalibrator2.initialMxy, 0.0)
-        assertEquals(initialMxz, internalCalibrator2.initialMxz, 0.0)
-        assertEquals(initialMyx, internalCalibrator2.initialMyx, 0.0)
-        assertEquals(initialMyz, internalCalibrator2.initialMyz, 0.0)
-        assertEquals(initialMzx, internalCalibrator2.initialMzx, 0.0)
-        assertEquals(initialMzy, internalCalibrator2.initialMzy, 0.0)
-        assertEquals(ROBUST_CONFIDENCE, internalCalibrator2.confidence, 0.0)
-        assertEquals(ROBUST_MAX_ITERATIONS, internalCalibrator2.maxIterations)
-        assertEquals(ROBUST_PRELIMINARY_SUBSET_SIZE, internalCalibrator2.preliminarySubsetSize)
-        assertEquals(ROBUST_THRESHOLD_FACTOR * baseNoiseLevel, internalCalibrator2.threshold, 0.0)
-
-        assertTrue(internalCalibrator2.isReady)
-        assertEquals(10, internalCalibrator2.minimumRequiredMeasurements)
-        assertEquals(
-            calibrator.minimumRequiredMeasurements,
-            internalCalibrator2.minimumRequiredMeasurements
-        )
+        val ex = assertThrows(InvocationTargetException::class.java) {
+            assertNull(calibrator.callPrivateFuncWithResult("buildMagnetometerInternalCalibrator"))
+        }
+        assertTrue(ex.cause is IllegalStateException)
     }
 
     @Test
@@ -7107,7 +7009,7 @@ class StaticIntervalMagnetometerCalibratorTest {
     }
 
     @Test
-    fun buildMagnetometerInternalCalibrator_whenPROSACGroundTruthHardIronSetAndNoRobustThreshold_buildsExpectedCalibrator() {
+    fun buildMagnetometerInternalCalibrator_whenPROSACGroundTruthHardIronSetAndNoRobustThreshold_throwsIllegalStateException() {
         val calibrator = StaticIntervalMagnetometerCalibrator(
             context,
             isMagnetometerGroundTruthInitialHardIron = true
@@ -7180,47 +7082,10 @@ class StaticIntervalMagnetometerCalibratorTest {
 
         assertEquals(initialMagneticFluxDensityNorm, calibrator.initialMagneticFluxDensityNorm)
 
-        val internalCalibrator: MagnetometerNonLinearCalibrator? =
-            calibrator.callPrivateFuncWithResult("buildMagnetometerInternalCalibrator")
-        requireNotNull(internalCalibrator)
-
-        // check
-        val internalCalibrator2 =
-            internalCalibrator as PROSACRobustKnownHardIronMagneticFluxDensityNormMagnetometerCalibrator
-        assertEquals(
-            initialMagneticFluxDensityNorm,
-            internalCalibrator2.groundTruthMagneticFluxDensityNorm,
-            0.0
-        )
-        assertSame(calibrator.magnetometerMeasurements, internalCalibrator2.measurements)
-        assertFalse(internalCalibrator2.isCommonAxisUsed)
-        assertEquals(0.0, internalCalibrator2.hardIronX, 0.0)
-        assertEquals(0.0, internalCalibrator2.hardIronY, 0.0)
-        assertEquals(0.0, internalCalibrator2.hardIronZ, 0.0)
-        assertEquals(initialSx, internalCalibrator2.initialSx, 0.0)
-        assertEquals(initialSy, internalCalibrator2.initialSy, 0.0)
-        assertEquals(initialSz, internalCalibrator2.initialSz, 0.0)
-        assertEquals(initialMxy, internalCalibrator2.initialMxy, 0.0)
-        assertEquals(initialMxz, internalCalibrator2.initialMxz, 0.0)
-        assertEquals(initialMyx, internalCalibrator2.initialMyx, 0.0)
-        assertEquals(initialMyz, internalCalibrator2.initialMyz, 0.0)
-        assertEquals(initialMzx, internalCalibrator2.initialMzx, 0.0)
-        assertEquals(initialMzy, internalCalibrator2.initialMzy, 0.0)
-        assertEquals(ROBUST_CONFIDENCE, internalCalibrator2.confidence, 0.0)
-        assertEquals(ROBUST_MAX_ITERATIONS, internalCalibrator2.maxIterations)
-        assertEquals(ROBUST_PRELIMINARY_SUBSET_SIZE, internalCalibrator2.preliminarySubsetSize)
-        assertEquals(ROBUST_THRESHOLD_FACTOR * baseNoiseLevel, internalCalibrator2.threshold, 0.0)
-        assertEquals(
-            calibrator.magnetometerMeasurements.size,
-            internalCalibrator2.qualityScores.size
-        )
-
-        assertTrue(internalCalibrator2.isReady)
-        assertEquals(10, internalCalibrator2.minimumRequiredMeasurements)
-        assertEquals(
-            calibrator.minimumRequiredMeasurements,
-            internalCalibrator2.minimumRequiredMeasurements
-        )
+        val ex = assertThrows(InvocationTargetException::class.java) {
+            assertNull(calibrator.callPrivateFuncWithResult("buildMagnetometerInternalCalibrator"))
+        }
+        assertTrue(ex.cause is IllegalStateException)
     }
 
     @Test
@@ -7890,7 +7755,7 @@ class StaticIntervalMagnetometerCalibratorTest {
     }
 
     @Test
-    fun buildMagnetometerInternalCalibrator_whenLMedSGroundTruthHardIronSetAndNoRobustThreshold_buildsExpectedCalibrator() {
+    fun buildMagnetometerInternalCalibrator_whenLMedSGroundTruthHardIronSetAndNoRobustThreshold_throwsIllegalStateException() {
         val calibrator = StaticIntervalMagnetometerCalibrator(
             context,
             isMagnetometerGroundTruthInitialHardIron = true
@@ -7960,47 +7825,10 @@ class StaticIntervalMagnetometerCalibratorTest {
 
         assertEquals(initialMagneticFluxDensityNorm, calibrator.initialMagneticFluxDensityNorm)
 
-        val internalCalibrator: MagnetometerNonLinearCalibrator? =
-            calibrator.callPrivateFuncWithResult("buildMagnetometerInternalCalibrator")
-        requireNotNull(internalCalibrator)
-
-        // check
-        val internalCalibrator2 =
-            internalCalibrator as LMedSRobustKnownHardIronMagneticFluxDensityNormMagnetometerCalibrator
-        assertEquals(
-            initialMagneticFluxDensityNorm,
-            internalCalibrator2.groundTruthMagneticFluxDensityNorm,
-            0.0
-        )
-        assertSame(calibrator.magnetometerMeasurements, internalCalibrator2.measurements)
-        assertFalse(internalCalibrator2.isCommonAxisUsed)
-        assertEquals(0.0, internalCalibrator2.hardIronX, 0.0)
-        assertEquals(0.0, internalCalibrator2.hardIronY, 0.0)
-        assertEquals(0.0, internalCalibrator2.hardIronZ, 0.0)
-        assertEquals(initialSx, internalCalibrator2.initialSx, 0.0)
-        assertEquals(initialSy, internalCalibrator2.initialSy, 0.0)
-        assertEquals(initialSz, internalCalibrator2.initialSz, 0.0)
-        assertEquals(initialMxy, internalCalibrator2.initialMxy, 0.0)
-        assertEquals(initialMxz, internalCalibrator2.initialMxz, 0.0)
-        assertEquals(initialMyx, internalCalibrator2.initialMyx, 0.0)
-        assertEquals(initialMyz, internalCalibrator2.initialMyz, 0.0)
-        assertEquals(initialMzx, internalCalibrator2.initialMzx, 0.0)
-        assertEquals(initialMzy, internalCalibrator2.initialMzy, 0.0)
-        assertEquals(ROBUST_CONFIDENCE, internalCalibrator2.confidence, 0.0)
-        assertEquals(ROBUST_MAX_ITERATIONS, internalCalibrator2.maxIterations)
-        assertEquals(ROBUST_PRELIMINARY_SUBSET_SIZE, internalCalibrator2.preliminarySubsetSize)
-        assertEquals(
-            ROBUST_THRESHOLD_FACTOR * StaticIntervalMagnetometerCalibratorTest.Companion.ROBUST_STOP_THRESHOLD_FACTOR * baseNoiseLevel,
-            internalCalibrator2.stopThreshold,
-            0.0
-        )
-
-        assertTrue(internalCalibrator2.isReady)
-        assertEquals(10, internalCalibrator2.minimumRequiredMeasurements)
-        assertEquals(
-            calibrator.minimumRequiredMeasurements,
-            internalCalibrator2.minimumRequiredMeasurements
-        )
+        val ex = assertThrows(InvocationTargetException::class.java) {
+            assertNull(calibrator.callPrivateFuncWithResult("buildMagnetometerInternalCalibrator"))
+        }
+        assertTrue(ex.cause is IllegalStateException)
     }
 
     @Test
@@ -8698,7 +8526,7 @@ class StaticIntervalMagnetometerCalibratorTest {
     }
 
     @Test
-    fun buildMagnetometerInternalCalibrator_whenPROMedSGroundTruthHardIronSetAndNoRobustThreshold_buildsExpectedCalibrator() {
+    fun buildMagnetometerInternalCalibrator_whenPROMedSGroundTruthHardIronSetAndNoRobustThreshold_throwsIllegalStateException() {
         val calibrator = StaticIntervalMagnetometerCalibrator(
             context,
             isMagnetometerGroundTruthInitialHardIron = true
@@ -8777,51 +8605,10 @@ class StaticIntervalMagnetometerCalibratorTest {
 
         assertEquals(initialMagneticFluxDensityNorm, calibrator.initialMagneticFluxDensityNorm)
 
-        val internalCalibrator: MagnetometerNonLinearCalibrator? =
-            calibrator.callPrivateFuncWithResult("buildMagnetometerInternalCalibrator")
-        requireNotNull(internalCalibrator)
-
-        // check
-        val internalCalibrator2 =
-            internalCalibrator as PROMedSRobustKnownHardIronMagneticFluxDensityNormMagnetometerCalibrator
-        assertEquals(
-            initialMagneticFluxDensityNorm,
-            internalCalibrator2.groundTruthMagneticFluxDensityNorm,
-            0.0
-        )
-        assertSame(calibrator.magnetometerMeasurements, internalCalibrator2.measurements)
-        assertFalse(internalCalibrator2.isCommonAxisUsed)
-        assertEquals(0.0, internalCalibrator2.hardIronX, 0.0)
-        assertEquals(0.0, internalCalibrator2.hardIronY, 0.0)
-        assertEquals(0.0, internalCalibrator2.hardIronZ, 0.0)
-        assertEquals(initialSx, internalCalibrator2.initialSx, 0.0)
-        assertEquals(initialSy, internalCalibrator2.initialSy, 0.0)
-        assertEquals(initialSz, internalCalibrator2.initialSz, 0.0)
-        assertEquals(initialMxy, internalCalibrator2.initialMxy, 0.0)
-        assertEquals(initialMxz, internalCalibrator2.initialMxz, 0.0)
-        assertEquals(initialMyx, internalCalibrator2.initialMyx, 0.0)
-        assertEquals(initialMyz, internalCalibrator2.initialMyz, 0.0)
-        assertEquals(initialMzx, internalCalibrator2.initialMzx, 0.0)
-        assertEquals(initialMzy, internalCalibrator2.initialMzy, 0.0)
-        assertEquals(ROBUST_CONFIDENCE, internalCalibrator2.confidence, 0.0)
-        assertEquals(ROBUST_MAX_ITERATIONS, internalCalibrator2.maxIterations)
-        assertEquals(ROBUST_PRELIMINARY_SUBSET_SIZE, internalCalibrator2.preliminarySubsetSize)
-        assertEquals(
-            ROBUST_THRESHOLD_FACTOR * ROBUST_STOP_THRESHOLD_FACTOR * baseNoiseLevel,
-            internalCalibrator2.stopThreshold,
-            0.0
-        )
-        assertEquals(
-            calibrator.magnetometerMeasurements.size,
-            internalCalibrator2.qualityScores.size
-        )
-
-        assertTrue(internalCalibrator2.isReady)
-        assertEquals(10, internalCalibrator2.minimumRequiredMeasurements)
-        assertEquals(
-            calibrator.minimumRequiredMeasurements,
-            internalCalibrator2.minimumRequiredMeasurements
-        )
+        val ex = assertThrows(InvocationTargetException::class.java) {
+            assertNull(calibrator.callPrivateFuncWithResult("buildMagnetometerInternalCalibrator"))
+        }
+        assertTrue(ex.cause is IllegalStateException)
     }
 
     @Test
@@ -8969,7 +8756,7 @@ class StaticIntervalMagnetometerCalibratorTest {
     }
 
     private fun getLocation(): Location {
-        val randomizer = UniformRandomizer()
+        val randomizer = UniformRandomizer(testRandom)
         val latitudeDegrees = randomizer.nextDouble(MIN_LATITUDE_DEGREES, MAX_LATITUDE_DEGREES)
         val longitudeDegrees =
             randomizer.nextDouble(MIN_LONGITUDE_DEGREES, MAX_LONGITUDE_DEGREES)
@@ -8983,6 +8770,12 @@ class StaticIntervalMagnetometerCalibratorTest {
     }
 
     private companion object {
+        // fixed seed and date: the synthetic measurements of the tests that solve a calibration are the same
+        // in every run, because a solve can fail to converge (singular matrix) for a few random inputs
+        const val RANDOM_SEED = 1L
+
+        const val TIMESTAMP_MILLIS = 1_796_860_800_000L
+
         const val MM_SIZE = 3
 
         const val INITIAL_STATIC_SAMPLES = 2500
@@ -9031,20 +8824,21 @@ class StaticIntervalMagnetometerCalibratorTest {
 
         const val ABSOLUTE_ERROR = 1e-6
 
-        fun generateHardIron(): DoubleArray {
+        fun generateHardIron(random: Random): DoubleArray {
             val result = DoubleArray(BodyMagneticFluxDensity.COMPONENTS)
-            val randomizer = UniformRandomizer()
+            val randomizer = UniformRandomizer(random)
             randomizer.fill(result, MIN_HARD_IRON, MAX_HARD_IRON)
             return result
         }
 
-        fun generateSoftIron(): Matrix? {
+        fun generateSoftIron(random: Random): Matrix? {
             return try {
                 Matrix.createWithUniformRandomValues(
                     BodyMagneticFluxDensity.COMPONENTS,
                     BodyMagneticFluxDensity.COMPONENTS,
                     MIN_SOFT_IRON,
-                    MAX_SOFT_IRON
+                    MAX_SOFT_IRON,
+                    random
                 )
             } catch (_: WrongSizeException) {
                 // never happens

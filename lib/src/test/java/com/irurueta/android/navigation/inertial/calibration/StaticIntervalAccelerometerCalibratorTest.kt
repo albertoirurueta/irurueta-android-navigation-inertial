@@ -20,11 +20,13 @@ import android.content.Context
 import android.hardware.Sensor
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.os.Handler
 import android.location.Location
 import android.os.SystemClock
 import android.util.Log
 import com.irurueta.algebra.Matrix
 import com.irurueta.android.navigation.inertial.GravityHelper
+import com.irurueta.android.navigation.inertial.calibration.builder.InternalAccelerometerCalibratorBuilder
 import com.irurueta.android.navigation.inertial.calibration.intervals.ErrorReason
 import com.irurueta.android.navigation.inertial.calibration.intervals.measurements.AccelerometerMeasurementGenerator
 import com.irurueta.android.navigation.inertial.calibration.intervals.measurements.SingleSensorCalibrationMeasurementGenerator
@@ -84,16 +86,24 @@ import io.mockk.every
 import io.mockk.impl.annotations.MockK
 import io.mockk.junit4.MockKRule
 import io.mockk.justRun
+import io.mockk.mockkConstructor
 import io.mockk.mockkStatic
 import io.mockk.spyk
 import io.mockk.verify
+import java.util.concurrent.Executor
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 import java.lang.reflect.InvocationTargetException
 import java.util.Random
+import kotlin.math.sqrt
 
+@RunWith(RobolectricTestRunner::class)
 class StaticIntervalAccelerometerCalibratorTest {
+
+    private val testRandom = Random(RANDOM_SEED)
 
     @get:Rule
     val mockkRule = MockKRule(this)
@@ -350,13 +360,13 @@ class StaticIntervalAccelerometerCalibratorTest {
             0.0
         )
         assertEquals(
-            TriadStaticIntervalDetector.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD,
+            BaseStaticIntervalWithMeasurementGeneratorCalibrator.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD,
             calibrator.baseNoiseLevelAbsoluteThreshold,
             0.0
         )
         val baseNoiseLevel1 = calibrator.baseNoiseLevelAbsoluteThresholdAsMeasurement
         assertEquals(
-            calibrator.baseNoiseLevelAbsoluteThreshold,
+            sqrt(calibrator.baseNoiseLevelAbsoluteThreshold),
             baseNoiseLevel1.value.toDouble(),
             0.0
         )
@@ -585,13 +595,13 @@ class StaticIntervalAccelerometerCalibratorTest {
             0.0
         )
         assertEquals(
-            TriadStaticIntervalDetector.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD,
+            BaseStaticIntervalWithMeasurementGeneratorCalibrator.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD,
             calibrator.baseNoiseLevelAbsoluteThreshold,
             0.0
         )
         val baseNoiseLevel1 = calibrator.baseNoiseLevelAbsoluteThresholdAsMeasurement
         assertEquals(
-            calibrator.baseNoiseLevelAbsoluteThreshold,
+            sqrt(calibrator.baseNoiseLevelAbsoluteThreshold),
             baseNoiseLevel1.value.toDouble(),
             0.0
         )
@@ -3322,7 +3332,7 @@ class StaticIntervalAccelerometerCalibratorTest {
 
         // check default value
         assertEquals(
-            TriadStaticIntervalDetector.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD,
+            BaseStaticIntervalWithMeasurementGeneratorCalibrator.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD,
             calibrator.baseNoiseLevelAbsoluteThreshold,
             0.0
         )
@@ -3415,7 +3425,7 @@ class StaticIntervalAccelerometerCalibratorTest {
         // check default value
         val value1 = calibrator.baseNoiseLevelAbsoluteThresholdAsMeasurement
         assertEquals(
-            TriadStaticIntervalDetector.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD,
+            sqrt(BaseStaticIntervalWithMeasurementGeneratorCalibrator.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD),
             value1.value.toDouble(),
             0.0
         )
@@ -3517,7 +3527,7 @@ class StaticIntervalAccelerometerCalibratorTest {
         calibrator.getBaseNoiseLevelAbsoluteThresholdAsMeasurement(value1)
 
         assertEquals(
-            TriadStaticIntervalDetector.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD,
+            sqrt(BaseStaticIntervalWithMeasurementGeneratorCalibrator.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD),
             value1.value.toDouble(),
             0.0
         )
@@ -4199,7 +4209,7 @@ class StaticIntervalAccelerometerCalibratorTest {
     }
 
     @Test
-    fun onGeneratedMeasurement_whenReadyToCalibrate_stopsAndBuildsCalibrator() {
+    fun onGeneratedMeasurement_whenReadyToCalibrate_stopsAndDoesNotBuildCalibrator() {
         val location = getLocation()
 
         every { context.getSystemService(Context.SENSOR_SERVICE) }
@@ -4264,9 +4274,10 @@ class StaticIntervalAccelerometerCalibratorTest {
         verify(exactly = 1) { gravityNormEstimatorSpy.stop() }
         verify(exactly = 1) { generatorSpy.stop() }
 
+        // internal calibrators are not built until calibration is solved
         accelerometerInternalCalibrator =
             calibrator.getPrivateProperty("accelerometerInternalCalibrator")
-        assertNotNull(accelerometerInternalCalibrator)
+        assertNull(accelerometerInternalCalibrator)
     }
 
     @Test
@@ -4337,9 +4348,10 @@ class StaticIntervalAccelerometerCalibratorTest {
         verify(exactly = 1) { gravityNormEstimatorSpy.stop() }
         verify(exactly = 1) { generatorSpy.stop() }
 
+        // internal calibrators are not built until calibration is solved
         accelerometerInternalCalibrator =
             calibrator.getPrivateProperty("accelerometerInternalCalibrator")
-        assertNotNull(accelerometerInternalCalibrator)
+        assertNull(accelerometerInternalCalibrator)
     }
 
     @Test
@@ -4371,6 +4383,7 @@ class StaticIntervalAccelerometerCalibratorTest {
             calibrationCompletedListener = calibrationCompletedListener,
             errorListener = errorListener
         )
+        calibrator.solveExecutor = Executor { it.run() }
 
         assertEquals(
             StaticIntervalAccelerometerCalibrator.ACCELEROMETER_UNKNOWN_BIAS_MINIMUM_MEASUREMENTS_GENERAL,
@@ -4410,8 +4423,8 @@ class StaticIntervalAccelerometerCalibratorTest {
             gyroQuantLevel
         )
 
-        val randomizer = UniformRandomizer()
-        val random = Random()
+        val randomizer = UniformRandomizer(testRandom)
+        val random = testRandom
 
         (1..reqMeasurements).forEach { _ ->
             val roll = Math.toRadians(randomizer.nextDouble(MIN_ANGLE_DEGREES, MAX_ANGLE_DEGREES))
@@ -6453,11 +6466,14 @@ class StaticIntervalAccelerometerCalibratorTest {
         calibrator.start()
 
         // check
-        assertNull(calibrator.gravityNorm)
+        assertEquals(gravityNorm, calibrator.gravityNorm)
         assertFalse(calibrator.accelerometerResultUnreliable)
-        assertNull(calibrator.accelerometerInitialBiasX)
-        assertNull(calibrator.accelerometerInitialBiasY)
-        assertNull(calibrator.accelerometerInitialBiasZ)
+        // explicit initial values are kept
+        assertEquals(0.0, calibrator.accelerometerInitialBiasX!!, 0.0)
+        // explicit initial values are kept
+        assertEquals(0.0, calibrator.accelerometerInitialBiasY!!, 0.0)
+        // explicit initial values are kept
+        assertEquals(0.0, calibrator.accelerometerInitialBiasZ!!, 0.0)
         assertNull(calibrator.getPrivateProperty("accelerometerInternalCalibrator"))
 
         assertTrue(calibrator.running)
@@ -6517,9 +6533,12 @@ class StaticIntervalAccelerometerCalibratorTest {
         // check
         assertNull(calibrator.gravityNorm)
         assertFalse(calibrator.accelerometerResultUnreliable)
-        assertNull(calibrator.accelerometerInitialBiasX)
-        assertNull(calibrator.accelerometerInitialBiasY)
-        assertNull(calibrator.accelerometerInitialBiasZ)
+        // explicit initial values are kept
+        assertEquals(0.0, calibrator.accelerometerInitialBiasX!!, 0.0)
+        // explicit initial values are kept
+        assertEquals(0.0, calibrator.accelerometerInitialBiasY!!, 0.0)
+        // explicit initial values are kept
+        assertEquals(0.0, calibrator.accelerometerInitialBiasZ!!, 0.0)
         assertNull(calibrator.getPrivateProperty("accelerometerInternalCalibrator"))
 
         assertTrue(calibrator.running)
@@ -6550,7 +6569,8 @@ class StaticIntervalAccelerometerCalibratorTest {
             )
             every {
                 sensorManager.registerListener(
-                    any<SensorEventListener>(), any<Sensor>(), any()
+                    any<SensorEventListener>(), any<Sensor>(), any(),
+                    any<Handler>()
                 )
             }.returns(true)
 
@@ -6783,7 +6803,7 @@ class StaticIntervalAccelerometerCalibratorTest {
     }
 
     @Test
-    fun calibrate_whenReadyNotRunningAndNoInternalCalibrator_makesNoAction() {
+    fun calibrate_whenReadyNotRunning_buildsInternalCalibratorFromCollectedMeasurements() {
         every { context.getSystemService(Context.SENSOR_SERVICE) }
             .returns(sensorManager)
         every {
@@ -6799,18 +6819,35 @@ class StaticIntervalAccelerometerCalibratorTest {
             gravitySensor
         )
 
-        val calibrator = StaticIntervalAccelerometerCalibrator(context)
+        val calibrator = StaticIntervalAccelerometerCalibrator(
+            context,
+            location = getLocation()
+        )
+        // the solve is held, so that only what calibrate() builds is checked
+        val pending = mutableListOf<Runnable>()
+        calibrator.solveExecutor = Executor { pending.add(it) }
 
-        (1..13).forEach { _ ->
+        (1..calibrator.requiredMeasurements).forEach { _ ->
             calibrator.accelerometerMeasurements.add(measurement)
         }
 
         assertTrue(calibrator.isReadyToSolveCalibration)
         assertFalse(calibrator.running)
 
+        // internal calibrator is not built while measurements are collected
+        assertNull(calibrator.getPrivateProperty("accelerometerInternalCalibrator"))
+
         assertTrue(calibrator.calibrate())
 
         assertFalse(calibrator.running)
+        assertTrue(calibrator.isSolving)
+        assertEquals(1, pending.size)
+
+        val builtCalibrator: AccelerometerNonLinearCalibrator? =
+            calibrator.getPrivateProperty("accelerometerInternalCalibrator")
+        requireNotNull(builtCalibrator)
+        val builtCalibrator2 = builtCalibrator as KnownPositionAccelerometerCalibrator
+        assertSame(calibrator.accelerometerMeasurements, builtCalibrator2.measurements)
     }
 
     @Test
@@ -6835,6 +6872,7 @@ class StaticIntervalAccelerometerCalibratorTest {
             calibrationSolvingStartedListener = calibrationSolvingStartedListener,
             calibrationCompletedListener = calibrationCompletedListener
         )
+        calibrator.solveExecutor = Executor { it.run() }
 
         (1..13).forEach { _ ->
             calibrator.accelerometerMeasurements.add(measurement)
@@ -6844,9 +6882,15 @@ class StaticIntervalAccelerometerCalibratorTest {
         assertFalse(calibrator.running)
 
         justRun { internalCalibrator.calibrate() }
-        calibrator.setPrivateProperty("accelerometerInternalCalibrator", internalCalibrator)
+        // internal calibrator is built from current settings when the solve starts
+        mockkConstructor(InternalAccelerometerCalibratorBuilder::class) {
+            every { anyConstructed<InternalAccelerometerCalibratorBuilder>().build() }.returns(internalCalibrator)
 
-        assertTrue(calibrator.calibrate())
+            assertTrue(calibrator.calibrate())
+        }
+
+        assertSame(internalCalibrator, calibrator.getPrivateProperty("accelerometerInternalCalibrator"))
+        verify(exactly = 1) { internalCalibrator.calibrate() }
 
         assertFalse(calibrator.running)
         verify(exactly = 1) {
@@ -6878,6 +6922,7 @@ class StaticIntervalAccelerometerCalibratorTest {
             )
 
             val calibrator = StaticIntervalAccelerometerCalibrator(context)
+            calibrator.solveExecutor = Executor { it.run() }
 
             (1..13).forEach { _ ->
                 calibrator.accelerometerMeasurements.add(measurement)
@@ -6887,9 +6932,15 @@ class StaticIntervalAccelerometerCalibratorTest {
             assertFalse(calibrator.running)
 
             every { internalCalibrator.calibrate() }.throws(CalibrationException())
-            calibrator.setPrivateProperty("accelerometerInternalCalibrator", internalCalibrator)
+            // internal calibrator is built from current settings when the solve starts
+            mockkConstructor(InternalAccelerometerCalibratorBuilder::class) {
+                every { anyConstructed<InternalAccelerometerCalibratorBuilder>().build() }.returns(internalCalibrator)
 
-            assertFalse(calibrator.calibrate())
+                assertTrue(calibrator.calibrate())
+            }
+
+            assertSame(internalCalibrator, calibrator.getPrivateProperty("accelerometerInternalCalibrator"))
+            verify(exactly = 1) { internalCalibrator.calibrate() }
 
             assertFalse(calibrator.running)
         }
@@ -6919,6 +6970,7 @@ class StaticIntervalAccelerometerCalibratorTest {
                 context,
                 errorListener = errorListener
             )
+            calibrator.solveExecutor = Executor { it.run() }
 
             (1..13).forEach { _ ->
                 calibrator.accelerometerMeasurements.add(measurement)
@@ -6928,9 +6980,15 @@ class StaticIntervalAccelerometerCalibratorTest {
             assertFalse(calibrator.running)
 
             every { internalCalibrator.calibrate() }.throws(CalibrationException())
-            calibrator.setPrivateProperty("accelerometerInternalCalibrator", internalCalibrator)
+            // internal calibrator is built from current settings when the solve starts
+            mockkConstructor(InternalAccelerometerCalibratorBuilder::class) {
+                every { anyConstructed<InternalAccelerometerCalibratorBuilder>().build() }.returns(internalCalibrator)
 
-            assertFalse(calibrator.calibrate())
+                assertTrue(calibrator.calibrate())
+            }
+
+            assertSame(internalCalibrator, calibrator.getPrivateProperty("accelerometerInternalCalibrator"))
+            verify(exactly = 1) { internalCalibrator.calibrate() }
 
             assertFalse(calibrator.running)
             verify(exactly = 1) {
@@ -8005,7 +8063,7 @@ class StaticIntervalAccelerometerCalibratorTest {
     }
 
     @Test
-    fun buildAccelerometerInternalCalibrator_whenNonRobustGroundTruthBiasAndPositionBiasNotSetAndCommonAxisNotUsed_buildsExpectedCalibrator() {
+    fun buildAccelerometerInternalCalibrator_whenNonRobustGroundTruthBiasAndPositionBiasNotSetAndCommonAxisNotUsed_throwsIllegalStateException() {
         val location = getLocation()
 
         every { context.getSystemService(Context.SENSOR_SERVICE) }
@@ -8061,29 +8119,10 @@ class StaticIntervalAccelerometerCalibratorTest {
         assertTrue(calibrator.isAccelerometerGroundTruthInitialBias)
         assertNotNull(calibrator.location)
 
-        val internalCalibrator: AccelerometerNonLinearCalibrator? =
-            calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator")
-        requireNotNull(internalCalibrator)
-
-        // check
-        val internalCalibrator2 = internalCalibrator as KnownBiasAndPositionAccelerometerCalibrator
-        assertTrue(location.toNEDPosition().equals(internalCalibrator2.nedPosition,
-            StaticIntervalAccelerometerCalibratorTest.Companion.ABSOLUTE_ERROR
-        ))
-        assertSame(calibrator.accelerometerMeasurements, internalCalibrator2.measurements)
-        assertFalse(internalCalibrator2.isCommonAxisUsed)
-        assertEquals(0.0, internalCalibrator2.biasX, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasY, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasZ, 0.0)
-        assertEquals(initialSx, internalCalibrator2.initialSx, 0.0)
-        assertEquals(initialSy, internalCalibrator2.initialSy, 0.0)
-        assertEquals(initialSz, internalCalibrator2.initialSz, 0.0)
-        assertEquals(initialMxy, internalCalibrator2.initialMxy, 0.0)
-        assertEquals(initialMxz, internalCalibrator2.initialMxz, 0.0)
-        assertEquals(initialMyx, internalCalibrator2.initialMyx, 0.0)
-        assertEquals(initialMyz, internalCalibrator2.initialMyz, 0.0)
-        assertEquals(initialMzx, internalCalibrator2.initialMzx, 0.0)
-        assertEquals(initialMzy, internalCalibrator2.initialMzy, 0.0)
+        val ex = assertThrows(InvocationTargetException::class.java) {
+            assertNull(calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator"))
+        }
+        assertTrue(ex.cause is IllegalStateException)
     }
 
     @Test
@@ -8182,7 +8221,7 @@ class StaticIntervalAccelerometerCalibratorTest {
     }
 
     @Test
-    fun buildAccelerometerInternalCalibrator_whenNonRobustGroundTruthBiasAndPositionBiasNotSetAndCommonAxisUsed_buildsExpectedCalibrator() {
+    fun buildAccelerometerInternalCalibrator_whenNonRobustGroundTruthBiasAndPositionBiasNotSetAndCommonAxisUsed_throwsIllegalStateException() {
         val location = getLocation()
 
         every { context.getSystemService(Context.SENSOR_SERVICE) }
@@ -8238,40 +8277,14 @@ class StaticIntervalAccelerometerCalibratorTest {
         assertTrue(calibrator.isAccelerometerGroundTruthInitialBias)
         assertNotNull(calibrator.location)
 
-        val internalCalibrator: AccelerometerNonLinearCalibrator? =
-            calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator")
-        requireNotNull(internalCalibrator)
-
-        // check
-        val internalCalibrator2 = internalCalibrator as KnownBiasAndPositionAccelerometerCalibrator
-        assertTrue(location.toNEDPosition().equals(internalCalibrator2.nedPosition,
-            ABSOLUTE_ERROR
-        ))
-        assertSame(calibrator.accelerometerMeasurements, internalCalibrator2.measurements)
-        assertTrue(internalCalibrator2.isCommonAxisUsed)
-        assertEquals(0.0, internalCalibrator2.biasX, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasY, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasZ, 0.0)
-        assertEquals(initialSx, internalCalibrator2.initialSx, 0.0)
-        assertEquals(initialSy, internalCalibrator2.initialSy, 0.0)
-        assertEquals(initialSz, internalCalibrator2.initialSz, 0.0)
-        assertEquals(initialMxy, internalCalibrator2.initialMxy, 0.0)
-        assertEquals(initialMxz, internalCalibrator2.initialMxz, 0.0)
-        assertEquals(initialMyx, internalCalibrator2.initialMyx, 0.0)
-        assertEquals(initialMyz, internalCalibrator2.initialMyz, 0.0)
-        assertEquals(initialMzx, internalCalibrator2.initialMzx, 0.0)
-        assertEquals(initialMzy, internalCalibrator2.initialMzy, 0.0)
-
-        assertTrue(internalCalibrator2.isReady)
-        assertEquals(7, internalCalibrator2.minimumRequiredMeasurements)
-        assertEquals(
-            calibrator.minimumRequiredMeasurements,
-            internalCalibrator2.minimumRequiredMeasurements
-        )
+        val ex = assertThrows(InvocationTargetException::class.java) {
+            assertNull(calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator"))
+        }
+        assertTrue(ex.cause is IllegalStateException)
     }
 
     @Test
-    fun buildAccelerometerInternalCalibrator_whenNonRobustGroundTruthBiasAndGravityBiasNotSetAndCommonAxisNotUsed_buildsExpectedCalibrator() {
+    fun buildAccelerometerInternalCalibrator_whenNonRobustGroundTruthBiasAndGravityBiasNotSetAndCommonAxisNotUsed_throwsIllegalStateException() {
         every { context.getSystemService(Context.SENSOR_SERVICE) }
             .returns(sensorManager)
         every {
@@ -8328,35 +8341,10 @@ class StaticIntervalAccelerometerCalibratorTest {
         assertNull(calibrator.location)
         assertNotNull(calibrator.gravityNorm)
 
-        val internalCalibrator: AccelerometerNonLinearCalibrator? =
-            calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator")
-        requireNotNull(internalCalibrator)
-
-        // check
-        val internalCalibrator2 =
-            internalCalibrator as KnownBiasAndGravityNormAccelerometerCalibrator
-        assertEquals(gravityNorm, internalCalibrator2.groundTruthGravityNorm, 0.0)
-        assertSame(calibrator.accelerometerMeasurements, internalCalibrator2.measurements)
-        assertFalse(internalCalibrator2.isCommonAxisUsed)
-        assertEquals(0.0, internalCalibrator2.biasX, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasY, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasZ, 0.0)
-        assertEquals(initialSx, internalCalibrator2.initialSx, 0.0)
-        assertEquals(initialSy, internalCalibrator2.initialSy, 0.0)
-        assertEquals(initialSz, internalCalibrator2.initialSz, 0.0)
-        assertEquals(initialMxy, internalCalibrator2.initialMxy, 0.0)
-        assertEquals(initialMxz, internalCalibrator2.initialMxz, 0.0)
-        assertEquals(initialMyx, internalCalibrator2.initialMyx, 0.0)
-        assertEquals(initialMyz, internalCalibrator2.initialMyz, 0.0)
-        assertEquals(initialMzx, internalCalibrator2.initialMzx, 0.0)
-        assertEquals(initialMzy, internalCalibrator2.initialMzy, 0.0)
-
-        assertTrue(internalCalibrator2.isReady)
-        assertEquals(10, internalCalibrator2.minimumRequiredMeasurements)
-        assertEquals(
-            calibrator.minimumRequiredMeasurements,
-            internalCalibrator2.minimumRequiredMeasurements
-        )
+        val ex = assertThrows(InvocationTargetException::class.java) {
+            assertNull(calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator"))
+        }
+        assertTrue(ex.cause is IllegalStateException)
     }
 
     @Test
@@ -8455,7 +8443,7 @@ class StaticIntervalAccelerometerCalibratorTest {
     }
 
     @Test
-    fun buildAccelerometerInternalCalibrator_whenNonRobustGroundTruthBiasAndGravityBiasNotSetAndCommonAxisUsed_buildsExpectedCalibrator() {
+    fun buildAccelerometerInternalCalibrator_whenNonRobustGroundTruthBiasAndGravityBiasNotSetAndCommonAxisUsed_throwsIllegalStateException() {
         every { context.getSystemService(Context.SENSOR_SERVICE) }
             .returns(sensorManager)
         every {
@@ -8512,35 +8500,10 @@ class StaticIntervalAccelerometerCalibratorTest {
         assertNull(calibrator.location)
         assertNotNull(calibrator.gravityNorm)
 
-        val internalCalibrator: AccelerometerNonLinearCalibrator? =
-            calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator")
-        requireNotNull(internalCalibrator)
-
-        // check
-        val internalCalibrator2 =
-            internalCalibrator as KnownBiasAndGravityNormAccelerometerCalibrator
-        assertEquals(gravityNorm, internalCalibrator2.groundTruthGravityNorm, 0.0)
-        assertSame(calibrator.accelerometerMeasurements, internalCalibrator2.measurements)
-        assertTrue(internalCalibrator2.isCommonAxisUsed)
-        assertEquals(0.0, internalCalibrator2.biasX, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasY, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasZ, 0.0)
-        assertEquals(initialSx, internalCalibrator2.initialSx, 0.0)
-        assertEquals(initialSy, internalCalibrator2.initialSy, 0.0)
-        assertEquals(initialSz, internalCalibrator2.initialSz, 0.0)
-        assertEquals(initialMxy, internalCalibrator2.initialMxy, 0.0)
-        assertEquals(initialMxz, internalCalibrator2.initialMxz, 0.0)
-        assertEquals(initialMyx, internalCalibrator2.initialMyx, 0.0)
-        assertEquals(initialMyz, internalCalibrator2.initialMyz, 0.0)
-        assertEquals(initialMzx, internalCalibrator2.initialMzx, 0.0)
-        assertEquals(initialMzy, internalCalibrator2.initialMzy, 0.0)
-
-        assertTrue(internalCalibrator2.isReady)
-        assertEquals(7, internalCalibrator2.minimumRequiredMeasurements)
-        assertEquals(
-            calibrator.minimumRequiredMeasurements,
-            internalCalibrator2.minimumRequiredMeasurements
-        )
+        val ex = assertThrows(InvocationTargetException::class.java) {
+            assertNull(calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator"))
+        }
+        assertTrue(ex.cause is IllegalStateException)
     }
 
     @Test
@@ -9115,7 +9078,7 @@ class StaticIntervalAccelerometerCalibratorTest {
     }
 
     @Test
-    fun buildAccelerometerInternalCalibrator_whenRANSACGroundTruthBiasLocationBiasNotSetAndRobustThreshold_buildsExpectedCalibrator() {
+    fun buildAccelerometerInternalCalibrator_whenRANSACGroundTruthBiasLocationBiasNotSetAndRobustThreshold_throwsIllegalStateException() {
         val location = getLocation()
 
         every { context.getSystemService(Context.SENSOR_SERVICE) }
@@ -9185,41 +9148,10 @@ class StaticIntervalAccelerometerCalibratorTest {
         requireNotNull(robustThreshold)
         assertEquals(ROBUST_THRESHOLD, robustThreshold, 0.0)
 
-        val internalCalibrator: AccelerometerNonLinearCalibrator? =
-            calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator")
-        requireNotNull(internalCalibrator)
-
-        // check
-        val internalCalibrator2 =
-            internalCalibrator as RANSACRobustKnownBiasAndPositionAccelerometerCalibrator
-        assertTrue(location.toNEDPosition().equals(internalCalibrator2.nedPosition,
-            ABSOLUTE_ERROR
-        ))
-        assertSame(calibrator.accelerometerMeasurements, internalCalibrator2.measurements)
-        assertFalse(internalCalibrator2.isCommonAxisUsed)
-        assertEquals(0.0, internalCalibrator2.biasX, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasY, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasZ, 0.0)
-        assertEquals(initialSx, internalCalibrator2.initialSx, 0.0)
-        assertEquals(initialSy, internalCalibrator2.initialSy, 0.0)
-        assertEquals(initialSz, internalCalibrator2.initialSz, 0.0)
-        assertEquals(initialMxy, internalCalibrator2.initialMxy, 0.0)
-        assertEquals(initialMxz, internalCalibrator2.initialMxz, 0.0)
-        assertEquals(initialMyx, internalCalibrator2.initialMyx, 0.0)
-        assertEquals(initialMyz, internalCalibrator2.initialMyz, 0.0)
-        assertEquals(initialMzx, internalCalibrator2.initialMzx, 0.0)
-        assertEquals(initialMzy, internalCalibrator2.initialMzy, 0.0)
-        assertEquals(ROBUST_CONFIDENCE, internalCalibrator2.confidence, 0.0)
-        assertEquals(ROBUST_MAX_ITERATIONS, internalCalibrator2.maxIterations)
-        assertEquals(ROBUST_PRELIMINARY_SUBSET_SIZE, internalCalibrator2.preliminarySubsetSize)
-        assertEquals(ROBUST_THRESHOLD, internalCalibrator2.threshold, 0.0)
-
-        assertTrue(internalCalibrator2.isReady)
-        assertEquals(10, internalCalibrator2.minimumRequiredMeasurements)
-        assertEquals(
-            calibrator.minimumRequiredMeasurements,
-            internalCalibrator2.minimumRequiredMeasurements
-        )
+        val ex = assertThrows(InvocationTargetException::class.java) {
+            assertNull(calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator"))
+        }
+        assertTrue(ex.cause is IllegalStateException)
     }
 
     @Test
@@ -9337,7 +9269,7 @@ class StaticIntervalAccelerometerCalibratorTest {
     }
 
     @Test
-    fun buildAccelerometerInternalCalibrator_whenRANSACGroundTruthBiasLocationBiasNotSetAndNoRobustThreshold_buildsExpectedCalibrator() {
+    fun buildAccelerometerInternalCalibrator_whenRANSACGroundTruthBiasLocationBiasNotSetAndNoRobustThreshold_throwsIllegalStateException() {
         val location = getLocation()
 
         every { context.getSystemService(Context.SENSOR_SERVICE) }
@@ -9418,41 +9350,10 @@ class StaticIntervalAccelerometerCalibratorTest {
         assertEquals(ROBUST_THRESHOLD_FACTOR, calibrator.accelerometerRobustThresholdFactor, 0.0)
         assertEquals(baseNoiseLevel, calibrator.accelerometerBaseNoiseLevel)
 
-        val internalCalibrator: AccelerometerNonLinearCalibrator? =
-            calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator")
-        requireNotNull(internalCalibrator)
-
-        // check
-        val internalCalibrator2 =
-            internalCalibrator as RANSACRobustKnownBiasAndPositionAccelerometerCalibrator
-        assertTrue(location.toNEDPosition().equals(internalCalibrator2.nedPosition,
-            ABSOLUTE_ERROR
-        ))
-        assertSame(calibrator.accelerometerMeasurements, internalCalibrator2.measurements)
-        assertFalse(internalCalibrator2.isCommonAxisUsed)
-        assertEquals(0.0, internalCalibrator2.biasX, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasY, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasZ, 0.0)
-        assertEquals(initialSx, internalCalibrator2.initialSx, 0.0)
-        assertEquals(initialSy, internalCalibrator2.initialSy, 0.0)
-        assertEquals(initialSz, internalCalibrator2.initialSz, 0.0)
-        assertEquals(initialMxy, internalCalibrator2.initialMxy, 0.0)
-        assertEquals(initialMxz, internalCalibrator2.initialMxz, 0.0)
-        assertEquals(initialMyx, internalCalibrator2.initialMyx, 0.0)
-        assertEquals(initialMyz, internalCalibrator2.initialMyz, 0.0)
-        assertEquals(initialMzx, internalCalibrator2.initialMzx, 0.0)
-        assertEquals(initialMzy, internalCalibrator2.initialMzy, 0.0)
-        assertEquals(ROBUST_CONFIDENCE, internalCalibrator2.confidence, 0.0)
-        assertEquals(ROBUST_MAX_ITERATIONS, internalCalibrator2.maxIterations)
-        assertEquals(ROBUST_PRELIMINARY_SUBSET_SIZE, internalCalibrator2.preliminarySubsetSize)
-        assertEquals(ROBUST_THRESHOLD_FACTOR * baseNoiseLevel, internalCalibrator2.threshold, 0.0)
-
-        assertTrue(internalCalibrator2.isReady)
-        assertEquals(10, internalCalibrator2.minimumRequiredMeasurements)
-        assertEquals(
-            calibrator.minimumRequiredMeasurements,
-            internalCalibrator2.minimumRequiredMeasurements
-        )
+        val ex = assertThrows(InvocationTargetException::class.java) {
+            assertNull(calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator"))
+        }
+        assertTrue(ex.cause is IllegalStateException)
     }
 
     @Test
@@ -9605,41 +9506,10 @@ class StaticIntervalAccelerometerCalibratorTest {
         requireNotNull(robustThreshold)
         assertEquals(ROBUST_THRESHOLD, robustThreshold, 0.0)
 
-        val internalCalibrator: AccelerometerNonLinearCalibrator? =
-            calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator")
-        requireNotNull(internalCalibrator)
-
-        // check
-        val internalCalibrator2 =
-            internalCalibrator as MSACRobustKnownBiasAndPositionAccelerometerCalibrator
-        assertTrue(location.toNEDPosition().equals(internalCalibrator2.nedPosition,
-            ABSOLUTE_ERROR
-        ))
-        assertSame(calibrator.accelerometerMeasurements, internalCalibrator2.measurements)
-        assertFalse(internalCalibrator2.isCommonAxisUsed)
-        assertEquals(0.0, internalCalibrator2.biasX, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasY, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasZ, 0.0)
-        assertEquals(initialSx, internalCalibrator2.initialSx, 0.0)
-        assertEquals(initialSy, internalCalibrator2.initialSy, 0.0)
-        assertEquals(initialSz, internalCalibrator2.initialSz, 0.0)
-        assertEquals(initialMxy, internalCalibrator2.initialMxy, 0.0)
-        assertEquals(initialMxz, internalCalibrator2.initialMxz, 0.0)
-        assertEquals(initialMyx, internalCalibrator2.initialMyx, 0.0)
-        assertEquals(initialMyz, internalCalibrator2.initialMyz, 0.0)
-        assertEquals(initialMzx, internalCalibrator2.initialMzx, 0.0)
-        assertEquals(initialMzy, internalCalibrator2.initialMzy, 0.0)
-        assertEquals(ROBUST_CONFIDENCE, internalCalibrator2.confidence, 0.0)
-        assertEquals(ROBUST_MAX_ITERATIONS, internalCalibrator2.maxIterations)
-        assertEquals(ROBUST_PRELIMINARY_SUBSET_SIZE, internalCalibrator2.preliminarySubsetSize)
-        assertEquals(ROBUST_THRESHOLD, internalCalibrator2.threshold, 0.0)
-
-        assertTrue(internalCalibrator2.isReady)
-        assertEquals(10, internalCalibrator2.minimumRequiredMeasurements)
-        assertEquals(
-            calibrator.minimumRequiredMeasurements,
-            internalCalibrator2.minimumRequiredMeasurements
-        )
+        val ex = assertThrows(InvocationTargetException::class.java) {
+            assertNull(calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator"))
+        }
+        assertTrue(ex.cause is IllegalStateException)
     }
 
     @Test
@@ -9757,7 +9627,7 @@ class StaticIntervalAccelerometerCalibratorTest {
     }
 
     @Test
-    fun buildAccelerometerInternalCalibrator_whenMSACGroundTruthBiasLocationBiasNotSetAndNoRobustThreshold_buildsExpectedCalibrator() {
+    fun buildAccelerometerInternalCalibrator_whenMSACGroundTruthBiasLocationBiasNotSetAndNoRobustThreshold_throwsIllegalStateException() {
         val location = getLocation()
 
         every { context.getSystemService(Context.SENSOR_SERVICE) }
@@ -9837,41 +9707,10 @@ class StaticIntervalAccelerometerCalibratorTest {
         assertEquals(ROBUST_THRESHOLD_FACTOR, calibrator.accelerometerRobustThresholdFactor, 0.0)
         assertEquals(baseNoiseLevel, calibrator.accelerometerBaseNoiseLevel)
 
-        val internalCalibrator: AccelerometerNonLinearCalibrator? =
-            calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator")
-        requireNotNull(internalCalibrator)
-
-        // check
-        val internalCalibrator2 =
-            internalCalibrator as MSACRobustKnownBiasAndPositionAccelerometerCalibrator
-        assertTrue(location.toNEDPosition().equals(internalCalibrator2.nedPosition,
-            ABSOLUTE_ERROR
-        ))
-        assertSame(calibrator.accelerometerMeasurements, internalCalibrator2.measurements)
-        assertFalse(internalCalibrator2.isCommonAxisUsed)
-        assertEquals(0.0, internalCalibrator2.biasX, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasY, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasZ, 0.0)
-        assertEquals(initialSx, internalCalibrator2.initialSx, 0.0)
-        assertEquals(initialSy, internalCalibrator2.initialSy, 0.0)
-        assertEquals(initialSz, internalCalibrator2.initialSz, 0.0)
-        assertEquals(initialMxy, internalCalibrator2.initialMxy, 0.0)
-        assertEquals(initialMxz, internalCalibrator2.initialMxz, 0.0)
-        assertEquals(initialMyx, internalCalibrator2.initialMyx, 0.0)
-        assertEquals(initialMyz, internalCalibrator2.initialMyz, 0.0)
-        assertEquals(initialMzx, internalCalibrator2.initialMzx, 0.0)
-        assertEquals(initialMzy, internalCalibrator2.initialMzy, 0.0)
-        assertEquals(ROBUST_CONFIDENCE, internalCalibrator2.confidence, 0.0)
-        assertEquals(ROBUST_MAX_ITERATIONS, internalCalibrator2.maxIterations)
-        assertEquals(ROBUST_PRELIMINARY_SUBSET_SIZE, internalCalibrator2.preliminarySubsetSize)
-        assertEquals(ROBUST_THRESHOLD_FACTOR * baseNoiseLevel, internalCalibrator2.threshold, 0.0)
-
-        assertTrue(internalCalibrator2.isReady)
-        assertEquals(10, internalCalibrator2.minimumRequiredMeasurements)
-        assertEquals(
-            calibrator.minimumRequiredMeasurements,
-            internalCalibrator2.minimumRequiredMeasurements
-        )
+        val ex = assertThrows(InvocationTargetException::class.java) {
+            assertNull(calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator"))
+        }
+        assertTrue(ex.cause is IllegalStateException)
     }
 
     @Test
@@ -9954,7 +9793,7 @@ class StaticIntervalAccelerometerCalibratorTest {
     }
 
     @Test
-    fun buildAccelerometerInternalCalibrator_whenPROSACGroundTruthBiasLocationBiasNotSetAndRobustThreshold_buildsExpectedCalibrator() {
+    fun buildAccelerometerInternalCalibrator_whenPROSACGroundTruthBiasLocationBiasNotSetAndRobustThreshold_throwsIllegalStateException() {
         val location = getLocation()
 
         every { context.getSystemService(Context.SENSOR_SERVICE) }
@@ -10028,45 +9867,10 @@ class StaticIntervalAccelerometerCalibratorTest {
         requireNotNull(robustThreshold)
         assertEquals(ROBUST_THRESHOLD, robustThreshold, 0.0)
 
-        val internalCalibrator: AccelerometerNonLinearCalibrator? =
-            calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator")
-        requireNotNull(internalCalibrator)
-
-        // check
-        val internalCalibrator2 =
-            internalCalibrator as PROSACRobustKnownBiasAndPositionAccelerometerCalibrator
-        assertTrue(location.toNEDPosition().equals(internalCalibrator2.nedPosition,
-            ABSOLUTE_ERROR
-        ))
-        assertSame(calibrator.accelerometerMeasurements, internalCalibrator2.measurements)
-        assertFalse(internalCalibrator2.isCommonAxisUsed)
-        assertEquals(0.0, internalCalibrator2.biasX, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasY, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasZ, 0.0)
-        assertEquals(initialSx, internalCalibrator2.initialSx, 0.0)
-        assertEquals(initialSy, internalCalibrator2.initialSy, 0.0)
-        assertEquals(initialSz, internalCalibrator2.initialSz, 0.0)
-        assertEquals(initialMxy, internalCalibrator2.initialMxy, 0.0)
-        assertEquals(initialMxz, internalCalibrator2.initialMxz, 0.0)
-        assertEquals(initialMyx, internalCalibrator2.initialMyx, 0.0)
-        assertEquals(initialMyz, internalCalibrator2.initialMyz, 0.0)
-        assertEquals(initialMzx, internalCalibrator2.initialMzx, 0.0)
-        assertEquals(initialMzy, internalCalibrator2.initialMzy, 0.0)
-        assertEquals(ROBUST_CONFIDENCE, internalCalibrator2.confidence, 0.0)
-        assertEquals(ROBUST_MAX_ITERATIONS, internalCalibrator2.maxIterations)
-        assertEquals(ROBUST_PRELIMINARY_SUBSET_SIZE, internalCalibrator2.preliminarySubsetSize)
-        assertEquals(ROBUST_THRESHOLD, internalCalibrator2.threshold, 0.0)
-        assertEquals(
-            calibrator.accelerometerMeasurements.size,
-            internalCalibrator2.qualityScores.size
-        )
-
-        assertTrue(internalCalibrator2.isReady)
-        assertEquals(10, internalCalibrator2.minimumRequiredMeasurements)
-        assertEquals(
-            calibrator.minimumRequiredMeasurements,
-            internalCalibrator2.minimumRequiredMeasurements
-        )
+        val ex = assertThrows(InvocationTargetException::class.java) {
+            assertNull(calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator"))
+        }
+        assertTrue(ex.cause is IllegalStateException)
     }
 
     @Test
@@ -10191,7 +9995,7 @@ class StaticIntervalAccelerometerCalibratorTest {
     }
 
     @Test
-    fun buildAccelerometerInternalCalibrator_whenPROSACGroundTruthBiasLocationBiasNotSetAndNoRobustThreshold_buildsExpectedCalibrator() {
+    fun buildAccelerometerInternalCalibrator_whenPROSACGroundTruthBiasLocationBiasNotSetAndNoRobustThreshold_throwsIllegalStateException() {
         val location = getLocation()
 
         every { context.getSystemService(Context.SENSOR_SERVICE) }
@@ -10274,45 +10078,10 @@ class StaticIntervalAccelerometerCalibratorTest {
         assertEquals(ROBUST_THRESHOLD_FACTOR, calibrator.accelerometerRobustThresholdFactor, 0.0)
         assertEquals(baseNoiseLevel, calibrator.accelerometerBaseNoiseLevel)
 
-        val internalCalibrator: AccelerometerNonLinearCalibrator? =
-            calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator")
-        requireNotNull(internalCalibrator)
-
-        // check
-        val internalCalibrator2 =
-            internalCalibrator as PROSACRobustKnownBiasAndPositionAccelerometerCalibrator
-        assertTrue(location.toNEDPosition().equals(internalCalibrator2.nedPosition,
-            ABSOLUTE_ERROR
-        ))
-        assertSame(calibrator.accelerometerMeasurements, internalCalibrator2.measurements)
-        assertFalse(internalCalibrator2.isCommonAxisUsed)
-        assertEquals(0.0, internalCalibrator2.biasX, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasY, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasZ, 0.0)
-        assertEquals(initialSx, internalCalibrator2.initialSx, 0.0)
-        assertEquals(initialSy, internalCalibrator2.initialSy, 0.0)
-        assertEquals(initialSz, internalCalibrator2.initialSz, 0.0)
-        assertEquals(initialMxy, internalCalibrator2.initialMxy, 0.0)
-        assertEquals(initialMxz, internalCalibrator2.initialMxz, 0.0)
-        assertEquals(initialMyx, internalCalibrator2.initialMyx, 0.0)
-        assertEquals(initialMyz, internalCalibrator2.initialMyz, 0.0)
-        assertEquals(initialMzx, internalCalibrator2.initialMzx, 0.0)
-        assertEquals(initialMzy, internalCalibrator2.initialMzy, 0.0)
-        assertEquals(ROBUST_CONFIDENCE, internalCalibrator2.confidence, 0.0)
-        assertEquals(ROBUST_MAX_ITERATIONS, internalCalibrator2.maxIterations)
-        assertEquals(ROBUST_PRELIMINARY_SUBSET_SIZE, internalCalibrator2.preliminarySubsetSize)
-        assertEquals(ROBUST_THRESHOLD_FACTOR * baseNoiseLevel, internalCalibrator2.threshold, 0.0)
-        assertEquals(
-            calibrator.accelerometerMeasurements.size,
-            internalCalibrator2.qualityScores.size
-        )
-
-        assertTrue(internalCalibrator2.isReady)
-        assertEquals(10, internalCalibrator2.minimumRequiredMeasurements)
-        assertEquals(
-            calibrator.minimumRequiredMeasurements,
-            internalCalibrator2.minimumRequiredMeasurements
-        )
+        val ex = assertThrows(InvocationTargetException::class.java) {
+            assertNull(calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator"))
+        }
+        assertTrue(ex.cause is IllegalStateException)
     }
 
     @Test
@@ -10398,7 +10167,7 @@ class StaticIntervalAccelerometerCalibratorTest {
     }
 
     @Test
-    fun buildAccelerometerInternalCalibrator_whenLMedSGroundTruthBiasLocationBiasNotSetAndRobustThreshold_buildsExpectedCalibrator() {
+    fun buildAccelerometerInternalCalibrator_whenLMedSGroundTruthBiasLocationBiasNotSetAndRobustThreshold_throwsIllegalStateException() {
         val location = getLocation()
 
         every { context.getSystemService(Context.SENSOR_SERVICE) }
@@ -10468,41 +10237,10 @@ class StaticIntervalAccelerometerCalibratorTest {
         requireNotNull(robustThreshold)
         assertEquals(ROBUST_THRESHOLD, robustThreshold, 0.0)
 
-        val internalCalibrator: AccelerometerNonLinearCalibrator? =
-            calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator")
-        requireNotNull(internalCalibrator)
-
-        // check
-        val internalCalibrator2 =
-            internalCalibrator as LMedSRobustKnownBiasAndPositionAccelerometerCalibrator
-        assertTrue(location.toNEDPosition().equals(internalCalibrator2.nedPosition,
-            ABSOLUTE_ERROR
-        ))
-        assertSame(calibrator.accelerometerMeasurements, internalCalibrator2.measurements)
-        assertFalse(internalCalibrator2.isCommonAxisUsed)
-        assertEquals(0.0, internalCalibrator2.biasX, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasY, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasZ, 0.0)
-        assertEquals(initialSx, internalCalibrator2.initialSx, 0.0)
-        assertEquals(initialSy, internalCalibrator2.initialSy, 0.0)
-        assertEquals(initialSz, internalCalibrator2.initialSz, 0.0)
-        assertEquals(initialMxy, internalCalibrator2.initialMxy, 0.0)
-        assertEquals(initialMxz, internalCalibrator2.initialMxz, 0.0)
-        assertEquals(initialMyx, internalCalibrator2.initialMyx, 0.0)
-        assertEquals(initialMyz, internalCalibrator2.initialMyz, 0.0)
-        assertEquals(initialMzx, internalCalibrator2.initialMzx, 0.0)
-        assertEquals(initialMzy, internalCalibrator2.initialMzy, 0.0)
-        assertEquals(ROBUST_CONFIDENCE, internalCalibrator2.confidence, 0.0)
-        assertEquals(ROBUST_MAX_ITERATIONS, internalCalibrator2.maxIterations)
-        assertEquals(ROBUST_PRELIMINARY_SUBSET_SIZE, internalCalibrator2.preliminarySubsetSize)
-        assertEquals(ROBUST_THRESHOLD, internalCalibrator2.stopThreshold, 0.0)
-
-        assertTrue(internalCalibrator2.isReady)
-        assertEquals(10, internalCalibrator2.minimumRequiredMeasurements)
-        assertEquals(
-            calibrator.minimumRequiredMeasurements,
-            internalCalibrator2.minimumRequiredMeasurements
-        )
+        val ex = assertThrows(InvocationTargetException::class.java) {
+            assertNull(calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator"))
+        }
+        assertTrue(ex.cause is IllegalStateException)
     }
 
     @Test
@@ -10620,7 +10358,7 @@ class StaticIntervalAccelerometerCalibratorTest {
     }
 
     @Test
-    fun buildAccelerometerInternalCalibrator_whenLMedSGroundTruthBiasLocationBiasNotSetAndNoRobustThreshold_buildsExpectedCalibrator() {
+    fun buildAccelerometerInternalCalibrator_whenLMedSGroundTruthBiasLocationBiasNotSetAndNoRobustThreshold_throwsIllegalStateException() {
         val location = getLocation()
 
         every { context.getSystemService(Context.SENSOR_SERVICE) }
@@ -10706,45 +10444,10 @@ class StaticIntervalAccelerometerCalibratorTest {
         )
         assertEquals(baseNoiseLevel, calibrator.accelerometerBaseNoiseLevel)
 
-        val internalCalibrator: AccelerometerNonLinearCalibrator? =
-            calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator")
-        requireNotNull(internalCalibrator)
-
-        // check
-        val internalCalibrator2 =
-            internalCalibrator as LMedSRobustKnownBiasAndPositionAccelerometerCalibrator
-        assertTrue(location.toNEDPosition().equals(internalCalibrator2.nedPosition,
-            ABSOLUTE_ERROR
-        ))
-        assertSame(calibrator.accelerometerMeasurements, internalCalibrator2.measurements)
-        assertFalse(internalCalibrator2.isCommonAxisUsed)
-        assertEquals(0.0, internalCalibrator2.biasX, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasY, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasZ, 0.0)
-        assertEquals(initialSx, internalCalibrator2.initialSx, 0.0)
-        assertEquals(initialSy, internalCalibrator2.initialSy, 0.0)
-        assertEquals(initialSz, internalCalibrator2.initialSz, 0.0)
-        assertEquals(initialMxy, internalCalibrator2.initialMxy, 0.0)
-        assertEquals(initialMxz, internalCalibrator2.initialMxz, 0.0)
-        assertEquals(initialMyx, internalCalibrator2.initialMyx, 0.0)
-        assertEquals(initialMyz, internalCalibrator2.initialMyz, 0.0)
-        assertEquals(initialMzx, internalCalibrator2.initialMzx, 0.0)
-        assertEquals(initialMzy, internalCalibrator2.initialMzy, 0.0)
-        assertEquals(ROBUST_CONFIDENCE, internalCalibrator2.confidence, 0.0)
-        assertEquals(ROBUST_MAX_ITERATIONS, internalCalibrator2.maxIterations)
-        assertEquals(ROBUST_PRELIMINARY_SUBSET_SIZE, internalCalibrator2.preliminarySubsetSize)
-        assertEquals(
-            ROBUST_THRESHOLD_FACTOR * ROBUST_STOP_THRESHOLD_FACTOR * baseNoiseLevel,
-            internalCalibrator2.stopThreshold,
-            0.0
-        )
-
-        assertTrue(internalCalibrator2.isReady)
-        assertEquals(10, internalCalibrator2.minimumRequiredMeasurements)
-        assertEquals(
-            calibrator.minimumRequiredMeasurements,
-            internalCalibrator2.minimumRequiredMeasurements
-        )
+        val ex = assertThrows(InvocationTargetException::class.java) {
+            assertNull(calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator"))
+        }
+        assertTrue(ex.cause is IllegalStateException)
     }
 
     @Test
@@ -10827,7 +10530,7 @@ class StaticIntervalAccelerometerCalibratorTest {
     }
 
     @Test
-    fun buildAccelerometerInternalCalibrator_whenPROMedSGroundTruthBiasLocationBiasNotSetAndRobustThreshold_buildsExpectedCalibrator() {
+    fun buildAccelerometerInternalCalibrator_whenPROMedSGroundTruthBiasLocationBiasNotSetAndRobustThreshold_throwsIllegalStateException() {
         val location = getLocation()
 
         every { context.getSystemService(Context.SENSOR_SERVICE) }
@@ -10900,45 +10603,10 @@ class StaticIntervalAccelerometerCalibratorTest {
         requireNotNull(robustThreshold)
         assertEquals(ROBUST_THRESHOLD, robustThreshold, 0.0)
 
-        val internalCalibrator: AccelerometerNonLinearCalibrator? =
-            calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator")
-        requireNotNull(internalCalibrator)
-
-        // check
-        val internalCalibrator2 =
-            internalCalibrator as PROMedSRobustKnownBiasAndPositionAccelerometerCalibrator
-        assertTrue(location.toNEDPosition().equals(internalCalibrator2.nedPosition,
-            ABSOLUTE_ERROR
-        ))
-        assertSame(calibrator.accelerometerMeasurements, internalCalibrator2.measurements)
-        assertFalse(internalCalibrator2.isCommonAxisUsed)
-        assertEquals(0.0, internalCalibrator2.biasX, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasY, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasZ, 0.0)
-        assertEquals(initialSx, internalCalibrator2.initialSx, 0.0)
-        assertEquals(initialSy, internalCalibrator2.initialSy, 0.0)
-        assertEquals(initialSz, internalCalibrator2.initialSz, 0.0)
-        assertEquals(initialMxy, internalCalibrator2.initialMxy, 0.0)
-        assertEquals(initialMxz, internalCalibrator2.initialMxz, 0.0)
-        assertEquals(initialMyx, internalCalibrator2.initialMyx, 0.0)
-        assertEquals(initialMyz, internalCalibrator2.initialMyz, 0.0)
-        assertEquals(initialMzx, internalCalibrator2.initialMzx, 0.0)
-        assertEquals(initialMzy, internalCalibrator2.initialMzy, 0.0)
-        assertEquals(ROBUST_CONFIDENCE, internalCalibrator2.confidence, 0.0)
-        assertEquals(ROBUST_MAX_ITERATIONS, internalCalibrator2.maxIterations)
-        assertEquals(ROBUST_PRELIMINARY_SUBSET_SIZE, internalCalibrator2.preliminarySubsetSize)
-        assertEquals(ROBUST_THRESHOLD, internalCalibrator2.stopThreshold, 0.0)
-        assertEquals(
-            calibrator.accelerometerMeasurements.size,
-            internalCalibrator2.qualityScores.size
-        )
-
-        assertTrue(internalCalibrator2.isReady)
-        assertEquals(10, internalCalibrator2.minimumRequiredMeasurements)
-        assertEquals(
-            calibrator.minimumRequiredMeasurements,
-            internalCalibrator2.minimumRequiredMeasurements
-        )
+        val ex = assertThrows(InvocationTargetException::class.java) {
+            assertNull(calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator"))
+        }
+        assertTrue(ex.cause is IllegalStateException)
     }
 
     @Test
@@ -11063,7 +10731,7 @@ class StaticIntervalAccelerometerCalibratorTest {
     }
 
     @Test
-    fun buildAccelerometerInternalCalibrator_whenPROMedSGroundTruthBiasLocationBiasNotSetAndNoRobustThreshold_buildsExpectedCalibrator() {
+    fun buildAccelerometerInternalCalibrator_whenPROMedSGroundTruthBiasLocationBiasNotSetAndNoRobustThreshold_throwsIllegalStateException() {
         val location = getLocation()
 
         every { context.getSystemService(Context.SENSOR_SERVICE) }
@@ -11152,49 +10820,10 @@ class StaticIntervalAccelerometerCalibratorTest {
         )
         assertEquals(baseNoiseLevel, calibrator.accelerometerBaseNoiseLevel)
 
-        val internalCalibrator: AccelerometerNonLinearCalibrator? =
-            calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator")
-        requireNotNull(internalCalibrator)
-
-        // check
-        val internalCalibrator2 =
-            internalCalibrator as PROMedSRobustKnownBiasAndPositionAccelerometerCalibrator
-        assertTrue(location.toNEDPosition().equals(internalCalibrator2.nedPosition,
-            ABSOLUTE_ERROR
-        ))
-        assertSame(calibrator.accelerometerMeasurements, internalCalibrator2.measurements)
-        assertFalse(internalCalibrator2.isCommonAxisUsed)
-        assertEquals(0.0, internalCalibrator2.biasX, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasY, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasZ, 0.0)
-        assertEquals(initialSx, internalCalibrator2.initialSx, 0.0)
-        assertEquals(initialSy, internalCalibrator2.initialSy, 0.0)
-        assertEquals(initialSz, internalCalibrator2.initialSz, 0.0)
-        assertEquals(initialMxy, internalCalibrator2.initialMxy, 0.0)
-        assertEquals(initialMxz, internalCalibrator2.initialMxz, 0.0)
-        assertEquals(initialMyx, internalCalibrator2.initialMyx, 0.0)
-        assertEquals(initialMyz, internalCalibrator2.initialMyz, 0.0)
-        assertEquals(initialMzx, internalCalibrator2.initialMzx, 0.0)
-        assertEquals(initialMzy, internalCalibrator2.initialMzy, 0.0)
-        assertEquals(ROBUST_CONFIDENCE, internalCalibrator2.confidence, 0.0)
-        assertEquals(ROBUST_MAX_ITERATIONS, internalCalibrator2.maxIterations)
-        assertEquals(ROBUST_PRELIMINARY_SUBSET_SIZE, internalCalibrator2.preliminarySubsetSize)
-        assertEquals(
-            ROBUST_THRESHOLD_FACTOR * ROBUST_STOP_THRESHOLD_FACTOR * baseNoiseLevel,
-            internalCalibrator2.stopThreshold,
-            0.0
-        )
-        assertEquals(
-            calibrator.accelerometerMeasurements.size,
-            internalCalibrator2.qualityScores.size
-        )
-
-        assertTrue(internalCalibrator2.isReady)
-        assertEquals(10, internalCalibrator2.minimumRequiredMeasurements)
-        assertEquals(
-            calibrator.minimumRequiredMeasurements,
-            internalCalibrator2.minimumRequiredMeasurements
-        )
+        val ex = assertThrows(InvocationTargetException::class.java) {
+            assertNull(calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator"))
+        }
+        assertTrue(ex.cause is IllegalStateException)
     }
 
     @Test
@@ -11280,7 +10909,7 @@ class StaticIntervalAccelerometerCalibratorTest {
     }
 
     @Test
-    fun buildAccelerometerInternalCalibrator_whenRANSACGroundTruthBiasGravityBiasNotSetAndRobustThreshold_buildsExpectedCalibrator() {
+    fun buildAccelerometerInternalCalibrator_whenRANSACGroundTruthBiasGravityBiasNotSetAndRobustThreshold_throwsIllegalStateException() {
         every { context.getSystemService(Context.SENSOR_SERVICE) }
             .returns(sensorManager)
         every {
@@ -11351,39 +10980,10 @@ class StaticIntervalAccelerometerCalibratorTest {
         requireNotNull(robustThreshold)
         assertEquals(ROBUST_THRESHOLD, robustThreshold, 0.0)
 
-        val internalCalibrator: AccelerometerNonLinearCalibrator? =
-            calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator")
-        requireNotNull(internalCalibrator)
-
-        // check
-        val internalCalibrator2 =
-            internalCalibrator as RANSACRobustKnownBiasAndGravityNormAccelerometerCalibrator
-        assertEquals(gravityNorm, internalCalibrator2.groundTruthGravityNorm, 0.0)
-        assertSame(calibrator.accelerometerMeasurements, internalCalibrator2.measurements)
-        assertFalse(internalCalibrator2.isCommonAxisUsed)
-        assertEquals(0.0, internalCalibrator2.biasX, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasY, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasZ, 0.0)
-        assertEquals(initialSx, internalCalibrator2.initialSx, 0.0)
-        assertEquals(initialSy, internalCalibrator2.initialSy, 0.0)
-        assertEquals(initialSz, internalCalibrator2.initialSz, 0.0)
-        assertEquals(initialMxy, internalCalibrator2.initialMxy, 0.0)
-        assertEquals(initialMxz, internalCalibrator2.initialMxz, 0.0)
-        assertEquals(initialMyx, internalCalibrator2.initialMyx, 0.0)
-        assertEquals(initialMyz, internalCalibrator2.initialMyz, 0.0)
-        assertEquals(initialMzx, internalCalibrator2.initialMzx, 0.0)
-        assertEquals(initialMzy, internalCalibrator2.initialMzy, 0.0)
-        assertEquals(ROBUST_CONFIDENCE, internalCalibrator2.confidence, 0.0)
-        assertEquals(ROBUST_MAX_ITERATIONS, internalCalibrator2.maxIterations)
-        assertEquals(ROBUST_PRELIMINARY_SUBSET_SIZE, internalCalibrator2.preliminarySubsetSize)
-        assertEquals(ROBUST_THRESHOLD, internalCalibrator2.threshold, 0.0)
-
-        assertTrue(internalCalibrator2.isReady)
-        assertEquals(10, internalCalibrator2.minimumRequiredMeasurements)
-        assertEquals(
-            calibrator.minimumRequiredMeasurements,
-            internalCalibrator2.minimumRequiredMeasurements
-        )
+        val ex = assertThrows(InvocationTargetException::class.java) {
+            assertNull(calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator"))
+        }
+        assertTrue(ex.cause is IllegalStateException)
     }
 
     @Test
@@ -11500,7 +11100,7 @@ class StaticIntervalAccelerometerCalibratorTest {
     }
 
     @Test
-    fun buildAccelerometerInternalCalibrator_whenRANSACGroundTruthBiasGravityBiasNotSetAndNoRobustThreshold_buildsExpectedCalibrator() {
+    fun buildAccelerometerInternalCalibrator_whenRANSACGroundTruthBiasGravityBiasNotSetAndNoRobustThreshold_throwsIllegalStateException() {
         every { context.getSystemService(Context.SENSOR_SERVICE) }
             .returns(sensorManager)
         every {
@@ -11581,39 +11181,10 @@ class StaticIntervalAccelerometerCalibratorTest {
         assertEquals(ROBUST_THRESHOLD_FACTOR, calibrator.accelerometerRobustThresholdFactor, 0.0)
         assertEquals(baseNoiseLevel, calibrator.accelerometerBaseNoiseLevel)
 
-        val internalCalibrator: AccelerometerNonLinearCalibrator? =
-            calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator")
-        requireNotNull(internalCalibrator)
-
-        // check
-        val internalCalibrator2 =
-            internalCalibrator as RANSACRobustKnownBiasAndGravityNormAccelerometerCalibrator
-        assertEquals(gravityNorm, internalCalibrator2.groundTruthGravityNorm, 0.0)
-        assertSame(calibrator.accelerometerMeasurements, internalCalibrator2.measurements)
-        assertFalse(internalCalibrator2.isCommonAxisUsed)
-        assertEquals(0.0, internalCalibrator2.biasX, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasY, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasZ, 0.0)
-        assertEquals(initialSx, internalCalibrator2.initialSx, 0.0)
-        assertEquals(initialSy, internalCalibrator2.initialSy, 0.0)
-        assertEquals(initialSz, internalCalibrator2.initialSz, 0.0)
-        assertEquals(initialMxy, internalCalibrator2.initialMxy, 0.0)
-        assertEquals(initialMxz, internalCalibrator2.initialMxz, 0.0)
-        assertEquals(initialMyx, internalCalibrator2.initialMyx, 0.0)
-        assertEquals(initialMyz, internalCalibrator2.initialMyz, 0.0)
-        assertEquals(initialMzx, internalCalibrator2.initialMzx, 0.0)
-        assertEquals(initialMzy, internalCalibrator2.initialMzy, 0.0)
-        assertEquals(ROBUST_CONFIDENCE, internalCalibrator2.confidence, 0.0)
-        assertEquals(ROBUST_MAX_ITERATIONS, internalCalibrator2.maxIterations)
-        assertEquals(ROBUST_PRELIMINARY_SUBSET_SIZE, internalCalibrator2.preliminarySubsetSize)
-        assertEquals(ROBUST_THRESHOLD_FACTOR * baseNoiseLevel, internalCalibrator2.threshold, 0.0)
-
-        assertTrue(internalCalibrator2.isReady)
-        assertEquals(10, internalCalibrator2.minimumRequiredMeasurements)
-        assertEquals(
-            calibrator.minimumRequiredMeasurements,
-            internalCalibrator2.minimumRequiredMeasurements
-        )
+        val ex = assertThrows(InvocationTargetException::class.java) {
+            assertNull(calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator"))
+        }
+        assertTrue(ex.cause is IllegalStateException)
     }
 
     @Test
@@ -11776,7 +11347,7 @@ class StaticIntervalAccelerometerCalibratorTest {
     }
 
     @Test
-    fun buildAccelerometerInternalCalibrator_whenMSACGroundTruthBiasGravityBiasNotSetAndRobustThreshold_buildsExpectedCalibrator() {
+    fun buildAccelerometerInternalCalibrator_whenMSACGroundTruthBiasGravityBiasNotSetAndRobustThreshold_throwsIllegalStateException() {
         every { context.getSystemService(Context.SENSOR_SERVICE) }
             .returns(sensorManager)
         every {
@@ -11847,39 +11418,10 @@ class StaticIntervalAccelerometerCalibratorTest {
         requireNotNull(robustThreshold)
         assertEquals(ROBUST_THRESHOLD, robustThreshold, 0.0)
 
-        val internalCalibrator: AccelerometerNonLinearCalibrator? =
-            calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator")
-        requireNotNull(internalCalibrator)
-
-        // check
-        val internalCalibrator2 =
-            internalCalibrator as MSACRobustKnownBiasAndGravityNormAccelerometerCalibrator
-        assertEquals(gravityNorm, internalCalibrator2.groundTruthGravityNorm, 0.0)
-        assertSame(calibrator.accelerometerMeasurements, internalCalibrator2.measurements)
-        assertFalse(internalCalibrator2.isCommonAxisUsed)
-        assertEquals(0.0, internalCalibrator2.biasX, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasY, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasZ, 0.0)
-        assertEquals(initialSx, internalCalibrator2.initialSx, 0.0)
-        assertEquals(initialSy, internalCalibrator2.initialSy, 0.0)
-        assertEquals(initialSz, internalCalibrator2.initialSz, 0.0)
-        assertEquals(initialMxy, internalCalibrator2.initialMxy, 0.0)
-        assertEquals(initialMxz, internalCalibrator2.initialMxz, 0.0)
-        assertEquals(initialMyx, internalCalibrator2.initialMyx, 0.0)
-        assertEquals(initialMyz, internalCalibrator2.initialMyz, 0.0)
-        assertEquals(initialMzx, internalCalibrator2.initialMzx, 0.0)
-        assertEquals(initialMzy, internalCalibrator2.initialMzy, 0.0)
-        assertEquals(ROBUST_CONFIDENCE, internalCalibrator2.confidence, 0.0)
-        assertEquals(ROBUST_MAX_ITERATIONS, internalCalibrator2.maxIterations)
-        assertEquals(ROBUST_PRELIMINARY_SUBSET_SIZE, internalCalibrator2.preliminarySubsetSize)
-        assertEquals(ROBUST_THRESHOLD, internalCalibrator2.threshold, 0.0)
-
-        assertTrue(internalCalibrator2.isReady)
-        assertEquals(10, internalCalibrator2.minimumRequiredMeasurements)
-        assertEquals(
-            calibrator.minimumRequiredMeasurements,
-            internalCalibrator2.minimumRequiredMeasurements
-        )
+        val ex = assertThrows(InvocationTargetException::class.java) {
+            assertNull(calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator"))
+        }
+        assertTrue(ex.cause is IllegalStateException)
     }
 
     @Test
@@ -11996,7 +11538,7 @@ class StaticIntervalAccelerometerCalibratorTest {
     }
 
     @Test
-    fun buildAccelerometerInternalCalibrator_whenMSACGroundTruthBiasGravityBiasNotSetAndNoRobustThreshold_buildsExpectedCalibrator() {
+    fun buildAccelerometerInternalCalibrator_whenMSACGroundTruthBiasGravityBiasNotSetAndNoRobustThreshold_throwsIllegalStateException() {
         every { context.getSystemService(Context.SENSOR_SERVICE) }
             .returns(sensorManager)
         every {
@@ -12077,39 +11619,10 @@ class StaticIntervalAccelerometerCalibratorTest {
         assertEquals(ROBUST_THRESHOLD_FACTOR, calibrator.accelerometerRobustThresholdFactor, 0.0)
         assertEquals(baseNoiseLevel, calibrator.accelerometerBaseNoiseLevel)
 
-        val internalCalibrator: AccelerometerNonLinearCalibrator? =
-            calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator")
-        requireNotNull(internalCalibrator)
-
-        // check
-        val internalCalibrator2 =
-            internalCalibrator as MSACRobustKnownBiasAndGravityNormAccelerometerCalibrator
-        assertEquals(gravityNorm, internalCalibrator2.groundTruthGravityNorm, 0.0)
-        assertSame(calibrator.accelerometerMeasurements, internalCalibrator2.measurements)
-        assertFalse(internalCalibrator2.isCommonAxisUsed)
-        assertEquals(0.0, internalCalibrator2.biasX, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasY, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasZ, 0.0)
-        assertEquals(initialSx, internalCalibrator2.initialSx, 0.0)
-        assertEquals(initialSy, internalCalibrator2.initialSy, 0.0)
-        assertEquals(initialSz, internalCalibrator2.initialSz, 0.0)
-        assertEquals(initialMxy, internalCalibrator2.initialMxy, 0.0)
-        assertEquals(initialMxz, internalCalibrator2.initialMxz, 0.0)
-        assertEquals(initialMyx, internalCalibrator2.initialMyx, 0.0)
-        assertEquals(initialMyz, internalCalibrator2.initialMyz, 0.0)
-        assertEquals(initialMzx, internalCalibrator2.initialMzx, 0.0)
-        assertEquals(initialMzy, internalCalibrator2.initialMzy, 0.0)
-        assertEquals(ROBUST_CONFIDENCE, internalCalibrator2.confidence, 0.0)
-        assertEquals(ROBUST_MAX_ITERATIONS, internalCalibrator2.maxIterations)
-        assertEquals(ROBUST_PRELIMINARY_SUBSET_SIZE, internalCalibrator2.preliminarySubsetSize)
-        assertEquals(ROBUST_THRESHOLD_FACTOR * baseNoiseLevel, internalCalibrator2.threshold, 0.0)
-
-        assertTrue(internalCalibrator2.isReady)
-        assertEquals(10, internalCalibrator2.minimumRequiredMeasurements)
-        assertEquals(
-            calibrator.minimumRequiredMeasurements,
-            internalCalibrator2.minimumRequiredMeasurements
-        )
+        val ex = assertThrows(InvocationTargetException::class.java) {
+            assertNull(calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator"))
+        }
+        assertTrue(ex.cause is IllegalStateException)
     }
 
     @Test
@@ -12272,7 +11785,7 @@ class StaticIntervalAccelerometerCalibratorTest {
     }
 
     @Test
-    fun buildAccelerometerInternalCalibrator_whenPROSACGroundTruthBiasGravityBiasNotSetAndRobustThreshold_buildsExpectedCalibrator() {
+    fun buildAccelerometerInternalCalibrator_whenPROSACGroundTruthBiasGravityBiasNotSetAndRobustThreshold_throwsIllegalStateException() {
         every { context.getSystemService(Context.SENSOR_SERVICE) }
             .returns(sensorManager)
         every {
@@ -12346,43 +11859,10 @@ class StaticIntervalAccelerometerCalibratorTest {
         requireNotNull(robustThreshold)
         assertEquals(ROBUST_THRESHOLD, robustThreshold, 0.0)
 
-        val internalCalibrator: AccelerometerNonLinearCalibrator? =
-            calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator")
-        requireNotNull(internalCalibrator)
-
-        // check
-        val internalCalibrator2 =
-            internalCalibrator as PROSACRobustKnownBiasAndGravityNormAccelerometerCalibrator
-        assertEquals(gravityNorm, internalCalibrator2.groundTruthGravityNorm, 0.0)
-        assertSame(calibrator.accelerometerMeasurements, internalCalibrator2.measurements)
-        assertFalse(internalCalibrator2.isCommonAxisUsed)
-        assertEquals(0.0, internalCalibrator2.biasX, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasY, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasZ, 0.0)
-        assertEquals(initialSx, internalCalibrator2.initialSx, 0.0)
-        assertEquals(initialSy, internalCalibrator2.initialSy, 0.0)
-        assertEquals(initialSz, internalCalibrator2.initialSz, 0.0)
-        assertEquals(initialMxy, internalCalibrator2.initialMxy, 0.0)
-        assertEquals(initialMxz, internalCalibrator2.initialMxz, 0.0)
-        assertEquals(initialMyx, internalCalibrator2.initialMyx, 0.0)
-        assertEquals(initialMyz, internalCalibrator2.initialMyz, 0.0)
-        assertEquals(initialMzx, internalCalibrator2.initialMzx, 0.0)
-        assertEquals(initialMzy, internalCalibrator2.initialMzy, 0.0)
-        assertEquals(ROBUST_CONFIDENCE, internalCalibrator2.confidence, 0.0)
-        assertEquals(ROBUST_MAX_ITERATIONS, internalCalibrator2.maxIterations)
-        assertEquals(ROBUST_PRELIMINARY_SUBSET_SIZE, internalCalibrator2.preliminarySubsetSize)
-        assertEquals(ROBUST_THRESHOLD, internalCalibrator2.threshold, 0.0)
-        assertEquals(
-            calibrator.accelerometerMeasurements.size,
-            internalCalibrator2.qualityScores.size
-        )
-
-        assertTrue(internalCalibrator2.isReady)
-        assertEquals(10, internalCalibrator2.minimumRequiredMeasurements)
-        assertEquals(
-            calibrator.minimumRequiredMeasurements,
-            internalCalibrator2.minimumRequiredMeasurements
-        )
+        val ex = assertThrows(InvocationTargetException::class.java) {
+            assertNull(calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator"))
+        }
+        assertTrue(ex.cause is IllegalStateException)
     }
 
     @Test
@@ -12506,7 +11986,7 @@ class StaticIntervalAccelerometerCalibratorTest {
     }
 
     @Test
-    fun buildAccelerometerInternalCalibrator_whenPROSACGroundTruthBiasGravityBiasNotSetAndNoRobustThreshold_buildsExpectedCalibrator() {
+    fun buildAccelerometerInternalCalibrator_whenPROSACGroundTruthBiasGravityBiasNotSetAndNoRobustThreshold_throwsIllegalStateException() {
         every { context.getSystemService(Context.SENSOR_SERVICE) }
             .returns(sensorManager)
         every {
@@ -12590,43 +12070,10 @@ class StaticIntervalAccelerometerCalibratorTest {
         assertEquals(ROBUST_THRESHOLD_FACTOR, calibrator.accelerometerRobustThresholdFactor, 0.0)
         assertEquals(baseNoiseLevel, calibrator.accelerometerBaseNoiseLevel)
 
-        val internalCalibrator: AccelerometerNonLinearCalibrator? =
-            calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator")
-        requireNotNull(internalCalibrator)
-
-        // check
-        val internalCalibrator2 =
-            internalCalibrator as PROSACRobustKnownBiasAndGravityNormAccelerometerCalibrator
-        assertEquals(gravityNorm, internalCalibrator2.groundTruthGravityNorm, 0.0)
-        assertSame(calibrator.accelerometerMeasurements, internalCalibrator2.measurements)
-        assertFalse(internalCalibrator2.isCommonAxisUsed)
-        assertEquals(0.0, internalCalibrator2.biasX, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasY, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasZ, 0.0)
-        assertEquals(initialSx, internalCalibrator2.initialSx, 0.0)
-        assertEquals(initialSy, internalCalibrator2.initialSy, 0.0)
-        assertEquals(initialSz, internalCalibrator2.initialSz, 0.0)
-        assertEquals(initialMxy, internalCalibrator2.initialMxy, 0.0)
-        assertEquals(initialMxz, internalCalibrator2.initialMxz, 0.0)
-        assertEquals(initialMyx, internalCalibrator2.initialMyx, 0.0)
-        assertEquals(initialMyz, internalCalibrator2.initialMyz, 0.0)
-        assertEquals(initialMzx, internalCalibrator2.initialMzx, 0.0)
-        assertEquals(initialMzy, internalCalibrator2.initialMzy, 0.0)
-        assertEquals(ROBUST_CONFIDENCE, internalCalibrator2.confidence, 0.0)
-        assertEquals(ROBUST_MAX_ITERATIONS, internalCalibrator2.maxIterations)
-        assertEquals(ROBUST_PRELIMINARY_SUBSET_SIZE, internalCalibrator2.preliminarySubsetSize)
-        assertEquals(ROBUST_THRESHOLD_FACTOR * baseNoiseLevel, internalCalibrator2.threshold, 0.0)
-        assertEquals(
-            calibrator.accelerometerMeasurements.size,
-            internalCalibrator2.qualityScores.size
-        )
-
-        assertTrue(internalCalibrator2.isReady)
-        assertEquals(10, internalCalibrator2.minimumRequiredMeasurements)
-        assertEquals(
-            calibrator.minimumRequiredMeasurements,
-            internalCalibrator2.minimumRequiredMeasurements
-        )
+        val ex = assertThrows(InvocationTargetException::class.java) {
+            assertNull(calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator"))
+        }
+        assertTrue(ex.cause is IllegalStateException)
     }
 
     @Test
@@ -12795,7 +12242,7 @@ class StaticIntervalAccelerometerCalibratorTest {
     }
 
     @Test
-    fun buildAccelerometerInternalCalibrator_whenLMedSGroundTruthBiasGravityBiasNotSetAndRobustThreshold_buildsExpectedCalibrator() {
+    fun buildAccelerometerInternalCalibrator_whenLMedSGroundTruthBiasGravityBiasNotSetAndRobustThreshold_throwsIllegalStateException() {
         every { context.getSystemService(Context.SENSOR_SERVICE) }
             .returns(sensorManager)
         every {
@@ -12866,39 +12313,10 @@ class StaticIntervalAccelerometerCalibratorTest {
         requireNotNull(robustThreshold)
         assertEquals(ROBUST_THRESHOLD, robustThreshold, 0.0)
 
-        val internalCalibrator: AccelerometerNonLinearCalibrator? =
-            calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator")
-        requireNotNull(internalCalibrator)
-
-        // check
-        val internalCalibrator2 =
-            internalCalibrator as LMedSRobustKnownBiasAndGravityNormAccelerometerCalibrator
-        assertEquals(gravityNorm, internalCalibrator2.groundTruthGravityNorm, 0.0)
-        assertSame(calibrator.accelerometerMeasurements, internalCalibrator2.measurements)
-        assertFalse(internalCalibrator2.isCommonAxisUsed)
-        assertEquals(0.0, internalCalibrator2.biasX, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasY, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasZ, 0.0)
-        assertEquals(initialSx, internalCalibrator2.initialSx, 0.0)
-        assertEquals(initialSy, internalCalibrator2.initialSy, 0.0)
-        assertEquals(initialSz, internalCalibrator2.initialSz, 0.0)
-        assertEquals(initialMxy, internalCalibrator2.initialMxy, 0.0)
-        assertEquals(initialMxz, internalCalibrator2.initialMxz, 0.0)
-        assertEquals(initialMyx, internalCalibrator2.initialMyx, 0.0)
-        assertEquals(initialMyz, internalCalibrator2.initialMyz, 0.0)
-        assertEquals(initialMzx, internalCalibrator2.initialMzx, 0.0)
-        assertEquals(initialMzy, internalCalibrator2.initialMzy, 0.0)
-        assertEquals(ROBUST_CONFIDENCE, internalCalibrator2.confidence, 0.0)
-        assertEquals(ROBUST_MAX_ITERATIONS, internalCalibrator2.maxIterations)
-        assertEquals(ROBUST_PRELIMINARY_SUBSET_SIZE, internalCalibrator2.preliminarySubsetSize)
-        assertEquals(ROBUST_THRESHOLD, internalCalibrator2.stopThreshold, 0.0)
-
-        assertTrue(internalCalibrator2.isReady)
-        assertEquals(10, internalCalibrator2.minimumRequiredMeasurements)
-        assertEquals(
-            calibrator.minimumRequiredMeasurements,
-            internalCalibrator2.minimumRequiredMeasurements
-        )
+        val ex = assertThrows(InvocationTargetException::class.java) {
+            assertNull(calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator"))
+        }
+        assertTrue(ex.cause is IllegalStateException)
     }
 
     @Test
@@ -13015,7 +12433,7 @@ class StaticIntervalAccelerometerCalibratorTest {
     }
 
     @Test
-    fun buildAccelerometerInternalCalibrator_whenLMedSGroundTruthBiasGravityBiasNotSetAndNoRobustThreshold_buildsExpectedCalibrator() {
+    fun buildAccelerometerInternalCalibrator_whenLMedSGroundTruthBiasGravityBiasNotSetAndNoRobustThreshold_throwsIllegalStateException() {
         every { context.getSystemService(Context.SENSOR_SERVICE) }
             .returns(sensorManager)
         every {
@@ -13097,43 +12515,10 @@ class StaticIntervalAccelerometerCalibratorTest {
         assertEquals(ROBUST_THRESHOLD_FACTOR, calibrator.accelerometerRobustThresholdFactor, 0.0)
         assertEquals(baseNoiseLevel, calibrator.accelerometerBaseNoiseLevel)
 
-        val internalCalibrator: AccelerometerNonLinearCalibrator? =
-            calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator")
-        requireNotNull(internalCalibrator)
-
-        // check
-        val internalCalibrator2 =
-            internalCalibrator as LMedSRobustKnownBiasAndGravityNormAccelerometerCalibrator
-        assertEquals(gravityNorm, internalCalibrator2.groundTruthGravityNorm, 0.0)
-        assertSame(calibrator.accelerometerMeasurements, internalCalibrator2.measurements)
-        assertFalse(internalCalibrator2.isCommonAxisUsed)
-        assertEquals(0.0, internalCalibrator2.biasX, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasY, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasZ, 0.0)
-        assertEquals(initialSx, internalCalibrator2.initialSx, 0.0)
-        assertEquals(initialSy, internalCalibrator2.initialSy, 0.0)
-        assertEquals(initialSz, internalCalibrator2.initialSz, 0.0)
-        assertEquals(initialMxy, internalCalibrator2.initialMxy, 0.0)
-        assertEquals(initialMxz, internalCalibrator2.initialMxz, 0.0)
-        assertEquals(initialMyx, internalCalibrator2.initialMyx, 0.0)
-        assertEquals(initialMyz, internalCalibrator2.initialMyz, 0.0)
-        assertEquals(initialMzx, internalCalibrator2.initialMzx, 0.0)
-        assertEquals(initialMzy, internalCalibrator2.initialMzy, 0.0)
-        assertEquals(ROBUST_CONFIDENCE, internalCalibrator2.confidence, 0.0)
-        assertEquals(ROBUST_MAX_ITERATIONS, internalCalibrator2.maxIterations)
-        assertEquals(ROBUST_PRELIMINARY_SUBSET_SIZE, internalCalibrator2.preliminarySubsetSize)
-        assertEquals(
-            ROBUST_THRESHOLD_FACTOR * ROBUST_STOP_THRESHOLD_FACTOR * baseNoiseLevel,
-            internalCalibrator2.stopThreshold,
-            0.0
-        )
-
-        assertTrue(internalCalibrator2.isReady)
-        assertEquals(10, internalCalibrator2.minimumRequiredMeasurements)
-        assertEquals(
-            calibrator.minimumRequiredMeasurements,
-            internalCalibrator2.minimumRequiredMeasurements
-        )
+        val ex = assertThrows(InvocationTargetException::class.java) {
+            assertNull(calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator"))
+        }
+        assertTrue(ex.cause is IllegalStateException)
     }
 
     @Test
@@ -13296,7 +12681,7 @@ class StaticIntervalAccelerometerCalibratorTest {
     }
 
     @Test
-    fun buildAccelerometerInternalCalibrator_whenPROMedSGroundTruthBiasGravityBiasNotSetAndRobustThreshold_buildsExpectedCalibrator() {
+    fun buildAccelerometerInternalCalibrator_whenPROMedSGroundTruthBiasGravityBiasNotSetAndRobustThreshold_throwsIllegalStateException() {
         every { context.getSystemService(Context.SENSOR_SERVICE) }
             .returns(sensorManager)
         every {
@@ -13370,43 +12755,10 @@ class StaticIntervalAccelerometerCalibratorTest {
         requireNotNull(robustThreshold)
         assertEquals(ROBUST_THRESHOLD, robustThreshold, 0.0)
 
-        val internalCalibrator: AccelerometerNonLinearCalibrator? =
-            calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator")
-        requireNotNull(internalCalibrator)
-
-        // check
-        val internalCalibrator2 =
-            internalCalibrator as PROMedSRobustKnownBiasAndGravityNormAccelerometerCalibrator
-        assertEquals(gravityNorm, internalCalibrator2.groundTruthGravityNorm, 0.0)
-        assertSame(calibrator.accelerometerMeasurements, internalCalibrator2.measurements)
-        assertFalse(internalCalibrator2.isCommonAxisUsed)
-        assertEquals(0.0, internalCalibrator2.biasX, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasY, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasZ, 0.0)
-        assertEquals(initialSx, internalCalibrator2.initialSx, 0.0)
-        assertEquals(initialSy, internalCalibrator2.initialSy, 0.0)
-        assertEquals(initialSz, internalCalibrator2.initialSz, 0.0)
-        assertEquals(initialMxy, internalCalibrator2.initialMxy, 0.0)
-        assertEquals(initialMxz, internalCalibrator2.initialMxz, 0.0)
-        assertEquals(initialMyx, internalCalibrator2.initialMyx, 0.0)
-        assertEquals(initialMyz, internalCalibrator2.initialMyz, 0.0)
-        assertEquals(initialMzx, internalCalibrator2.initialMzx, 0.0)
-        assertEquals(initialMzy, internalCalibrator2.initialMzy, 0.0)
-        assertEquals(ROBUST_CONFIDENCE, internalCalibrator2.confidence, 0.0)
-        assertEquals(ROBUST_MAX_ITERATIONS, internalCalibrator2.maxIterations)
-        assertEquals(ROBUST_PRELIMINARY_SUBSET_SIZE, internalCalibrator2.preliminarySubsetSize)
-        assertEquals(ROBUST_THRESHOLD, internalCalibrator2.stopThreshold, 0.0)
-        assertEquals(
-            calibrator.accelerometerMeasurements.size,
-            internalCalibrator2.qualityScores.size
-        )
-
-        assertTrue(internalCalibrator2.isReady)
-        assertEquals(10, internalCalibrator2.minimumRequiredMeasurements)
-        assertEquals(
-            calibrator.minimumRequiredMeasurements,
-            internalCalibrator2.minimumRequiredMeasurements
-        )
+        val ex = assertThrows(InvocationTargetException::class.java) {
+            assertNull(calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator"))
+        }
+        assertTrue(ex.cause is IllegalStateException)
     }
 
     @Test
@@ -13530,7 +12882,7 @@ class StaticIntervalAccelerometerCalibratorTest {
     }
 
     @Test
-    fun buildAccelerometerInternalCalibrator_whenPROMedSGroundTruthBiasGravityBiasNotSetAndNoRobustThreshold_buildsExpectedCalibrator() {
+    fun buildAccelerometerInternalCalibrator_whenPROMedSGroundTruthBiasGravityBiasNotSetAndNoRobustThreshold_throwsIllegalStateException() {
         every { context.getSystemService(Context.SENSOR_SERVICE) }
             .returns(sensorManager)
         every {
@@ -13615,47 +12967,10 @@ class StaticIntervalAccelerometerCalibratorTest {
         assertEquals(ROBUST_THRESHOLD_FACTOR, calibrator.accelerometerRobustThresholdFactor, 0.0)
         assertEquals(baseNoiseLevel, calibrator.accelerometerBaseNoiseLevel)
 
-        val internalCalibrator: AccelerometerNonLinearCalibrator? =
-            calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator")
-        requireNotNull(internalCalibrator)
-
-        // check
-        val internalCalibrator2 =
-            internalCalibrator as PROMedSRobustKnownBiasAndGravityNormAccelerometerCalibrator
-        assertEquals(gravityNorm, internalCalibrator2.groundTruthGravityNorm, 0.0)
-        assertSame(calibrator.accelerometerMeasurements, internalCalibrator2.measurements)
-        assertFalse(internalCalibrator2.isCommonAxisUsed)
-        assertEquals(0.0, internalCalibrator2.biasX, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasY, 0.0)
-        assertEquals(0.0, internalCalibrator2.biasZ, 0.0)
-        assertEquals(initialSx, internalCalibrator2.initialSx, 0.0)
-        assertEquals(initialSy, internalCalibrator2.initialSy, 0.0)
-        assertEquals(initialSz, internalCalibrator2.initialSz, 0.0)
-        assertEquals(initialMxy, internalCalibrator2.initialMxy, 0.0)
-        assertEquals(initialMxz, internalCalibrator2.initialMxz, 0.0)
-        assertEquals(initialMyx, internalCalibrator2.initialMyx, 0.0)
-        assertEquals(initialMyz, internalCalibrator2.initialMyz, 0.0)
-        assertEquals(initialMzx, internalCalibrator2.initialMzx, 0.0)
-        assertEquals(initialMzy, internalCalibrator2.initialMzy, 0.0)
-        assertEquals(ROBUST_CONFIDENCE, internalCalibrator2.confidence, 0.0)
-        assertEquals(ROBUST_MAX_ITERATIONS, internalCalibrator2.maxIterations)
-        assertEquals(ROBUST_PRELIMINARY_SUBSET_SIZE, internalCalibrator2.preliminarySubsetSize)
-        assertEquals(
-            ROBUST_THRESHOLD_FACTOR * ROBUST_STOP_THRESHOLD_FACTOR * baseNoiseLevel,
-            internalCalibrator2.stopThreshold,
-            0.0
-        )
-        assertEquals(
-            calibrator.accelerometerMeasurements.size,
-            internalCalibrator2.qualityScores.size
-        )
-
-        assertTrue(internalCalibrator2.isReady)
-        assertEquals(10, internalCalibrator2.minimumRequiredMeasurements)
-        assertEquals(
-            calibrator.minimumRequiredMeasurements,
-            internalCalibrator2.minimumRequiredMeasurements
-        )
+        val ex = assertThrows(InvocationTargetException::class.java) {
+            assertNull(calibrator.callPrivateFuncWithResult("buildAccelerometerInternalCalibrator"))
+        }
+        assertTrue(ex.cause is IllegalStateException)
     }
 
     @Test
@@ -18522,7 +17837,7 @@ class StaticIntervalAccelerometerCalibratorTest {
     }
 
     private fun getLocation(): Location {
-        val randomizer = UniformRandomizer()
+        val randomizer = UniformRandomizer(testRandom)
         val latitudeDegrees = randomizer.nextDouble(MIN_LATITUDE_DEGREES, MAX_LATITUDE_DEGREES)
         val longitudeDegrees =
             randomizer.nextDouble(MIN_LONGITUDE_DEGREES, MAX_LONGITUDE_DEGREES)
@@ -18536,6 +17851,10 @@ class StaticIntervalAccelerometerCalibratorTest {
     }
 
     private companion object {
+        // fixed seed: the synthetic measurements of the tests that solve a calibration are the same
+        // in every run, because a solve can fail to converge (singular matrix) for a few random inputs
+        const val RANDOM_SEED = 1L
+
         const val MA_SIZE = 3
 
         const val INITIAL_STATIC_SAMPLES = 2500

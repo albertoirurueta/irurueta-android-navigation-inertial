@@ -27,11 +27,18 @@ import com.irurueta.android.navigation.inertial.collectors.measurements.SensorAc
  * Manages and collects gravity sensor measurements.
  * This collector does not have an internal buffer.
  *
+ * Each sensor event is converted into a single reused measurement instance and notified as
+ * it arrives, on the background thread owned by the collector (or, when [listenerHandler] is
+ * set, a copy is posted to that handler). Values are delivered as reported by Android: in
+ * the ENU-based device frame, with the bias fields of uncalibrated sensor types when the
+ * sensor has them. Threading and lifecycle are those of [SensorCollector].
+ *
  * @property context Android context.
  * @property sensorDelay Delay of sensor between samples.
  * @property accuracyChangedListener listener to notify changes in accuracy.
  * @property measurementListener listener to notify new measurements. It must be noticed that
  * measurements notification might be delayed.
+ * @see "Sensor collectors" page (sensor-collectors.adoc) of the documentation site.
  */
 class GravitySensorCollector (
     context: Context,
@@ -85,6 +92,6 @@ class GravitySensorCollector (
         }
 
         val sensorAccuracy = SensorAccuracy.from(accuracy)
-        accuracyChangedListener?.onAccuracyChanged(this, sensorAccuracy)
+        notifyAccuracyChanged(sensorAccuracy)
     }
 }

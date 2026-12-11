@@ -34,7 +34,30 @@ import com.irurueta.units.AccelerationUnit
  * gyroscope would be needed.
  * When device is placed vertically (pitch values close to 90 degrees), this estimator might become
  * unreliable. If device is expected to be in this orientation, avoid using this estimator and use
- * [AccurateLevelingEstimator] instead.
+ * a complementary attitude estimator (which also uses the gyroscope) instead.
+ *
+ * How it works: the gravity direction in the body frame is taken either from the accelerometer,
+ * low-pass filtered with [accelerometerAveragingFilter] to remove the linear acceleration of the
+ * device, or from the Android gravity sensor, which is already filtered by the platform. Roll
+ * and pitch then follow from the components of that vector `(gx, gy, gz)` in NED body axes
+ * (Groves eq. 5.101):
+ * ```
+ * roll = atan2(-gy, -gz)
+ * pitch = atan(gx / sqrt(gy² + gz²))
+ * ```
+ * and the attitude is the quaternion of the Euler angles (roll, pitch, 0): yaw is set to zero,
+ * not estimated. Only the direction of the vector matters, not its norm.
+ *
+ * Limits: the equations hold at rest. A linear acceleration `a` is read as a tilt of about
+ * `atan(a / g)` while it lasts, the accelerometer path lags a rotation by the time constant of
+ * the filter, and a horizontal accelerometer bias is indistinguishable from tilt.
+ *
+ * Threading: estimators are driven by sensor collectors, which deliver events on their own
+ * background thread, so listeners are notified on that thread and not on the main thread. Marshal
+ * to the UI thread when updating views. Listeners and the running flag are safe to replace from
+ * other threads, but live-tunable setters of the underlying processors (gains, noise values,
+ * filters, ...) are not synchronised against the processor and take effect on a best effort
+ * basis.
  *
  * @property context Android context.
  * @property sensorDelay Delay of accelerometer or gravity sensor between samples.
@@ -53,10 +76,13 @@ import com.irurueta.units.AccelerationUnit
  * @property adjustGravityNorm indicates whether gravity norm must be adjusted to either Earth
  * standard norm, or norm at provided location. If no location is provided, this should only be
  * enabled when device is close to sea level.
+ * @see "Attitude estimators" page (attitude-estimators.adoc) of the documentation site.
+ * @see "Leveling and geomagnetic attitude" page (leveling.adoc) of the documentation site.
+ * @see "Conventions" page (conventions.adoc) of the documentation site.
  */
 class LevelingEstimator(
     context: Context,
-    sensorDelay: SensorDelay = SensorDelay.FASTEST,
+    sensorDelay: SensorDelay = SensorDelay.GAME,
     useAccelerometer: Boolean = true,
     accelerometerSensorType: AccelerometerSensorType = AccelerometerSensorType.ACCELEROMETER_UNCALIBRATED,
     accelerometerAveragingFilter: AveragingFilter<AccelerationUnit, Acceleration, AccelerationTriad> = LowPassAveragingFilter(),

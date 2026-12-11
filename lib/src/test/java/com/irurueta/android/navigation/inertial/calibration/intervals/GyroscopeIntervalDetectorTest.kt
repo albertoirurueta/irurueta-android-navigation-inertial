@@ -50,6 +50,7 @@ import io.mockk.verify
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
+import kotlin.math.sqrt
 
 class GyroscopeIntervalDetectorTest {
 
@@ -152,7 +153,7 @@ class GyroscopeIntervalDetectorTest {
         val baseNoiseLevelAbsoluteThreshold1 =
             detector.baseNoiseLevelAbsoluteThresholdAsMeasurement
         assertEquals(
-            detector.baseNoiseLevelAbsoluteThreshold,
+            sqrt(detector.baseNoiseLevelAbsoluteThreshold),
             baseNoiseLevelAbsoluteThreshold1.value.toDouble(),
             0.0
         )
@@ -463,7 +464,7 @@ class GyroscopeIntervalDetectorTest {
         val baseNoiseLevelAbsoluteThreshold1 =
             detector.baseNoiseLevelAbsoluteThresholdAsMeasurement
         assertEquals(
-            detector.baseNoiseLevelAbsoluteThreshold,
+            sqrt(detector.baseNoiseLevelAbsoluteThreshold),
             baseNoiseLevelAbsoluteThreshold1.value.toDouble(),
             0.0
         )
@@ -1028,7 +1029,7 @@ class GyroscopeIntervalDetectorTest {
         val baseNoiseLevelAbsoluteThreshold1 =
             detector.baseNoiseLevelAbsoluteThresholdAsMeasurement
         assertEquals(
-            TriadStaticIntervalDetector.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD,
+            sqrt(TriadStaticIntervalDetector.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD),
             baseNoiseLevelAbsoluteThreshold1.value.toDouble(),
             0.0
         )
@@ -2779,9 +2780,9 @@ class GyroscopeIntervalDetectorTest {
         val slot = slot<AngularSpeedTriad>()
         verify { internalDetector.process(capture(slot)) }
         val triad = slot.captured
-        assertEquals(wy.toDouble() + by.toDouble(), triad.valueX, 0.0)
-        assertEquals(wx.toDouble() + bx.toDouble(), triad.valueY, 0.0)
-        assertEquals(-wz.toDouble() - bz.toDouble(), triad.valueZ, 0.0)
+        assertEquals(wy.toDouble(), triad.valueX, 0.0)
+        assertEquals(wx.toDouble(), triad.valueY, 0.0)
+        assertEquals(-wz.toDouble(), triad.valueZ, 0.0)
 
         assertEquals(1, detector.numberOfProcessedMeasurements)
     }
@@ -2840,9 +2841,9 @@ class GyroscopeIntervalDetectorTest {
         val slot = slot<AngularSpeedTriad>()
         verify { internalDetector.process(capture(slot)) }
         val triad = slot.captured
-        assertEquals(wy.toDouble() + by.toDouble(), triad.valueX, 0.0)
-        assertEquals(wx.toDouble() + bx.toDouble(), triad.valueY, 0.0)
-        assertEquals(-wz.toDouble() - bz.toDouble(), triad.valueZ, 0.0)
+        assertEquals(wy.toDouble(), triad.valueX, 0.0)
+        assertEquals(wx.toDouble(), triad.valueY, 0.0)
+        assertEquals(-wz.toDouble(), triad.valueZ, 0.0)
 
         assertEquals(2, detector.numberOfProcessedMeasurements)
     }
@@ -2902,9 +2903,9 @@ class GyroscopeIntervalDetectorTest {
         val slot = slot<AngularSpeedTriad>()
         verify { internalDetector.process(capture(slot)) }
         val triad = slot.captured
-        assertEquals(wy.toDouble() + by.toDouble(), triad.valueX, 0.0)
-        assertEquals(wx.toDouble() + bx.toDouble(), triad.valueY, 0.0)
-        assertEquals(-wz.toDouble() - bz.toDouble(), triad.valueZ, 0.0)
+        assertEquals(wy.toDouble(), triad.valueX, 0.0)
+        assertEquals(wx.toDouble(), triad.valueY, 0.0)
+        assertEquals(-wz.toDouble(), triad.valueZ, 0.0)
 
         assertEquals(1, detector.numberOfProcessedMeasurements)
         verify(exactly = 1) { internalDetector.timeInterval = averageTimeInterval }

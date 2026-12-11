@@ -23,7 +23,9 @@ import com.irurueta.navigation.inertial.calibration.AccelerationTriad
 import java.util.Objects
 
 /**
- * Accelerometer sensor measurement.
+ * Accelerometer sensor measurement holding the specific force sensed by the accelerometer, i.e.
+ * the linear acceleration of the device minus gravity, expressed in device coordinates. At rest
+ * it reads the reaction to gravity rather than zero.
  *
  * @property ax acceleration on device x-axis expressed in meters per squared second (m/s^2)
  * and in ENU coordinates system.
@@ -49,6 +51,9 @@ import java.util.Objects
  * @property accuracy sensor accuracy.
  * @property sensorType accelerometer sensor type.
  * @property sensorCoordinateSystem coordinate system in which sensor measurements are expressed.
+ * @see "Sensor collectors" page (sensor-collectors.adoc, section "Measurements and converters") of
+ * the documentation site.
+ * @see "Conventions" page (conventions.adoc) of the documentation site.
  */
 class AccelerometerSensorMeasurement(
     var ax: Float = 0.0f,
@@ -105,7 +110,8 @@ class AccelerometerSensorMeasurement(
      * Converts this measurement to North-East-Down (NED) coordinates system.
      *
      * @param result instance where converted measurement will be stored.
-     * @throws IllegalArgumentException if current coordinate system is not supported.
+     * @throws IllegalArgumentException if this measurement is not expressed in ENU coordinates
+     * system. Use [toNed] to obtain a copy instead when it is already converted.
      */
     @Throws(IllegalArgumentException::class)
     override fun toNedOrThrow(result: AccelerometerSensorMeasurement) {
@@ -113,10 +119,11 @@ class AccelerometerSensorMeasurement(
     }
 
     /**
-     * Converts this measurement to East-North-Up (ENU) coordinates system.
+     * Converts this measurement to North-East-Down (NED) coordinates system.
      *
      * @return a new instance containing converted measurement.
-     * @throws IllegalArgumentException if current coordinate system is not supported.
+     * @throws IllegalArgumentException if this measurement is not expressed in ENU coordinates
+     * system. Use [toNed] to obtain a copy instead when it is already converted.
      */
     @Throws(IllegalArgumentException::class)
     override fun toNedOrThrow(): AccelerometerSensorMeasurement {
@@ -127,7 +134,8 @@ class AccelerometerSensorMeasurement(
      * Converts this measurement to East-North-Up (ENU) coordinates system.
      *
      * @param result instance where converted measurement will be stored.
-     * @throws IllegalArgumentException if current coordinate system is not supported.
+     * @throws IllegalArgumentException if this measurement is not expressed in NED coordinates
+     * system. Use [toEnu] to obtain a copy instead when it is already converted.
      */
     @Throws(IllegalArgumentException::class)
     override fun toEnuOrThrow(result: AccelerometerSensorMeasurement) {
@@ -138,7 +146,8 @@ class AccelerometerSensorMeasurement(
      * Converts this measurement to East-North-Up (ENU) coordinates system.
      *
      * @return a new instance containing converted measurement.
-     * @throws IllegalArgumentException if current coordinate system is not supported.
+     * @throws IllegalArgumentException if this measurement is not expressed in NED coordinates
+     * system. Use [toEnu] to obtain a copy instead when it is already converted.
      */
     @Throws(IllegalArgumentException::class)
     override fun toEnuOrThrow(): AccelerometerSensorMeasurement {
@@ -198,8 +207,8 @@ class AccelerometerSensorMeasurement(
     /**
      * Converts this measurement into a triad and stores the result in the provided output
      * instance.
-     * Conversion keeps into account any available sensor bias data, and preserves coordinates
-     * system.
+     * Conversion keeps into account any available sensor bias data (bias is subtracted, since
+     * uncalibrated = calibrated + bias), and preserves coordinates system.
      *
      * @param result instance where result will be stored.
      */
@@ -209,8 +218,8 @@ class AccelerometerSensorMeasurement(
 
     /**
      * Converts this measurement into a triad and returns a new instance containing the result.
-     * Conversion keeps into account any available sensor bias data, and preserves coordinates
-     * system.
+     * Conversion keeps into account any available sensor bias data (bias is subtracted, since
+     * uncalibrated = calibrated + bias), and preserves coordinates system.
      *
      * @return a new instance containing converted measurement.
      */
@@ -219,8 +228,29 @@ class AccelerometerSensorMeasurement(
     }
 
     /**
+     * Converts this measurement into a triad without compensating bias and stores the result in
+     * the provided output instance.
+     *
+     * @param result instance where result will be stored.
+     */
+    fun toRawTriad(result: AccelerationTriad) {
+        AccelerometerSensorMeasurementTriadConverter.convertRaw(this, result)
+    }
+
+    /**
+     * Converts this measurement into a triad without compensating bias and returns a new
+     * instance containing the result.
+     *
+     * @return a new instance containing raw converted measurement.
+     */
+    fun toRawTriad(): AccelerationTriad {
+        return AccelerometerSensorMeasurementTriadConverter.convertRaw(this)
+    }
+
+    /**
      * Converts this measurement into its norm value.
-     * Conversion takes into account any available sensor bias data.
+     * Conversion takes into account any available sensor bias data (bias is subtracted, since
+     * uncalibrated = calibrated + bias).
      *
      * @return norm value.
      */

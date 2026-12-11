@@ -1,9 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:tools="http://schemas.android.com/tools"
-    xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
-    <permission android:name="android.permission.ACCESS_FINE_LOCATION"
-        tools:ignore="ReservedSystemPermission" />
+    <!--
+        Permissions the app uses, declared here so that the app does not depend on the manifest
+        of the library being merged into it.
+        Location: optional, the 6DoF screen uses it to show the absolute position. The coarse
+        permission must be declared together with the fine one since Android 12.
+        High sampling rate: sensors are read with SensorDelay.FASTEST, above 200 Hz.
+    -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.HIGH_SAMPLING_RATE_SENSORS"
+        tools:ignore="HighSamplingRate" />
 
     <application
         android:allowBackup="true"
@@ -21,20 +30,15 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <activity android:name="com.irurueta.android.navigation.inertial.LevelingEstimatorActivity"/>
-        <activity android:name="com.irurueta.android.navigation.inertial.AccurateLevelingEstimatorActivity"/>
-        <activity android:name="com.irurueta.android.navigation.inertial.RelativeGyroscopeAttitudeEstimatorActivity"/>
-        <activity android:name="com.irurueta.android.navigation.inertial.AccurateRelativeGyroscopeAttitudeEstimatorActivity"/>
-        <activity android:name="com.irurueta.android.navigation.inertial.LeveledRelativeAttitudeEstimatorActivity"/>
-        <activity android:name="com.irurueta.android.navigation.inertial.GeomagneticAttitudeEstimatorActivity"/>
-        <activity android:name="com.irurueta.android.navigation.inertial.FusedGeomagneticAttitudeEstimatorActivity"/>
-        <activity android:name="com.irurueta.android.navigation.inertial.DoubleFusedGeomagneticAttitudeEstimatorActivity"/>
-        <activity android:name="com.irurueta.android.navigation.inertial.PoseEstimatorActivity"/>
-        <activity android:name="com.irurueta.android.navigation.inertial.LocalPoseEstimatorActivity"/>
-        <activity android:name="com.irurueta.android.navigation.inertial.RelativePoseEstimatorActivity"/>
-        <activity android:name="com.irurueta.android.navigation.inertial.AttitudeEstimatorActivity"/>
-        <activity android:name="com.irurueta.android.navigation.inertial.KalmanRelativeAttitudeActivity"/>
-        <activity android:name="com.irurueta.android.navigation.inertial.KalmanAbsoluteAttitudeActivity"/>
+        <!-- locked: rotating the device must not recreate the screen and reset the pose -->
+        <activity
+            android:name="com.irurueta.android.navigation.inertial.LocalPoseEstimatorActivity"
+            android:theme="@style/Theme.Iruruetaandroidnavigationinertial.Pose"
+            android:screenOrientation="locked"
+            tools:ignore="DiscouragedApi,LockedOrientationActivity"/>
+        <activity android:name="com.irurueta.android.navigation.inertial.AttitudeActivity"/>
+        <activity android:name="com.irurueta.android.navigation.inertial.SensorRecorderActivity"/>
+        <activity android:name="com.irurueta.android.navigation.inertial.CalibrationExperimentActivity"/>
     </application>
 
 </manifest>

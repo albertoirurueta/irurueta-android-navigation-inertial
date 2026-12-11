@@ -16,6 +16,7 @@
 
 package com.irurueta.android.navigation.inertial.collectors.converters
 
+import com.irurueta.android.navigation.inertial.ENUtoNEDConverter
 import com.irurueta.android.navigation.inertial.collectors.measurements.AttitudeSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.SensorCoordinateSystem
 import com.irurueta.android.navigation.inertial.collectors.measurements.SensorMeasurementCoordinateSystemConverterRequirements
@@ -26,6 +27,16 @@ import com.irurueta.android.navigation.inertial.collectors.measurements.SensorMe
  * By default, sensor measurements are expressed in ENU (East-North-Up) coordinates system.
  * However, in some cases it might be required to convert them to NED (North-East-Down)
  * coordinates system.
+ *
+ * Unlike a vector, an attitude is converted on both sides, because both the device axes and the
+ * world axes change: `R' = C * R * C`, where `C` swaps x and y and negates z. For a quaternion
+ * `(a, b, c, d)` the result is `(-a, -c, -b, d)`. The conversion is delegated to
+ * [com.irurueta.android.navigation.inertial.ENUtoNEDConverter]; the heading accuracy, timestamp,
+ * accuracy and sensor type are copied unchanged.
+ *
+ * @see "Sensor collectors" page (sensor-collectors.adoc, section "Measurements and converters") of
+ * the documentation site.
+ * @see "Conventions" page (conventions.adoc) of the documentation site.
  */
 object AttitudeSensorMeasurementCoordinateSystemConverter :
     SensorMeasurementCoordinateSystemConverter<AttitudeSensorMeasurement> {
@@ -186,7 +197,7 @@ object AttitudeSensorMeasurementCoordinateSystemConverter :
         input: AttitudeSensorMeasurement,
         output: AttitudeSensorMeasurement
     ) {
-        QuaternionCoordinateSystemConverter.convert(input.attitude, output.attitude)
+        ENUtoNEDConverter.convert(input.attitude, output.attitude)
         output.timestamp = input.timestamp
         output.accuracy = input.accuracy
         output.headingAccuracy = input.headingAccuracy

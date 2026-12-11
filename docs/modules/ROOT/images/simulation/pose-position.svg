@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 400" width="760" height="400" role="img" aria-label="Local pose: maximum position error in 10 s, ideal sensors, complementary attitude">
+<rect width="760" height="400" fill="#fcfcfb"/>
+<text x="56" y="24" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#0b0b0b">Local pose: maximum position error in 10 s, ideal sensors, complementary attitude</text>
+<text x="56" y="42" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" fill="#6b6a63">Worst start attitude. With the true attitude every bar is below 0.2 mm: the error is the attitude source.</text>
+<rect x="56" y="56" width="10" height="10" rx="2" fill="#2a78d6"/>
+<text x="71" y="65" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" fill="#0b0b0b">Static</text>
+<rect x="128.6" y="56" width="10" height="10" rx="2" fill="#eb6834"/>
+<text x="143.6" y="65" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" fill="#0b0b0b">Translation and return</text>
+<rect x="306.79999999999995" y="56" width="10" height="10" rx="2" fill="#1baf7a"/>
+<text x="321.79999999999995" y="65" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" fill="#0b0b0b">Translation with rotation</text>
+<line x1="56" x2="744" y1="352" y2="352" stroke="#e3e2dc" stroke-width="1"/>
+<text x="48" y="356" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#6b6a63">0</text>
+<line x1="56" x2="744" y1="300" y2="300" stroke="#e3e2dc" stroke-width="1"/>
+<text x="48" y="304" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#6b6a63">1.00</text>
+<line x1="56" x2="744" y1="248" y2="248" stroke="#e3e2dc" stroke-width="1"/>
+<text x="48" y="252" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#6b6a63">2.00</text>
+<line x1="56" x2="744" y1="196" y2="196" stroke="#e3e2dc" stroke-width="1"/>
+<text x="48" y="200" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#6b6a63">3.00</text>
+<line x1="56" x2="744" y1="144" y2="144" stroke="#e3e2dc" stroke-width="1"/>
+<text x="48" y="148" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#6b6a63">4.00</text>
+<line x1="56" x2="744" y1="92" y2="92" stroke="#e3e2dc" stroke-width="1"/>
+<text x="48" y="96" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#6b6a63">5.00</text>
+<text x="12" y="82" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" fill="#6b6a63">meters</text>
+<path d="M125.66666666666667,352 V352 Q125.66666666666667,350 127.66666666666667,350 H151.66666666666669 Q153.66666666666669,350 153.66666666666669,352 V352 Z" fill="#2a78d6"><title>50 Hz · Static: 0.000 meters</title></path>
+<path d="M155.66666666666669,352 V253.36692399999998 Q155.66666666666669,249.36692399999998 159.66666666666669,249.36692399999998 H179.66666666666669 Q183.66666666666669,249.36692399999998 183.66666666666669,253.36692399999998 V352 Z" fill="#eb6834"><title>50 Hz · Translation and return: 1.97 meters</title></path>
+<path d="M185.66666666666669,352 V166.51631600000002 Q185.66666666666669,162.51631600000002 189.66666666666669,162.51631600000002 H209.66666666666669 Q213.66666666666669,162.51631600000002 213.66666666666669,166.51631600000002 V352 Z" fill="#1baf7a"><title>50 Hz · Translation with rotation: 3.64 meters</title></path>
+<text x="170.66666666666669" y="370" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#0b0b0b">50 Hz</text>
+<path d="M355.00000000000006,352 V352 Q355.00000000000006,350 357.00000000000006,350 H381.00000000000006 Q383.00000000000006,350 383.00000000000006,352 V352 Z" fill="#2a78d6"><title>200 Hz · Static: 0.000 meters</title></path>
+<path d="M385.00000000000006,352 V252.81827199999998 Q385.00000000000006,248.81827199999998 389.00000000000006,248.81827199999998 H409.00000000000006 Q413.00000000000006,248.81827199999998 413.00000000000006,252.81827199999998 V352 Z" fill="#eb6834"><title>200 Hz · Translation and return: 1.98 meters</title></path>
+<path d="M415.00000000000006,352 V165.00764 Q415.00000000000006,161.00764 419.00000000000006,161.00764 H439.00000000000006 Q443.00000000000006,161.00764 443.00000000000006,165.00764 V352 Z" fill="#1baf7a"><title>200 Hz · Translation with rotation: 3.67 meters</title></path>
+<text x="400.00000000000006" y="370" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#0b0b0b">200 Hz</text>
+<path d="M584.3333333333334,352 V352 Q584.3333333333334,350 586.3333333333334,350 H610.3333333333334 Q612.3333333333334,350 612.3333333333334,352 V352 Z" fill="#2a78d6"><title>500 Hz · Static: 0.000 meters</title></path>
+<path d="M614.3333333333334,352 V252.70792799999998 Q614.3333333333334,248.70792799999998 618.3333333333334,248.70792799999998 H638.3333333333334 Q642.3333333333334,248.70792799999998 642.3333333333334,252.70792799999998 V352 Z" fill="#eb6834"><title>500 Hz · Translation and return: 1.99 meters</title></path>
+<path d="M644.3333333333334,352 V164.70422 Q644.3333333333334,160.70422 648.3333333333334,160.70422 H668.3333333333334 Q672.3333333333334,160.70422 672.3333333333334,164.70422 V352 Z" fill="#1baf7a"><title>500 Hz · Translation with rotation: 3.68 meters</title></path>
+<text x="629.3333333333334" y="370" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#0b0b0b">500 Hz</text>
+<line x1="56" x2="744" y1="352" y2="352" stroke="#6b6a63" stroke-width="1"/>
+</svg>

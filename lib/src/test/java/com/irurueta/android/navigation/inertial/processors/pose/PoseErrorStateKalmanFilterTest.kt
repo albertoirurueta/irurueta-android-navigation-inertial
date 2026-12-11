@@ -1,0 +1,1178 @@
+/*
+ * Copyright (C) 2026 Alberto Irurueta Carro (alberto@irurueta.com)
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *         http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.irurueta.android.navigation.inertial.processors.pose
+
+import com.irurueta.algebra.Matrix
+import com.irurueta.android.navigation.inertial.simulation.ImuErrorModel
+import com.irurueta.android.navigation.inertial.simulation.SensorStreamSimulator
+import com.irurueta.android.navigation.inertial.simulation.Trajectories
+import com.irurueta.android.navigation.inertial.simulation.Trajectory
+import com.irurueta.geometry.Quaternion
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+/**
+ * Tests of [PoseErrorStateKalmanFilter].
+ *
+ * The convergence tests close the loop with a minimal strapdown mechanisation written here
+ * ([ClosedLoop]): the filter is not yet wired into `LocalPoseProcessor`. The streams come from
+ * [SensorStreamSimulator] with injected biases and noise, and the estimates are compared with the
+ * injected values on the axes a zero-velocity update can observe:
+ *
+ * - the accelerometer bias along the vertical (a horizontal accelerometer bias cannot be told
+ *   apart from a tilt error while the attitude is constant), and
+ * - the gyroscope bias about the two horizontal axes (heading and the gyroscope bias about the
+ *   vertical are weakly observable, Groves §15.3.2, and are not asserted).
+ */
+class PoseErrorStateKalmanFilterTest {
+
+    @Test
+    fun constructor_whenNoParameters_returnsDefaultValuesOfPoseFilterSettings() {
+        val filter = PoseErrorStateKalmanFilter()
+
+        // the filter has no defaults of its own: PoseFilterSettings is the single source
+        val settings = PoseFilterSettings()
+        assertEquals(settings.gyroscopeNoisePsd, filter.gyroscopeNoisePsd, 0.0)
+        assertEquals(settings.accelerometerNoisePsd, filter.accelerometerNoisePsd, 0.0)
+        assertEquals(settings.accelerometerBiasPsd, filter.accelerometerBiasPsd, 0.0)
+        assertEquals(settings.gyroscopeBiasPsd, filter.gyroscopeBiasPsd, 0.0)
+        assertEquals(
+            settings.initialAttitudeStandardDeviation,
+            filter.initialAttitudeStandardDeviation,
+            0.0
+        )
+        assertEquals(
+            settings.initialVelocityStandardDeviation,
+            filter.initialVelocityStandardDeviation,
+            0.0
+        )
+        assertEquals(
+            settings.initialPositionStandardDeviation,
+            filter.initialPositionStandardDeviation,
+            0.0
+        )
+        assertEquals(
+            settings.initialAccelerometerBiasStandardDeviation,
+            filter.initialAccelerometerBiasStandardDeviation,
+            0.0
+        )
+        assertEquals(
+            settings.initialGyroscopeBiasStandardDeviation,
+            filter.initialGyroscopeBiasStandardDeviation,
+            0.0
+        )
+        assertEquals(1.0e-7, filter.gyroscopeNoisePsd, 0.0)
+        assertEquals(1.0e-5, filter.accelerometerNoisePsd, 0.0)
+        assertEquals(1.0e-6, filter.accelerometerBiasPsd, 0.0)
+        assertEquals(1.0e-8, filter.gyroscopeBiasPsd, 0.0)
+        assertEquals(0.05, filter.initialAttitudeStandardDeviation, 0.0)
+        assertEquals(0.1, filter.initialVelocityStandardDeviation, 0.0)
+        assertEquals(0.01, filter.initialPositionStandardDeviation, 0.0)
+        assertEquals(0.1, filter.initialAccelerometerBiasStandardDeviation, 0.0)
+        assertEquals(0.01, filter.initialGyroscopeBiasStandardDeviation, 0.0)
+
+        assertEquals(15, PoseErrorStateKalmanFilter.STATE_SIZE)
+        assertEquals(0, PoseErrorStateKalmanFilter.ATTITUDE_INDEX)
+        assertEquals(3, PoseErrorStateKalmanFilter.VELOCITY_INDEX)
+        assertEquals(6, PoseErrorStateKalmanFilter.POSITION_INDEX)
+        assertEquals(9, PoseErrorStateKalmanFilter.ACCELEROMETER_BIAS_INDEX)
+        assertEquals(12, PoseErrorStateKalmanFilter.GYROSCOPE_BIAS_INDEX)
+        assertEquals(0.2, PoseErrorStateKalmanFilter.MAX_PROPAGATION_INTERVAL_SECONDS, 0.0)
+
+        assertInitialCovariance(filter, 0.05, 0.1, 0.01, 0.1, 0.01)
+    }
+
+    @Test
+    fun constructor_whenAllParameters_returnsExpectedValues() {
+        val filter = createFilter()
+
+        assertEquals(S_RG, filter.gyroscopeNoisePsd, 0.0)
+        assertEquals(S_RA, filter.accelerometerNoisePsd, 0.0)
+        assertEquals(S_BAD, filter.accelerometerBiasPsd, 0.0)
+        assertEquals(S_BGD, filter.gyroscopeBiasPsd, 0.0)
+        assertEquals(SD_ATTITUDE, filter.initialAttitudeStandardDeviation, 0.0)
+        assertEquals(SD_VELOCITY, filter.initialVelocityStandardDeviation, 0.0)
+        assertEquals(SD_POSITION, filter.initialPositionStandardDeviation, 0.0)
+        assertEquals(SD_ACCELEROMETER_BIAS, filter.initialAccelerometerBiasStandardDeviation, 0.0)
+        assertEquals(SD_GYROSCOPE_BIAS, filter.initialGyroscopeBiasStandardDeviation, 0.0)
+
+        assertInitialCovariance(
+            filter, SD_ATTITUDE, SD_VELOCITY, SD_POSITION, SD_ACCELEROMETER_BIAS, SD_GYROSCOPE_BIAS
+        )
+    }
+
+    @Test
+    fun constructor_whenInvalidParameter_throwsIllegalArgumentException() {
+        for (invalid in doubleArrayOf(-1.0, Double.NaN, Double.POSITIVE_INFINITY)) {
+            assertThrows(IllegalArgumentException::class.java) {
+                PoseErrorStateKalmanFilter(gyroscopeNoisePsd = invalid)
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                PoseErrorStateKalmanFilter(accelerometerNoisePsd = invalid)
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                PoseErrorStateKalmanFilter(accelerometerBiasPsd = invalid)
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                PoseErrorStateKalmanFilter(gyroscopeBiasPsd = invalid)
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                PoseErrorStateKalmanFilter(initialAttitudeStandardDeviation = invalid)
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                PoseErrorStateKalmanFilter(initialVelocityStandardDeviation = invalid)
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                PoseErrorStateKalmanFilter(initialPositionStandardDeviation = invalid)
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                PoseErrorStateKalmanFilter(initialAccelerometerBiasStandardDeviation = invalid)
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                PoseErrorStateKalmanFilter(initialGyroscopeBiasStandardDeviation = invalid)
+            }
+        }
+    }
+
+    @Test
+    fun properties_whenSet_returnExpectedValuesAndRejectInvalidOnes() {
+        val filter = PoseErrorStateKalmanFilter()
+
+        filter.gyroscopeNoisePsd = 1.0
+        filter.accelerometerNoisePsd = 2.0
+        filter.accelerometerBiasPsd = 3.0
+        filter.gyroscopeBiasPsd = 4.0
+        filter.initialAttitudeStandardDeviation = 5.0
+        filter.initialVelocityStandardDeviation = 6.0
+        filter.initialPositionStandardDeviation = 7.0
+        filter.initialAccelerometerBiasStandardDeviation = 8.0
+        filter.initialGyroscopeBiasStandardDeviation = 9.0
+
+        assertEquals(1.0, filter.gyroscopeNoisePsd, 0.0)
+        assertEquals(2.0, filter.accelerometerNoisePsd, 0.0)
+        assertEquals(3.0, filter.accelerometerBiasPsd, 0.0)
+        assertEquals(4.0, filter.gyroscopeBiasPsd, 0.0)
+        assertEquals(5.0, filter.initialAttitudeStandardDeviation, 0.0)
+        assertEquals(6.0, filter.initialVelocityStandardDeviation, 0.0)
+        assertEquals(7.0, filter.initialPositionStandardDeviation, 0.0)
+        assertEquals(8.0, filter.initialAccelerometerBiasStandardDeviation, 0.0)
+        assertEquals(9.0, filter.initialGyroscopeBiasStandardDeviation, 0.0)
+
+        // the covariance only changes on reset: until then it holds the defaults
+        assertInitialCovariance(filter, 0.05, 0.1, 0.01, 0.1, 0.01)
+        filter.reset()
+        assertInitialCovariance(filter, 5.0, 6.0, 7.0, 8.0, 9.0)
+
+        assertThrows(IllegalArgumentException::class.java) { filter.gyroscopeNoisePsd = -1.0 }
+        assertThrows(IllegalArgumentException::class.java) {
+            filter.accelerometerNoisePsd = Double.NaN
+        }
+        assertThrows(IllegalArgumentException::class.java) { filter.accelerometerBiasPsd = -1.0 }
+        assertThrows(IllegalArgumentException::class.java) { filter.gyroscopeBiasPsd = -1.0 }
+        assertThrows(IllegalArgumentException::class.java) {
+            filter.initialAttitudeStandardDeviation = -1.0
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            filter.initialVelocityStandardDeviation = -1.0
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            filter.initialPositionStandardDeviation = Double.NEGATIVE_INFINITY
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            filter.initialAccelerometerBiasStandardDeviation = -1.0
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            filter.initialGyroscopeBiasStandardDeviation = -1.0
+        }
+        assertEquals(1.0, filter.gyroscopeNoisePsd, 0.0)
+    }
+
+    @Test
+    fun reset_afterPredictAndUpdate_restoresInitialCovariance() {
+        val filter = createFilter()
+        repeat(100) { filter.predict(DT, IDENTITY, LEVEL_SPECIFIC_FORCE) }
+        val corrections = filter.updateZeroVelocity(doubleArrayOf(0.1, 0.2, 0.3), ZVU_NOISE_SD)
+        assertTrue(corrections.any { it != 0.0 })
+
+        filter.reset()
+
+        assertInitialCovariance(
+            filter, SD_ATTITUDE, SD_VELOCITY, SD_POSITION, SD_ACCELEROMETER_BIAS, SD_GYROSCOPE_BIAS
+        )
+        assertArrayEquals(DoubleArray(15), corrections, 0.0)
+    }
+
+    @Test
+    fun predict_whenLevelAndOneStep_returnsHandComputedCovariance() {
+        val filter = createFilter()
+
+        filter.predict(DT, IDENTITY, LEVEL_SPECIFIC_FORCE)
+
+        // P + Q/2 on the diagonal blocks
+        val attitude = SD_ATTITUDE * SD_ATTITUDE + S_RG * DT / 2.0
+        val velocity = SD_VELOCITY * SD_VELOCITY + S_RA * DT / 2.0
+        val position = SD_POSITION * SD_POSITION
+        val accelerometerBias = SD_ACCELEROMETER_BIAS * SD_ACCELEROMETER_BIAS + S_BAD * DT / 2.0
+        val gyroscopeBias = SD_GYROSCOPE_BIAS * SD_GYROSCOPE_BIAS + S_BGD * DT / 2.0
+
+        // with C = I and f = [0, 0, −g]:
+        // δψ_x ← δψ_x + dt b_gx
+        // δv_x ← δv_x − g dt δψ_y + dt b_ax,  δv_y ← δv_y + g dt δψ_x + dt b_ay
+        // δv_z ← δv_z + dt b_az
+        // δp_x ← δp_x + dt δv_x
+        val tolerance = 1e-15
+        assertEquals(
+            attitude + DT * DT * gyroscopeBias + S_RG * DT / 2.0,
+            filter.getCovarianceAt(0, 0), tolerance
+        )
+        assertEquals(
+            velocity + G * G * DT * DT * attitude + DT * DT * accelerometerBias + S_RA * DT / 2.0,
+            filter.getCovarianceAt(3, 3), tolerance
+        )
+        assertEquals(
+            velocity + DT * DT * accelerometerBias + S_RA * DT / 2.0,
+            filter.getCovarianceAt(5, 5), tolerance
+        )
+        assertEquals(position + DT * DT * velocity, filter.getCovarianceAt(6, 6), tolerance)
+        assertEquals(
+            accelerometerBias + S_BAD * DT / 2.0, filter.getCovarianceAt(9, 9), tolerance
+        )
+        assertEquals(gyroscopeBias + S_BGD * DT / 2.0, filter.getCovarianceAt(12, 12), tolerance)
+
+        // cross terms, with their signs
+        assertEquals(DT * gyroscopeBias, filter.getCovarianceAt(0, 12), tolerance)
+        assertEquals(-G * DT * attitude, filter.getCovarianceAt(3, 1), tolerance)
+        assertEquals(G * DT * attitude, filter.getCovarianceAt(4, 0), tolerance)
+        assertEquals(0.0, filter.getCovarianceAt(5, 0), 0.0)
+        assertEquals(0.0, filter.getCovarianceAt(5, 1), 0.0)
+        assertEquals(DT * accelerometerBias, filter.getCovarianceAt(3, 9), tolerance)
+        assertEquals(DT * accelerometerBias, filter.getCovarianceAt(5, 11), tolerance)
+        assertEquals(DT * velocity, filter.getCovarianceAt(6, 3), tolerance)
+        // δψ_x and δv_y share b_gx only from the second step on
+        assertEquals(0.0, filter.getCovarianceAt(4, 12), 0.0)
+
+        assertSymmetric(filter)
+    }
+
+    @Test
+    fun predict_whenRotatedAttitude_mapsBodyBiasesToNavigationAxes() {
+        // body x points down, body z points south: C = rotation of -90° about east... any proper
+        // rotation works, the point is that C is not the identity
+        val c = doubleArrayOf(
+            0.0, 0.0, -1.0,
+            0.0, 1.0, 0.0,
+            1.0, 0.0, 0.0
+        )
+        // at rest the specific force in navigation axes is [0, 0, −g]: f_b = Cᵀ [0, 0, −g]
+        val f = doubleArrayOf(-G, 0.0, 0.0)
+        val filter = createFilter()
+
+        filter.predict(DT, c, f)
+
+        val gyroscopeBias = SD_GYROSCOPE_BIAS * SD_GYROSCOPE_BIAS + S_BGD * DT / 2.0
+        val accelerometerBias = SD_ACCELEROMETER_BIAS * SD_ACCELEROMETER_BIAS + S_BAD * DT / 2.0
+        val attitude = SD_ATTITUDE * SD_ATTITUDE + S_RG * DT / 2.0
+        val tolerance = 1e-15
+        // δψ_N ← δψ_N − dt b_gz, δψ_D ← δψ_D + dt b_gx
+        assertEquals(-DT * gyroscopeBias, filter.getCovarianceAt(0, 14), tolerance)
+        assertEquals(DT * gyroscopeBias, filter.getCovarianceAt(2, 12), tolerance)
+        assertEquals(0.0, filter.getCovarianceAt(0, 12), 0.0)
+        // δv_D ← δv_D + dt b_ax, δv_N ← δv_N − dt b_az
+        assertEquals(DT * accelerometerBias, filter.getCovarianceAt(5, 9), tolerance)
+        assertEquals(-DT * accelerometerBias, filter.getCovarianceAt(3, 11), tolerance)
+        // the coupling with tilt depends on C f only, so it is the same as when level
+        assertEquals(-G * DT * attitude, filter.getCovarianceAt(3, 1), tolerance)
+        assertEquals(G * DT * attitude, filter.getCovarianceAt(4, 0), tolerance)
+    }
+
+    @Test
+    fun predict_whenQuaternion_equalsRotationMatrixOverload() {
+        val angle = 0.7
+        // rotation about the down axis
+        val quaternion = Quaternion(cos(angle / 2.0), 0.0, 0.0, sin(angle / 2.0))
+        val c = doubleArrayOf(
+            cos(angle), -sin(angle), 0.0,
+            sin(angle), cos(angle), 0.0,
+            0.0, 0.0, 1.0
+        )
+        val f = doubleArrayOf(0.3, -0.2, -G)
+        val withMatrix = createFilter()
+        val withQuaternion = createFilter()
+
+        repeat(10) {
+            withMatrix.predict(DT, c, f)
+            withQuaternion.predict(DT, quaternion, f)
+        }
+
+        assertArrayEquals(covariance(withMatrix), covariance(withQuaternion), 1e-15)
+
+        // a quaternion that is not normalised gives the same result
+        val scaled = Quaternion(
+            2.0 * quaternion.a, 2.0 * quaternion.b, 2.0 * quaternion.c, 2.0 * quaternion.d
+        )
+        val withScaled = createFilter()
+        repeat(10) { withScaled.predict(DT, scaled, f) }
+        assertArrayEquals(covariance(withMatrix), covariance(withScaled), 1e-15)
+    }
+
+    @Test
+    fun predict_whenZeroInterval_leavesCovarianceUnchanged() {
+        val filter = createFilter()
+        val before = covariance(filter)
+
+        filter.predict(0.0, IDENTITY, LEVEL_SPECIFIC_FORCE)
+
+        assertArrayEquals(before, covariance(filter), 0.0)
+    }
+
+    @Test
+    fun predict_whenInvalidArguments_throwsIllegalArgumentException() {
+        val filter = createFilter()
+
+        assertThrows(IllegalArgumentException::class.java) {
+            filter.predict(-DT, IDENTITY, LEVEL_SPECIFIC_FORCE)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            filter.predict(Double.NaN, IDENTITY, LEVEL_SPECIFIC_FORCE)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            filter.predict(DT, DoubleArray(8), LEVEL_SPECIFIC_FORCE)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            filter.predict(DT, IDENTITY, DoubleArray(2))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            filter.predict(DT, Quaternion(), DoubleArray(4))
+        }
+    }
+
+    @Test
+    fun predict_whenNoUpdates_covarianceGrows() {
+        val filter = createFilter()
+        val previous = DoubleArray(15)
+        val current = DoubleArray(15)
+        filter.getStandardDeviations(previous)
+
+        repeat(10) {
+            repeat(100) { filter.predict(DT, IDENTITY, LEVEL_SPECIFIC_FORCE) }
+            filter.getStandardDeviations(current)
+            for (i in 0 until 15) {
+                assertTrue("state $i must grow", current[i] > previous[i])
+            }
+            current.copyInto(previous)
+        }
+
+        // after 5 s without updates the position uncertainty is far beyond the initial one
+        assertTrue(current[6] > 1.0)
+    }
+
+    @Test
+    fun updateZeroVelocity_whenOneAxis_returnsHandComputedCorrection() {
+        val filter = createFilter()
+        val velocity = doubleArrayOf(0.3, 0.0, 0.0)
+
+        val corrections = filter.updateZeroVelocity(velocity, ZVU_NOISE_SD)
+
+        // scalar Kalman filter on the north velocity: K = −P / (P + R), δz = −v
+        val p = SD_VELOCITY * SD_VELOCITY
+        val r = ZVU_NOISE_SD * ZVU_NOISE_SD
+        val expected = DoubleArray(15)
+        // positive: the velocity estimate is too large, and the caller subtracts the correction
+        expected[3] = 0.3 * p / (p + r)
+        assertArrayEquals(expected, corrections, 1e-15)
+        for (i in 3 until 6) {
+            assertEquals(p * r / (p + r), filter.getCovarianceAt(i, i), 1e-18)
+        }
+        // the other states were not correlated with velocity, so they are untouched
+        assertEquals(SD_ATTITUDE * SD_ATTITUDE, filter.getCovarianceAt(0, 0), 0.0)
+        assertEquals(SD_POSITION * SD_POSITION, filter.getCovarianceAt(6, 6), 0.0)
+        assertEquals(
+            SD_ACCELEROMETER_BIAS * SD_ACCELEROMETER_BIAS, filter.getCovarianceAt(9, 9), 0.0
+        )
+        assertEquals(SD_GYROSCOPE_BIAS * SD_GYROSCOPE_BIAS, filter.getCovarianceAt(12, 12), 0.0)
+        assertSymmetric(filter)
+        // the input is not modified
+        assertArrayEquals(doubleArrayOf(0.3, 0.0, 0.0), velocity, 0.0)
+    }
+
+    @Test
+    fun updateZeroVelocity_afterPrediction_shrinksCovarianceAndPositionVariance() {
+        // position starts exactly known, so all its uncertainty comes from the velocity error
+        val filter = createFilter(positionSd = 0.0)
+        repeat(200) { filter.predict(DT, IDENTITY, LEVEL_SPECIFIC_FORCE) }
+        val before = DoubleArray(15)
+        filter.getStandardDeviations(before)
+        // propagation built up the correlation between position and velocity errors
+        assertTrue(filter.getCovarianceAt(6, 3) > 0.0)
+        assertTrue(filter.getCovarianceAt(3, 9) > 0.0)
+
+        // the nominal velocity drifted north and down
+        val corrections = filter.updateZeroVelocity(doubleArrayOf(0.2, 0.0, 0.1), ZVU_NOISE_SD)
+
+        val after = DoubleArray(15)
+        filter.getStandardDeviations(after)
+        for (i in 0 until 15) {
+            // heading (state 2) and the gyroscope bias about the vertical (state 14) are not
+            // coupled to velocity while level and at rest
+            if (i == 2 || i == 14) {
+                assertEquals(before[i], after[i], 1e-15)
+            } else {
+                assertTrue("state $i must shrink", after[i] < before[i])
+            }
+        }
+        // Groves §15.3.2: the ZVU removes most of the position drift through the cross-covariance
+        assertTrue(after[6] < 0.5 * before[6])
+        assertTrue(after[3] < 2.0 * ZVU_NOISE_SD)
+
+        // signs: velocity and position errors have the sign of the drift, and the vertical
+        // accelerometer bias that explains a downwards drift is positive
+        assertTrue(corrections[3] > 0.0)
+        assertTrue(corrections[6] > 0.0)
+        assertTrue(corrections[5] > 0.0)
+        assertTrue(corrections[8] > 0.0)
+        assertTrue(corrections[11] > 0.0)
+        // a northwards drift is a positive north accelerometer bias or a negative tilt about east
+        assertTrue(corrections[9] > 0.0)
+        assertTrue(corrections[1] < 0.0)
+        // nothing drifted east
+        assertEquals(0.0, corrections[4], 1e-12)
+        assertEquals(0.0, corrections[7], 1e-12)
+        assertSymmetric(filter)
+    }
+
+    @Test
+    fun updateZeroVelocity_whenInvalidArguments_throwsIllegalArgumentException() {
+        val filter = createFilter()
+
+        assertThrows(IllegalArgumentException::class.java) {
+            filter.updateZeroVelocity(DoubleArray(2), ZVU_NOISE_SD)
+        }
+        for (invalid in doubleArrayOf(0.0, -1.0, Double.NaN, Double.POSITIVE_INFINITY)) {
+            assertThrows(IllegalArgumentException::class.java) {
+                filter.updateZeroVelocity(DoubleArray(3), invalid)
+            }
+        }
+    }
+
+    @Test
+    fun updateZeroPositionDisplacement_whenOneAxis_returnsHandComputedCorrection() {
+        val sdPosition = 0.5
+        val noiseSd = 0.1
+        val filter = PoseErrorStateKalmanFilter(initialPositionStandardDeviation = sdPosition)
+
+        // the nominal position moved 0.4 m east of the held one while at rest
+        val corrections = filter.updateZeroPositionDisplacement(
+            doubleArrayOf(1.0, 2.4, 3.0), doubleArrayOf(1.0, 2.0, 3.0), noiseSd
+        )
+
+        val p = sdPosition * sdPosition
+        val r = noiseSd * noiseSd
+        val expected = DoubleArray(15)
+        expected[7] = 0.4 * p / (p + r)
+        assertArrayEquals(expected, corrections, 1e-15)
+        for (i in 6 until 9) {
+            assertEquals(p * r / (p + r), filter.getCovarianceAt(i, i), 1e-16)
+        }
+        // the velocity block is untouched: still the default initial variance
+        val sdVelocity = PoseFilterSettings.DEFAULT_INITIAL_VELOCITY_STANDARD_DEVIATION
+        assertEquals(sdVelocity * sdVelocity, filter.getCovarianceAt(3, 3), 0.0)
+        assertSymmetric(filter)
+    }
+
+    @Test
+    fun updateZeroPositionDisplacement_whenInvalidArguments_throwsIllegalArgumentException() {
+        val filter = createFilter()
+
+        assertThrows(IllegalArgumentException::class.java) {
+            filter.updateZeroPositionDisplacement(DoubleArray(4), DoubleArray(3), 0.1)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            filter.updateZeroPositionDisplacement(DoubleArray(3), DoubleArray(2), 0.1)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            filter.updateZeroPositionDisplacement(DoubleArray(3), DoubleArray(3), 0.0)
+        }
+    }
+
+    @Test
+    fun update_whenCalledRepeatedly_returnsSameArrayInstance() {
+        val filter = createFilter()
+
+        val first = filter.updateZeroVelocity(doubleArrayOf(0.1, 0.0, 0.0), ZVU_NOISE_SD)
+        val second = filter.updateZeroPositionDisplacement(DoubleArray(3), DoubleArray(3), 0.1)
+
+        assertSame(first, second)
+    }
+
+    @Test
+    fun getters_whenInvalidArguments_throwIllegalArgumentException() {
+        val filter = createFilter()
+
+        assertThrows(IllegalArgumentException::class.java) {
+            filter.getCovariance(DoubleArray(224))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            filter.getStandardDeviations(DoubleArray(16))
+        }
+        assertThrows(IllegalArgumentException::class.java) { filter.getCovarianceAt(-1, 0) }
+        assertThrows(IllegalArgumentException::class.java) { filter.getCovarianceAt(15, 0) }
+        assertThrows(IllegalArgumentException::class.java) { filter.getCovarianceAt(0, -1) }
+        assertThrows(IllegalArgumentException::class.java) { filter.getCovarianceAt(0, 15) }
+    }
+
+    @Test
+    fun covariance_whenPredictedAndUpdatedFor60Seconds_staysSymmetricAndPositiveSemiDefinite() {
+        for (rate in RATES) {
+            val dt = 1.0 / rate
+            val filter = PoseErrorStateKalmanFilter()
+            val velocity = doubleArrayOf(0.01, -0.02, 0.005)
+            val position = doubleArrayOf(0.02, 0.01, -0.01)
+            val held = DoubleArray(3)
+            val steps = 60 * rate
+            for (k in 1..steps) {
+                // a slowly turning attitude and a varying specific force exercise every block
+                val angle = 0.5 * k * dt
+                val attitude = Quaternion(cos(angle / 2.0), 0.0, sin(angle / 2.0), 0.0)
+                val f = doubleArrayOf(0.5 * sin(angle), 0.3, -G + 0.2 * cos(angle))
+                filter.predict(dt, attitude, f)
+
+                // first 20 s: no updates; then zero-velocity updates, joined by the other one
+                val t = k * dt
+                if (t > 20.0) {
+                    filter.updateZeroVelocity(velocity, ZVU_NOISE_SD)
+                }
+                if (t > 40.0 && k % 5 == 0) {
+                    filter.updateZeroPositionDisplacement(position, held, 0.01)
+                }
+                if (k % rate == 0) {
+                    assertSymmetric(filter)
+                    assertPositiveSemiDefinite(filter)
+                }
+            }
+            assertSymmetric(filter)
+            assertPositiveSemiDefinite(filter)
+        }
+    }
+
+    @Test
+    fun closedLoop_whenFlatAtRestWithInjectedBiases_biasesConvergeOnObservableAxes() {
+        assertBiasConvergence(Trajectories.staticFlat(DURATION_SECONDS))
+    }
+
+    @Test
+    fun closedLoop_whenUprightAtRestWithInjectedBiases_biasesConvergeOnObservableAxes() {
+        assertBiasConvergence(Trajectories.staticUprightPortrait(DURATION_SECONDS))
+    }
+
+    @Test
+    fun closedLoop_whenAtRestWithInjectedBiases_boundsPositionAndVelocity() {
+        for (rate in RATES) {
+            val loop = runClosedLoop(Trajectories.staticFlat(DURATION_SECONDS), rate)
+
+            // free integration of these biases drifts by tens of metres in 60 s
+            assertTrue("rate $rate: ${loop.maxPositionError}", loop.maxPositionError < 0.05)
+            assertTrue("rate $rate: ${norm(loop.v)}", norm(loop.v) < 0.01)
+        }
+    }
+
+    @Test
+    fun predict_whenQuaternionNormIsZeroOrNotFinite_throwsAndLeavesCovarianceUntouched() {
+        val filter = createFilter()
+        val before = covariance(filter)
+        val force = doubleArrayOf(0.0, 0.0, -9.8)
+        for (invalid in listOf(
+            Quaternion(0.0, 0.0, 0.0, 0.0),
+            Quaternion(Double.NaN, 0.0, 0.0, 0.0),
+            Quaternion(Double.POSITIVE_INFINITY, 0.0, 0.0, 0.0)
+        )) {
+            assertThrows(IllegalArgumentException::class.java) {
+                filter.predict(0.01, invalid, force)
+            }
+        }
+        assertArrayEquals(before, covariance(filter), 0.0)
+    }
+
+    @Test
+    fun update_whenHeadingIsCoupledToVelocity_neverCorrectsHeading() {
+        // a horizontal specific force couples the heading error to the velocity error, so an
+        // unconstrained gain would correct the heading: it is a consider state and must not be
+        val filter = createFilter()
+        val force = doubleArrayOf(3.0, -2.0, -9.8)
+        val attitude = Quaternion()
+        repeat(200) { filter.predict(0.005, attitude, force) }
+        val heading = PoseErrorStateKalmanFilter.HEADING_INDEX
+        val velocity = PoseErrorStateKalmanFilter.VELOCITY_INDEX
+        assertTrue(abs(filter.getCovarianceAt(heading, velocity)) > 1e-6)
+        val headingVariance = filter.getCovarianceAt(heading, heading)
+
+        val errors = filter.updateZeroVelocity(doubleArrayOf(0.3, -0.2, 0.1), 0.01)
+
+        assertEquals(0.0, errors[heading], 0.0)
+        // the other states are still corrected
+        assertTrue(abs(errors[PoseErrorStateKalmanFilter.ATTITUDE_INDEX]) > 1e-6)
+        assertTrue(abs(errors[velocity]) > 0.1)
+        // nothing was learnt about the heading, and the covariance is still valid
+        assertEquals(headingVariance, filter.getCovarianceAt(heading, heading), 1e-12)
+        assertSymmetric(filter)
+        assertPositiveSemiDefinite(filter)
+
+        val held = filter.updateZeroPositionDisplacement(
+            doubleArrayOf(0.1, 0.2, -0.1), doubleArrayOf(0.0, 0.0, 0.0), 0.01
+        )
+        assertEquals(0.0, held[heading], 0.0)
+    }
+
+    @Test
+    fun augmentation_whenNotSet_accessorsReportNothing() {
+        val filter = createFilter()
+
+        assertEquals(null, filter.augmentation)
+        assertEquals(false, filter.markClone(FilterAugmentation.START))
+        filter.releaseClone(FilterAugmentation.START)
+        assertEquals(false, filter.getDisplacementCovariance(Matrix(3, 3)))
+        assertEquals(false, filter.addPathChord(doubleArrayOf(1.0, 0.0, 0.0)))
+        assertTrue(filter.getAugmentedVariance().isNaN())
+        assertThrows(IllegalArgumentException::class.java) { filter.markClone(4) }
+        assertThrows(IllegalArgumentException::class.java) { filter.releaseClone(-1) }
+        assertThrows(IllegalArgumentException::class.java) {
+            filter.markClone(FilterAugmentation.START, DoubleArray(2))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            filter.getDisplacementCovariance(Matrix(3, 2))
+        }
+    }
+
+    @Test
+    fun augmentation_doesNotAlterTheFifteenStates() {
+        val plain = createFilter()
+        val augmented = createFilter()
+        val augmentation = FilterAugmentation()
+        augmentation.configure(startEnd = true, rolling = false, path = true)
+        augmented.augmentation = augmentation
+        val g = DoubleArray(15)
+        g[3] = 0.01
+        augmentation.setPathStep(g)
+
+        val identity = doubleArrayOf(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
+        val force = doubleArrayOf(0.1, -0.2, -9.81)
+        val velocity = doubleArrayOf(0.01, -0.02, 0.005)
+        val clonePlain = Matrix(3, 3)
+
+        for (step in 0 until 100) {
+            if (step == 10) {
+                assertTrue(augmented.markClone(FilterAugmentation.START))
+                assertTrue(augmented.markClone(FilterAugmentation.PATH))
+            }
+            plain.predict(0.01, identity, force)
+            augmented.predict(0.01, identity, force)
+            if (step % 7 == 0) {
+                val expected = plain.updateZeroVelocity(velocity, 0.05)
+                val actual = augmented.updateZeroVelocity(velocity, 0.05)
+                assertArrayEquals(expected, actual, 0.0)
+            }
+        }
+
+        assertArrayEquals(covariance(plain), covariance(augmented), 0.0)
+        assertTrue(augmented.getDisplacementCovariance(clonePlain))
+        assertTrue(clonePlain.getElementAt(0, 0) > 0.0)
+        assertTrue(augmented.getAugmentedVariance() > 0.0)
+    }
+
+    @Test
+    fun augmentation_whenReset_isInvalidated() {
+        val filter = createFilter()
+        val augmentation = FilterAugmentation()
+        augmentation.configure(startEnd = true, rolling = false, path = false)
+        filter.augmentation = augmentation
+        assertTrue(filter.markClone(FilterAugmentation.START, doubleArrayOf(1.0, 2.0, 3.0)))
+        val result = Matrix(3, 3)
+        assertTrue(filter.getDisplacementCovariance(result))
+
+        filter.releaseClone(FilterAugmentation.START)
+        assertEquals(false, filter.getDisplacementCovariance(result))
+
+        filter.markClone(FilterAugmentation.START)
+        filter.reset()
+
+        assertEquals(false, augmentation.valid)
+        assertEquals(false, filter.getDisplacementCovariance(result))
+    }
+
+    @Test
+    fun augmentation_cloneCovarianceMatchesPositionBlock() {
+        val filter = createFilter(positionSd = 0.3)
+        val augmentation = FilterAugmentation()
+        augmentation.configure(startEnd = true, rolling = false, path = false)
+        filter.augmentation = augmentation
+
+        assertTrue(filter.markClone(FilterAugmentation.START))
+
+        // right after the mark the current position is the clone: Σ_Δ = 0
+        val result = Matrix(3, 3)
+        assertTrue(filter.getDisplacementCovariance(result))
+        assertArrayEquals(DoubleArray(9), result.toArray(), 1e-12)
+    }
+
+    @Test
+    fun augmentation_whenNullOrWithZeroColumns_isBitIdentical() {
+        val plain = createFilter()
+        val zeroColumns = createFilter()
+        val augmentation = FilterAugmentation()
+        augmentation.configure(startEnd = false, rolling = false, path = false)
+        zeroColumns.augmentation = augmentation
+        assertEquals(0, augmentation.columnCount)
+
+        val results = runAugmentationSequence(plain)
+        val resultsWithZeroColumns = runAugmentationSequence(zeroColumns)
+
+        assertArrayEquals(covariance(plain), covariance(zeroColumns), 0.0)
+        assertArrayEquals(results, resultsWithZeroColumns, 0.0)
+        // the same sequence on another filter without augmentation is reproducible
+        val again = createFilter()
+        assertArrayEquals(results, runAugmentationSequence(again), 0.0)
+        assertArrayEquals(covariance(plain), covariance(again), 0.0)
+        assertEquals(false, zeroColumns.markClone(FilterAugmentation.START))
+    }
+
+    @Test
+    fun augmentation_withEveryColumnAndMarks_neverAltersTheFifteenStates() {
+        val plain = createFilter()
+        val augmented = createFilter()
+        val augmentation = FilterAugmentation()
+        augmentation.configure(startEnd = true, rolling = true, path = true)
+        augmented.augmentation = augmentation
+        val g = DoubleArray(15) { 0.01 * (it + 1) }
+        augmentation.setPathStep(g)
+
+        val expected = runAugmentationSequence(plain)
+        val actual = runAugmentationSequence(augmented) { step ->
+            when (step) {
+                5 -> {
+                    augmented.markClone(FilterAugmentation.START)
+                    augmented.markClone(FilterAugmentation.PATH)
+                }
+                20 -> augmented.markClone(FilterAugmentation.ROLLING)
+                40 -> augmented.markClone(FilterAugmentation.END)
+                60 -> augmented.releaseClone(FilterAugmentation.ROLLING)
+                80 -> augmented.markClone(FilterAugmentation.ROLLING)
+            }
+        }
+
+        assertArrayEquals(covariance(plain), covariance(augmented), 0.0)
+        assertArrayEquals(expected, actual, 0.0)
+        val displacement = Matrix(3, 3)
+        assertTrue(augmented.getDisplacementCovariance(displacement))
+        assertTrue(displacement.getElementAt(0, 0) > 0.0)
+        assertTrue(augmented.getAugmentedVariance() > 0.0)
+    }
+
+    /**
+     * Runs the closed loop at 50, 200 and 500 Hz on a static trajectory and checks that the bias
+     * estimates reach the injected values on the observable axes, with the same result at every
+     * rate.
+     */
+    private fun assertBiasConvergence(trajectory: Trajectory) {
+        val accelerometerDown = DoubleArray(RATES.size)
+        val gyroscopeNorth = DoubleArray(RATES.size)
+        val gyroscopeEast = DoubleArray(RATES.size)
+        for ((index, rate) in RATES.withIndex()) {
+            val loop = runClosedLoop(trajectory, rate)
+
+            // errors of the bias estimates, resolved in the navigation frame with the true
+            // attitude so the observable axes are the same for every device orientation
+            val accelerometerError = loop.rotateWithTruth(
+                DoubleArray(3) { loop.accelerometerBias[it] - TRUE_ACCELEROMETER_BIAS_NED[it] }
+            )
+            val gyroscopeError = loop.rotateWithTruth(
+                DoubleArray(3) { loop.gyroscopeBias[it] - TRUE_GYROSCOPE_BIAS_NED[it] }
+            )
+            val trueAccelerometer = loop.rotateWithTruth(TRUE_ACCELEROMETER_BIAS_NED)
+            val trueGyroscope = loop.rotateWithTruth(TRUE_GYROSCOPE_BIAS_NED)
+
+            // guard against a vacuous test: the injected values are far above the tolerances
+            assertTrue(abs(trueAccelerometer[2]) > 5.0 * ACCELEROMETER_BIAS_TOLERANCE)
+            assertTrue(abs(trueGyroscope[0]) > 5.0 * GYROSCOPE_BIAS_TOLERANCE)
+            assertTrue(abs(trueGyroscope[1]) > 5.0 * GYROSCOPE_BIAS_TOLERANCE)
+
+            assertEquals(
+                "accelerometer bias down at $rate Hz",
+                0.0, accelerometerError[2], ACCELEROMETER_BIAS_TOLERANCE
+            )
+            assertEquals(
+                "gyroscope bias north at $rate Hz", 0.0, gyroscopeError[0], GYROSCOPE_BIAS_TOLERANCE
+            )
+            assertEquals(
+                "gyroscope bias east at $rate Hz", 0.0, gyroscopeError[1], GYROSCOPE_BIAS_TOLERANCE
+            )
+
+            accelerometerDown[index] = accelerometerError[2] + trueAccelerometer[2]
+            gyroscopeNorth[index] = gyroscopeError[0] + trueGyroscope[0]
+            gyroscopeEast[index] = gyroscopeError[1] + trueGyroscope[1]
+        }
+
+        // same result at every rate
+        for (index in 1 until RATES.size) {
+            assertEquals(
+                accelerometerDown[0], accelerometerDown[index], ACCELEROMETER_BIAS_TOLERANCE
+            )
+            assertEquals(gyroscopeNorth[0], gyroscopeNorth[index], GYROSCOPE_BIAS_TOLERANCE)
+            assertEquals(gyroscopeEast[0], gyroscopeEast[index], GYROSCOPE_BIAS_TOLERANCE)
+        }
+    }
+
+    private fun runClosedLoop(trajectory: Trajectory, rate: Int): ClosedLoop {
+        val errors = ImuErrorModel(
+            accelerometerBias = ACCELEROMETER_BIAS_DEVICE.copyOf(),
+            accelerometerNoiseStd = ACCELEROMETER_NOISE_SD,
+            gyroscopeBias = GYROSCOPE_BIAS_DEVICE.copyOf(),
+            gyroscopeNoiseStd = GYROSCOPE_NOISE_SD
+        )
+        val samples = SensorStreamSimulator.simulate(trajectory, rate, errors)
+        val dt = 1.0 / rate
+        // S = σ² τ_i (Groves eq. 14.83)
+        val filter = PoseErrorStateKalmanFilter(
+            gyroscopeNoisePsd = GYROSCOPE_NOISE_SD * GYROSCOPE_NOISE_SD * dt,
+            accelerometerNoisePsd = ACCELEROMETER_NOISE_SD * ACCELEROMETER_NOISE_SD * dt,
+            initialAttitudeStandardDeviation = 0.01,
+            initialVelocityStandardDeviation = 0.01,
+            initialPositionStandardDeviation = 0.0,
+            initialAccelerometerBiasStandardDeviation = 0.1,
+            initialGyroscopeBiasStandardDeviation = 0.02
+        )
+        val loop = ClosedLoop(filter, bodyToNed(samples[0].truth.attitude))
+        for (k in 1 until samples.size) {
+            val sample = samples[k]
+            val sampleDt = (sample.timestampNs - samples[k - 1].timestampNs) * 1e-9
+            loop.step(sampleDt, toNed(sample.accelerometer), toNed(sample.gyroscope))
+        }
+        return loop
+    }
+
+    /**
+     * Runs a fixed sequence of predictions (rotated attitude, varying specific force) and
+     * zero-velocity / zero-position updates, and returns every correction produced.
+     */
+    private fun runAugmentationSequence(
+        filter: PoseErrorStateKalmanFilter,
+        beforeStep: (Int) -> Unit = {}
+    ): DoubleArray {
+        val bodyToNav = rotationMatrix(doubleArrayOf(0.1, -0.2, 0.3))
+        val results = ArrayList<Double>()
+        for (step in 0 until 100) {
+            beforeStep(step)
+            val force = doubleArrayOf(0.1 * sin(step * 0.3), -0.2, -9.81 + 0.05 * cos(step * 0.1))
+            filter.predict(0.01, bodyToNav, force)
+            if (step % 5 == 0) {
+                val velocity = doubleArrayOf(0.01 * step % 0.03, -0.02, 0.005)
+                results.addAll(filter.updateZeroVelocity(velocity, 0.05).toList())
+            }
+            if (step % 9 == 0) {
+                val displacement = doubleArrayOf(0.002, -0.001, 0.003 * sin(step.toDouble()))
+                results.addAll(
+                    filter.updateZeroPositionDisplacement(
+                        displacement, doubleArrayOf(0.0, 0.0, 0.0), 0.02
+                    ).toList()
+                )
+            }
+        }
+        return results.toDoubleArray()
+    }
+
+    private fun createFilter(positionSd: Double = SD_POSITION) = PoseErrorStateKalmanFilter(
+        S_RG, S_RA, S_BAD, S_BGD,
+        SD_ATTITUDE, SD_VELOCITY, positionSd, SD_ACCELEROMETER_BIAS, SD_GYROSCOPE_BIAS
+    )
+
+    private fun covariance(filter: PoseErrorStateKalmanFilter): DoubleArray {
+        val result = DoubleArray(15 * 15)
+        filter.getCovariance(result)
+        return result
+    }
+
+    private fun assertInitialCovariance(
+        filter: PoseErrorStateKalmanFilter,
+        attitude: Double,
+        velocity: Double,
+        position: Double,
+        accelerometerBias: Double,
+        gyroscopeBias: Double
+    ) {
+        val standardDeviations =
+            doubleArrayOf(attitude, velocity, position, accelerometerBias, gyroscopeBias)
+        val p = covariance(filter)
+        val sd = DoubleArray(15)
+        filter.getStandardDeviations(sd)
+        for (i in 0 until 15) {
+            for (j in 0 until 15) {
+                val expected = if (i == j) {
+                    standardDeviations[i / 3] * standardDeviations[i / 3]
+                } else {
+                    0.0
+                }
+                assertEquals(expected, p[i * 15 + j], 0.0)
+                assertEquals(expected, filter.getCovarianceAt(i, j), 0.0)
+            }
+            assertEquals(standardDeviations[i / 3], sd[i], 1e-15)
+        }
+    }
+
+    private fun assertSymmetric(filter: PoseErrorStateKalmanFilter) {
+        val p = covariance(filter)
+        for (i in 0 until 15) {
+            for (j in i + 1 until 15) {
+                assertEquals(p[i * 15 + j], p[j * 15 + i], 0.0)
+            }
+        }
+    }
+
+    /**
+     * Checks that `P` is positive semi-definite: non-negative diagonal and no negative eigenvalue
+     * of the correlation matrix `D⁻¹ P D⁻¹` (same definiteness as `P`, but well scaled: the
+     * variances of `P` span more than ten orders of magnitude).
+     */
+    private fun assertPositiveSemiDefinite(filter: PoseErrorStateKalmanFilter) {
+        val p = covariance(filter)
+        val scale = DoubleArray(15)
+        for (i in 0 until 15) {
+            val variance = p[i * 15 + i]
+            assertTrue("variance $i is negative: $variance", variance >= 0.0)
+            scale[i] = if (variance > 0.0) 1.0 / sqrt(variance) else 1.0
+        }
+        val correlation = DoubleArray(15 * 15) { p[it] * scale[it / 15] * scale[it % 15] }
+        val eigenvalues = symmetricEigenvalues(correlation, 15)
+        val min = eigenvalues.minOrNull() ?: Double.NaN
+        assertTrue("smallest eigenvalue of the correlation matrix: $min", min >= -1e-9)
+    }
+
+    /**
+     * Eigenvalues of a symmetric matrix with the cyclic Jacobi method.
+     */
+    private fun symmetricEigenvalues(matrix: DoubleArray, n: Int): DoubleArray {
+        val a = matrix.copyOf()
+        repeat(100) {
+            var off = 0.0
+            for (i in 0 until n) {
+                for (j in i + 1 until n) {
+                    off += a[i * n + j] * a[i * n + j]
+                }
+            }
+            if (off < 1e-30) {
+                return DoubleArray(n) { a[it * n + it] }
+            }
+            for (p in 0 until n) {
+                for (q in p + 1 until n) {
+                    val apq = a[p * n + q]
+                    if (apq == 0.0) continue
+                    val theta = (a[q * n + q] - a[p * n + p]) / (2.0 * apq)
+                    val t = (if (theta >= 0.0) 1.0 else -1.0) /
+                            (abs(theta) + sqrt(theta * theta + 1.0))
+                    val c = 1.0 / sqrt(t * t + 1.0)
+                    val s = t * c
+                    for (k in 0 until n) {
+                        val akp = a[k * n + p]
+                        val akq = a[k * n + q]
+                        a[k * n + p] = c * akp - s * akq
+                        a[k * n + q] = s * akp + c * akq
+                    }
+                    for (k in 0 until n) {
+                        val apk = a[p * n + k]
+                        val aqk = a[q * n + k]
+                        a[p * n + k] = c * apk - s * aqk
+                        a[q * n + k] = s * apk + c * aqk
+                    }
+                }
+            }
+        }
+        return DoubleArray(n) { a[it * n + it] }
+    }
+
+    /**
+     * Minimal strapdown mechanisation with closed-loop feedback of the filter corrections, at
+     * rest: a zero-velocity update follows every propagation.
+     *
+     * @property filter filter under test.
+     * @param initialBodyToNav true body-to-navigation rotation at the first sample, 3×3
+     * row-major, NED-style axes on both sides.
+     */
+    private class ClosedLoop(
+        val filter: PoseErrorStateKalmanFilter,
+        initialBodyToNav: DoubleArray
+    ) {
+        /** True attitude, constant because the device is at rest. */
+        val truth = initialBodyToNav.copyOf()
+
+        /** Estimated body-to-navigation rotation. */
+        val c = initialBodyToNav.copyOf()
+
+        /** Estimated velocity, NED, m/s. */
+        val v = DoubleArray(3)
+
+        /** Estimated position, NED, m. */
+        val p = DoubleArray(3)
+
+        /** Estimated accelerometer bias, body frame, m/s². */
+        val accelerometerBias = DoubleArray(3)
+
+        /** Estimated gyroscope bias, body frame, rad/s. */
+        val gyroscopeBias = DoubleArray(3)
+
+        /** Largest distance from the true position (the origin), in m. */
+        var maxPositionError = 0.0
+            private set
+
+        fun step(dt: Double, accelerometer: DoubleArray, gyroscope: DoubleArray) {
+            val f = DoubleArray(3) { accelerometer[it] - accelerometerBias[it] }
+            val w = DoubleArray(3) { gyroscope[it] - gyroscopeBias[it] }
+
+            // attitude: body increment on the right, C ← C exp([ω dt ∧])
+            multiply(c, rotationMatrix(doubleArrayOf(w[0] * dt, w[1] * dt, w[2] * dt))).copyInto(c)
+            // velocity and position: a = C f + g
+            val a = rotate(c, f)
+            a[2] += G
+            for (i in 0 until 3) {
+                v[i] += a[i] * dt
+                p[i] += v[i] * dt
+            }
+
+            filter.predict(dt, c, f)
+            val x = filter.updateZeroVelocity(v, ZVU_NOISE_SD)
+
+            // feedback, error = estimate − truth: C ← (I − [δψ∧]) C, v ← v − δv, p ← p − δp,
+            // b ← b + δb
+            multiply(rotationMatrix(doubleArrayOf(-x[0], -x[1], -x[2])), c).copyInto(c)
+            for (i in 0 until 3) {
+                v[i] -= x[3 + i]
+                p[i] -= x[6 + i]
+                accelerometerBias[i] += x[9 + i]
+                gyroscopeBias[i] += x[12 + i]
+            }
+            maxPositionError = maxOf(maxPositionError, norm(p))
+        }
+
+        fun rotateWithTruth(body: DoubleArray) = rotate(truth, body)
+    }
+
+    private companion object {
+        const val G = SensorStreamSimulator.GRAVITY
+
+        const val DT = 0.005
+
+        const val S_RG = 4.0e-8
+        const val S_RA = 9.0e-6
+        const val S_BAD = 2.5e-7
+        const val S_BGD = 1.6e-9
+        const val SD_ATTITUDE = 0.02
+        const val SD_VELOCITY = 0.05
+        const val SD_POSITION = 0.1
+        const val SD_ACCELEROMETER_BIAS = 0.2
+        const val SD_GYROSCOPE_BIAS = 0.03
+
+        const val ZVU_NOISE_SD = 0.01
+
+        const val DURATION_SECONDS = 60.0
+
+        const val ACCELEROMETER_NOISE_SD = 0.01
+        const val GYROSCOPE_NOISE_SD = 0.001
+
+        /** 10 % of the injected 0.05 m/s². */
+        const val ACCELEROMETER_BIAS_TOLERANCE = 0.005
+
+        /** About 6 % of the injected 0.5 °/s. */
+        const val GYROSCOPE_BIAS_TOLERANCE = 5.0e-4
+
+        val RATES = intArrayOf(50, 200, 500)
+
+        val IDENTITY = doubleArrayOf(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
+
+        /** Specific force at rest and level in NED-style body axes: the reaction to gravity. */
+        val LEVEL_SPECIFIC_FORCE = doubleArrayOf(0.0, 0.0, -G)
+
+        /** Injected accelerometer bias in the Android device frame, m/s². */
+        val ACCELEROMETER_BIAS_DEVICE = doubleArrayOf(0.05, -0.04, 0.05)
+
+        /** Injected gyroscope bias in the Android device frame, rad/s (0.5, −0.4 and 0.5 °/s). */
+        val GYROSCOPE_BIAS_DEVICE = doubleArrayOf(
+            Math.toRadians(0.5), Math.toRadians(-0.4), Math.toRadians(0.5)
+        )
+
+        val TRUE_ACCELEROMETER_BIAS_NED = toNed(ACCELEROMETER_BIAS_DEVICE)
+
+        val TRUE_GYROSCOPE_BIAS_NED = toNed(GYROSCOPE_BIAS_DEVICE)
+
+        /** Android device or ENU axes to NED-style axes: swap x and y, negate z. */
+        fun toNed(v: DoubleArray) = doubleArrayOf(v[1], v[0], -v[2])
+
+        /**
+         * Converts a device-to-ENU attitude into the body-to-navigation rotation matrix with
+         * NED-style axes on both sides: `C = T R T`, with `T` the axis permutation of [toNed].
+         */
+        fun bodyToNed(attitude: Quaternion): DoubleArray {
+            val a = attitude.a
+            val b = attitude.b
+            val c = attitude.c
+            val d = attitude.d
+            val r = doubleArrayOf(
+                1.0 - 2.0 * (c * c + d * d), 2.0 * (b * c - a * d), 2.0 * (b * d + a * c),
+                2.0 * (b * c + a * d), 1.0 - 2.0 * (b * b + d * d), 2.0 * (c * d - a * b),
+                2.0 * (b * d - a * c), 2.0 * (c * d + a * b), 1.0 - 2.0 * (b * b + c * c)
+            )
+            val permutation = intArrayOf(1, 0, 2)
+            val sign = doubleArrayOf(1.0, 1.0, -1.0)
+            return DoubleArray(9) {
+                val i = it / 3
+                val j = it % 3
+                sign[i] * sign[j] * r[permutation[i] * 3 + permutation[j]]
+            }
+        }
+
+        /** Rotation matrix `exp([v∧])` of a rotation vector (Rodrigues). */
+        fun rotationMatrix(v: DoubleArray): DoubleArray {
+            val angle = norm(v)
+            val k1 = if (angle < 1e-8) 1.0 - angle * angle / 6.0 else sin(angle) / angle
+            val k2 = if (angle < 1e-8) 0.5 else (1.0 - cos(angle)) / (angle * angle)
+            val skew = doubleArrayOf(
+                0.0, -v[2], v[1],
+                v[2], 0.0, -v[0],
+                -v[1], v[0], 0.0
+            )
+            val squared = multiply(skew, skew)
+            return DoubleArray(9) {
+                (if (it % 4 == 0) 1.0 else 0.0) + k1 * skew[it] + k2 * squared[it]
+            }
+        }
+
+        fun multiply(a: DoubleArray, b: DoubleArray) = DoubleArray(9) {
+            val i = it / 3
+            val j = it % 3
+            a[i * 3] * b[j] + a[i * 3 + 1] * b[3 + j] + a[i * 3 + 2] * b[6 + j]
+        }
+
+        fun rotate(m: DoubleArray, v: DoubleArray) = DoubleArray(3) {
+            m[it * 3] * v[0] + m[it * 3 + 1] * v[1] + m[it * 3 + 2] * v[2]
+        }
+
+        fun norm(v: DoubleArray) = sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
+    }
+}

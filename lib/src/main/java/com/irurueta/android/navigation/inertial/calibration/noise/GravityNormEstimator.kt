@@ -41,6 +41,7 @@ import com.irurueta.units.Acceleration
  * @param stopMode Determines when this estimator will consider its estimation completed.
  * @param completedListener listener to notify when estimation completes.
  * @param unreliableListener listener to notify when measurements become unreliable.
+ * @see "Noise estimation" page (noise-estimation.adoc) of the documentation site.
  */
 class GravityNormEstimator(
     context: Context,

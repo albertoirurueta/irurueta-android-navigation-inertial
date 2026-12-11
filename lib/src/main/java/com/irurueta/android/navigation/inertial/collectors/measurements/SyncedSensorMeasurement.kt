@@ -19,18 +19,56 @@ package com.irurueta.android.navigation.inertial.collectors.measurements
 import java.util.Objects
 
 /**
- * Bases class for synced sensor measurements, which contains 2 oor more [SensorMeasurement]
+ * Base class for synced sensor measurements, which contains 2 or more [SensorMeasurement]
  * instances that have been synced and assumed to belong to the same timestamp.
+ *
+ * A synced measurement is built by a synced collector for the timestamp of each sample of its
+ * primary sensor. The measurement of every other sensor is interpolated at that timestamp, or
+ * held from its closest sample when it cannot be interpolated; [sampleAgeNanoseconds] tells, for
+ * each sensor, how old the data actually used is, so a consumer can reject stale samples.
+ * Collectors reuse a single instance (and the measurements it contains), so an instance received
+ * in a listener must be copied ([copy], [copyTo]) to be kept.
  *
  * @property timestamp timestamp expressed in nanoseconds following
  * [android.os.SystemClock.elapsedRealtimeNanos] monotonic clock when [SensorMeasurement] are
  * assumed to occur.
  * @param T an implementation of [SyncedSensorMeasurement]
+ * @see "Sensor collectors" page (sensor-collectors.adoc, section "Measurements and converters") of
+ * the documentation site.
+ * @see "Conventions" page (conventions.adoc) of the documentation site.
  */
 @Suppress("UNCHECKED_CAST")
 abstract class SyncedSensorMeasurement<T: SyncedSensorMeasurement<T>>(
     var timestamp: Long
 ) {
+    /**
+     * Age of the sample of each sensor type, indexed by [SensorType.ordinal].
+     */
+    private val sampleAges = LongArray(SensorType.values().size) { AGE_NOT_AVAILABLE }
+
+    /**
+     * Gets the age of the sample of provided sensor type used by this synced measurement.
+     *
+     * @param sensorType sensor type to query.
+     * @return 0 for an exact or properly interpolated sample, a positive value in nanoseconds
+     * for a sample held from the past, a negative value in nanoseconds when the only sample
+     * available was measured after the timestamp of this measurement, or [AGE_NOT_AVAILABLE] if
+     * the sensor is not part of this measurement or the age is unknown.
+     */
+    fun sampleAgeNanoseconds(sensorType: SensorType): Long {
+        return sampleAges[sensorType.ordinal]
+    }
+
+    /**
+     * Sets the age of the sample of provided sensor type.
+     *
+     * @param sensorType sensor type to set.
+     * @param ageNanoseconds age in nanoseconds, or [AGE_NOT_AVAILABLE].
+     */
+    internal fun setSampleAgeNanoseconds(sensorType: SensorType, ageNanoseconds: Long) {
+        sampleAges[sensorType.ordinal] = ageNanoseconds
+    }
+
     /**
      * Copies values from provided synced sensor measurement.
      *
@@ -38,6 +76,7 @@ abstract class SyncedSensorMeasurement<T: SyncedSensorMeasurement<T>>(
      */
     open fun copyFrom(other: T) {
         timestamp = other.timestamp
+        System.arraycopy(other.sampleAges, 0, sampleAges, 0, sampleAges.size)
     }
 
     /**
@@ -60,7 +99,8 @@ abstract class SyncedSensorMeasurement<T: SyncedSensorMeasurement<T>>(
      * Converts this synced sensor measurement to North-East-Down (NED) coordinates system.
      *
      * @param result instance where converted synced sensor measurement will be stored.
-     * @throws IllegalArgumentException if current coordinate system is not supported.
+     * @throws IllegalArgumentException if any of the contained measurements is not expressed in
+     * ENU coordinates system. Use [toNed] to copy such measurements instead.
      */
     @Throws(IllegalArgumentException::class)
     abstract fun toNedOrThrow(result: T)
@@ -69,7 +109,8 @@ abstract class SyncedSensorMeasurement<T: SyncedSensorMeasurement<T>>(
      * Converts this synced sensor measurement to North-East-Down (NED) coordinates system.
      *
      * @return a new instance containing converted synced sensor measurement.
-     * @throws IllegalArgumentException if current coordinate system is not supported.
+     * @throws IllegalArgumentException if any of the contained measurements is not expressed in
+     * ENU coordinates system. Use [toNed] to copy such measurements instead.
      */
     @Throws(IllegalArgumentException::class)
     abstract fun toNedOrThrow(): T
@@ -78,7 +119,8 @@ abstract class SyncedSensorMeasurement<T: SyncedSensorMeasurement<T>>(
      * Converts this synced sensor measurement to East-North-Up (ENU) coordinates system.
      *
      * @param result instance where converted synced sensor measurement will be stored.
-     * @throws IllegalArgumentException if current coordinate system is not supported.
+     * @throws IllegalArgumentException if any of the contained measurements is not expressed in
+     * NED coordinates system. Use [toEnu] to copy such measurements instead.
      */
     abstract fun toEnuOrThrow(result: T)
 
@@ -86,7 +128,8 @@ abstract class SyncedSensorMeasurement<T: SyncedSensorMeasurement<T>>(
      * Converts this synced sensor measurement to East-North-Up (ENU) coordinates system.
      *
      * @return a new instance containing converted synced sensor measurement.
-     * @throws IllegalArgumentException if current coordinate system is not supported.
+     * @throws IllegalArgumentException if any of the contained measurements is not expressed in
+     * NED coordinates system. Use [toEnu] to copy such measurements instead.
      */
     @Throws(IllegalArgumentException::class)
     abstract fun toEnuOrThrow(): T
@@ -133,6 +176,9 @@ abstract class SyncedSensorMeasurement<T: SyncedSensorMeasurement<T>>(
 
     /**
      * Checks whether this synced sensor measurement is equal to the provided one.
+     * At this level two synced measurements are equal when they have the same timestamp;
+     * subclasses additionally compare the measurements they contain. Sample ages are not
+     * compared.
      *
      * @param other other synced sensor measurement to check against.
      * @return true if both synced sensor measurements are equal, false otherwise.
@@ -149,5 +195,13 @@ abstract class SyncedSensorMeasurement<T: SyncedSensorMeasurement<T>>(
      */
     override fun hashCode(): Int {
         return Objects.hash(timestamp)
+    }
+
+    companion object {
+        /**
+         * Value returned as sample age when it is not available: the sensor is not part of the
+         * synced measurement, or no synced measurement has been built yet.
+         */
+        const val AGE_NOT_AVAILABLE = Long.MIN_VALUE
     }
 }

@@ -37,6 +37,9 @@ import java.util.Objects
  * @property timestamp timestamp expressed in nanoseconds following
  * [android.os.SystemClock.elapsedRealtimeNanos] monotonic clock when synced [SensorMeasurement] are
  * assumed to occur.
+ * @see "Sensor collectors" page (sensor-collectors.adoc, section "Measurements and converters") of
+ * the documentation site.
+ * @see "Conventions" page (conventions.adoc) of the documentation site.
  */
 class AccelerometerGravityAndMagnetometerSyncedSensorMeasurement(
     override var accelerometerMeasurement: AccelerometerSensorMeasurement? = null,
@@ -83,7 +86,8 @@ class AccelerometerGravityAndMagnetometerSyncedSensorMeasurement(
      * Converts this synced sensor measurement to North-East-Down (NED) coordinates system.
      *
      * @param result instance where converted synced sensor measurement will be stored.
-     * @throws IllegalArgumentException if current coordinate system is not supported.
+     * @throws IllegalArgumentException if any of the contained measurements is not expressed in
+     * ENU coordinates system. Use [toNed] to copy such measurements instead.
      */
     @Throws(IllegalArgumentException::class)
     override fun toNedOrThrow(result: AccelerometerGravityAndMagnetometerSyncedSensorMeasurement) {
@@ -129,7 +133,8 @@ class AccelerometerGravityAndMagnetometerSyncedSensorMeasurement(
      * Converts this synced sensor measurement to North-East-Down (NED) coordinates system.
      *
      * @return a new instance containing converted synced sensor measurement.
-     * @throws IllegalArgumentException if current coordinate system is not supported.
+     * @throws IllegalArgumentException if any of the contained measurements is not expressed in
+     * ENU coordinates system. Use [toNed] to copy such measurements instead.
      */
     @Throws(IllegalArgumentException::class)
     override fun toNedOrThrow(): AccelerometerGravityAndMagnetometerSyncedSensorMeasurement {
@@ -142,7 +147,8 @@ class AccelerometerGravityAndMagnetometerSyncedSensorMeasurement(
      * Converts this synced sensor measurement to East-North-Up (ENU) coordinates system.
      *
      * @param result instance where converted synced sensor measurement will be stored.
-     * @throws IllegalArgumentException if current coordinate system is not supported.
+     * @throws IllegalArgumentException if any of the contained measurements is not expressed in
+     * NED coordinates system. Use [toEnu] to copy such measurements instead.
      */
     @Throws(IllegalArgumentException::class)
     override fun toEnuOrThrow(result: AccelerometerGravityAndMagnetometerSyncedSensorMeasurement) {
@@ -188,7 +194,8 @@ class AccelerometerGravityAndMagnetometerSyncedSensorMeasurement(
      * Converts this synced sensor measurement to East-North-Up (ENU) coordinates system.
      *
      * @return a new instance containing converted synced sensor measurement.
-     * @throws IllegalArgumentException if current coordinate system is not supported.
+     * @throws IllegalArgumentException if any of the contained measurements is not expressed in
+     * NED coordinates system. Use [toEnu] to copy such measurements instead.
      */
     @Throws(IllegalArgumentException::class)
     override fun toEnuOrThrow(): AccelerometerGravityAndMagnetometerSyncedSensorMeasurement {

@@ -1,0 +1,1037 @@
+/*
+ * Copyright (C) 2026 Alberto Irurueta Carro (alberto@irurueta.com)
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *         http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.irurueta.android.navigation.inertial.processors.pose
+
+import com.irurueta.algebra.Matrix
+import com.irurueta.geometry.Quaternion
+import kotlin.math.sqrt
+
+/**
+ * Covariance and gain computation of a 15-state error-state (indirect) Kalman filter for a
+ * strapdown inertial navigation solution in a local, Cartesian, north-east-down (NED) frame.
+ *
+ * The filter does not integrate the IMU. A strapdown mechanisation (the *nominal state*: attitude
+ * `C_b^n`, velocity `v`, position `p` and the bias estimates `b_a`, `b_g` it subtracts from the
+ * sensors) runs outside. This class tracks how uncertain that solution is and, when a measurement
+ * arrives, returns the estimated errors so the caller can remove them from the nominal state
+ * (closed loop). After that feedback the error state is zero again, which is why no state vector
+ * is stored here: only the covariance `P` survives between calls.
+ *
+ * ## State vector
+ *
+ * Groves' order (eq. 15.29), 15 elements:
+ *
+ * | Index | Symbol | Meaning | Unit |
+ * |---|---|---|---|
+ * | 0..2 | `δψ` | attitude error, small rotation vector resolved in the NED frame | rad |
+ * | 3..5 | `δv` | velocity error, NED | m/s |
+ * | 6..8 | `δp` | position error, Cartesian NED | m |
+ * | 9..11 | `b_a` | residual accelerometer bias, body frame | m/s² |
+ * | 12..14 | `b_g` | residual gyroscope bias, body frame | rad/s |
+ *
+ * ## Sign convention
+ *
+ * Errors follow Groves: **error = estimate − truth**. Hence `v̂ = v + δv`, `p̂ = p + δp`,
+ * `Ĉ_b^n = (I + [δψ∧]) C_b^n` and the bias-compensated sensor outputs still contain the residual
+ * biases, `f̂_b = f_b + b_a`, `ω̂_b = ω_b + b_g`. The 15 values returned by the update methods are
+ * the estimated errors `x̂ = K δz`, and the caller removes them like this:
+ *
+ * ```
+ * C_b^n ← (I − [δψ∧]) C_b^n      (then re-orthonormalise)
+ * v     ← v − δv
+ * p     ← p − δp
+ * b_a   ← b_a + x̂[9..11]         (bias estimate that is subtracted from the accelerometer)
+ * b_g   ← b_g + x̂[12..14]        (bias estimate that is subtracted from the gyroscope)
+ * ```
+ *
+ * The body frame uses NED-style axes (Android device x and y swapped, z negated) and `C_b^n` is
+ * the body-to-navigation rotation. The accelerometer measures specific force: at rest and level
+ * it reads `[0, 0, −g]` in this body frame.
+ *
+ * ## System model
+ *
+ * Groves eq. 14.73, the consumer-grade approximation that neglects Earth rate and transport rate
+ * (far below phone gyroscope errors), written for a Cartesian position error:
+ *
+ * ```
+ * δψ' = C_b^n b_g                              + gyroscope noise
+ * δv' = −[(C_b^n f_b)∧] δψ + C_b^n b_a         + accelerometer noise
+ * δp' = δv
+ * b_a' = accelerometer bias variation noise
+ * b_g' = gyroscope bias variation noise
+ * ```
+ *
+ * so the system matrix has the blocks `F(ψ, b_g) = C_b^n`, `F(v, ψ) = F21 = −[(C_b^n f_b)∧]`
+ * (eq. 14.67), `F(v, b_a) = C_b^n` and `F(p, v) = I`. The gravity-gradient block `F23'` of
+ * eq. 14.73 (about 3·10⁻⁶ s⁻²) is neglected.
+ *
+ * ## Propagation ([predict])
+ *
+ * First order transition matrix (eq. 14.72), system noise (eq. 14.82) and covariance propagation
+ * (eq. 3.46), for a propagation interval `τ`:
+ *
+ * ```
+ * Φ = I + F τ
+ * Q = diag(S_rg I, S_ra I, 0, S_bad I, S_bgd I) τ
+ * P ← Φ (P + Q/2) Φᵀ + Q/2
+ * ```
+ *
+ * Both approximations hold for `τ ≤ 0.2 s` ([MAX_PROPAGATION_INTERVAL_SECONDS]); the filter is
+ * meant to be propagated on every IMU sample (2 to 20 ms). A longer gap must be split by the
+ * caller.
+ *
+ * The noise power spectral densities come from the sensor noise standard deviation `σ` and the
+ * sampling interval `τ_i` as `S = σ² τ_i` (eq. 14.83), and for the bias variation from
+ * `S = σ_b² / τ_b` (eq. 14.84).
+ *
+ * ## Measurement updates
+ *
+ * Both measurements observe one 3-element block of the state with `H = −I` on that block,
+ * and uncorrelated noise `R = σ² I`:
+ *
+ * | Method | Innovation `δz` | `H` | Groves |
+ * |---|---|---|---|
+ * | [updateZeroVelocity] | `−v̂` | `(0 −I 0 0 0)` | eq. 15.31, 15.33 |
+ * | [updateZeroPositionDisplacement] | `p̂(t0) − p̂(t)` | `(0 0 −I 0 0)` | eq. 15.26, 15.30 |
+ *
+ * ```
+ * S = H P Hᵀ + R                     (3×3, inverted in closed form)
+ * K = P Hᵀ S⁻¹
+ * x̂ = K δz                           (returned)
+ * P ← (I − K H) P (I − K H)ᵀ + K R Kᵀ   (Joseph form, then re-symmetrised)
+ * ```
+ *
+ * A zero-velocity update also corrects position, tilt and biases through the off-diagonal
+ * terms of `P` that propagation builds up (Groves §15.3.2).
+ *
+ * ## Heading is not corrected
+ *
+ * The attitude error about the down axis ([HEADING_INDEX]) is a *consider* state (Schmidt-Kalman):
+ * it is propagated, so its uncertainty and its coupling with the other states are accounted for,
+ * but its row of the gain is set to zero and the element returned for it is always zero. Gravity
+ * gives no heading information, so a zero update at rest cannot observe it; a correction would
+ * only be the residual of a move attributed to heading, and it made the heading of the corrected
+ * attitude wander by degrees. The Joseph form used for `P` is valid for any gain, so the
+ * covariance stays consistent with the gain actually applied.
+ *
+ * ## Limits
+ *
+ * - Heading error and the gyroscope bias about the vertical are weakly observable from
+ *   zero-velocity updates (Groves §15.3.2). The heading is never corrected (see above) and the
+ *   component of the gyroscope bias estimate about the vertical is not meaningful.
+ * - With a constant attitude, a horizontal accelerometer bias cannot be told apart from a tilt
+ *   error: zero-velocity updates only fix the combination `−[(C f)∧] δψ + C b_a`.
+ * - The attitude error must stay small (a few degrees) for the linear model to hold.
+ * - All sensors of a triad are assumed to have the same noise.
+ * - Nothing here observes a device that moves at constant velocity: the zero updates are only as
+ *   right as the decision that the device is at rest, which is taken outside this class.
+ *
+ * ## Augmented states
+ *
+ * Optionally the filter carries a few extra error states (clones of the position error taken at
+ * two marked instants and an accumulated path length error) so that the covariance of the
+ * displacement between two points, and the variance of a path length, can be read from the joint
+ * covariance. They are off by default: while [augmentation] is `null` the code path is the one
+ * described above, with no extra work and bit-identical results. When configured, the augmented
+ * states never alter the 15 states (`P` and the corrections are the same with and without them);
+ * the cost is about `15² · m` multiplications per propagation and `15 · 3 · m + 9 m²` per update
+ * for `m` augmented columns (at most [FilterAugmentation.MAX_COLUMNS]). The clones are taken
+ * with [markClone] and released with [releaseClone], the displacement covariance is read with
+ * [getDisplacementCovariance] and the variance of the path length with [getAugmentedVariance].
+ * [reset] rebuilds `P`, so the cross covariances are lost and the augmentation is invalidated.
+ * See the "Distance estimation" page (distance-estimation.adoc) of the documentation site.
+ *
+ * ## Status
+ *
+ * The filter has only been checked on simulated sensor streams; nothing has been validated on a
+ * device. It is a local implementation: `irurueta-navigation-inertial` has a loosely coupled
+ * ECEF filter that lacks the velocity-only zero-velocity update, and this class is meant to be
+ * replaced by the upstream one once it has it (issue #35).
+ *
+ * ## Usage
+ *
+ * No method allocates. The class is not thread-safe.
+ *
+ * Reference: P. D. Groves, *Principles of GNSS, Inertial, and Multisensor Integrated Navigation
+ * Systems*, 2nd ed., sections 3.2, 14.2.4 to 14.2.6 and 15.2 to 15.3.
+ *
+ * ## Defaults
+ *
+ * This class has no default values of its own: every constructor parameter defaults to the
+ * constant of the same name of [PoseFilterSettings], which is the single documented set of
+ * consumer-grade values (see its companion object for what each number stands for).
+ *
+ * @param gyroscopeNoisePsd power spectral density `S_rg` of the gyroscope noise, in rad²/s.
+ * @param accelerometerNoisePsd power spectral density `S_ra` of the accelerometer noise, in
+ * m²/s³.
+ * @param accelerometerBiasPsd power spectral density `S_bad` of the accelerometer bias variation,
+ * in m²/s⁵.
+ * @param gyroscopeBiasPsd power spectral density `S_bgd` of the gyroscope bias variation, in
+ * rad²/s³.
+ * @param initialAttitudeStandardDeviation initial standard deviation of each attitude error
+ * component, in rad.
+ * @param initialVelocityStandardDeviation initial standard deviation of each velocity error
+ * component, in m/s.
+ * @param initialPositionStandardDeviation initial standard deviation of each position error
+ * component, in m.
+ * @param initialAccelerometerBiasStandardDeviation initial standard deviation of each
+ * accelerometer bias component, in m/s².
+ * @param initialGyroscopeBiasStandardDeviation initial standard deviation of each gyroscope bias
+ * component, in rad/s.
+ * @throws IllegalArgumentException if any value is negative or not finite.
+ * @see PoseFilterSettings
+ * @see LocalPoseProcessor
+ * @see "Pose error-state Kalman filter" page (pose-error-state-filter.adoc) of the documentation
+ * site.
+ * @see "Stationarity detection and zero updates" page (stationarity-zero-updates.adoc, section
+ * "Zero updates") of the documentation site.
+ * @see "Distance estimation" page (distance-estimation.adoc) of the documentation site.
+ */
+class PoseErrorStateKalmanFilter(
+    gyroscopeNoisePsd: Double = PoseFilterSettings.DEFAULT_GYROSCOPE_NOISE_PSD,
+    accelerometerNoisePsd: Double = PoseFilterSettings.DEFAULT_ACCELEROMETER_NOISE_PSD,
+    accelerometerBiasPsd: Double = PoseFilterSettings.DEFAULT_ACCELEROMETER_BIAS_PSD,
+    gyroscopeBiasPsd: Double = PoseFilterSettings.DEFAULT_GYROSCOPE_BIAS_PSD,
+    initialAttitudeStandardDeviation: Double =
+        PoseFilterSettings.DEFAULT_INITIAL_ATTITUDE_STANDARD_DEVIATION,
+    initialVelocityStandardDeviation: Double =
+        PoseFilterSettings.DEFAULT_INITIAL_VELOCITY_STANDARD_DEVIATION,
+    initialPositionStandardDeviation: Double =
+        PoseFilterSettings.DEFAULT_INITIAL_POSITION_STANDARD_DEVIATION,
+    initialAccelerometerBiasStandardDeviation: Double =
+        PoseFilterSettings.DEFAULT_INITIAL_ACCELEROMETER_BIAS_STANDARD_DEVIATION,
+    initialGyroscopeBiasStandardDeviation: Double =
+        PoseFilterSettings.DEFAULT_INITIAL_GYROSCOPE_BIAS_STANDARD_DEVIATION
+) {
+    /**
+     * Power spectral density `S_rg` of the gyroscope noise, in rad²/s. Drives the growth of the
+     * attitude error variance: `S_rg τ` per propagation. From a measured noise standard deviation
+     * `σ` at a sampling interval `τ_i`, `S_rg = σ² τ_i` (Groves eq. 14.83).
+     *
+     * @throws IllegalArgumentException if set to a negative or non-finite value.
+     */
+    var gyroscopeNoisePsd: Double = gyroscopeNoisePsd
+        set(value) {
+            field = requireNonNegative(value, "gyroscopeNoisePsd")
+        }
+
+    /**
+     * Power spectral density `S_ra` of the accelerometer noise, in m²/s³. Drives the growth of
+     * the velocity error variance: `S_ra τ` per propagation. From a measured noise standard
+     * deviation `σ` at a sampling interval `τ_i`, `S_ra = σ² τ_i` (Groves eq. 14.83).
+     *
+     * @throws IllegalArgumentException if set to a negative or non-finite value.
+     */
+    var accelerometerNoisePsd: Double = accelerometerNoisePsd
+        set(value) {
+            field = requireNonNegative(value, "accelerometerNoisePsd")
+        }
+
+    /**
+     * Power spectral density `S_bad` of the accelerometer bias variation, in m²/s⁵
+     * (Groves eq. 14.84). A larger value lets the bias estimate follow a changing bias faster and
+     * makes it noisier.
+     *
+     * @throws IllegalArgumentException if set to a negative or non-finite value.
+     */
+    var accelerometerBiasPsd: Double = accelerometerBiasPsd
+        set(value) {
+            field = requireNonNegative(value, "accelerometerBiasPsd")
+        }
+
+    /**
+     * Power spectral density `S_bgd` of the gyroscope bias variation, in rad²/s³
+     * (Groves eq. 14.84). A larger value lets the bias estimate follow a changing bias faster and
+     * makes it noisier.
+     *
+     * @throws IllegalArgumentException if set to a negative or non-finite value.
+     */
+    var gyroscopeBiasPsd: Double = gyroscopeBiasPsd
+        set(value) {
+            field = requireNonNegative(value, "gyroscopeBiasPsd")
+        }
+
+    /**
+     * Initial standard deviation of each attitude error component, in rad. Used by [reset]; a
+     * change does not alter the current covariance.
+     *
+     * @throws IllegalArgumentException if set to a negative or non-finite value.
+     */
+    var initialAttitudeStandardDeviation: Double = initialAttitudeStandardDeviation
+        set(value) {
+            field = requireNonNegative(value, "initialAttitudeStandardDeviation")
+        }
+
+    /**
+     * Initial standard deviation of each velocity error component, in m/s. Used by [reset]; a
+     * change does not alter the current covariance.
+     *
+     * @throws IllegalArgumentException if set to a negative or non-finite value.
+     */
+    var initialVelocityStandardDeviation: Double = initialVelocityStandardDeviation
+        set(value) {
+            field = requireNonNegative(value, "initialVelocityStandardDeviation")
+        }
+
+    /**
+     * Initial standard deviation of each position error component, in m. Used by [reset]; a
+     * change does not alter the current covariance.
+     *
+     * @throws IllegalArgumentException if set to a negative or non-finite value.
+     */
+    var initialPositionStandardDeviation: Double = initialPositionStandardDeviation
+        set(value) {
+            field = requireNonNegative(value, "initialPositionStandardDeviation")
+        }
+
+    /**
+     * Initial standard deviation of each accelerometer bias component, in m/s². Used by [reset];
+     * a change does not alter the current covariance.
+     *
+     * @throws IllegalArgumentException if set to a negative or non-finite value.
+     */
+    var initialAccelerometerBiasStandardDeviation: Double =
+        initialAccelerometerBiasStandardDeviation
+        set(value) {
+            field = requireNonNegative(value, "initialAccelerometerBiasStandardDeviation")
+        }
+
+    /**
+     * Initial standard deviation of each gyroscope bias component, in rad/s. Used by [reset]; a
+     * change does not alter the current covariance.
+     *
+     * @throws IllegalArgumentException if set to a negative or non-finite value.
+     */
+    var initialGyroscopeBiasStandardDeviation: Double = initialGyroscopeBiasStandardDeviation
+        set(value) {
+            field = requireNonNegative(value, "initialGyroscopeBiasStandardDeviation")
+        }
+
+    /**
+     * Error covariance `P`, 15×15, as handed to the [augmentation].
+     */
+    private val covariance = Matrix(STATE_SIZE, STATE_SIZE)
+
+    /**
+     * Elements of [covariance]: the internal buffer of the matrix, not a copy. `P` is kept
+     * symmetric, so the column-major order of the buffer is also its row-major order.
+     */
+    private val p = covariance.buffer
+
+    /**
+     * Transition matrix `Φ`, 15×15 row-major, rebuilt on every propagation.
+     */
+    private val phi = DoubleArray(STATE_SIZE * STATE_SIZE)
+
+    /**
+     * Scratch 15×15 matrix for the products of the propagation and of the Joseph update.
+     */
+    private val scratch = DoubleArray(STATE_SIZE * STATE_SIZE)
+
+    /**
+     * Kalman gain `K`, 15×3 row-major.
+     */
+    private val gain = DoubleArray(STATE_SIZE * MEASUREMENT_SIZE)
+
+    /**
+     * Inverse of the innovation covariance `S`, 3×3 row-major.
+     */
+    private val innovationCovarianceInverse = DoubleArray(MEASUREMENT_SIZE * MEASUREMENT_SIZE)
+
+    /**
+     * Measurement innovation `δz`.
+     */
+    private val innovation = DoubleArray(MEASUREMENT_SIZE)
+
+    /**
+     * Estimated errors `x̂ = K δz` returned by the update methods.
+     */
+    private val corrections = DoubleArray(STATE_SIZE)
+
+    /**
+     * Body-to-navigation rotation matrix built from a quaternion, 3×3 row-major.
+     */
+    private val rotation = DoubleArray(MEASUREMENT_SIZE * MEASUREMENT_SIZE)
+
+    /**
+     * Half of the diagonal of `Q` of the last propagation, 15 elements, handed to the
+     * augmentation. Only filled when an [augmentation] is set.
+     */
+    private val halfNoise = DoubleArray(STATE_SIZE)
+
+    /**
+     * Augmented states carried along with the 15 states, or `null` (default) for none. When set
+     * it is propagated and updated together with `P`, see the "Augmented states" section of the
+     * class documentation. Set it before the first propagation of the segment it observes; the
+     * filter owns no other reference to it.
+     */
+    internal var augmentation: FilterAugmentation? = null
+
+    /**
+     * Corrections `K_a δz` of the augmented estimates produced by the last update, one per
+     * augmented column (the first [FilterAugmentation.columnCount] elements are meaningful).
+     * Zero when there is no [augmentation] or after [reset].
+     */
+    internal val augmentedCorrections = DoubleArray(FilterAugmentation.MAX_COLUMNS)
+
+    init {
+        requireNonNegative(gyroscopeNoisePsd, "gyroscopeNoisePsd")
+        requireNonNegative(accelerometerNoisePsd, "accelerometerNoisePsd")
+        requireNonNegative(accelerometerBiasPsd, "accelerometerBiasPsd")
+        requireNonNegative(gyroscopeBiasPsd, "gyroscopeBiasPsd")
+        requireNonNegative(initialAttitudeStandardDeviation, "initialAttitudeStandardDeviation")
+        requireNonNegative(initialVelocityStandardDeviation, "initialVelocityStandardDeviation")
+        requireNonNegative(initialPositionStandardDeviation, "initialPositionStandardDeviation")
+        requireNonNegative(
+            initialAccelerometerBiasStandardDeviation,
+            "initialAccelerometerBiasStandardDeviation"
+        )
+        requireNonNegative(
+            initialGyroscopeBiasStandardDeviation,
+            "initialGyroscopeBiasStandardDeviation"
+        )
+        reset()
+    }
+
+    /**
+     * Restores the covariance to its initial value: a diagonal matrix with the squares of the
+     * five initial standard deviations, each repeated on the three axes of its block.
+     */
+    fun reset() {
+        p.fill(0.0)
+        setDiagonalBlock(ATTITUDE_INDEX, initialAttitudeStandardDeviation)
+        setDiagonalBlock(VELOCITY_INDEX, initialVelocityStandardDeviation)
+        setDiagonalBlock(POSITION_INDEX, initialPositionStandardDeviation)
+        setDiagonalBlock(ACCELEROMETER_BIAS_INDEX, initialAccelerometerBiasStandardDeviation)
+        setDiagonalBlock(GYROSCOPE_BIAS_INDEX, initialGyroscopeBiasStandardDeviation)
+        corrections.fill(0.0)
+        augmentedCorrections.fill(0.0)
+        augmentation?.invalidate()
+    }
+
+    /**
+     * Propagates the covariance over one IMU interval: `P ← Φ (P + Q/2) Φᵀ + Q/2` with
+     * `Φ = I + F dt` (Groves eq. 14.72) and `Q = diag(S_rg, S_ra, 0, S_bad, S_bgd) dt`
+     * (eq. 14.82).
+     *
+     * Call it once per sample, with the attitude and the bias-compensated specific force the
+     * mechanisation used for that same interval.
+     *
+     * @param dt propagation interval in seconds. Zero leaves the covariance unchanged. The model
+     * is valid up to [MAX_PROPAGATION_INTERVAL_SECONDS]; split longer gaps.
+     * @param bodyToNav body-to-navigation rotation matrix `C_b^n`, 9 elements row-major, body
+     * and navigation frames with NED-style axes. Not modified.
+     * @param specificForceBody specific force `f_b` measured by the accelerometer in the body
+     * frame (NED-style axes), bias compensated, in m/s². At rest and level it is `[0, 0, −g]`.
+     * Not modified.
+     * @throws IllegalArgumentException if [dt] is negative or not finite, [bodyToNav] does not
+     * have 9 elements or [specificForceBody] does not have 3.
+     */
+    fun predict(dt: Double, bodyToNav: DoubleArray, specificForceBody: DoubleArray) {
+        require(dt.isFinite() && dt >= 0.0) { "dt must be finite and not negative" }
+        require(bodyToNav.size == MEASUREMENT_SIZE * MEASUREMENT_SIZE) {
+            "bodyToNav must have 9 elements"
+        }
+        require(specificForceBody.size == MEASUREMENT_SIZE) {
+            "specificForceBody must have 3 elements"
+        }
+        if (dt == 0.0) {
+            return
+        }
+
+        buildTransition(dt, bodyToNav, specificForceBody)
+
+        val halfGyroscopeNoise = 0.5 * gyroscopeNoisePsd * dt
+        val halfAccelerometerNoise = 0.5 * accelerometerNoisePsd * dt
+        val halfAccelerometerBias = 0.5 * accelerometerBiasPsd * dt
+        val halfGyroscopeBias = 0.5 * gyroscopeBiasPsd * dt
+
+        // the augmented states need P as it is before this propagation
+        augmentation?.let {
+            fillHalfNoise(
+                halfGyroscopeNoise,
+                halfAccelerometerNoise,
+                halfAccelerometerBias,
+                halfGyroscopeBias
+            )
+            it.propagate(phi, covariance, halfNoise)
+        }
+
+        // P + Q/2
+        addToDiagonalBlock(ATTITUDE_INDEX, halfGyroscopeNoise)
+        addToDiagonalBlock(VELOCITY_INDEX, halfAccelerometerNoise)
+        addToDiagonalBlock(ACCELEROMETER_BIAS_INDEX, halfAccelerometerBias)
+        addToDiagonalBlock(GYROSCOPE_BIAS_INDEX, halfGyroscopeBias)
+
+        // scratch = Φ (P + Q/2)
+        for (i in 0 until STATE_SIZE) {
+            for (j in 0 until STATE_SIZE) {
+                var sum = 0.0
+                for (k in 0 until STATE_SIZE) {
+                    sum += phi[i * STATE_SIZE + k] * p[k * STATE_SIZE + j]
+                }
+                scratch[i * STATE_SIZE + j] = sum
+            }
+        }
+        // P = scratch Φᵀ
+        for (i in 0 until STATE_SIZE) {
+            for (j in 0 until STATE_SIZE) {
+                var sum = 0.0
+                for (k in 0 until STATE_SIZE) {
+                    sum += scratch[i * STATE_SIZE + k] * phi[j * STATE_SIZE + k]
+                }
+                p[i * STATE_SIZE + j] = sum
+            }
+        }
+
+        // + Q/2
+        addToDiagonalBlock(ATTITUDE_INDEX, halfGyroscopeNoise)
+        addToDiagonalBlock(VELOCITY_INDEX, halfAccelerometerNoise)
+        addToDiagonalBlock(ACCELEROMETER_BIAS_INDEX, halfAccelerometerBias)
+        addToDiagonalBlock(GYROSCOPE_BIAS_INDEX, halfGyroscopeBias)
+
+        symmetrise()
+    }
+
+    /**
+     * Propagates the covariance over one IMU interval, taking the attitude as a quaternion. It
+     * is converted to `C_b^n` and passed to the array overload.
+     *
+     * @param dt propagation interval in seconds. Zero leaves the covariance unchanged. The model
+     * is valid up to [MAX_PROPAGATION_INTERVAL_SECONDS]; split longer gaps.
+     * @param bodyToNav body-to-navigation attitude (Hamilton quaternion), body and navigation
+     * frames with NED-style axes. It does not need to be normalised and is not modified.
+     * @param specificForceBody specific force `f_b` measured by the accelerometer in the body
+     * frame (NED-style axes), bias compensated, in m/s². Not modified.
+     * @throws IllegalArgumentException if [dt] is negative or not finite, [bodyToNav] has a zero
+     * or non-finite norm, or [specificForceBody] does not have 3 elements.
+     */
+    fun predict(dt: Double, bodyToNav: Quaternion, specificForceBody: DoubleArray) {
+        val norm = sqrt(
+            bodyToNav.a * bodyToNav.a + bodyToNav.b * bodyToNav.b +
+                    bodyToNav.c * bodyToNav.c + bodyToNav.d * bodyToNav.d
+        )
+        // a NaN here would end in the covariance and stay there
+        require(norm.isFinite() && norm > 0.0) { "bodyToNav must have a finite, non-zero norm" }
+        val a = bodyToNav.a / norm
+        val b = bodyToNav.b / norm
+        val c = bodyToNav.c / norm
+        val d = bodyToNav.d / norm
+        rotation[0] = 1.0 - 2.0 * (c * c + d * d)
+        rotation[1] = 2.0 * (b * c - a * d)
+        rotation[2] = 2.0 * (b * d + a * c)
+        rotation[3] = 2.0 * (b * c + a * d)
+        rotation[4] = 1.0 - 2.0 * (b * b + d * d)
+        rotation[5] = 2.0 * (c * d - a * b)
+        rotation[6] = 2.0 * (b * d - a * c)
+        rotation[7] = 2.0 * (c * d + a * b)
+        rotation[8] = 1.0 - 2.0 * (b * b + c * c)
+        predict(dt, rotation, specificForceBody)
+    }
+
+    /**
+     * Zero-velocity update (Groves eq. 15.31, 15.33): the device is known to be at rest, so the
+     * whole velocity of the nominal state is error. Innovation `δz = −v̂`, `H = (0 −I 0 0 0)`.
+     *
+     * @param velocityNed velocity `v̂` of the nominal state in the NED frame, in m/s. Not modified.
+     * @param noiseSd standard deviation per axis of the residual velocity while "at rest", in
+     * m/s. It must reflect the motion the stationarity detector lets through (§15.3.2).
+     * @return the 15 estimated errors `[δψ, δv, δp, b_a, b_g]` (error = estimate − truth) to feed
+     * back: subtract `δψ`, `δv`, `δp` from the nominal state and add the bias elements to the
+     * bias estimates (see the class documentation). The array is owned by the filter and
+     * overwritten by the next update or [reset].
+     * @throws IllegalArgumentException if [velocityNed] does not have 3 elements or [noiseSd] is
+     * not finite and positive.
+     * @throws IllegalStateException if the innovation covariance is not invertible, which means
+     * the covariance is no longer positive semi-definite.
+     */
+    fun updateZeroVelocity(velocityNed: DoubleArray, noiseSd: Double): DoubleArray {
+        require(velocityNed.size == MEASUREMENT_SIZE) { "velocityNed must have 3 elements" }
+        for (i in 0 until MEASUREMENT_SIZE) {
+            innovation[i] = -velocityNed[i]
+        }
+        return update(VELOCITY_INDEX, noiseSd)
+    }
+
+    /**
+     * Zero position-displacement update (Groves eq. 15.26, 15.30): the device has not moved since
+     * a position was held, so any displacement from it is error. Innovation
+     * `δz = p̂(t0) − p̂(t)`, `H = (0 0 −I 0 0)`. Suited to long rests (§15.3.2).
+     *
+     * @param positionNed current position `p̂(t)` of the nominal state in the NED frame, in m.
+     * Not modified.
+     * @param heldPositionNed position `p̂(t0)` of the nominal state when the rest began, in m.
+     * Not modified.
+     * @param noiseSd standard deviation per axis of the residual displacement while "at rest",
+     * in m.
+     * @return the 15 estimated errors `[δψ, δv, δp, b_a, b_g]` (error = estimate − truth) to feed
+     * back: subtract `δψ`, `δv`, `δp` from the nominal state and add the bias elements to the
+     * bias estimates (see the class documentation). The array is owned by the filter and
+     * overwritten by the next update or [reset].
+     * @throws IllegalArgumentException if [positionNed] or [heldPositionNed] does not have 3
+     * elements or [noiseSd] is not finite and positive.
+     * @throws IllegalStateException if the innovation covariance is not invertible, which means
+     * the covariance is no longer positive semi-definite.
+     */
+    fun updateZeroPositionDisplacement(
+        positionNed: DoubleArray,
+        heldPositionNed: DoubleArray,
+        noiseSd: Double
+    ): DoubleArray {
+        require(positionNed.size == MEASUREMENT_SIZE) { "positionNed must have 3 elements" }
+        require(heldPositionNed.size == MEASUREMENT_SIZE) {
+            "heldPositionNed must have 3 elements"
+        }
+        for (i in 0 until MEASUREMENT_SIZE) {
+            innovation[i] = heldPositionNed[i] - positionNed[i]
+        }
+        return update(POSITION_INDEX, noiseSd)
+    }
+
+    /**
+     * Copies the error covariance `P`.
+     *
+     * @param result array of [STATE_SIZE]² elements that receives `P` row-major, in the state
+     * order and units of the class documentation.
+     * @throws IllegalArgumentException if [result] does not have [STATE_SIZE]² elements.
+     */
+    fun getCovariance(result: DoubleArray) {
+        require(result.size == p.size) { "result must have 225 elements" }
+        p.copyInto(result)
+    }
+
+    /**
+     * Gets one element of the error covariance `P`.
+     *
+     * @param row row, in `0 until STATE_SIZE`.
+     * @param column column, in `0 until STATE_SIZE`.
+     * @return `P[row, column]`, in the product of the units of both states.
+     * @throws IllegalArgumentException if [row] or [column] is out of range.
+     */
+    fun getCovarianceAt(row: Int, column: Int): Double {
+        require(row in 0 until STATE_SIZE) { "row must be in 0 until 15" }
+        require(column in 0 until STATE_SIZE) { "column must be in 0 until 15" }
+        return p[row * STATE_SIZE + column]
+    }
+
+    /**
+     * Gets the standard deviation of every state: the square roots of the diagonal of `P`.
+     *
+     * @param result array of [STATE_SIZE] elements that receives the standard deviations, in the
+     * state order and units of the class documentation.
+     * @throws IllegalArgumentException if [result] does not have [STATE_SIZE] elements.
+     */
+    fun getStandardDeviations(result: DoubleArray) {
+        require(result.size == STATE_SIZE) { "result must have 15 elements" }
+        for (i in 0 until STATE_SIZE) {
+            // rounding can leave a tiny negative variance on a state that is known exactly
+            result[i] = sqrt(maxOf(p[i * STATE_SIZE + i], 0.0))
+        }
+    }
+
+    /**
+     * Clones the current position error `δp` into an augmented slot (the cross covariance with
+     * every other state is taken from the current joint covariance). Typically called at the
+     * instant a point is marked. Without an [augmentation], or with the slot not configured,
+     * nothing happens.
+     *
+     * @param slot one of [FilterAugmentation.START], [FilterAugmentation.END],
+     * [FilterAugmentation.ROLLING] or [FilterAugmentation.PATH] (0 to 3).
+     * @param positionEstimate 3 elements that seed the estimate of the clone, or `null` for zero.
+     * Not modified.
+     * @return `true` when the clone was taken, `false` when there is no augmentation or the slot
+     * is not configured.
+     * @throws IllegalArgumentException if [slot] is not in 0 to 3 or [positionEstimate] is not
+     * `null` and does not have 3 elements.
+     */
+    internal fun markClone(slot: Int, positionEstimate: DoubleArray? = null): Boolean {
+        require(slot in FilterAugmentation.START..FilterAugmentation.PATH) {
+            "slot must be in 0..3"
+        }
+        require(positionEstimate == null || positionEstimate.size == MEASUREMENT_SIZE) {
+            "positionEstimate must have 3 elements"
+        }
+        return augmentation?.cloneCurrentPosition(slot, covariance, positionEstimate) ?: false
+    }
+
+    /**
+     * Releases an augmented slot: its columns are cleared and no longer propagated. Without an
+     * [augmentation] nothing happens.
+     *
+     * @param slot one of [FilterAugmentation.START], [FilterAugmentation.END],
+     * [FilterAugmentation.ROLLING] or [FilterAugmentation.PATH] (0 to 3).
+     * @throws IllegalArgumentException if [slot] is not in 0 to 3.
+     */
+    internal fun releaseClone(slot: Int) {
+        require(slot in FilterAugmentation.START..FilterAugmentation.PATH) {
+            "slot must be in 0..3"
+        }
+        augmentation?.release(slot)
+    }
+
+    /**
+     * Closes a chord of the path length (chord mode): the augmented path state jumps by
+     * `uᵀ (δp − δr)` where `δr` is the rolling clone, see [FilterAugmentation.applyPathChord].
+     * The rolling clone is not re-cloned: call [markClone] afterwards. Without an [augmentation]
+     * nothing happens.
+     *
+     * @param direction unit direction of the chord (north, east, down), at least 3 elements. Not
+     * modified.
+     * @return `true` when applied, `false` when there is no augmentation, it is not valid or the
+     * path or rolling slots are not active.
+     * @throws IllegalArgumentException if [direction] has fewer than 3 elements.
+     */
+    internal fun addPathChord(direction: DoubleArray): Boolean {
+        return augmentation?.applyPathChord(covariance, direction) ?: false
+    }
+
+    /**
+     * Gets the covariance of the displacement between the start clone and the end clone, or the
+     * current position while the end is not cloned (`Σ_Δ`, local NED, in m²).
+     *
+     * @param result 3×3 matrix that receives the covariance.
+     * @return `true` when it was written, `false` when there is no augmentation, it is not valid
+     * (after [reset]) or the start clone is not active; [result] is then untouched.
+     * @throws IllegalArgumentException if [result] is not 3×3.
+     */
+    internal fun getDisplacementCovariance(result: Matrix): Boolean {
+        require(result.rows == MEASUREMENT_SIZE && result.columns == MEASUREMENT_SIZE) {
+            "result must be 3x3"
+        }
+        return augmentation?.getDisplacementCovariance(covariance, result) ?: false
+    }
+
+    /**
+     * Gets the variance of the augmented path length state.
+     *
+     * @return the variance in m², or `NaN` when there is no augmentation, the path state is not
+     * active or the augmentation is not valid.
+     */
+    internal fun getAugmentedVariance(): Double = augmentation?.getPathVariance() ?: Double.NaN
+
+    /**
+     * Copies the transition matrix `Φ` built by the last propagation that had a non-zero
+     * interval. It exists for tests, so that a reference implementation (for example a dense
+     * filter with augmented states) uses exactly the same `Φ` instead of re-deriving it. Before
+     * the first propagation it is all zeros.
+     *
+     * @param result array of [STATE_SIZE]² elements that receives `Φ` row-major.
+     * @throws IllegalArgumentException if [result] does not have [STATE_SIZE]² elements.
+     */
+    internal fun getTransition(result: DoubleArray) {
+        require(result.size == phi.size) { "result must have 225 elements" }
+        phi.copyInto(result)
+    }
+
+    /**
+     * Builds `Φ = I + F dt` (Groves eq. 14.72 with the system matrix of eq. 14.73).
+     *
+     * @param dt propagation interval in seconds.
+     * @param c body-to-navigation rotation `C_b^n`, 9 elements row-major.
+     * @param f bias-compensated specific force in the body frame, in m/s².
+     */
+    private fun buildTransition(dt: Double, c: DoubleArray, f: DoubleArray) {
+        phi.fill(0.0)
+        for (i in 0 until STATE_SIZE) {
+            phi[i * STATE_SIZE + i] = 1.0
+        }
+
+        // specific force resolved in the navigation frame, C f
+        val fn = c[0] * f[0] + c[1] * f[1] + c[2] * f[2]
+        val fe = c[3] * f[0] + c[4] * f[1] + c[5] * f[2]
+        val fd = c[6] * f[0] + c[7] * f[1] + c[8] * f[2]
+
+        // F21 dt = −[(C f)∧] dt
+        setTransition(VELOCITY_INDEX, ATTITUDE_INDEX + 1, fd * dt)
+        setTransition(VELOCITY_INDEX, ATTITUDE_INDEX + 2, -fe * dt)
+        setTransition(VELOCITY_INDEX + 1, ATTITUDE_INDEX, -fd * dt)
+        setTransition(VELOCITY_INDEX + 1, ATTITUDE_INDEX + 2, fn * dt)
+        setTransition(VELOCITY_INDEX + 2, ATTITUDE_INDEX, fe * dt)
+        setTransition(VELOCITY_INDEX + 2, ATTITUDE_INDEX + 1, -fn * dt)
+
+        for (i in 0 until MEASUREMENT_SIZE) {
+            // δp' = δv
+            setTransition(POSITION_INDEX + i, VELOCITY_INDEX + i, dt)
+            for (j in 0 until MEASUREMENT_SIZE) {
+                val value = c[i * MEASUREMENT_SIZE + j] * dt
+                // δψ' = C b_g
+                setTransition(ATTITUDE_INDEX + i, GYROSCOPE_BIAS_INDEX + j, value)
+                // δv' = ... + C b_a
+                setTransition(VELOCITY_INDEX + i, ACCELEROMETER_BIAS_INDEX + j, value)
+            }
+        }
+    }
+
+    /**
+     * Fills [halfNoise] with the diagonal of `Q/2` of the step.
+     *
+     * @param attitude half noise of each attitude error state.
+     * @param velocity half noise of each velocity error state.
+     * @param accelerometerBias half noise of each accelerometer bias state.
+     * @param gyroscopeBias half noise of each gyroscope bias state.
+     */
+    private fun fillHalfNoise(
+        attitude: Double,
+        velocity: Double,
+        accelerometerBias: Double,
+        gyroscopeBias: Double
+    ) {
+        halfNoise.fill(0.0)
+        for (i in 0 until MEASUREMENT_SIZE) {
+            halfNoise[ATTITUDE_INDEX + i] = attitude
+            halfNoise[VELOCITY_INDEX + i] = velocity
+            halfNoise[ACCELEROMETER_BIAS_INDEX + i] = accelerometerBias
+            halfNoise[GYROSCOPE_BIAS_INDEX + i] = gyroscopeBias
+        }
+    }
+
+    /**
+     * Sets one element of the transition matrix `Φ`.
+     *
+     * @param row row of the element, in `0 until STATE_SIZE`.
+     * @param column column of the element, in `0 until STATE_SIZE`.
+     * @param value value of the element.
+     */
+    private fun setTransition(row: Int, column: Int, value: Double) {
+        phi[row * STATE_SIZE + column] = value
+    }
+
+    /**
+     * Measurement update for `H = −I` on the 3-element block that starts at [offset], with the
+     * innovation already stored in [innovation] and `R = noiseSd² I`.
+     *
+     * @param offset index of the first state of the measured 3-element block.
+     * @param noiseSd standard deviation per axis of the measurement noise, in the unit of the
+     * measurement.
+     * @return the estimated errors `x̂ = K δz` for all 15 states, owned by the filter.
+     * @throws IllegalArgumentException if [noiseSd] is not finite and positive.
+     * @throws IllegalStateException if the innovation covariance is not invertible.
+     */
+    private fun update(offset: Int, noiseSd: Double): DoubleArray {
+        require(noiseSd.isFinite() && noiseSd > 0.0) { "noiseSd must be finite and positive" }
+        val r = noiseSd * noiseSd
+
+        invertInnovationCovariance(offset, r)
+
+        // K = P Hᵀ S⁻¹ = −P[:, block] S⁻¹
+        val inverse = innovationCovarianceInverse
+        for (i in 0 until STATE_SIZE) {
+            for (m in 0 until MEASUREMENT_SIZE) {
+                var sum = 0.0
+                for (k in 0 until MEASUREMENT_SIZE) {
+                    sum += p[i * STATE_SIZE + offset + k] * inverse[k * MEASUREMENT_SIZE + m]
+                }
+                gain[i * MEASUREMENT_SIZE + m] = -sum
+            }
+        }
+
+        // heading is a consider state: no gain, so it is never corrected (see class documentation)
+        for (m in 0 until MEASUREMENT_SIZE) {
+            gain[HEADING_INDEX * MEASUREMENT_SIZE + m] = 0.0
+        }
+
+        // x̂ = K δz
+        for (i in 0 until STATE_SIZE) {
+            var sum = 0.0
+            for (m in 0 until MEASUREMENT_SIZE) {
+                sum += gain[i * MEASUREMENT_SIZE + m] * innovation[m]
+            }
+            corrections[i] = sum
+        }
+
+        // the augmented states use P and the gain actually applied, before P is overwritten
+        augmentation?.update(
+            offset,
+            covariance,
+            gain,
+            inverse,
+            r,
+            innovation,
+            augmentedCorrections
+        )
+
+        // scratch = (I − K H) P, with −K H = K on the columns of the block
+        for (i in 0 until STATE_SIZE) {
+            for (j in 0 until STATE_SIZE) {
+                var sum = p[i * STATE_SIZE + j]
+                for (m in 0 until MEASUREMENT_SIZE) {
+                    sum += gain[i * MEASUREMENT_SIZE + m] * p[(offset + m) * STATE_SIZE + j]
+                }
+                scratch[i * STATE_SIZE + j] = sum
+            }
+        }
+        // P = scratch (I − K H)ᵀ + K R Kᵀ
+        for (i in 0 until STATE_SIZE) {
+            for (j in 0 until STATE_SIZE) {
+                var sum = scratch[i * STATE_SIZE + j]
+                for (m in 0 until MEASUREMENT_SIZE) {
+                    val gainJm = gain[j * MEASUREMENT_SIZE + m]
+                    sum += scratch[i * STATE_SIZE + offset + m] * gainJm +
+                            r * gain[i * MEASUREMENT_SIZE + m] * gainJm
+                }
+                p[i * STATE_SIZE + j] = sum
+            }
+        }
+
+        symmetrise()
+        return corrections
+    }
+
+    /**
+     * Inverts `S = P[block, block] + r I` in closed form (adjugate over determinant) into
+     * [innovationCovarianceInverse].
+     *
+     * @param offset index of the first state of the measured 3-element block.
+     * @param r measurement noise variance `noiseSd²`, in the squared unit of the measurement.
+     * @throws IllegalStateException if the innovation covariance is not positive definite.
+     */
+    private fun invertInnovationCovariance(offset: Int, r: Double) {
+        val s00 = p[offset * STATE_SIZE + offset] + r
+        val s01 = p[offset * STATE_SIZE + offset + 1]
+        val s02 = p[offset * STATE_SIZE + offset + 2]
+        val s10 = p[(offset + 1) * STATE_SIZE + offset]
+        val s11 = p[(offset + 1) * STATE_SIZE + offset + 1] + r
+        val s12 = p[(offset + 1) * STATE_SIZE + offset + 2]
+        val s20 = p[(offset + 2) * STATE_SIZE + offset]
+        val s21 = p[(offset + 2) * STATE_SIZE + offset + 1]
+        val s22 = p[(offset + 2) * STATE_SIZE + offset + 2] + r
+
+        val c00 = s11 * s22 - s12 * s21
+        val c01 = s12 * s20 - s10 * s22
+        val c02 = s10 * s21 - s11 * s20
+        val determinant = s00 * c00 + s01 * c01 + s02 * c02
+        check(determinant.isFinite() && determinant > 0.0) {
+            "innovation covariance is not positive definite"
+        }
+
+        val inverse = innovationCovarianceInverse
+        inverse[0] = c00 / determinant
+        inverse[1] = (s02 * s21 - s01 * s22) / determinant
+        inverse[2] = (s01 * s12 - s02 * s11) / determinant
+        inverse[3] = c01 / determinant
+        inverse[4] = (s00 * s22 - s02 * s20) / determinant
+        inverse[5] = (s02 * s10 - s00 * s12) / determinant
+        inverse[6] = c02 / determinant
+        inverse[7] = (s01 * s20 - s00 * s21) / determinant
+        inverse[8] = (s00 * s11 - s01 * s10) / determinant
+    }
+
+    /**
+     * Sets the diagonal of a 3-element block of `P` to the square of a standard deviation.
+     *
+     * @param offset index of the first state of the block.
+     * @param standardDeviation standard deviation of each component of the block.
+     */
+    private fun setDiagonalBlock(offset: Int, standardDeviation: Double) {
+        val variance = standardDeviation * standardDeviation
+        for (i in offset until offset + MEASUREMENT_SIZE) {
+            p[i * STATE_SIZE + i] = variance
+        }
+    }
+
+    /**
+     * Adds a value to the diagonal of a 3-element block of `P`.
+     *
+     * @param offset index of the first state of the block.
+     * @param value value added to each diagonal element of the block.
+     */
+    private fun addToDiagonalBlock(offset: Int, value: Double) {
+        for (i in offset until offset + MEASUREMENT_SIZE) {
+            p[i * STATE_SIZE + i] += value
+        }
+    }
+
+    /**
+     * Replaces `P` by `(P + Pᵀ) / 2`, removing the asymmetry rounding introduces.
+     */
+    private fun symmetrise() {
+        for (i in 0 until STATE_SIZE) {
+            for (j in i + 1 until STATE_SIZE) {
+                val mean = 0.5 * (p[i * STATE_SIZE + j] + p[j * STATE_SIZE + i])
+                p[i * STATE_SIZE + j] = mean
+                p[j * STATE_SIZE + i] = mean
+            }
+        }
+    }
+
+    /**
+     * Layout of the 15-element error state (first index of each block, in the order of Groves eq.
+     * 15.29), the size of the state and of the zero-update measurements, and the longest
+     * propagation interval for which the transition model is valid.
+     */
+    companion object {
+        /**
+         * Number of error states.
+         */
+        const val STATE_SIZE = 15
+
+        /**
+         * Index of the first attitude error state `δψ` (rad).
+         */
+        const val ATTITUDE_INDEX = 0
+
+        /**
+         * Index of the heading error state: the attitude error about the down axis (rad). The
+         * updates never correct it.
+         */
+        const val HEADING_INDEX = ATTITUDE_INDEX + 2
+
+        /**
+         * Index of the first velocity error state `δv` (m/s).
+         */
+        const val VELOCITY_INDEX = 3
+
+        /**
+         * Index of the first position error state `δp` (m).
+         */
+        const val POSITION_INDEX = 6
+
+        /**
+         * Index of the first accelerometer bias state `b_a` (m/s²).
+         */
+        const val ACCELEROMETER_BIAS_INDEX = 9
+
+        /**
+         * Index of the first gyroscope bias state `b_g` (rad/s).
+         */
+        const val GYROSCOPE_BIAS_INDEX = 12
+
+        /**
+         * Longest propagation interval, in seconds, for which `Φ = I + F τ` and the system noise
+         * of Groves eq. 14.82 are valid.
+         */
+        const val MAX_PROPAGATION_INTERVAL_SECONDS = 0.2
+
+        /**
+         * Size of every measurement and of every block of the state.
+         */
+        private const val MEASUREMENT_SIZE = 3
+
+        /**
+         * Requires a finite value that is not negative.
+         *
+         * @param value value to check.
+         * @param name name of the value used in the error message.
+         * @return [value], unchanged.
+         * @throws IllegalArgumentException if the value is negative, NaN or infinite.
+         */
+        private fun requireNonNegative(value: Double, name: String): Double {
+            require(value.isFinite() && value >= 0.0) { "$name must be finite and not negative" }
+            return value
+        }
+    }
+}

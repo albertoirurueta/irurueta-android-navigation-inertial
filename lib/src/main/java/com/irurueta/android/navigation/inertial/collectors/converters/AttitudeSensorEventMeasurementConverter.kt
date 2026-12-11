@@ -24,12 +24,22 @@ import com.irurueta.android.navigation.inertial.collectors.measurements.SensorCo
 
 /**
  * Converts [android.hardware.SensorEvent] data into an [com.irurueta.android.navigation.inertial.collectors.measurements.AttitudeSensorMeasurement].
+ * The event must come from the rotation vector or the game rotation vector sensor; events
+ * of any other sensor type are rejected. The measurement keeps the event timestamp
+ * (nanoseconds, same time base as `SystemClock.elapsedRealtimeNanos`) and accuracy, and is
+ * marked as expressed in the ENU coordinate system used by Android.
+ *
+ * @see "Sensor collectors" page (sensor-collectors.adoc, section "Measurements and converters") of
+ * the documentation site.
+ * @see "Conventions" page (conventions.adoc) of the documentation site.
  */
 object AttitudeSensorEventMeasurementConverter {
 
     /**
      * Converts [android.hardware.SensorEvent] data into an [com.irurueta.android.navigation.inertial.collectors.measurements.AttitudeSensorMeasurement] by setting proper values
      * into provided [result] parameter.
+     * Android rotation vector values are ordered as (x, y, z, w) and are stored into the quaternion as
+     * (b, c, d, a), then normalized.
      *
      * @param event event to convert from.
      * @param result instance where result of conversion will be stored.
@@ -57,6 +67,8 @@ object AttitudeSensorEventMeasurementConverter {
 
         if (event.values.size > 4) {
             result.headingAccuracy = event.values[4]
+        } else {
+            result.headingAccuracy = null
         }
 
         result.timestamp = timestamp

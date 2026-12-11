@@ -17,7 +17,6 @@
 package com.irurueta.android.navigation.inertial.calibration
 
 import android.content.Context
-import android.util.Log
 import com.irurueta.algebra.Matrix
 import com.irurueta.android.navigation.inertial.calibration.builder.InternalGyroscopeCalibratorBuilder
 import com.irurueta.android.navigation.inertial.calibration.intervals.measurements.GyroscopeMeasurementGenerator
@@ -81,6 +80,9 @@ import com.irurueta.units.AngularSpeedUnit
  * @property gyroscopeQualityScoreMapper mapper to convert collected gyroscope measurements
  * into quality scores, based on the amount of standard deviation (the larger the variability, the
  * worse the score will be).
+ * @see "Calibrators" page (calibrators.adoc, section "StaticIntervalGyroscopeCalibrator") of the
+ * documentation site.
+ * @see "Calibration" page (calibration.adoc) of the documentation site.
  */
 class StaticIntervalGyroscopeCalibrator private constructor(
     context: Context,
@@ -101,7 +103,8 @@ class StaticIntervalGyroscopeCalibrator private constructor(
     calibrationSolvingStartedListener: StaticIntervalWithMeasurementGeneratorCalibrator.OnCalibrationSolvingStartedListener<StaticIntervalGyroscopeCalibrator>?,
     calibrationCompletedListener: StaticIntervalWithMeasurementGeneratorCalibrator.OnCalibrationCompletedListener<StaticIntervalGyroscopeCalibrator>?,
     stoppedListener: StaticIntervalWithMeasurementGeneratorCalibrator.OnStoppedListener<StaticIntervalGyroscopeCalibrator>?,
-    val gyroscopeQualityScoreMapper: QualityScoreMapper<BodyKinematicsSequence<StandardDeviationTimedBodyKinematics>>
+    val gyroscopeQualityScoreMapper: QualityScoreMapper<BodyKinematicsSequence<StandardDeviationTimedBodyKinematics>>,
+    private val initialBiasSeeder: InitialBiasSeeder = InitialBiasSeeder()
 ) : BaseStaticIntervalWithMeasurementGeneratorCalibrator<
         StaticIntervalGyroscopeCalibrator,
         TimedBodyKinematics,
@@ -121,7 +124,7 @@ class StaticIntervalGyroscopeCalibrator private constructor(
     calibrationSolvingStartedListener,
     calibrationCompletedListener,
     stoppedListener
-) {
+), GyroscopeInitialBias by initialBiasSeeder {
     /**
      * Constructor.
      *
@@ -210,7 +213,7 @@ class StaticIntervalGyroscopeCalibrator private constructor(
      */
     private val generatorInitializationStartedListener =
         SingleSensorCalibrationMeasurementGenerator.OnInitializationStartedListener<GyroscopeMeasurementGenerator> {
-            initializationStartedListener?.onInitializationStarted(this@StaticIntervalGyroscopeCalibrator)
+            this@StaticIntervalGyroscopeCalibrator.initializationStartedListener?.onInitializationStarted(this@StaticIntervalGyroscopeCalibrator)
         }
 
     /**
@@ -218,7 +221,7 @@ class StaticIntervalGyroscopeCalibrator private constructor(
      */
     private val generatorInitializationCompletedListener =
         SingleSensorCalibrationMeasurementGenerator.OnInitializationCompletedListener<GyroscopeMeasurementGenerator> { _, _ ->
-            initializationCompletedListener?.onInitializationCompleted(this@StaticIntervalGyroscopeCalibrator)
+            this@StaticIntervalGyroscopeCalibrator.initializationCompletedListener?.onInitializationCompleted(this@StaticIntervalGyroscopeCalibrator)
         }
 
     /**
@@ -227,7 +230,7 @@ class StaticIntervalGyroscopeCalibrator private constructor(
     private val generatorErrorListener =
         SingleSensorCalibrationMeasurementGenerator.OnErrorListener<GyroscopeMeasurementGenerator> { _, reason ->
             stop()
-            errorListener?.onError(
+            this@StaticIntervalGyroscopeCalibrator.errorListener?.onError(
                 this@StaticIntervalGyroscopeCalibrator,
                 CalibratorErrorReason.mapErrorReason(reason)
             )
@@ -238,7 +241,7 @@ class StaticIntervalGyroscopeCalibrator private constructor(
      */
     private val generatorStaticIntervalDetectedListener =
         SingleSensorCalibrationMeasurementGenerator.OnStaticIntervalDetectedListener<GyroscopeMeasurementGenerator> {
-            staticIntervalDetectedListener?.onStaticIntervalDetected(this@StaticIntervalGyroscopeCalibrator)
+            this@StaticIntervalGyroscopeCalibrator.staticIntervalDetectedListener?.onStaticIntervalDetected(this@StaticIntervalGyroscopeCalibrator)
         }
 
     /**
@@ -246,7 +249,7 @@ class StaticIntervalGyroscopeCalibrator private constructor(
      */
     private val generatorDynamicIntervalDetectedListener =
         SingleSensorCalibrationMeasurementGenerator.OnDynamicIntervalDetectedListener<GyroscopeMeasurementGenerator> {
-            dynamicIntervalDetectedListener?.onDynamicIntervalDetected(this@StaticIntervalGyroscopeCalibrator)
+            this@StaticIntervalGyroscopeCalibrator.dynamicIntervalDetectedListener?.onDynamicIntervalDetected(this@StaticIntervalGyroscopeCalibrator)
         }
 
     /**
@@ -254,7 +257,7 @@ class StaticIntervalGyroscopeCalibrator private constructor(
      */
     private val generatorStaticIntervalSkippedListener =
         SingleSensorCalibrationMeasurementGenerator.OnStaticIntervalSkippedListener<GyroscopeMeasurementGenerator> {
-            staticIntervalSkippedListener?.onStaticIntervalSkipped(this@StaticIntervalGyroscopeCalibrator)
+            this@StaticIntervalGyroscopeCalibrator.staticIntervalSkippedListener?.onStaticIntervalSkipped(this@StaticIntervalGyroscopeCalibrator)
         }
 
     /**
@@ -262,7 +265,7 @@ class StaticIntervalGyroscopeCalibrator private constructor(
      */
     private val generatorDynamicIntervalSkippedListener =
         SingleSensorCalibrationMeasurementGenerator.OnDynamicIntervalSkippedListener<GyroscopeMeasurementGenerator> {
-            dynamicIntervalSkippedListener?.onDynamicIntervalSkipped(this@StaticIntervalGyroscopeCalibrator)
+            this@StaticIntervalGyroscopeCalibrator.dynamicIntervalSkippedListener?.onDynamicIntervalSkipped(this@StaticIntervalGyroscopeCalibrator)
         }
 
     /**
@@ -275,7 +278,7 @@ class StaticIntervalGyroscopeCalibrator private constructor(
             val reqMeasurements = requiredMeasurements.coerceAtLeast(minimumRequiredMeasurements)
             val measurementsSize = gyroscopeMeasurements.size
 
-            generatedGyroscopeMeasurementListener?.onGeneratedGyroscopeMeasurement(
+            this@StaticIntervalGyroscopeCalibrator.generatedGyroscopeMeasurementListener?.onGeneratedGyroscopeMeasurement(
                 this@StaticIntervalGyroscopeCalibrator,
                 measurement,
                 measurementsSize,
@@ -285,19 +288,13 @@ class StaticIntervalGyroscopeCalibrator private constructor(
             // check if enough measurements have been collected
             val isReadyToCalibrate = measurementsSize >= reqMeasurements
             if (isReadyToCalibrate) {
-                readyToSolveCalibrationListener?.onReadyToSolveCalibration(
-                    this@StaticIntervalGyroscopeCalibrator
-                )
-
-                // stop internal generator since no more measurements need to be collected
+                // stop collecting since no more measurements are needed. This also notifies
+                // that calibrator is ready to solve calibration, once it is actually stopped
                 internalStop(true)
-
-                // build calibrator
-                gyroscopeInternalCalibrator = buildGyroscopeInternalCalibrator()
 
                 if (solveCalibrationWhenEnoughMeasurements) {
                     // execute calibration
-                    internalCalibrate()
+                    solve()
                 }
             }
         }
@@ -321,6 +318,13 @@ class StaticIntervalGyroscopeCalibrator private constructor(
         generatorGeneratedMeasurementListener
     )
 
+    init {
+        generator.initialBiasSeeder = initialBiasSeeder
+        initialBiasSeeder.isLocked = { running }
+        // detect motion during the whole initialization (disabled upstream by default)
+        generator.baseNoiseLevelAbsoluteThreshold = DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD
+    }
+
     /**
      * Internal calibrator used to solve the calibration parameters once enough measurements are
      * collected during dynamic intervals.
@@ -330,7 +334,9 @@ class StaticIntervalGyroscopeCalibrator private constructor(
     /**
      * Gets or sets x-coordinate of accelerometer bias used as an initial guess and expressed in
      * meters per squared second (m/s^2).
-     * This value can be automatically determined once the calibrator starts.
+     * If not set explicitly, it is seeded once the calibrator starts from the bias reported by the
+     * first measurement of the sensor and expressed in NED coordinates. A value set explicitly
+     * takes precedence and is kept when the calibrator is started or reset.
      * If [accelerometerSensorType] is
      * [AccelerometerSensorType.ACCELEROMETER_UNCALIBRATED], bias will be equal to
      * the value used internally by the device as part of the accelerometer hardware calibration.
@@ -345,16 +351,24 @@ class StaticIntervalGyroscopeCalibrator private constructor(
      * @throws IllegalStateException if calibrator is currently running.
      */
     var accelerometerInitialBiasX: Double = 0.0
+        get() = if (initialBiasSeeder.accelerometer.isXExplicit) {
+            field
+        } else {
+            initialBiasSeeder.accelerometer.x ?: field
+        }
         @Throws(IllegalStateException::class)
         set(value) {
             check(!running)
             field = value
+            initialBiasSeeder.accelerometer.isXExplicit = true
         }
 
     /**
      * Gets or sets y-coordinate of accelerometer bias used as an initial guess and expressed in
      * meters per squared second (m/s^2).
-     * This value can be automatically determined once the calibrator starts.
+     * If not set explicitly, it is seeded once the calibrator starts from the bias reported by the
+     * first measurement of the sensor and expressed in NED coordinates. A value set explicitly
+     * takes precedence and is kept when the calibrator is started or reset.
      * If [accelerometerSensorType] is
      * [AccelerometerSensorType.ACCELEROMETER_UNCALIBRATED], bias will be equal to
      * the value used internally by the device as part of the accelerometer hardware calibration.
@@ -369,16 +383,24 @@ class StaticIntervalGyroscopeCalibrator private constructor(
      * @throws IllegalStateException if calibrator is currently running.
      */
     var accelerometerInitialBiasY: Double = 0.0
+        get() = if (initialBiasSeeder.accelerometer.isYExplicit) {
+            field
+        } else {
+            initialBiasSeeder.accelerometer.y ?: field
+        }
         @Throws(IllegalStateException::class)
         set(value) {
             check(!running)
             field = value
+            initialBiasSeeder.accelerometer.isYExplicit = true
         }
 
     /**
      * Gets or sets z-coordinate of accelerometer bias used as an initial guess and expressed in
      * meters per squared second (m/s^2).
-     * This value can be automatically determined once the calibrator starts.
+     * If not set explicitly, it is seeded once the calibrator starts from the bias reported by the
+     * first measurement of the sensor and expressed in NED coordinates. A value set explicitly
+     * takes precedence and is kept when the calibrator is started or reset.
      * If [accelerometerSensorType] is
      * [AccelerometerSensorType.ACCELEROMETER_UNCALIBRATED], bias will be equal to
      * the value used internally by the device as part of the accelerometer hardware calibration.
@@ -393,10 +415,16 @@ class StaticIntervalGyroscopeCalibrator private constructor(
      * @throws IllegalStateException if calibrator is currently running.
      */
     var accelerometerInitialBiasZ: Double = 0.0
+        get() = if (initialBiasSeeder.accelerometer.isZExplicit) {
+            field
+        } else {
+            initialBiasSeeder.accelerometer.z ?: field
+        }
         @Throws(IllegalStateException::class)
         set(value) {
             check(!running)
             field = value
+            initialBiasSeeder.accelerometer.isZExplicit = true
         }
 
     /**
@@ -624,60 +652,6 @@ class StaticIntervalGyroscopeCalibrator private constructor(
     }
 
     /**
-     * Gets x-coordinate of gyroscope bias used as an initial guess and expressed in radians per
-     * second (rad/s).
-     * This value is determined once the calibrator starts.
-     * If [gyroscopeSensorType] is [GyroscopeSensorType.GYROSCOPE_UNCALIBRATED],
-     * this will be equal to the value used internally by the device as part of the gyroscope
-     * hardware calibration.
-     * If [gyroscopeSensorType] is [GyroscopeSensorType.GYROSCOPE], then gyroscope
-     * sensor measurements are assumed to be already bias compensated, and the initial bias is
-     * assumed to be zero.
-     * If [isGyroscopeGroundTruthInitialBias] is true, this is assumed to be the true bias, and
-     * [estimatedGyroscopeBiasX] will be equal to this value, otherwise [estimatedGyroscopeBiasX]
-     * will be the estimated bias after solving calibration, which will differ from
-     * [gyroscopeInitialBiasX].
-     */
-    var gyroscopeInitialBiasX: Double? = null
-        private set
-
-    /**
-     * Gets y-coordinate of gyroscope bias used as an initial guess and expressed in radians per
-     * second (rad/s).
-     * This value is determined once the calibrator starts.
-     * If [gyroscopeSensorType] is [GyroscopeSensorType.GYROSCOPE_UNCALIBRATED],
-     * this will be equal to the value used internally by the device as part of the gyroscope
-     * hardware calibration.
-     * If [gyroscopeSensorType] is [GyroscopeSensorType.GYROSCOPE], then gyroscope
-     * sensor measurements are assumed to be already bias compensated, and the initial bias is
-     * assumed to be zero.
-     * If [isGyroscopeGroundTruthInitialBias] is true, this is assumed to be the true bias, and
-     * [estimatedGyroscopeBiasY] will be equal to this value, otherwise [estimatedGyroscopeBiasY]
-     * will be the estimated bias after solving calibration, which will differ from
-     * [gyroscopeInitialBiasY].
-     */
-    var gyroscopeInitialBiasY: Double? = null
-        private set
-
-    /**
-     * Gets z-coordinate of gyroscope bias used as an initial guess and expressed in radians per
-     * second (rad/s).
-     * This value is determined once the calibrator starts.
-     * If [gyroscopeSensorType] is [GyroscopeSensorType.GYROSCOPE_UNCALIBRATED],
-     * this will be equal to the value used internally by the device as part of the gyroscope
-     * hardware calibration.
-     * If [gyroscopeSensorType] is [GyroscopeSensorType.GYROSCOPE], then gyroscope
-     * sensor measurements are assumed to be already bias compensated, and the initial bias is
-     * assumed to be zero.
-     * If [isGyroscopeGroundTruthInitialBias] is true, this is assumed to be the true bias, and
-     * [estimatedGyroscopeBiasZ] will be equal to this value, otherwise [estimatedGyroscopeBiasZ]
-     * will be the estimated bias after solving calibration, which will differ from
-     * [gyroscopeInitialBiasZ].
-     */
-    var gyroscopeInitialBiasZ: Double? = null
-        private set
-
-    /**
      * Gets x-coordinate of gyroscope bias used as an initial guess.
      * This value is determined once the calibrator starts.
      * If [gyroscopeSensorType] is [GyroscopeSensorType.GYROSCOPE_UNCALIBRATED],
@@ -865,6 +839,12 @@ class StaticIntervalGyroscopeCalibrator private constructor(
      * [estimatedGyroscopeBiasAsTriad] will be equal to this value, otherwise
      * [estimatedGyroscopeBiasAsTriad] will be the estimated bias after solving calibration, which
      * will differ from [gyroscopeInitialBiasAsTriad].
+     *
+     * @param result instance where the initial gyroscope bias will be stored, in radians per second
+     * (rad/s).
+     * @return true if the three coordinates of the initial bias are available (set by the caller or
+     * seeded from the first measurement), in which case result is updated; false otherwise, leaving
+     * result unmodified.
      */
     fun getGyroscopeInitialBiasAsTriad(result: AngularSpeedTriad): Boolean {
         val initialBiasX = gyroscopeInitialBiasX
@@ -1249,7 +1229,6 @@ class StaticIntervalGyroscopeCalibrator private constructor(
     override val minimumRequiredMeasurements: Int
         get() = minimumRequiredGyroscopeMeasurements
 
-
     /**
      * Indicates robust method used to solve gyroscope calibration.
      * If null, no robust method is used at all, and instead an LMSE solution is found.
@@ -1381,49 +1360,49 @@ class StaticIntervalGyroscopeCalibrator private constructor(
         }
 
     /**
-     * Gets x-coordinate of estimated accelerometer bias expressed in meters per squared second
-     * (m/s^2).
-     * If [isAccelerometerGroundTruthInitialBias] is true, this will be equal to
-     * [accelerometerInitialBiasX] once the accelerometer has started, otherwise depending on
-     * [accelerometerSensorType] this will be one of the following:
-     * If [accelerometerSensorType] is
-     * [AccelerometerSensorType.ACCELEROMETER_UNCALIBRATED], bias will be equal to
-     * the value used internally by the device as part of the accelerometer hardware calibration.
-     * If [accelerometerSensorType] is [AccelerometerSensorType.ACCELEROMETER], then
-     * accelerometer sensor measurements are assumed to be already bias compensated, and the initial
-     * bias is assumed to be zero.
+     * Gets x-coordinate of the accelerometer bias used to compensate accelerometer
+     * measurements while calibrating the gyroscope, expressed in meters per squared second (m/s^2)
+     * in local plane NED coordinates, or null until the internal calibrator is built (once enough
+     * measurements have been collected).
+     * This is the accelerometer bias that was provided through [accelerometerInitialBiasX], or
+     * otherwise the bias reported by Android with the first accelerometer measurement when
+     * [accelerometerSensorType] is [AccelerometerSensorType.ACCELEROMETER_UNCALIBRATED], or zero
+     * when [accelerometerSensorType] is [AccelerometerSensorType.ACCELEROMETER], since measurements
+     * are then assumed to be already bias compensated.
+     * The accelerometer bias is not estimated by this calibrator, so
+     * [isAccelerometerGroundTruthInitialBias] does not change this value.
      */
     var estimatedAccelerometerBiasX: Double? = null
         private set
 
     /**
-     * Gets y-coordinate of estimated accelerometer bias expressed in meters per squared second
-     * (m/s^2).
-     * If [isAccelerometerGroundTruthInitialBias] is true, this will be equal to
-     * [accelerometerInitialBiasY] once the accelerometer has started, otherwise depending on
-     * [accelerometerSensorType] this will be one of the following:
-     * If [accelerometerSensorType] is
-     * [AccelerometerSensorType.ACCELEROMETER_UNCALIBRATED], bias will be equal to
-     * the value used internally by the device as part of the accelerometer hardware calibration.
-     * If [accelerometerSensorType] is [AccelerometerSensorType.ACCELEROMETER], then
-     * accelerometer sensor measurements are assumed to be already bias compensated, and the initial
-     * bias is assumed to be zero.
+     * Gets y-coordinate of the accelerometer bias used to compensate accelerometer
+     * measurements while calibrating the gyroscope, expressed in meters per squared second (m/s^2)
+     * in local plane NED coordinates, or null until the internal calibrator is built (once enough
+     * measurements have been collected).
+     * This is the accelerometer bias that was provided through [accelerometerInitialBiasY], or
+     * otherwise the bias reported by Android with the first accelerometer measurement when
+     * [accelerometerSensorType] is [AccelerometerSensorType.ACCELEROMETER_UNCALIBRATED], or zero
+     * when [accelerometerSensorType] is [AccelerometerSensorType.ACCELEROMETER], since measurements
+     * are then assumed to be already bias compensated.
+     * The accelerometer bias is not estimated by this calibrator, so
+     * [isAccelerometerGroundTruthInitialBias] does not change this value.
      */
     var estimatedAccelerometerBiasY: Double? = null
         private set
 
     /**
-     * Gets z-coordinate of estimated accelerometer bias expressed in meters per squared second
-     * (m/s^2).
-     * If [isAccelerometerGroundTruthInitialBias] is true, this will be equal to
-     * [accelerometerInitialBiasZ] once the accelerometer has started, otherwise depending on
-     * [accelerometerSensorType] this will be one of the following:
-     * If [accelerometerSensorType] is
-     * [AccelerometerSensorType.ACCELEROMETER_UNCALIBRATED], bias will be equal to
-     * the value used internally by the device as part of the accelerometer hardware calibration.
-     * If [accelerometerSensorType] is [AccelerometerSensorType.ACCELEROMETER], then
-     * accelerometer sensor measurements are assumed to be already bias compensated, and the initial
-     * bias is assumed to be zero.
+     * Gets z-coordinate of the accelerometer bias used to compensate accelerometer
+     * measurements while calibrating the gyroscope, expressed in meters per squared second (m/s^2)
+     * in local plane NED coordinates, or null until the internal calibrator is built (once enough
+     * measurements have been collected).
+     * This is the accelerometer bias that was provided through [accelerometerInitialBiasZ], or
+     * otherwise the bias reported by Android with the first accelerometer measurement when
+     * [accelerometerSensorType] is [AccelerometerSensorType.ACCELEROMETER_UNCALIBRATED], or zero
+     * when [accelerometerSensorType] is [AccelerometerSensorType.ACCELEROMETER], since measurements
+     * are then assumed to be already bias compensated.
+     * The accelerometer bias is not estimated by this calibrator, so
+     * [isAccelerometerGroundTruthInitialBias] does not change this value.
      */
     var estimatedAccelerometerBiasZ: Double? = null
         private set
@@ -1629,19 +1608,15 @@ class StaticIntervalGyroscopeCalibrator private constructor(
     }
 
     /**
-     * Indicates whether [estimatedAccelerometerBiasAsTriad] is equal to
-     * [accelerometerInitialBiasAsTriad], or if it is initialized once accelerometer sensor
-     * starts.
-     * If this is true, [estimatedAccelerometerBiasAsTriad] will be equal to
-     * [accelerometerInitialBiasAsTriad]
-     * If this is false, [estimatedAccelerometerBiasAsTriad] will be set once the accelerometer is
-     * started and depending on [accelerometerSensorType], it will be set as:
-     * If [accelerometerSensorType] is
-     * [AccelerometerSensorType.ACCELEROMETER_UNCALIBRATED], bias will be equal to
-     * the value used internally by the device as part of the accelerometer hardware calibration.
-     * If [accelerometerSensorType] is [AccelerometerSensorType.ACCELEROMETER], then
-     * accelerometer sensor measurements are assumed to be already bias compensated, and the initial
-     * bias is assumed to be zero.
+     * Indicates whether [accelerometerInitialBiasAsTriad] is assumed to be the true accelerometer
+     * bias.
+     * The gyroscope calibrator does not estimate the accelerometer bias, it only uses it to
+     * compensate accelerometer measurements, so [estimatedAccelerometerBiasAsTriad] is always
+     * equal to [accelerometerInitialBiasAsTriad], which is either the value set by the user, or the
+     * bias reported by Android with the first accelerometer measurement (zero when
+     * [accelerometerSensorType] is [AccelerometerSensorType.ACCELEROMETER]).
+     *
+     * @throws IllegalStateException if calibrator is currently running.
      */
     var isAccelerometerGroundTruthInitialBias: Boolean = false
         @Throws(IllegalStateException::class)
@@ -1687,6 +1662,8 @@ class StaticIntervalGyroscopeCalibrator private constructor(
      * This is only taken into account if G-dependent cross biases are used when
      * [isGDependentCrossBiasesEstimated] is true.
      *
+     * @param result 3x3 matrix where the accelerometer scaling factors and cross coupling errors
+     * will be stored.
      * @throws IllegalArgumentException if provided matrix is not 3x3.
      */
     @Throws(IllegalArgumentException::class)
@@ -1989,11 +1966,14 @@ class StaticIntervalGyroscopeCalibrator private constructor(
      * Gets estimated covariance matrix for estimated gyroscope parameters or null if not
      * available.
      * When bias is known, diagonal elements of the covariance matrix contains variance
-     * for the following parameters (following indicated order): sx, sy, sz, mxy, mxz, myz, mzx,
-     * mzy.
+     * for the following parameters (following indicated order): sx, sy, sz, mxy, mxz, myx,
+     * myz, mzx, mzy.
      * When bias is not known, diagonal elements of the covariance matrix contains
      * variance for the following parameters (following indicated order): bx, by, bz, sx, sy, sz,
      * mxy, mxz, myx, myz, mzx, mzy, where bx, by, bz corresponds to bias or hard iron coordinates.
+     * For the gyroscope, in both cases those parameters are followed by the
+     * g-dependent cross biases gg11, gg21, gg31, gg12, gg22, gg32, gg13, gg23, gg33 (the order
+     * documented by the upstream `EasyGyroscopeCalibrator` and `KnownBiasEasyGyroscopeCalibrator`).
      */
     val estimatedGyroscopeCovariance: Matrix?
         get() = gyroscopeInternalCalibrator?.estimatedCovariance
@@ -2362,43 +2342,51 @@ class StaticIntervalGyroscopeCalibrator private constructor(
         )
 
     /**
+     * Drops the internal calibrators of a solve that has been discarded, so that its estimated
+     * values are never exposed.
+     */
+    override fun discardSolveResults() {
+        gyroscopeInternalCalibrator = null
+    }
+
+    /**
+     * Builds the internal calibrators using collected measurements and current settings.
+     * This is executed on the thread starting the solve.
+     *
+     * @throws IllegalStateException if no suitable calibrator can be built.
+     */
+    @Throws(IllegalStateException::class)
+    override fun prepareToSolve() {
+        gyroscopeInternalCalibrator = buildGyroscopeInternalCalibrator()
+    }
+
+    /**
      * Internally solves calibration using collected measurements without checking pre-requisites
      * (if either calibrator is already running or enough measurements are available).
      * This is called when calibration occurs automatically when enough measurements are collected.
      * When calling [calibrate] method, pre-requisites are checked before calling this method.
+     * This is executed on the solve executor and does not notify listeners.
+     *
+     * @throws NavigationException if the internal calibrator fails to solve, for instance because
+     * of numerical instability. The caller reports it as
+     * [CalibratorErrorReason.NUMERICAL_INSTABILITY_DURING_CALIBRATION].
      */
-    @Throws(IllegalStateException::class)
-    override fun internalCalibrate(): Boolean {
-        return try {
-            calibrationSolvingStartedListener?.onCalibrationSolvingStarted(this)
-            gyroscopeInternalCalibrator?.calibrate()
-            calibrationCompletedListener?.onCalibrationCompleted(this)
-            running = false
-            true
-        } catch (e: NavigationException) {
-            Log.e(
-                com.irurueta.android.navigation.inertial.old.calibration.StaticIntervalGyroscopeCalibrator::class.qualifiedName,
-                "Calibration estimation failed",
-                e
-            )
-            errorListener?.onError(
-                this,
-                CalibratorErrorReason.NUMERICAL_INSTABILITY_DURING_CALIBRATION
-            )
-            running = false
-            false
-        }
+    @Throws(NavigationException::class)
+    override fun internalCalibrate() {
+        gyroscopeInternalCalibrator?.calibrate()
     }
 
     /**
      * Resets calibrator to its initial state.
      */
     override fun reset() {
+        // explicit initial biases are kept, seeded ones are taken again from the first measurement
+        initialBiasSeeder.reset()
         gyroscopeMeasurements.clear()
 
-        gyroscopeInitialBiasX = null
-        gyroscopeInitialBiasY = null
-        gyroscopeInitialBiasZ = null
+        estimatedAccelerometerBiasX = null
+        estimatedAccelerometerBiasY = null
+        estimatedAccelerometerBiasZ = null
 
         gyroscopeInternalCalibrator = null
     }
@@ -2411,6 +2399,12 @@ class StaticIntervalGyroscopeCalibrator private constructor(
      */
     @Throws(IllegalStateException::class)
     private fun buildGyroscopeInternalCalibrator(): GyroscopeNonLinearCalibrator {
+        // the accelerometer bias used to compensate accelerometer measurements is the one provided
+        // by the user, otherwise the one reported by Android (or zero for calibrated sensors)
+        estimatedAccelerometerBiasX = accelerometerInitialBiasX
+        estimatedAccelerometerBiasY = accelerometerInitialBiasY
+        estimatedAccelerometerBiasZ = accelerometerInitialBiasZ
+
         return InternalGyroscopeCalibratorBuilder(
             gyroscopeMeasurements,
             gyroscopeRobustPreliminarySubsetSize,

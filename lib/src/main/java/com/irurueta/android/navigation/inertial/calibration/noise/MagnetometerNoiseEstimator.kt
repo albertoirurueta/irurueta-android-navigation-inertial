@@ -21,8 +21,8 @@ import com.irurueta.android.navigation.inertial.collectors.MagnetometerSensorCol
 import com.irurueta.android.navigation.inertial.collectors.SensorDelay
 import com.irurueta.android.navigation.inertial.collectors.measurements.MagnetometerSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.MagnetometerSensorType
-import com.irurueta.android.navigation.inertial.old.calibration.noise.BaseAccumulatedEstimator.Companion.DEFAULT_MAX_DURATION_MILLIS
-import com.irurueta.android.navigation.inertial.old.calibration.noise.BaseAccumulatedEstimator.Companion.DEFAULT_MAX_SAMPLES
+import com.irurueta.android.navigation.inertial.calibration.noise.BaseAccumulatedProcessor.Companion.DEFAULT_MAX_DURATION_MILLIS
+import com.irurueta.android.navigation.inertial.calibration.noise.BaseAccumulatedProcessor.Companion.DEFAULT_MAX_SAMPLES
 import com.irurueta.navigation.inertial.calibration.MagneticFluxDensityTriad
 import com.irurueta.units.MagneticFluxDensity
 import com.irurueta.units.MagneticFluxDensityUnit
@@ -53,6 +53,7 @@ import com.irurueta.units.MagneticFluxDensityUnit
  * @param unreliableListener Listener to notify when sensor becomes unreliable, and thus,
  * estimation must be discarded.
  * @throws IllegalArgumentException when either [maxSamples] or [maxDurationMillis] is negative.
+ * @see "Noise estimation" page (noise-estimation.adoc) of the documentation site.
  */
 class MagnetometerNoiseEstimator(
     context: Context,

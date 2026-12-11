@@ -44,6 +44,9 @@ import com.irurueta.units.TimeConverter
  * This interval detector converts sensor measurements from device ENU coordinates to local plane
  * NED coordinates. Thus, all values referring to a given x-y-z coordinate refers to local plane
  * NED system of coordinates.
+ * Measurements are processed as raw readings (the bias reported by uncalibrated sensors is not
+ * subtracted), because accumulated averages are used as calibration measurements and calibration
+ * estimates the bias itself. A constant bias does not affect the variances used for detection.
  *
  * @property context Android context.
  * @property sensorType One of the supported magnetometer sensor types.
@@ -59,6 +62,7 @@ import com.irurueta.units.TimeConverter
  * @property dynamicIntervalDetectedListener listener to notify when a new dynamic interval is
  * detected.
  * @property resetListener listener to notify when a reset occurs.
+ * @see "Static interval detection" page (static-interval-detection.adoc) of the documentation site.
  */
 class MagnetometerIntervalDetector(
     context: Context,
@@ -198,6 +202,8 @@ class MagnetometerIntervalDetector(
      */
     private val measurementListener = SensorCollector.OnMeasurementListener<
             MagnetometerSensorMeasurement, MagnetometerSensorCollector> { _, measurement ->
+        initialBiasSeeder?.onMagnetometerMeasurement(measurement)
+
         val status = status
         if (status == Status.INITIALIZING) {
             // during initialization phase, also estimate time interval duration.
@@ -212,7 +218,9 @@ class MagnetometerIntervalDetector(
 
         // convert from device ENU coordinates to local plane NED coordinates
         measurement.toNed(nedMeasurement)
-        nedMeasurement.toTriad(magneticFluxDensity)
+        // use raw (uncompensated) values: accumulated averages become calibration measurements,
+        // and the calibration estimates the bias itself
+        nedMeasurement.toRawTriad(magneticFluxDensity)
 
         internalDetector.process(magneticFluxDensity)
         numberOfProcessedMeasurements++

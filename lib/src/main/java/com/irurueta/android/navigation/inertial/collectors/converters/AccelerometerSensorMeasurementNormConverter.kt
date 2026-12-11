@@ -22,6 +22,14 @@ import kotlin.math.sqrt
 /**
  * Converts [com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorMeasurement] into its norm value.
  * Conversion takes into account any available sensor bias data.
+ * Android defines uncalibrated = calibrated + bias, hence bias is subtracted before computing the
+ * norm (compensated = uncalibrated - bias).
+ * The norm is expressed in meters per squared second (m/s²) and does not depend on the
+ * coordinate system of the measurement.
+ *
+ * @see "Sensor collectors" page (sensor-collectors.adoc, section "Measurements and converters") of
+ * the documentation site.
+ * @see "Conventions" page (conventions.adoc) of the documentation site.
  */
 object AccelerometerSensorMeasurementNormConverter:
     SensorMeasurementNormConverter<AccelerometerSensorMeasurement> {
@@ -40,9 +48,9 @@ object AccelerometerSensorMeasurementNormConverter:
         val by = input.by?.toDouble()
         val bz = input.bz?.toDouble()
 
-        val x = if (bx != null) ax + bx else ax
-        val y = if (by != null) ay + by else ay
-        val z = if (bz != null) az + bz else az
+        val x = if (bx != null) ax - bx else ax
+        val y = if (by != null) ay - by else ay
+        val z = if (bz != null) az - bz else az
 
         return sqrt(x * x + y * y + z * z)
     }

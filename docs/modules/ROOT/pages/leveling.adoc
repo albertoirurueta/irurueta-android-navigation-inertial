@@ -1,0 +1,460 @@
+= Leveling and geomagnetic attitude
+:stem: latexmath
+
+NOTE: This documentation was generated with the assistance of AI. Please report any inaccuracies.
+
+Leveling obtains the roll and pitch of the device from the direction of gravity, and the geomagnetic attitude adds the
+heading from the magnetometer. Neither uses the gyroscope. They are the simplest attitude sources of the library and
+the building blocks that the fused estimators correct against: the
+xref:complementary-attitude.adoc[complementary filter] and the xref:kalman-attitude.adoc[Kalman attitude filter]
+combine the same two observations with the xref:gyroscope-integration.adoc[integrated gyroscope].
+
+Frames, signs and units are those of xref:conventions.adoc[Conventions]; this page does not repeat them.
+
+== Problem
+
+At rest the accelerometer measures only the reaction to gravity, a vector whose direction in the body frame depends on
+roll and pitch and not on yaw. Two of the three attitude angles can therefore be read from one accelerometer sample
+(Groves section 5.6.2). The third needs another reference direction: the horizontal component of the Earth magnetic
+field (Groves section 6.1.1).
+
+The pipeline has three steps, each one a class without Android sensor access:
+
+. *Gravity*: obtain the gravity component of the specific force, in the body frame with NED axes
+(`GravityProcessor` from the Android gravity sensor, `AccelerometerGravityProcessor` from the accelerometer).
+. *Leveling*: roll and pitch from that vector (`LevelingProcessor`).
+. *Heading* (optional): yaw from the magnetometer, tilt-compensated with the roll and pitch of step 2
+(`GeomagneticAttitudeProcessor`, `AccelerometerGeomagneticAttitudeProcessor`).
+
+`LevelingEstimator` wires steps 1 and 2 to a sensor collector; `GeomagneticAttitudeEstimator` wires the three steps to
+a synced collector (see xref:attitude-estimators.adoc[Attitude estimators] for their use).
+
+== Inputs and outputs
+
+[cols="2,2,4",options="header"]
+|===
+|Class
+|Input
+|Output
+
+|`GravityProcessor`
+|`GravitySensorMeasurement` (m/s², ENU or NED)
+|`gx`, `gy`, `gz`: gravity component of the specific force in the body frame with NED axes, m/s². `timestamp` in
+nanoseconds, `accuracy`, `isReliable`.
+
+|`AccelerometerGravityProcessor`
+|`AccelerometerSensorMeasurement` (m/s², ENU or NED, with the Android bias when the sensor is uncalibrated)
+|The same, after bias compensation and low-pass filtering.
+
+|`LevelingProcessor`
+|`gx`, `gy`, `gz` of a gravity processor, m/s²
+|`attitude`: body-to-navigation `Quaternion` with zero yaw.
+
+|`GeomagneticAttitudeProcessor`
+|A `GravityAndMagnetometerSyncedSensorMeasurement` (gravity in m/s², magnetometer in microtesla)
+|`fusedAttitude`: body-to-navigation `Quaternion` with roll, pitch and yaw; `gx`, `gy`, `gz`.
+
+|`AccelerometerGeomagneticAttitudeProcessor`
+|An `AccelerometerAndMagnetometerSyncedSensorMeasurement`
+|The same.
+|===
+
+The vector that the code calls gravity is the specific force that gravity produces at rest, not the gravitational
+acceleration: it is stem:[-g] on the down axis when the device lies flat (Groves eq. 5.100). The Android gravity sensor
+reports it with the same sign as the accelerometer, so both processors feed the leveling equations without a sign
+change. Measurements are converted with `toNed()` when they arrive in the Android (ENU) convention.
+
+== Equations
+
+=== Gravity from the accelerometer
+
+The specific force measured by the accelerometer is the sum of the reaction to gravity and of the linear acceleration
+of the device. `AccelerometerGravityProcessor` separates them by frequency: gravity changes slowly in the body frame
+(only when the device rotates) and hand motion averages to zero, so a low-pass filter keeps the first.
+
+With the default `LowPassAveragingFilter` the processor runs its own first order exponential filter. For the bias
+compensated sample stem:[f_k] at time stem:[t_k]:
+
+[stem]
+++++
+\Delta t_k = t_k - t_{k-1}, \qquad
+\alpha_k = 1 - e^{-\Delta t_k / \tau}, \qquad
+\hat g_k = \hat g_{k-1} + \alpha_k\,(f_k - \hat g_{k-1})
+++++
+
+The gain is derived from the elapsed time and the time constant stem:[\tau] (`tau`, seconds), so the response is the
+same at any sample rate (see xref:conventions.adoc#_rates_and_gains[Rates and gains]). The state is initialised with the
+first sample, stem:[\hat g_0 = f_0], not with zero. The first sample only initialises the filter: `process` returns
+`false` for it, and also for a sample whose timestamp does not advance (stem:[\Delta t_k \le 0]), which is ignored.
+
+Before filtering, the sample is compensated:
+
+* without a `MeasurementCorrector`, with the bias that Android reports for uncalibrated sensors
+(stem:[f = f_{uncalibrated} - b_{Android}]);
+* with a `MeasurementCorrector` (set by the estimators from a `CalibrationResult`, see
+xref:calibration-application.adoc[Applying a calibration]), with the calibrated bias and cross-coupling matrix applied
+to the raw sample.
+
+`GravityProcessor` does none of this: the Android gravity sensor is already a fused, filtered estimate, and the
+processor only converts it to NED.
+
+=== Validation, reliability and norm
+
+Both processors finish in the same way (`BaseGravityProcessor`):
+
+. A vector with a NaN component or with norm below stem:[10^{-3}] m/s² (free fall) cannot define a direction. It is
+discarded: the previous gravity is kept, `process` returns `false` and the listener is not called.
+`AccelerometerGravityProcessor` also discards, before filtering, a sample whose norm is not finite; `GravityProcessor`
+has no such check, so an infinite component of the gravity sensor is not rejected.
+. The reliability flag compares the norm of the *unfiltered* sample with the expected gravity norm stem:[g_e]:
++
+[stem]
+++++
+\text{isReliable} = \big|\, \lVert f_k \rVert - g_e \,\big| \le \text{accelerationGate}
+++++
++
+A sample outside the gate is dominated by linear acceleration. It is still processed and notified; the flag only
+informs the caller.
+. When `adjustGravityNorm` is `true`, the vector is rescaled to the expected norm, keeping its direction:
+stem:[\hat g \leftarrow \hat g \, g_e / \lVert \hat g \rVert].
+
+The expected norm stem:[g_e] is the norm of the gravity that the upstream `NEDGravityEstimator`
+(irurueta-navigation-inertial; the Somigliana surface gravity model of Groves eq. 2.134, corrected for height) gives at
+the latitude and height of `location`, or `SensorManager.GRAVITY_EARTH` when no location is set. It is computed once per location and cached; a `Location` modified in place must be set again.
+
+=== Roll and pitch
+
+At rest, with roll stem:[\phi] and pitch stem:[\theta], the specific force in the body frame is
+
+[stem]
+++++
+f^b = C_n^b \begin{bmatrix} 0 \\ 0 \\ -g \end{bmatrix}
+    = g \begin{bmatrix} \sin\theta \\ -\sin\phi\cos\theta \\ -\cos\phi\cos\theta \end{bmatrix}
+++++
+
+which does not depend on yaw. `LevelingProcessor` inverts it with the upstream `LevelingEstimator` of
+irurueta-navigation-inertial (Groves eq. 5.101):
+
+[stem]
+++++
+\phi = \operatorname{atan2}(-g_y,\, -g_z), \qquad
+\theta = \arctan \frac{g_x}{\sqrt{g_y^2 + g_z^2}}
+++++
+
+Roll covers stem:[(-\pi, \pi]] and pitch stem:[[-\pi/2, \pi/2]]. The result is stored as the quaternion of the Euler
+angles stem:[(\phi, \theta, 0)]: yaw is set to zero, it is not estimated. The equations use only ratios of the
+components, so the norm of the input does not change the result.
+
+The upstream class neglects the effect of the Earth rotation on the specific force and the north component of
+gravity, which limits the accuracy of the equations themselves to about stem:[10^{-3}] rad; on a phone the sensor
+errors below dominate.
+
+=== Heading from the magnetometer
+
+`BaseGeomagneticAttitudeProcessor` conditions the magnetometer before using it:
+
+. *Compensation*: hard iron reported by Android for uncalibrated sensors, or hard and soft iron of the
+`MeasurementCorrector` when one is set. The triad stays in microtesla.
+. *Norm gate*: a sample is accepted when
++
+[stem]
+++++
+\big|\, \lVert m_k \rVert - B_e \,\big| \le \text{magnetometerNormTolerance} \cdot B_e
+++++
++
+where stem:[B_e] is the field intensity of the World Magnetic Model at `location` (converted from tesla to microtesla)
+when `useWorldMagneticModel` is `true` and a location is set, and otherwise the running average of the norm of the
+accepted samples (over at most 256 samples). A rejected sample (a magnetic disturbance or a spike) is dropped and the
+last filtered field keeps being used. Without a model, 2 s of continuous rejections (`REJECTION_RESET_NS`) mean that
+the field has really changed: the average and the filter restart from the current sample. With a model there is no
+restart.
+. *Low-pass filter*: the same exponential filter as for gravity, with its own time constant,
+stem:[\alpha_k = 1 - e^{-\Delta t_k/\tau_m}], stem:[\hat m_k = \hat m_{k-1} + \alpha_k (m_k - \hat m_{k-1})], initialised
+with the first accepted sample.
+
+The heading is then the tilt-compensated magnetic heading plus the magnetic declination stem:[\alpha_d], computed by
+the upstream `AttitudeEstimator.getYaw` of irurueta-navigation-inertial:
+
+[stem]
+++++
+\psi = \operatorname{atan2}\big(
+    -\hat m_y \cos\phi + \hat m_z \sin\phi,\;
+    \hat m_x \cos\theta + \hat m_y \sin\phi \sin\theta + \hat m_z \cos\phi \sin\theta \big) + \alpha_d
+++++
+
+Only ratios of the field components appear, so the unit of the field does not matter. The declination is that of the
+World Magnetic Model at `location` and at `currentDate` (the system clock when it is `null`); it is zero when
+`useWorldMagneticModel` is `false` or no location is set, and the heading is then relative to magnetic north. The
+model is evaluated only when the location, the model or the date change by more than
+`declinationUpdateIntervalMillis`, and cached otherwise.
+
+The heading is undefined when the field is parallel to gravity. When
+
+[stem]
+++++
+\frac{\lVert \hat g \times \hat m \rVert}{\lVert \hat g \rVert\, \lVert \hat m \rVert} < 10^{-3}
+++++
+
+(`MIN_SIN_ANGLE`, an angle of about 0.06°) or the computed value is not finite, the previous yaw is kept. The output is
+the quaternion of stem:[(\phi, \theta, \psi)].
+
+=== Averaging filters
+
+`AccelerometerGravityProcessor` accepts any `AveragingFilter` of `processors/filters`. All of them receive the sample
+and its timestamp, take the first sample only to store the timestamp (`filter` returns `false`), and return `false` for
+a non-positive interval.
+
+[cols="2,5",options="header"]
+|===
+|Filter
+|Behaviour inside `AccelerometerGravityProcessor`
+
+|`LowPassAveragingFilter` (default)
+|Selects the exponential filter of the processor described above; the filter object only supplies the initial `tau`
+through its `timeConstant`, and its own `filter` method is not called. Called on its own, the class computes
+stem:[y_k = a\,y_{k-1} + (1 - a)\,x_k] with stem:[a = \tau / (\tau + \Delta t_k)], a slightly different gain that tends
+to the exponential one when stem:[\Delta t_k \ll \tau].
+
+|`MeanAveragingFilter`
+|Mean of the last stem:[N_k = \lceil \tau / \Delta t_k \rceil] samples (a moving average whose window length follows
+the measured sample interval). Linear phase, but it keeps and copies the samples of the window.
+
+|`MedianAveragingFilter`
+|Median, per axis, of the same window. Rejects isolated spikes that a mean would smear, at the cost of sorting the
+window on every sample.
+|===
+
+For the three filters stem:[\tau] is `timeConstant`, in seconds, fixed at construction.
+
+== Data flow
+
+[mermaid]
+....
+flowchart TD
+    ACC["Accelerometer sample<br/>m/s², device frame"] --> NED1["toNed()"]
+    GRAV["Gravity sensor sample<br/>m/s², device frame"] --> NED2["toNed()"]
+    NED1 --> COMP["Bias compensation<br/>Android bias or MeasurementCorrector"]
+    COMP --> LPF["Low-pass filter<br/>alpha = 1 - exp(-dt / tau)"]
+    LPF --> FIN["BaseGravityProcessor<br/>free-fall check, isReliable, norm adjustment"]
+    NED2 --> FIN
+    FIN -- "gx, gy, gz" --> LEV["LevelingProcessor<br/>roll, pitch (Groves 5.101)"]
+    LEV -- "roll, pitch, yaw = 0" --> OUT1["LevelingEstimator listener<br/>quaternion, roll, pitch"]
+
+    MAG["Magnetometer sample<br/>microtesla, device frame"] --> NED3["toNed()"]
+    NED3 --> MCOMP["Hard iron compensation<br/>Android or MeasurementCorrector"]
+    MCOMP --> GATE{"Norm within tolerance<br/>of expected field?"}
+    GATE -- "no" --> KEEP["Keep last filtered field"]
+    GATE -- "yes" --> MLPF["Low-pass filter<br/>magnetometerTimeConstant"]
+    MLPF --> YAW["Tilt-compensated heading<br/>+ declination"]
+    KEEP --> YAW
+    LEV -- "roll, pitch" --> YAW
+    WMM["World Magnetic Model<br/>location, date"] -- "declination, expected norm" --> YAW
+    WMM --> GATE
+    YAW -- "roll, pitch, yaw" --> OUT2["GeomagneticAttitudeEstimator listener<br/>quaternion, Euler angles"]
+....
+
+The leveling estimator uses a single sensor, so it needs no synchronisation. The geomagnetic estimator receives the
+two sensors paired by a synced collector (xref:sensor-collectors.adoc[Sensor collectors]); a synced measurement that
+lacks one of them is skipped.
+
+== Parameters
+
+=== Gravity processors
+
+[cols="2,3,2,4,2",options="header"]
+|===
+|Name
+|Meaning
+|Default
+|Effect
+|Where it is set
+
+|`averagingFilter`
+|Filter that extracts gravity from the accelerometer.
+|`LowPassAveragingFilter(DEFAULT_TAU)`
+|See the table of filters above.
+|Constructor of `AccelerometerGravityProcessor`
+
+|`tau`
+|Time constant of the exponential filter, seconds. Used only with a `LowPassAveragingFilter`.
+|The `timeConstant` of the filter: 0.5 s (`DEFAULT_TAU`) for a processor built without arguments, 0.1 s
+(`AveragingFilter.DEFAULT_TIME_CONSTANT`) when the filter is `LowPassAveragingFilter()`, as the estimators and
+`AccelerometerGeomagneticAttitudeProcessor` build it.
+|Larger: less noise and less sensitivity to hand acceleration, but the tilt lags a real rotation by about stem:[\tau].
+Smaller: follows rotations, and reads linear acceleration as tilt. Must be positive.
+|Property of `AccelerometerGravityProcessor`
+
+|`accelerationGate`
+|Maximum difference between the norm of a sample and the expected gravity norm for `isReliable`, m/s².
+|10 % of `SensorManager.GRAVITY_EARTH`
+|Smaller: more samples flagged as unreliable. It does not change the estimated gravity. Must not be negative.
+|Property of both gravity processors
+
+|`adjustGravityNorm`
+|Rescale the result to the expected gravity norm.
+|`true`
+|Does not change roll or pitch. Without a location the expected norm is the sea-level value, so enable it only near sea
+level or provide a location.
+|Constructor and property of the processors and estimators
+
+|`location`
+|Device location, used for the expected gravity norm (and for the World Magnetic Model).
+|`null`
+|With a location the gate and the norm use the local gravity instead of the standard one.
+|Constructor and property of the processors and estimators
+
+|`measurementCorrector`
+|Calibrated accelerometer correction.
+|`null`
+|Replaces the Android bias with the calibrated bias and cross-coupling matrix.
+|Property of `AccelerometerGravityProcessor`; the estimators set it through `calibration`
+|===
+
+=== Geomagnetic processors
+
+[cols="2,3,2,4,2",options="header"]
+|===
+|Name
+|Meaning
+|Default
+|Effect
+|Where it is set
+
+|`magnetometerTimeConstant`
+|Time constant of the magnetometer low-pass filter, seconds.
+|0.2 s
+|Larger: steadier heading that lags a turn. Independent from the tilt time constant. Must be positive and finite.
+|Property of the processor
+
+|`magnetometerNormTolerance`
+|Relative tolerance of the norm gate.
+|0.3
+|Smaller: rejects weaker disturbances, and also good samples when the expected norm is inaccurate (an uncalibrated
+soft iron). Must be positive and finite.
+|Property of the processor
+
+|`useWorldMagneticModel`
+|Add the magnetic declination to the heading and gate with the model intensity.
+|`false`
+|`true` with a location: heading relative to true north. `false`: relative to magnetic north, gate against the running
+average.
+|Property of the processor; constructor and property of `GeomagneticAttitudeEstimator`
+
+|`worldMagneticModel`
+|Model to evaluate.
+|`null` (the default model of irurueta-navigation-inertial)
+|Only read when `useWorldMagneticModel` is `true`.
+|Property of the processor; constructor and property of the estimator
+
+|`currentDate`
+|Date at which the model is evaluated.
+|`null` (system clock)
+|The declination changes slowly with time.
+|Property of the processor; `timestamp` of the estimator
+
+|`declinationUpdateIntervalMillis`
+|Time a cached declination is reused when the date moves, milliseconds.
+|One day
+|Smaller: the model is evaluated more often. Must be positive.
+|Property of the processor
+
+|`accelerometerAveragingFilter`
+|Filter of the internal `AccelerometerGravityProcessor`.
+|`LowPassAveragingFilter()` (0.1 s)
+|As `averagingFilter` above.
+|Constructor of `AccelerometerGeomagneticAttitudeProcessor` and of the estimator
+
+|`measurementCorrector`
+|Calibrated magnetometer correction; also passed to the internal accelerometer gravity processor.
+|`null`
+|Replaces the Android hard iron with the calibrated hard and soft iron.
+|Property of the processor; the estimator sets it through `calibration`
+|===
+
+=== Estimators
+
+[cols="2,3,3",options="header"]
+|===
+|Name
+|Meaning
+|Default
+
+|`sensorDelay`
+|Rate requested from the sensors.
+|`SensorDelay.GAME`
+
+|`useAccelerometer`
+|`true` to filter the accelerometer, `false` to use the Android gravity sensor.
+|`true`
+
+|`accelerometerSensorType`
+|Accelerometer sensor used when `useAccelerometer` is `true`.
+|`AccelerometerSensorType.ACCELEROMETER_UNCALIBRATED`
+
+|`magnetometerSensorType` (`GeomagneticAttitudeEstimator`)
+|Magnetometer sensor.
+|`MagnetometerSensorType.MAGNETOMETER_UNCALIBRATED`
+
+|`accelerometerAveragingFilter`
+|Filter used when `useAccelerometer` is `true`.
+|`LowPassAveragingFilter()` (0.1 s)
+
+|`estimateCoordinateTransformation`
+|Also deliver the attitude as a `CoordinateTransformation`.
+|`false`
+
+|`estimateEulerAngles`
+|Also deliver the Euler angles, radians.
+|`true`
+
+|`calibration`
+|`CalibrationResult` applied to the raw samples; cannot be changed while running.
+|`null`
+|===
+
+`accelerationGate`, `tau` and the magnetometer conditioning parameters are properties of the processors and are not
+exposed by the estimators, which keep their processors internal. To tune them, drive the processors directly from a
+collector.
+
+== Assumptions, failure modes and limits
+
+* *The device does not accelerate.* The equations hold at rest. Any linear acceleration adds to the measured vector and
+is read as tilt: a horizontal acceleration stem:[a] tilts the estimate by about stem:[\arctan(a/g)] while it lasts,
+reduced only by the low-pass filter when it is shorter than the time constant. The acceleration gate detects a change
+of the norm, not of the direction, so an acceleration that keeps the norm near stem:[g] passes as reliable. This is why
+an attitude that must hold during motion needs the gyroscope
+(xref:complementary-attitude.adoc[complementary filter], xref:kalman-attitude.adoc[Kalman attitude filter]), and even
+then a sustained acceleration leaks into the tilt (see the limits of
+xref:stationarity-zero-updates.adoc[stationarity and zero updates] for its effect on position).
+* *Lag.* With the accelerometer the tilt follows a rotation with the delay of the low-pass filter. The Android gravity
+sensor (`useAccelerometer = false`) is already fused with the gyroscope by the platform and has no such delay, but its
+algorithm is device dependent.
+* *Free fall.* A vector with a norm near zero has no direction; the sample is discarded and the last attitude stays.
+* *Pitch near ±90°.* With the device vertical, stem:[g_y] and stem:[g_z] are both close to zero and roll is the angle
+of a vector of noise. The same happens to the heading, which depends on roll.
+* *No yaw from leveling.* The yaw of `LevelingProcessor` is always zero. `LevelingEstimator` is not an attitude source
+for anything that needs heading.
+* *Accelerometer bias is tilt.* A horizontal accelerometer bias stem:[b] is indistinguishable from a tilt of about
+stem:[b/g]; only a calibration removes it (xref:calibrators.adoc[Calibrators]).
+* *Magnetic disturbances.* Indoors the field is distorted by steel and currents. The norm gate rejects disturbances
+that change the intensity; one that changes only the direction is accepted and the heading follows it. Without the
+World Magnetic Model the reference is the average of what was measured, so a field that is disturbed from the start is
+taken as the reference.
+* *Heading near the magnetic poles or with the field along gravity.* The horizontal component vanishes and the previous
+yaw is kept.
+* *Noise.* Without the gyroscope the output is as noisy as the filtered sensors allow. No accuracy figure has been
+measured for these estimators, in simulation or on a device.
+* *Defaults.* The time constants, the gate and the tolerance are unvalidated orders of magnitude.
+
+== References
+
+* P. D. Groves, _Principles of GNSS, Inertial, and Multisensor Integrated Navigation Systems_, 2nd ed.: section 5.6
+(initialisation and alignment), 5.6.2 (leveling, eq. 5.100 for the specific force at rest and eq. 5.101 for roll and
+pitch); section 6.1.1 (magnetic heading, eq. 6.6 for the tilt-compensated heading and eq. 6.7 for the declination);
+eq. 2.134 (Somigliana surface gravity model) for the expected gravity norm.
+* R. Mahony, T. Hamel, J.-M. Pflimlin, "Nonlinear Complementary Filters on the Special Orthogonal Group", IEEE
+Transactions on Automatic Control 53(5), 2008, for the fusion of these observations with the gyroscope.
+* irurueta-navigation-inertial: `LevelingEstimator` (roll and pitch), `AttitudeEstimator` (tilt-compensated heading)
+and `WMMEarthMagneticFluxDensityEstimator` (declination and intensity of the World Magnetic Model).
+* xref:conventions.adoc[Conventions], xref:attitude-estimators.adoc[Attitude estimators],
+xref:complementary-attitude.adoc[Complementary attitude filter].

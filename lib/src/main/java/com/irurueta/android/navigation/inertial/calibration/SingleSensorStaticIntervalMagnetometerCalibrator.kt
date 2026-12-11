@@ -18,7 +18,6 @@ package com.irurueta.android.navigation.inertial.calibration
 
 import android.content.Context
 import android.location.Location
-import android.util.Log
 import com.irurueta.algebra.Matrix
 import com.irurueta.android.navigation.inertial.calibration.builder.InternalMagnetometerCalibratorBuilder
 import com.irurueta.android.navigation.inertial.calibration.intervals.IntervalDetector
@@ -74,6 +73,8 @@ import kotlin.math.sqrt
  * based on the amount ot standard deviation (the larger the variability, the worse the score
  * will be).
  * @see StaticIntervalMagnetometerCalibrator
+ * @see "Calibrators" page (calibrators.adoc) of the documentation site.
+ * @see "Calibration" page (calibration.adoc) of the documentation site.
  */
 class SingleSensorStaticIntervalMagnetometerCalibrator private constructor(
     context: Context,
@@ -116,6 +117,9 @@ class SingleSensorStaticIntervalMagnetometerCalibrator private constructor(
      * @param sensorDelay Delay of sensor between samples.
      * @param solveCalibrationWhenEnoughMeasurements true to automatically solve calibration once
      * enough measurements are available, false otherwise.
+     * @param isGroundTruthInitialHardIron true to take the initial hard iron as the true hard
+     * iron, in which case it is not estimated and the estimated hard iron equals the initial one;
+     * false to use the initial hard iron only as the starting point of the solve.
      * @param initializationStartedListener listener to notify when initialization starts.
      * @param initializationCompletedListener listener to notify when initialization completes.
      * @param errorListener listener to notify errors.
@@ -196,7 +200,7 @@ class SingleSensorStaticIntervalMagnetometerCalibrator private constructor(
             val reqMeasurements = requiredMeasurements.coerceAtLeast(minimumRequiredMeasurements)
             val measurementsSize = measurements.size
 
-            newCalibrationMeasurementAvailableListener?.onNewCalibrationMeasurementAvailable(
+            this@SingleSensorStaticIntervalMagnetometerCalibrator.newCalibrationMeasurementAvailableListener?.onNewCalibrationMeasurementAvailable(
                 this@SingleSensorStaticIntervalMagnetometerCalibrator,
                 measurement,
                 measurementsSize,
@@ -206,22 +210,22 @@ class SingleSensorStaticIntervalMagnetometerCalibrator private constructor(
             // check if enough measurements have been collected
             val isReadyToCalibrate = measurementsSize >= reqMeasurements
             if (isReadyToCalibrate) {
-                readyToSolveCalibrationListener?.onReadyToSolveCalibration(
-                    this@SingleSensorStaticIntervalMagnetometerCalibrator
-                )
-
-                // stop interval detector since no norm measurements need to be collected
+                // stop collecting since no more measurements are needed. This also notifies
+                // that calibrator is ready to solve calibration, once it is actually stopped
                 internalStop(true)
-
-                // build calibrator
-                internalCalibrator = buildInternalCalibrator()
 
                 if (solveCalibrationWhenEnoughMeasurements) {
                     // execute calibration
-                    internalCalibrate()
+                    solve()
                 }
             }
         }
+
+    /**
+     * Seeds initial biases from the bias reported by Android with the first measurement of
+     * each sensor, unless they have been explicitly set.
+     */
+    private val initialBiasSeeder = InitialBiasSeeder()
 
     /**
      * Internal interval detector to detect periods when device remains static.
@@ -236,6 +240,12 @@ class SingleSensorStaticIntervalMagnetometerCalibrator private constructor(
         dynamicIntervalDetectedListener = intervalDetectorDynamicIntervalDetectedListener,
     )
 
+    init {
+        intervalDetector.initialBiasSeeder = initialBiasSeeder
+        // detect motion during the whole initialization (disabled upstream by default)
+        intervalDetector.baseNoiseLevelAbsoluteThreshold = DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD
+    }
+
     /**
      * Internal calibrator used to solve the calibration parameters once enough measurements are
      * collected at static intervals.
@@ -244,6 +254,9 @@ class SingleSensorStaticIntervalMagnetometerCalibrator private constructor(
 
     /**
      * Gets or sets X-coordinate of hard iron used as an initial guess and expressed in Teslas (T).
+     * If not set explicitly, it is seeded once the calibrator starts from the bias reported by the
+     * first measurement of the sensor and expressed in NED coordinates. A value set explicitly
+     * takes precedence and is kept when the calibrator is started or reset.
      * If [isGroundTruthInitialHardIron] is true, this is assumed to be the true hard iron, and
      * [estimatedHardIronX] will be equal to this value, otherwise [estimatedHardIronX] will be
      * the estimated hard iron after solving calibration, which will differ from
@@ -252,14 +265,23 @@ class SingleSensorStaticIntervalMagnetometerCalibrator private constructor(
      * @throws IllegalStateException if calibrator is currently running.
      */
     var initialHardIronX: Double = 0.0
+        get() = if (initialBiasSeeder.magnetometer.isXExplicit) {
+            field
+        } else {
+            initialBiasSeeder.magnetometer.x ?: field
+        }
         @Throws(IllegalStateException::class)
         set(value) {
             check(!running)
             field = value
+            initialBiasSeeder.magnetometer.isXExplicit = true
         }
 
     /**
      * Gets or sets Y-coordinate of hard iron used as an initial guess and expressed in Teslas (T).
+     * If not set explicitly, it is seeded once the calibrator starts from the bias reported by the
+     * first measurement of the sensor and expressed in NED coordinates. A value set explicitly
+     * takes precedence and is kept when the calibrator is started or reset.
      * If [isGroundTruthInitialHardIron] is true, this is assumed to be the true hard iron, and
      * [estimatedHardIronY] will be equal to this value, otherwise [estimatedHardIronY] will be
      * the estimated hard iron after solving calibration, which will differ from
@@ -268,14 +290,23 @@ class SingleSensorStaticIntervalMagnetometerCalibrator private constructor(
      * @throws IllegalStateException if calibrator is currently running.
      */
     var initialHardIronY: Double = 0.0
+        get() = if (initialBiasSeeder.magnetometer.isYExplicit) {
+            field
+        } else {
+            initialBiasSeeder.magnetometer.y ?: field
+        }
         @Throws(IllegalStateException::class)
         set(value) {
             check(!running)
             field = value
+            initialBiasSeeder.magnetometer.isYExplicit = true
         }
 
     /**
      * Gets or sets Z-coordinate of hard iron used as an initial guess and expressed in Teslas (T).
+     * If not set explicitly, it is seeded once the calibrator starts from the bias reported by the
+     * first measurement of the sensor and expressed in NED coordinates. A value set explicitly
+     * takes precedence and is kept when the calibrator is started or reset.
      * If [isGroundTruthInitialHardIron] is true, this is assumed to be the true hard iron, and
      * [estimatedHardIronZ] will be equal to this value, otherwise [estimatedHardIronZ] will be
      * the estimated hard iron after solving calibration, which will differ from
@@ -284,10 +315,16 @@ class SingleSensorStaticIntervalMagnetometerCalibrator private constructor(
      * @throws IllegalStateException if calibrator is currently running.
      */
     var initialHardIronZ: Double = 0.0
+        get() = if (initialBiasSeeder.magnetometer.isZExplicit) {
+            field
+        } else {
+            initialBiasSeeder.magnetometer.z ?: field
+        }
         @Throws(IllegalStateException::class)
         set(value) {
             check(!running)
             field = value
+            initialBiasSeeder.magnetometer.isZExplicit = true
         }
 
     /**
@@ -717,7 +754,8 @@ class SingleSensorStaticIntervalMagnetometerCalibrator private constructor(
      * Gets estimated covariance matrix for estimated magnetometer parameters or null if not
      * available.
      * When hard iron is known, diagonal elements of the covariance matrix contains variance for the
-     * following parameters (following indicated order): sx, sy, sz, mxy, mxz, myz, mzx, mzy.
+     * following parameters (following indicated order): sx, sy, sz, mxy, mxz, myx, myz, mzx,
+     * mzy.
      * When hard iron is not known, diagonal elements of the covariance matrix contains variance for
      * the following parameters (following indicated order): bx, by, bz, sx, sy, sz, mxy, mxz,
      * myx, myz, mzx, mzy.
@@ -1036,30 +1074,36 @@ class SingleSensorStaticIntervalMagnetometerCalibrator private constructor(
     }
 
     /**
-     * Internally solves calibration using collected measurements without checking pre-requisites
-     * (if either calibrator is already running or enough measurements are available).
+     * Drops the internal calibrators of a solve that has been discarded, so that its estimated
+     * values are never exposed.
+     */
+    override fun discardSolveResults() {
+        internalCalibrator = null
+    }
+
+    /**
+     * Builds the internal calibrators using collected measurements and current settings.
+     * This is executed on the thread starting the solve.
+     *
+     * @throws IllegalStateException if no suitable calibrator can be built.
      */
     @Throws(IllegalStateException::class)
-    override fun internalCalibrate(): Boolean {
-        return try {
-            calibrationSolvingStartedListener?.onCalibrationSolvingStarted(this)
-            internalCalibrator?.calibrate()
-            calibrationCompletedListener?.onCalibrationCompleted(this)
-            running = false
-            true
-        } catch (e: NavigationException) {
-            Log.e(
-                SingleSensorStaticIntervalMagnetometerCalibrator::class.qualifiedName,
-                "Calibration estimation failed",
-                e
-            )
-            errorListener?.onError(
-                this,
-                CalibratorErrorReason.NUMERICAL_INSTABILITY_DURING_CALIBRATION
-            )
-            running = false
-            false
-        }
+    override fun prepareToSolve() {
+        internalCalibrator = buildInternalCalibrator()
+    }
+
+    /**
+     * Internally solves calibration using collected measurements without checking pre-requisites
+     * (if either calibrator is already running or enough measurements are available).
+     * This is executed on the solve executor and does not notify listeners.
+     *
+     * @throws NavigationException if the internal calibrator fails to solve, for instance because
+     * of numerical instability. The caller reports it as
+     * [CalibratorErrorReason.NUMERICAL_INSTABILITY_DURING_CALIBRATION].
+     */
+    @Throws(NavigationException::class)
+    override fun internalCalibrate() {
+        internalCalibrator?.calibrate()
     }
 
     /**
@@ -1067,6 +1111,8 @@ class SingleSensorStaticIntervalMagnetometerCalibrator private constructor(
      */
     override fun reset() {
         super.reset()
+        // explicit initial biases are kept, seeded ones are taken again from the first measurement
+        initialBiasSeeder.reset()
         internalCalibrator = null
         initialMagneticFluxDensityNorm = null
     }
@@ -1113,6 +1159,16 @@ class SingleSensorStaticIntervalMagnetometerCalibrator private constructor(
     }
 
     companion object {
+        /**
+         * Default overall absolute threshold of the magnetometer noise level measured during the
+         * initialization at rest, in T^2: (2 µT)^2. The norm of the per-axis variances is compared
+         * with it, about 1.5 µT of standard deviation per axis. Phone magnetometers at rest read
+         * about 0.2 to 0.8 µT (0.2 µT for the typical phone noise of 0.15 µT per axis), while
+         * rotating the device by hand changes the measured Earth field (25 to 65 µT) by tens of µT.
+         * It is an order of magnitude, still to be validated on devices.
+         */
+        const val DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD = 4.0e-12
+
         /**
          * Number of unknowns when common z-axis is assumed for the magnetometer and hard iron is
          * unknown.

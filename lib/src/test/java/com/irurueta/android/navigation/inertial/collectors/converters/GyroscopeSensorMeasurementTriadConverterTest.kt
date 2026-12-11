@@ -57,10 +57,47 @@ class GyroscopeSensorMeasurementTriadConverterTest {
         val triad2 = AngularSpeedTriad()
         GyroscopeSensorMeasurementTriadConverter.convert(measurement, triad2)
 
-        assertEquals(wx.toDouble() + bx.toDouble(), triad1.valueX, 0.0)
-        assertEquals(wy.toDouble() + by.toDouble(), triad1.valueY, 0.0)
-        assertEquals(wz.toDouble() + bz.toDouble(), triad1.valueZ, 0.0)
+        assertEquals(wx.toDouble() - bx.toDouble(), triad1.valueX, 0.0)
+        assertEquals(wy.toDouble() - by.toDouble(), triad1.valueY, 0.0)
+        assertEquals(wz.toDouble() - bz.toDouble(), triad1.valueZ, 0.0)
         assertEquals(AngularSpeedUnit.RADIANS_PER_SECOND, triad1.unit)
         assertEquals(triad1, triad2)
+    }
+
+    @Test
+    fun convert_whenKnownValues_subtractsBias() {
+        val measurement = GyroscopeSensorMeasurement(1.0f, 2.0f, 3.0f, 0.25f, 0.5f, 1.0f)
+
+        val triad = GyroscopeSensorMeasurementTriadConverter.convert(measurement)
+
+        assertEquals(0.75, triad.valueX, 0.0)
+        assertEquals(1.5, triad.valueY, 0.0)
+        assertEquals(2.0, triad.valueZ, 0.0)
+    }
+
+    @Test
+    fun convertRaw_whenBias_ignoresBias() {
+        val measurement = GyroscopeSensorMeasurement(1.0f, 2.0f, 3.0f, 0.25f, 0.5f, 1.0f)
+
+        val triad1 = GyroscopeSensorMeasurementTriadConverter.convertRaw(measurement)
+        val triad2 = AngularSpeedTriad()
+        GyroscopeSensorMeasurementTriadConverter.convertRaw(measurement, triad2)
+
+        assertEquals(1.0, triad1.valueX, 0.0)
+        assertEquals(2.0, triad1.valueY, 0.0)
+        assertEquals(3.0, triad1.valueZ, 0.0)
+        assertEquals(AngularSpeedUnit.RADIANS_PER_SECOND, triad1.unit)
+        assertEquals(triad1, triad2)
+    }
+
+    @Test
+    fun convertRaw_whenNoBias_returnsValues() {
+        val measurement = GyroscopeSensorMeasurement(1.0f, 2.0f, 3.0f)
+
+        val triad = GyroscopeSensorMeasurementTriadConverter.convertRaw(measurement)
+
+        assertEquals(1.0, triad.valueX, 0.0)
+        assertEquals(2.0, triad.valueY, 0.0)
+        assertEquals(3.0, triad.valueZ, 0.0)
     }
 }

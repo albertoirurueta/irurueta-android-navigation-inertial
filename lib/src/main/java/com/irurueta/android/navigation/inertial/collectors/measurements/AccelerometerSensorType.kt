@@ -21,7 +21,14 @@ import android.hardware.Sensor
 /**
  * Indicates the accelerometer types supported by this accelerometer sensor.
  *
+ * The calibrated type has the bias estimated by Android already removed. The uncalibrated type
+ * reports the raw specific force together with that estimated bias (uncalibrated = calibrated +
+ * bias), which lets the library choose whether to compensate it or to apply its own calibration.
+ *
  * @property value numerical value representing accelerometer sensor type.
+ * @see "Sensor collectors" page (sensor-collectors.adoc, section "Measurements and converters") of
+ * the documentation site.
+ * @see "Conventions" page (conventions.adoc) of the documentation site.
  */
 enum class AccelerometerSensorType(val value: Int) {
     /**

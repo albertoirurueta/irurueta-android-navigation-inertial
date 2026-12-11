@@ -18,6 +18,7 @@ package com.irurueta.android.navigation.inertial.estimators.attitude
 
 import android.content.Context
 import android.os.SystemClock
+import com.irurueta.android.navigation.inertial.calibration.CalibrationResult
 import com.irurueta.android.navigation.inertial.collectors.GyroscopeSensorCollector
 import com.irurueta.android.navigation.inertial.collectors.SensorDelay
 import com.irurueta.android.navigation.inertial.collectors.measurements.GyroscopeSensorType
@@ -31,6 +32,27 @@ import com.irurueta.navigation.frames.FrameType
  * Base class for estimators of device relative attitude respect to start attitude by integrating
  * gyroscope sensor data without using any additional sensors.
  *
+ * How it works: each gyroscope sample is converted to NED body axes, compensated with the bias
+ * Android reports for the uncalibrated sensor type (or corrected with [calibration] when set),
+ * and integrated into the attitude quaternion with the selected step type. A gyroscope increment
+ * is a rotation of the body frame, so it multiplies on the right: `q_new = q ⊗ dq_body`
+ * (Groves eq. 5.7). The time step is the difference between consecutive sample timestamps, never
+ * a nominal rate. The attitude starts at the identity on every [start], and the first sample
+ * only provides the initial timestamp, so it produces no output.
+ *
+ * Limits: nothing observes the attitude, so every error of the measured rate accumulates and is
+ * never corrected. A residual bias `b` gives an attitude error that grows as `|b|·t`, and white
+ * noise an angle random walk. The result is relative to the attitude at start: it is not
+ * leveled and has no heading reference. Use a fused estimator to bound the drift.
+ *
+ * Threading: estimators are driven by sensor collectors, which deliver events on their own
+ * background thread, so listeners are notified on that thread and not on the main thread. Marshal
+ * to the UI thread when updating views. Listeners and the running flag are safe to replace from
+ * other threads, but live-tunable setters of the underlying processors (gains, noise values,
+ * filters, ...) are not synchronised against the processor and take effect on a best effort
+ * basis.
+ *
+ * @param T type of the concrete estimator.
  * @property context Android context.
  * @property sensorType One of the supported gyroscope sensor types.
  * @property sensorDelay Delay of gyroscope between samples.
@@ -41,6 +63,9 @@ import com.irurueta.navigation.frames.FrameType
  * @property attitudeAvailableListener listener to notify when a new attitude measurement is
  * available.
  * @property accuracyChangedListener listener to notify changes in accuracy.
+ * @see "Attitude estimators" page (attitude-estimators.adoc) of the documentation site.
+ * @see "Gyroscope integration" page (gyroscope-integration.adoc) of the documentation site.
+ * @see "Conventions" page (conventions.adoc) of the documentation site.
  */
 abstract class BaseRelativeGyroscopeAttitudeEstimator<T : BaseRelativeGyroscopeAttitudeEstimator<T>>(
     val context: Context,
@@ -99,7 +124,34 @@ abstract class BaseRelativeGyroscopeAttitudeEstimator<T : BaseRelativeGyroscopeA
         get() = gyroscopeSensorCollector.running
 
     /**
-     * Time interval expressed in seconds between consecutive gyroscope measurements
+     * Gets or sets the calibration result used to correct raw sensor samples (bias, scale
+     * factors and cross-couplings, see [CalibrationResult.toMeasurementCorrector]) before they
+     * reach the internal processor. Null (default) restores the behaviour without any
+     * calibration.
+     *
+     * It cannot be changed while the estimator is running: the processor keeps its state, and
+     * switching the compensation of the measurements in the middle of a run would show as a
+     * transient in the estimated attitude.
+     *
+     * Each sensor is corrected only when the result has a block for it; the others keep the
+     * compensation Android reports. The result must have been solved with the sensor types this
+     * estimator uses (see [CalibrationResult.requireSensorTypes]).
+     *
+     * @throws IllegalStateException if set while the estimator is running.
+     * @throws IllegalArgumentException if a calibrated sensor was solved with another sensor type.
+     */
+    var calibration: CalibrationResult? = null
+        @Throws(IllegalStateException::class, IllegalArgumentException::class)
+        set(value) {
+            check(!running) { "calibration cannot be changed while the estimator is running" }
+            value?.requireSensorTypes(gyroscopeSensorType = sensorType)
+            field = value
+            val corrector = value?.toMeasurementCorrector()
+            processor.measurementCorrector = corrector
+        }
+
+    /**
+     * Time interval expressed in seconds between consecutive gyroscope measurements.
      */
     val timeIntervalSeconds
         get() = processor.timeIntervalSeconds
@@ -133,7 +185,7 @@ abstract class BaseRelativeGyroscopeAttitudeEstimator<T : BaseRelativeGyroscopeA
      * Euler angles.
      *
      * @param timestamp time in nanoseconds at which the measurement was made. Each measurement
-     * wil be monotonically increasing using the same time base as
+     * will be monotonically increasing using the same time base as
      * [SystemClock.elapsedRealtimeNanos].
      */
     private fun postProcessAttitudeAndNotify(timestamp: Long) {
@@ -174,6 +226,11 @@ abstract class BaseRelativeGyroscopeAttitudeEstimator<T : BaseRelativeGyroscopeA
 
     /**
      * Interface to notify when a new relative attitude measurement is available.
+     * It is called on the background thread of the sensor collector that drives the estimator,
+     * not on the main thread.
+     *
+     * @param T type of estimator.
+     * @see "Attitude estimators" page (attitude-estimators.adoc) of the documentation site.
      */
     fun interface OnAttitudeAvailableListener<T : BaseRelativeGyroscopeAttitudeEstimator<T>> {
 
@@ -181,9 +238,10 @@ abstract class BaseRelativeGyroscopeAttitudeEstimator<T : BaseRelativeGyroscopeA
          * Called when a new attitude measurement is available.
          *
          * @param estimator attitude estimator that raised this event.
-         * @param attitude attitude expressed in NED coordinates.
+         * @param attitude estimated attitude as a body-to-navigation quaternion expressed in NED
+         * coordinates. The instance is reused by the estimator: copy it to keep it.
          * @param timestamp time in nanoseconds at which the measurement was made. Each measurement
-         * wil be monotonically increasing using the same time base as
+         * will be monotonically increasing using the same time base as
          * [SystemClock.elapsedRealtimeNanos].
          * @param roll roll angle expressed in radians respect to NED coordinate system. Only
          * available if [estimateEulerAngles].
@@ -191,8 +249,9 @@ abstract class BaseRelativeGyroscopeAttitudeEstimator<T : BaseRelativeGyroscopeA
          * available if [estimateEulerAngles].
          * @param yaw yaw angle expressed in radians respect to NED coordinate system. Only
          * available if [estimateEulerAngles].
-         * @param coordinateTransformation coordinate transformation containing measured leveling
-         * attitude. Only available if [estimateCoordinateTransformation].
+         * @param coordinateTransformation the same attitude as a body-to-navigation (NED)
+         * coordinate transformation. The instance is reused by the estimator. Only available if
+         * [estimateCoordinateTransformation].
          */
         fun onAttitudeAvailable(
             estimator: T,
@@ -207,13 +266,18 @@ abstract class BaseRelativeGyroscopeAttitudeEstimator<T : BaseRelativeGyroscopeA
 
     /**
      * Interface to notify when sensor accuracy changes.
+     * It is called on the background thread of the sensor collector that drives the estimator,
+     * not on the main thread.
+     *
+     * @param T type of estimator.
+     * @see "Attitude estimators" page (attitude-estimators.adoc) of the documentation site.
      */
     fun interface OnAccuracyChangedListener<T : BaseRelativeGyroscopeAttitudeEstimator<T>> {
 
         /**
          * Called when gyroscope accuracy changes.
          *
-         * @param estimator leveling estimator that raised this event.
+         * @param estimator estimator that raised this event.
          * @param accuracy new accuracy.
          */
         fun onAccuracyChanged(estimator: T, accuracy: SensorAccuracy?)

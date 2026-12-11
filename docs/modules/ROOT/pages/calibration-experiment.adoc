@@ -1,0 +1,169 @@
+= Calibration experiment
+
+NOTE: This documentation was generated with the assistance of AI. Please report any inaccuracies.
+
+Goal 3 of the project is to keep calibration only where it measurably improves the attitude (3DoF) or the pose (6DoF).
+Phone sensors are factory calibrated and Android removes most of the bias itself, so the benefit has to be shown by an
+experiment, not assumed. This page records the protocol, the results available and the rule for deciding which
+calibrators stay. See xref:calibration-application.adoc[Applying a calibration] for how a result reaches the estimators.
+
+IMPORTANT: *The device columns are not measured.* They need a person with phones. Every figure that is filled in comes
+from simulation, where the "Android only" case is the worst case because the simulated streams report no bias.
+
+== Protocol
+
+Run it with the sample app (xref:ui/screens/CalibrationExperimentScreen.adoc[Calibration experiment screen]) on at least
+two different devices.
+
+. Let the device rest for 10 minutes so that it is at a stable temperature; note the battery temperature that the report
+  records as a warm-device proxy.
+. *Calibrate*: press Start calibration, keep the device completely still on a steady surface until initialization
+  completes, then move it into 13 different still positions, holding each for about 2 seconds, until the calibrator is
+  done; then Save result. The steps are described in <<calibration-steps>>.
+. Put the device on a table and run the three variants at the same time, which share the same motion: Android calibrated
+  sensor types, uncalibrated sensor types with the Android bias, and the library calibration.
+.. Rest, attitude: 300 s.
+.. Rest, 6DoF: 60 s.
+.. Move 0.5 m and stop: 15 s to perform it (the error is measured at the end).
+. Share the report as text or JSON (device model, Android version, timestamp, battery temperature, metrics per variant).
+. Repeat after the device has warmed up (for example after 10 minutes of use) to measure warm repeatability: the same
+  calibration applied to the same protocol.
+. Repeat with several delays (50 to 500 Hz) when the device allows it.
+
+[#calibration-steps]
+== Calibration steps
+
+The *Calibrate* region runs a `StaticIntervalAccelerometerCalibrator` with its default settings
+(`AndroidCalibrationRunner`, see xref:calibrators.adoc[Calibrators] and
+xref:static-interval-detection.adoc[Static interval detection]). A run goes through three steps, and the screen tells
+the user what to do in each one.
+
+[cols="1,3,3",options="header"]
+|===
+|Step
+|What the calibrator does
+|What the screen shows
+
+|Initialization
+|Measures the accelerometer noise at rest over `initialStaticSamples` samples (5000 by default, about 10 to 25 s at the
+fastest rate). The device must stay completely still, ideally on a flat, steady surface: a sudden or overall excessive
+movement fails the run (`SUDDEN_EXCESSIVE_MOVEMENT_DETECTED_DURING_INITIALIZATION`,
+`OVERALL_EXCESSIVE_MOVEMENT_DETECTED_DURING_INITIALIZATION`), and the screen then asks to start again.
+|A warning with an icon, "Keep the device completely still", and a determinate progress bar
+"Initializing: n %" (processed samples over `initialStaticSamples`). Positions are not mentioned yet.
+
+|Positions
+|Detects still and moving intervals from the noise level measured at initialization. With the default model (general
+scale and cross-coupling, unknown bias) 13 positions are required (`minimumRequiredMeasurements`). A still interval
+must last at least `minStaticSamples` samples (2 × 101 = 202, about 0.4 to 1 s depending on the rate). A position is
+counted when the device *moves away* from it, not while it is held, and the initialization position counts as the
+first one. A still interval shorter than `minStaticSamples` is reported as skipped and not counted.
+|After initialization, "Initialization complete. Now move the device to a different position and hold it still", with
+face up, face down and each edge as examples. Then a *Still* or *Moving* chip (text and icon, not colour alone) with
+the matching instruction. While moving away from a position that was just counted the text is "Position n recorded",
+since that is when the library counts it. A progress bar "Positions recorded: n of 13" follows and, when the last hold
+was too short, a note that it was not counted, kept until the next position is recorded. The library reports the
+device as still right after initialization; the screen keeps the initialization-complete instruction until the first
+movement.
+
+|Solve
+|When the required count is reached the calibrator stops collecting (`solveCalibrationWhenEnoughMeasurements`) and
+solves the bias and the scale and cross-coupling matrix on a background executor.
+|"All positions recorded. Solving the calibration…" with an indeterminate progress bar, then the result (or a readable
+error) in the status text. *Stop calibration* is disabled while solving, and pausing the screen does not stop a solve:
+the view model ignores `stopCalibration()` in this step and `AndroidCalibrationRunner.stop()` leaves a solving
+calibrator's run current, so the result is still delivered.
+|===
+
+The progress item is shown only while a run is in progress and is a polite live region, so TalkBack announces the step
+changes and the count. Errors are shown as text mapped from `CalibratorErrorReason` (moved during initialization,
+unreliable sensor, solve failed, no result), not as enum names.
+
+*Threading.* The calibrator raises the initialization, still, moving, skipped, recorded-position and generator error
+events on the sensor collector thread; `AndroidCalibrationRunner` posts each of them to the main looper. Solving
+started, the result and solve errors already arrive on the calibrator's `callbackHandler`, the main thread. Every event
+therefore reaches `CalibrationRunner.Listener` and the Compose state of `CalibrationExperimentViewModel` on the main
+thread. Events of a run that was stopped or replaced are dropped (a run counter), and the view model ignores any event
+unless a calibration is running. The calibrator raises no event per sample, so while initializing the runner reads
+`numberOfProcessedAccelerometerMeasurements` every 500 ms on the main thread; that counter is written on the sensor
+thread and is read only for display.
+
+*Movement during initialization.* The calibrator measures the noise level at rest during initialization and uses four
+times that level (`thresholdFactor`) as the threshold between still and moving. If the device moves from the start of
+the initialization the measured level includes the motion, and before issue #49 nothing reported it: the
+sudden-movement check compares each window with the noise accumulated so far, which already contains the motion, and the
+overall check (`baseNoiseLevelAbsoluteThreshold`) is disabled by default (`Double.MAX_VALUE`). Initialization then
+"completed", and the threshold derived from the motion was never crossed again, so no position was counted.
+The library calibrators now enable that check by default:
+`BaseStaticIntervalWithMeasurementGeneratorCalibrator.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD` = (0.1 m/s²)² (the
+threshold compares the norm of the per-axis variances; 0.1 m/s² is about 0.076 m/s² of standard deviation per axis), and
+`AndroidCalibrationRunner` keeps it. Phone accelerometers at rest read about 0.01 to 0.05 m/s² and moving by hand
+0.3 m/s² or more; the value is an order of magnitude still to be validated on devices. Moving during initialization now
+fails with `OVERALL_EXCESSIVE_MOVEMENT_DETECTED_DURING_INITIALIZATION` ("The device moved during initialization…") when
+initialization ends, and the calibrator stops collecting. `CalibrationInitializationMotionSimulationTest` (library)
+checks this for every calibrator and that disabling the check (`Double.MAX_VALUE`) reproduces the silent failure; the
+calibrator simulation tests check that a still initialization at 50, 200 and 500 Hz still calibrates with the defaults.
+
+*Calibration result card.* When a result is in memory (just solved, or restored) and the calibrator is not running, a
+"Calibration result" card shows when it was solved, the device temperature, the sensor type it applies to, whether it is
+the stored result, the accelerometer bias in m/s² and `Ma - I` in units of 10⁻³ (scale factor errors on the diagonal,
+cross-couplings off it). The library stores the calibration in NED body axes; the card converts it to device axes
+(`CalibrationResultSummary`: `x_device = y_ned`, `y_device = x_ned`, `z_device = -z_ned`).
+
+*Where the result is used.* The result in memory is the one the "library calibration" variant of the experiment uses.
+*Save result* writes it to app storage (`CalibrationResultStore`), and only the stored result is used by the 3DoF and 6DoF
+screens, when their "Use stored calibration" switch is on (the switch is shown only when a result is stored).
+*Restore result* loads the stored result back into memory, for example after reopening the screen.
+
+== Results
+
+Metrics: attitude error after 300 s at rest and after a 90 degree rotation (complementary `Comp` and Kalman `Kal`
+filters) and, for the 6DoF pipeline given the true attitude (`6DoF`) or the Kalman attitude (`6DoF Kal`), the largest
+displacement error over 60 s at rest and the error at 30 s of a run with a 0.5 m move and stop. `A` Android bias only, `C` calibration solved on a simulated static session, `O` oracle (true errors).
+
+.Simulation (`CalibrationBenefitSimulationTest`, `TYPICAL_PHONE` errors, fixed seed)
+[cols="1,1,1,1,1,1,1,1,1,1",options="header"]
+|===
+|Rate |Var |Comp rest (deg) |Comp rotation (deg) |Kal rest (deg) |Kal rotation (deg) |6DoF rest max (m) |6DoF move (m) |6DoF Kal rest max (m) |6DoF Kal move (m)
+
+|50 Hz |A |5.957 |4.534 |5.854 |4.729 |0.0110 |0.0060 |0.0069 |0.0307
+|50 Hz |C |0.808 |0.818 |0.811 |0.881 |0.0038 |0.0030 |0.0025 |0.0034
+|50 Hz |O |0.010 |0.024 |0.011 |0.028 |0.0023 |0.0033 |0.0026 |0.0051
+|200 Hz |A |5.940 |4.583 |5.845 |4.611 |0.0111 |0.0041 |0.0071 |0.0444
+|200 Hz |C |0.700 |0.761 |0.695 |0.794 |0.0036 |0.0021 |0.0018 |0.0103
+|200 Hz |O |0.012 |0.023 |0.006 |0.043 |0.0011 |0.0027 |0.0008 |0.0054
+|500 Hz |A |5.935 |4.559 |5.832 |4.366 |0.0114 |0.0022 |0.0073 |0.0420
+|500 Hz |C |0.685 |0.762 |0.672 |0.799 |0.0032 |0.0011 |0.0015 |0.0051
+|500 Hz |O |0.017 |0.005 |0.008 |0.007 |0.0009 |0.0006 |0.0010 |0.0033
+|===
+
+Reading of the simulation: calibration cuts the attitude error about seven times (5.9 to 0.7 degrees) at every rate and
+the 6DoF rest drift to about a third; the move-and-stop error falls to half or less. It does not reach the oracle for the
+attitude: 0.7 to 0.8 degrees remain at rest. That is recorded as an `@Ignore`d test asserting the correct bound; the cause
+is not isolated (candidates: the unobservable antisymmetric cross-coupling, magnetometer soft iron up to scale).
+
+.Per sensor and per metric, device results
+[cols="2,2,2,2,2",options="header"]
+|===
+|Sensor |Metric |Simulation |Device 1 |Device 2
+
+|Accelerometer |Attitude rest 300 s |5.9 to 0.7 deg (all rates) |_not measured_ |_not measured_
+|Accelerometer |6DoF rest 60 s, max |1.1 cm to 0.3-0.4 cm |_not measured_ |_not measured_
+|Accelerometer |6DoF move and stop |see table above |_not measured_ |_not measured_
+|Gyroscope |Attitude after a 90 degree rotation |4.4-4.7 to 0.8-0.9 deg |_not measured_ |_not measured_
+|Magnetometer |Heading (Kalman absolute) |not simulated separately |_not measured_ |_not measured_
+|Noise profile |6DoF with derived settings |not simulated |_not measured_ |_not measured_
+|Warm repeatability |Same calibration, warm device |not modelled (no temperature drift) |_not measured_ |_not measured_
+|===
+
+== Decision rule
+
+After the device results exist:
+
+* A calibrator (or a variant) is kept if applying its result improves at least one metric above on at least two
+  devices, beyond the run-to-run spread of the warm repeatability repetitions.
+* The single-sensor variants (`SingleSensorStaticIntervalAccelerometerCalibrator`,
+  `SingleSensorStaticIntervalMagnetometerCalibrator`) and the combined calibrators that duplicate another one are removed
+  if they show no measurable gain on at least two devices.
+* The removal is *not* part of the change that introduced this page: it needs the device numbers and is deferred to a
+  follow-up issue, opened once they are recorded here.

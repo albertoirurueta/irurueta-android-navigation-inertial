@@ -21,10 +21,23 @@ import com.irurueta.android.navigation.inertial.collectors.measurements.SensorAc
 import com.irurueta.geometry.Quaternion
 
 /**
- * Processes an absolute or relative attitude obtained by an Android Sensor expressed in ENU
- * coordinates system and converts it to NED coordinates system.
+ * Converts the attitude reported by one of the Android rotation vector sensors to the convention
+ * of the library.
  *
- * @property processorListener listener to notify new attitudes.
+ * Android reports the attitude of the device with respect to an ENU (east, north, up) world frame
+ * (`TYPE_ROTATION_VECTOR`) or to an arbitrary frame whose z axis points up
+ * (`TYPE_GAME_ROTATION_VECTOR`). This processor changes both the world and the
+ * body axes to NED (north, east, down) with `AttitudeSensorMeasurement.toNed`, so that the result
+ * is a body-to-navigation (Hamilton) quaternion as used by the rest of the library. A measurement
+ * that is already expressed in NED is copied unchanged.
+ *
+ * The processor does no filtering and keeps no state other than the last converted attitude: the
+ * fusion is done by Android. It is the attitude source of the pose pipeline when the rotation
+ * vector is selected. Instances are not thread-safe.
+ *
+ * @property processorListener listener notified, on the calling thread, of each converted
+ * attitude, or `null` for none.
+ * @see "Conventions" page (conventions.adoc, section "Attitude") of the documentation site.
  */
 class AttitudeProcessor(var processorListener: OnProcessedListener? = null) {
 
@@ -34,17 +47,24 @@ class AttitudeProcessor(var processorListener: OnProcessedListener? = null) {
     private val nedMeasurement = AttitudeSensorMeasurement()
 
     /**
-     * Converted absolute or relative attitude in NED coordinates.
+     * Last converted attitude: body-to-navigation (NED) Hamilton quaternion, absolute or relative
+     * depending on the sensor that produced the measurement. It is the identity until the first
+     * measurement is processed.
+     *
+     * [process] replaces this reference with the quaternion of an internally reused measurement,
+     * whose content is overwritten by the next call: copy it to keep a value across samples.
      */
     var nedAttitude = Quaternion()
         private set
 
     /**
-     * Processes an attitude measurement containing an absolute or relative attitude obtained by one
-     * of the available android sensors expressed in ENU coordinates system.
+     * Converts an attitude measurement to NED, stores it in [nedAttitude] and notifies
+     * [processorListener] with the timestamp and accuracy of the measurement.
      *
-     * @param measurement measurement to be converted.
-     * @return converted attitude in NED coordinates.
+     * @param measurement attitude measurement of an Android rotation vector sensor, in ENU (as
+     * collected) or NED coordinates. It is not modified.
+     * @return the converted body-to-navigation (NED) attitude. It is the instance exposed as
+     * [nedAttitude], which is overwritten by the next call.
      */
     fun process(measurement: AttitudeSensorMeasurement): Quaternion {
         measurement.toNed(nedMeasurement)
@@ -61,19 +81,21 @@ class AttitudeProcessor(var processorListener: OnProcessedListener? = null) {
     }
 
     /**
-     * Interface to notify when a new attitude measurement has been processed.
+     * Listener notified each time an attitude measurement has been converted to NED.
      */
     fun interface OnProcessedListener {
         /**
-         * Called when a new attitude measurement is processed.
+         * Called, on the thread that called [process], when a new attitude measurement is
+         * converted.
          *
          * @param processor processor that raised this event.
-         * @param attitude containing absolute or relative device attitude expressed in NED
-         * coordinates.
+         * @param attitude absolute or relative body-to-navigation (NED) attitude. The instance is
+         * reused by the processor, so it must be copied to be kept after this call returns.
          * @param timestamp time in nanoseconds at which the measurement was made. Each measurement
          * will be monotonically increasing using the same time base as
          * [android.os.SystemClock.elapsedRealtimeNanos].
-         * @param accuracy attitude sensor accuracy.
+         * @param accuracy accuracy reported by Android for the attitude sensor, or `null` when it
+         * is unknown.
          */
         fun onProcessed(
             processor: AttitudeProcessor,

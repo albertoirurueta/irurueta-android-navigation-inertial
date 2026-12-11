@@ -21,16 +21,29 @@ import com.irurueta.geometry.Quaternion
 import java.util.Objects
 
 /**
- * Rotation sensor measurement.
+ * Rotation sensor measurement, holding the attitude reported by the Android rotation vector
+ * (absolute attitude, uses the magnetometer) or game rotation vector (relative attitude, no
+ * magnetometer) sensors.
+ *
+ * The attitude is the unit quaternion of the device frame with respect to the Android world
+ * frame: East-North-Up for the absolute sensor, and a frame with the same vertical axis but an
+ * arbitrary heading for the relative one. Android reports it as `(x, y, z, w)`; it is stored
+ * with the real part first, as `(a, b, c, d) = (w, x, y, z)`. Converting to NED changes both
+ * the device axes and the world axes, `R_ned = C * R_enu * C`.
  *
  * @property attitude quaternion containing measured device attitude in ENU coordinates.
- * @property headingAccuracy heading accuracy expressed in radians or null if not available.
+ * @property headingAccuracy estimated heading accuracy expressed in radians, as reported by
+ * Android in the fifth value of the rotation vector (-1 when Android cannot estimate it), or
+ * null when the sensor event does not carry it.
  * @property timestamp relative timestamp in nanoseconds at which the measurement was made. Each
  * measurement will be monotonically increasing using the same time base as
  * [android.os.SystemClock.elapsedRealtimeNanos].
  * @property accuracy sensor accuracy.
  * @property sensorType attitude sensor type.
  * @property sensorCoordinateSystem coordinate system in which sensor measurements are expressed.
+ * @see "Sensor collectors" page (sensor-collectors.adoc, section "Measurements and converters") of
+ * the documentation site.
+ * @see "Conventions" page (conventions.adoc) of the documentation site.
  */
 class AttitudeSensorMeasurement(
     var attitude: Quaternion = Quaternion(),
@@ -77,7 +90,8 @@ class AttitudeSensorMeasurement(
      * Converts this measurement to North-East-Down (NED) coordinates system.
      *
      * @param result instance where converted measurement will be stored.
-     * @throws IllegalArgumentException if current coordinate system is not supported.
+     * @throws IllegalArgumentException if this measurement is not expressed in ENU coordinates
+     * system. Use [toNed] to obtain a copy instead when it is already converted.
      */
     @Throws(IllegalArgumentException::class)
     override fun toNedOrThrow(result: AttitudeSensorMeasurement) {
@@ -85,10 +99,11 @@ class AttitudeSensorMeasurement(
     }
 
     /**
-     * Converts this measurement to East-North-Up (ENU) coordinates system.
+     * Converts this measurement to North-East-Down (NED) coordinates system.
      *
      * @return a new instance containing converted measurement.
-     * @throws IllegalArgumentException if current coordinate system is not supported.
+     * @throws IllegalArgumentException if this measurement is not expressed in ENU coordinates
+     * system. Use [toNed] to obtain a copy instead when it is already converted.
      */
     @Throws(IllegalArgumentException::class)
     override fun toNedOrThrow(): AttitudeSensorMeasurement {
@@ -99,7 +114,8 @@ class AttitudeSensorMeasurement(
      * Converts this measurement to East-North-Up (ENU) coordinates system.
      *
      * @param result instance where converted measurement will be stored.
-     * @throws IllegalArgumentException if current coordinate system is not supported.
+     * @throws IllegalArgumentException if this measurement is not expressed in NED coordinates
+     * system. Use [toEnu] to obtain a copy instead when it is already converted.
      */
     @Throws(IllegalArgumentException::class)
     override fun toEnuOrThrow(result: AttitudeSensorMeasurement) {
@@ -110,7 +126,8 @@ class AttitudeSensorMeasurement(
      * Converts this measurement to East-North-Up (ENU) coordinates system.
      *
      * @return a new instance containing converted measurement.
-     * @throws IllegalArgumentException if current coordinate system is not supported.
+     * @throws IllegalArgumentException if this measurement is not expressed in NED coordinates
+     * system. Use [toEnu] to obtain a copy instead when it is already converted.
      */
     @Throws(IllegalArgumentException::class)
     override fun toEnuOrThrow(): AttitudeSensorMeasurement {
@@ -175,7 +192,8 @@ class AttitudeSensorMeasurement(
         return super.equals(other) && other is AttitudeSensorMeasurement &&
                 attitude == other.attitude &&
                 headingAccuracy == other.headingAccuracy &&
-                sensorType == other.sensorType
+                sensorType == other.sensorType &&
+                sensorCoordinateSystem == other.sensorCoordinateSystem
     }
 
     /**
@@ -184,6 +202,14 @@ class AttitudeSensorMeasurement(
      * @return a hash code value for this object.
      */
     override fun hashCode(): Int {
-        return Objects.hash(super.hashCode(), attitude, headingAccuracy, timestamp, accuracy, sensorType)
+        return Objects.hash(
+            super.hashCode(),
+            attitude,
+            headingAccuracy,
+            timestamp,
+            accuracy,
+            sensorType,
+            sensorCoordinateSystem
+        )
     }
 }

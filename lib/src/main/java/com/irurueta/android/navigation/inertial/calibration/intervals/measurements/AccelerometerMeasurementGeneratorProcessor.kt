@@ -45,6 +45,8 @@ import com.irurueta.navigation.inertial.calibration.intervals.TriadStaticInterva
  * @property generatedMeasurementListener listener to notify when a new calibration measurement is
  * generated.
  * @property resetListener listener to notify when generator is restarted.
+ * @see "Static interval detection" page (static-interval-detection.adoc, section "From intervals to
+ * calibration measurements") of the documentation site.
  */
 class AccelerometerMeasurementGeneratorProcessor(
     initializationStartedListener: OnInitializationStartedListener<AccelerometerMeasurementGeneratorProcessor>? = null,
@@ -180,8 +182,8 @@ class AccelerometerMeasurementGeneratorProcessor(
     ) {
         // convert from device ENU coordinates to local plane NED coordinates
         measurement.toNed(nedMeasurement)
-        // convert to triad taking into account measurement bias if available
-        nedMeasurement.toTriad(accelerationTriad)
+        // convert to triad using raw (uncompensated) values, since calibration estimates the bias
+        nedMeasurement.toRawTriad(accelerationTriad)
 
         result.specificForceTriad = accelerationTriad
     }

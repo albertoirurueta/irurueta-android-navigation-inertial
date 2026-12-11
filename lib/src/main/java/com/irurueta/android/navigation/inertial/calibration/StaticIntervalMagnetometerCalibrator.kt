@@ -18,7 +18,6 @@ package com.irurueta.android.navigation.inertial.calibration
 
 import android.content.Context
 import android.location.Location
-import android.util.Log
 import com.irurueta.algebra.Matrix
 import com.irurueta.android.navigation.inertial.calibration.builder.InternalMagnetometerCalibratorBuilder
 import com.irurueta.android.navigation.inertial.calibration.intervals.measurements.MagnetometerMeasurementGenerator
@@ -76,6 +75,9 @@ import java.util.Date
  * @property magnetometerQualityScoreMapper mapper to convert collected magnetometer measurements
  * into quality scores, based on the amount of standard deviation (the larger the variability, the
  * worse the score will be).
+ * @see "Calibrators" page (calibrators.adoc, section "StaticIntervalMagnetometerCalibrator") of the
+ * documentation site.
+ * @see "Calibration" page (calibration.adoc) of the documentation site.
  */
 class StaticIntervalMagnetometerCalibrator private constructor(
     context: Context,
@@ -96,7 +98,8 @@ class StaticIntervalMagnetometerCalibrator private constructor(
     calibrationSolvingStartedListener: StaticIntervalWithMeasurementGeneratorCalibrator.OnCalibrationSolvingStartedListener<StaticIntervalMagnetometerCalibrator>?,
     calibrationCompletedListener: StaticIntervalWithMeasurementGeneratorCalibrator.OnCalibrationCompletedListener<StaticIntervalMagnetometerCalibrator>?,
     stoppedListener: StaticIntervalWithMeasurementGeneratorCalibrator.OnStoppedListener<StaticIntervalMagnetometerCalibrator>?,
-    val magnetometerQualityScoreMapper: QualityScoreMapper<StandardDeviationBodyMagneticFluxDensity>
+    val magnetometerQualityScoreMapper: QualityScoreMapper<StandardDeviationBodyMagneticFluxDensity>,
+    private val initialBiasSeeder: InitialBiasSeeder = InitialBiasSeeder()
 ) : BaseStaticIntervalWithMeasurementGeneratorCalibrator<
         StaticIntervalMagnetometerCalibrator,
         BodyKinematicsAndMagneticFluxDensity,
@@ -116,7 +119,7 @@ class StaticIntervalMagnetometerCalibrator private constructor(
     calibrationSolvingStartedListener,
     calibrationCompletedListener,
     stoppedListener
-) {
+), MagnetometerInitialHardIron by initialBiasSeeder {
     /**
      * Constructor.
      *
@@ -218,7 +221,7 @@ class StaticIntervalMagnetometerCalibrator private constructor(
      */
     private val generatorInitializationStartedListener =
         SingleSensorCalibrationMeasurementGenerator.OnInitializationStartedListener<MagnetometerMeasurementGenerator> {
-            initializationStartedListener?.onInitializationStarted(this@StaticIntervalMagnetometerCalibrator)
+            this@StaticIntervalMagnetometerCalibrator.initializationStartedListener?.onInitializationStarted(this@StaticIntervalMagnetometerCalibrator)
         }
 
     /**
@@ -226,7 +229,7 @@ class StaticIntervalMagnetometerCalibrator private constructor(
      */
     private val generatorInitializationCompletedListener =
         SingleSensorCalibrationMeasurementGenerator.OnInitializationCompletedListener<MagnetometerMeasurementGenerator> { _, _ ->
-            initializationCompletedListener?.onInitializationCompleted(this@StaticIntervalMagnetometerCalibrator)
+            this@StaticIntervalMagnetometerCalibrator.initializationCompletedListener?.onInitializationCompleted(this@StaticIntervalMagnetometerCalibrator)
         }
 
     /**
@@ -235,7 +238,7 @@ class StaticIntervalMagnetometerCalibrator private constructor(
     private val generatorErrorListener =
         SingleSensorCalibrationMeasurementGenerator.OnErrorListener<MagnetometerMeasurementGenerator> { _, reason ->
             stop()
-            errorListener?.onError(
+            this@StaticIntervalMagnetometerCalibrator.errorListener?.onError(
                 this@StaticIntervalMagnetometerCalibrator,
                 CalibratorErrorReason.mapErrorReason(reason)
             )
@@ -246,7 +249,7 @@ class StaticIntervalMagnetometerCalibrator private constructor(
      */
     private val generatorStaticIntervalDetectedListener =
         SingleSensorCalibrationMeasurementGenerator.OnStaticIntervalDetectedListener<MagnetometerMeasurementGenerator> {
-            staticIntervalDetectedListener?.onStaticIntervalDetected(this@StaticIntervalMagnetometerCalibrator)
+            this@StaticIntervalMagnetometerCalibrator.staticIntervalDetectedListener?.onStaticIntervalDetected(this@StaticIntervalMagnetometerCalibrator)
         }
 
     /**
@@ -254,7 +257,7 @@ class StaticIntervalMagnetometerCalibrator private constructor(
      */
     private val generatorDynamicIntervalDetectedListener =
         SingleSensorCalibrationMeasurementGenerator.OnDynamicIntervalDetectedListener<MagnetometerMeasurementGenerator> {
-            dynamicIntervalDetectedListener?.onDynamicIntervalDetected(this@StaticIntervalMagnetometerCalibrator)
+            this@StaticIntervalMagnetometerCalibrator.dynamicIntervalDetectedListener?.onDynamicIntervalDetected(this@StaticIntervalMagnetometerCalibrator)
         }
 
     /**
@@ -262,7 +265,7 @@ class StaticIntervalMagnetometerCalibrator private constructor(
      */
     private val generatorStaticIntervalSkippedListener =
         SingleSensorCalibrationMeasurementGenerator.OnStaticIntervalSkippedListener<MagnetometerMeasurementGenerator> {
-            staticIntervalSkippedListener?.onStaticIntervalSkipped(this@StaticIntervalMagnetometerCalibrator)
+            this@StaticIntervalMagnetometerCalibrator.staticIntervalSkippedListener?.onStaticIntervalSkipped(this@StaticIntervalMagnetometerCalibrator)
         }
 
     /**
@@ -270,7 +273,7 @@ class StaticIntervalMagnetometerCalibrator private constructor(
      */
     private val generatorDynamicIntervalSkippedListener =
         SingleSensorCalibrationMeasurementGenerator.OnDynamicIntervalSkippedListener<MagnetometerMeasurementGenerator> {
-            dynamicIntervalSkippedListener?.onDynamicIntervalSkipped(this@StaticIntervalMagnetometerCalibrator)
+            this@StaticIntervalMagnetometerCalibrator.dynamicIntervalSkippedListener?.onDynamicIntervalSkipped(this@StaticIntervalMagnetometerCalibrator)
         }
 
     /**
@@ -288,7 +291,7 @@ class StaticIntervalMagnetometerCalibrator private constructor(
             val reqMeasurements = requiredMeasurements.coerceAtLeast(minimumRequiredMeasurements)
             val measurementsSize = magnetometerMeasurements.size
 
-            generatedMagnetometerMeasurementListener?.onGeneratedMagnetometerMeasurement(
+            this@StaticIntervalMagnetometerCalibrator.generatedMagnetometerMeasurementListener?.onGeneratedMagnetometerMeasurement(
                 this@StaticIntervalMagnetometerCalibrator,
                 measurement,
                 measurementsSize,
@@ -298,19 +301,13 @@ class StaticIntervalMagnetometerCalibrator private constructor(
             // check if enough measurements have been collected
             val isReadyToCalibrate = measurementsSize >= reqMeasurements
             if (isReadyToCalibrate) {
-                readyToSolveCalibrationListener?.onReadyToSolveCalibration(
-                    this@StaticIntervalMagnetometerCalibrator
-                )
-
-                // stop internal generator since no more measurements need to be collected
+                // stop collecting since no more measurements are needed. This also notifies
+                // that calibrator is ready to solve calibration, once it is actually stopped
                 internalStop(true)
-
-                // build calibrator
-                magnetometerInternalCalibrator = buildMagnetometerInternalCalibrator()
 
                 if (solveCalibrationWhenEnoughMeasurements) {
                     // execute calibration
-                    internalCalibrate()
+                    solve()
                 }
             }
         }
@@ -334,6 +331,13 @@ class StaticIntervalMagnetometerCalibrator private constructor(
         generatorGeneratedMeasurementListener
     )
 
+    init {
+        generator.initialBiasSeeder = initialBiasSeeder
+        initialBiasSeeder.isLocked = { running }
+        // detect motion during the whole initialization (disabled upstream by default)
+        generator.baseNoiseLevelAbsoluteThreshold = DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD
+    }
+
     /**
      * Internal calibrator used to solve the calibration parameters once enough measurements are
      * collected at static intervals.
@@ -353,57 +357,6 @@ class StaticIntervalMagnetometerCalibrator private constructor(
      */
     val isInitialMagneticFluxDensityNormMeasured: Boolean
         get() = location == null || timestamp == null
-
-    /**
-     * Gets X-coordinate of hard iron used as an initial guess and expressed in Teslas (T).
-     * This value is determined once the calibration starts.
-     * If [magnetometerSensorType] is
-     * [MagnetometerSensorType.MAGNETOMETER_UNCALIBRATED], this will be equal to
-     * the value used internally by the device as part of the magnetometer hardware calibration.
-     * If [magnetometerSensorType] is [MagnetometerSensorType.MAGNETOMETER], then
-     * magnetometer sensor measurements are assumed to be already hard iron compensated, and the
-     * initial hard iron is assumed to be zero.
-     * If [isMagnetometerGroundTruthInitialHardIron] is true, this is assumed to be the true hard
-     * iron, and [estimatedMagnetometerHardIronX] will be equal to this value, otherwise
-     * [estimatedMagnetometerHardIronX] will be the estimated hard iron after solving calibration,
-     * which will differ from [magnetometerInitialHardIronX].
-     */
-    var magnetometerInitialHardIronX: Double? = null
-        private set
-
-    /**
-     * Gets Y-coordinate of hard iron used as an initial guess and expressed in Teslas (T).
-     * This value is determined once the calibration starts.
-     * If [magnetometerSensorType] is
-     * [MagnetometerSensorType.MAGNETOMETER_UNCALIBRATED], this will be equal to
-     * the value used internally by the device as part of the magnetometer hardware calibration.
-     * If [magnetometerSensorType] is [MagnetometerSensorType.MAGNETOMETER], then
-     * magnetometer sensor measurements are assumed to be already hard iron compensated, and the
-     * initial hard iron is assumed to be zero.
-     * If [isMagnetometerGroundTruthInitialHardIron] is true, this is assumed to be the true hard
-     * iron, and [estimatedMagnetometerHardIronY] will be equal to this value, otherwise
-     * [estimatedMagnetometerHardIronY] will be the estimated hard iron after solving calibration,
-     * which will differ from [magnetometerInitialHardIronY].
-     */
-    var magnetometerInitialHardIronY: Double? = null
-        private set
-
-    /**
-     * Gets Y-coordinate of hard iron used as an initial guess and expressed in Teslas (T).
-     * This value is determined once the calibration starts.
-     * If [magnetometerSensorType] is
-     * [MagnetometerSensorType.MAGNETOMETER_UNCALIBRATED], this will be equal to
-     * the value used internally by the device as part of the magnetometer hardware calibration.
-     * If [magnetometerSensorType] is [MagnetometerSensorType.MAGNETOMETER], then
-     * magnetometer sensor measurements are assumed to be already hard iron compensated, and the
-     * initial hard iron is assumed to be zero.
-     * If [isMagnetometerGroundTruthInitialHardIron] is true, this is assumed to be the true hard
-     * iron, and [estimatedMagnetometerHardIronZ] will be equal to this value, otherwise
-     * [estimatedMagnetometerHardIronZ] will be the estimated hard iron after solving calibration,
-     * which will differ from [magnetometerInitialHardIronZ].
-     */
-    var magnetometerInitialHardIronZ: Double? = null
-        private set
 
     /**
      * Gets X-coordinate of hard iron used as an initial guess.
@@ -1214,7 +1167,8 @@ class StaticIntervalMagnetometerCalibrator private constructor(
      * Gets estimated covariance matrix for estimated magnetometer parameters or null if not
      * available.
      * When hard iron is known, diagonal elements of the covariance matrix contains variance for the
-     * following parameters (following indicated order): sx, sy, sz, mxy, mxz, myz, mzx, mzy.
+     * following parameters (following indicated order): sx, sy, sz, mxy, mxz, myx, myz, mzx,
+     * mzy.
      * When hard iron is not known, diagonal elements of the covariance matrix contains variance for
      * the following parameters (following indicated order): bx, by, bz, sx, sy, sz, mxy, mxz,
      * myx, myz, mzx, mzy.
@@ -1567,43 +1521,47 @@ class StaticIntervalMagnetometerCalibrator private constructor(
         )
 
     /**
+     * Drops the internal calibrators of a solve that has been discarded, so that its estimated
+     * values are never exposed.
+     */
+    override fun discardSolveResults() {
+        magnetometerInternalCalibrator = null
+    }
+
+    /**
+     * Builds the internal calibrators using collected measurements and current settings.
+     * This is executed on the thread starting the solve.
+     *
+     * @throws IllegalStateException if no suitable calibrator can be built.
+     */
+    @Throws(IllegalStateException::class)
+    override fun prepareToSolve() {
+        magnetometerInternalCalibrator = buildMagnetometerInternalCalibrator()
+    }
+
+    /**
      * Internally solves calibration using collected measurements without checking pre-requisites
      * (if either calibrator is already running or enough measurements are available).
      * This is called when calibration occurs automatically when enough measurements are collected.
      * When calling [calibrate] method, pre-requisites are checked before calling this method.
+     * This is executed on the solve executor and does not notify listeners.
+     *
+     * @throws NavigationException if the internal calibrator fails to solve, for instance because
+     * of numerical instability. The caller reports it as
+     * [CalibratorErrorReason.NUMERICAL_INSTABILITY_DURING_CALIBRATION].
      */
-    @Throws(IllegalStateException::class)
-    override fun internalCalibrate(): Boolean {
-        return try {
-            calibrationSolvingStartedListener?.onCalibrationSolvingStarted(this)
-            magnetometerInternalCalibrator?.calibrate()
-            calibrationCompletedListener?.onCalibrationCompleted(this)
-            running = false
-            true
-        } catch (e: NavigationException) {
-            Log.e(
-                StaticIntervalMagnetometerCalibrator::class.qualifiedName,
-                "Calibration estimation failed",
-                e
-            )
-            errorListener?.onError(
-                this,
-                CalibratorErrorReason.NUMERICAL_INSTABILITY_DURING_CALIBRATION
-            )
-            running = false
-            false
-        }
+    @Throws(NavigationException::class)
+    override fun internalCalibrate() {
+        magnetometerInternalCalibrator?.calibrate()
     }
 
     /**
      * Resets calibrator to its initial state.
      */
     override fun reset() {
+        // explicit initial biases are kept, seeded ones are taken again from the first measurement
+        initialBiasSeeder.reset()
         magnetometerMeasurements.clear()
-
-        magnetometerInitialHardIronX = null
-        magnetometerInitialHardIronY = null
-        magnetometerInitialHardIronZ = null
 
         magnetometerInternalCalibrator = null
 

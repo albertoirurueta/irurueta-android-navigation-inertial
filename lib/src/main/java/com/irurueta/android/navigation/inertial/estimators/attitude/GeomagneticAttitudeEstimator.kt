@@ -19,6 +19,7 @@ package com.irurueta.android.navigation.inertial.estimators.attitude
 import android.content.Context
 import android.location.Location
 import android.os.SystemClock
+import com.irurueta.android.navigation.inertial.calibration.CalibrationResult
 import com.irurueta.android.navigation.inertial.collectors.AccelerometerAndMagnetometerSyncedSensorCollector
 import com.irurueta.android.navigation.inertial.collectors.GravityAndMagnetometerSyncedSensorCollector
 import com.irurueta.android.navigation.inertial.collectors.SensorDelay
@@ -45,6 +46,13 @@ import java.util.Date
  * Roll and pitch Euler angles are leveled using accelerometer or gravity sensors.
  * Yaw angle is obtained from magnetometer once the leveling is estimated.
  *
+ * Threading: estimators are driven by sensor collectors, which deliver events on their own
+ * background thread, so listeners are notified on that thread and not on the main thread. Marshal
+ * to the UI thread when updating views. Listeners and the running flag are safe to replace from
+ * other threads, but live-tunable setters of the underlying processors (gains, noise values,
+ * filters, ...) are not synchronised against the processor and take effect on a best effort
+ * basis.
+ *
  * @property context Android context.
  * @param location Device location.
  * @property sensorDelay Delay of sensors between samples.
@@ -62,7 +70,6 @@ import java.util.Date
  * @param useWorldMagneticModel true so that world magnetic model is taken into account to
  * adjust attitude yaw angle by current magnetic declination based on current World Magnetic
  * Model, location and timestamp, false to ignore declination.
- * @param useAccurateLevelingEstimation true to use accurate leveling, false to use a normal one.
  * @property estimateCoordinateTransformation true to estimate coordinate transformation, false
  * otherwise. If not needed, it can be disabled to improve performance and decrease cpu load.
  * @property estimateEulerAngles true to estimate euler angles, false otherwise. If not
@@ -70,14 +77,17 @@ import java.util.Date
  * @property attitudeAvailableListener listener to notify when a new attitude measurement is
  * available.
  * @property accuracyChangedListener listener to notify changes in accuracy.
- * @property adjustGravityNorm indicates whether gravity norm must be adjusted to either Earth
+ * @param adjustGravityNorm indicates whether gravity norm must be adjusted to either Earth
  * standard norm, or norm at provided location. If no location is provided, this should only be
  * enabled when device is close to sea level.
+ * @see "Attitude estimators" page (attitude-estimators.adoc) of the documentation site.
+ * @see "Leveling and geomagnetic attitude" page (leveling.adoc) of the documentation site.
+ * @see "Conventions" page (conventions.adoc) of the documentation site.
  */
 class GeomagneticAttitudeEstimator(
     val context: Context,
     location: Location? = null,
-    val sensorDelay: SensorDelay = SensorDelay.FASTEST,
+    val sensorDelay: SensorDelay = SensorDelay.GAME,
     val useAccelerometer: Boolean = true,
     val accelerometerSensorType: AccelerometerSensorType =
         AccelerometerSensorType.ACCELEROMETER_UNCALIBRATED,
@@ -88,17 +98,19 @@ class GeomagneticAttitudeEstimator(
     worldMagneticModel: WorldMagneticModel? = null,
     timestamp: Date? = null,
     useWorldMagneticModel: Boolean = false,
-    useAccurateLevelingEstimation: Boolean = false,
     val estimateCoordinateTransformation: Boolean = false,
     val estimateEulerAngles: Boolean = true,
-    var attitudeAvailableListener: OnAttitudeAvailableListener? = null,
-    var accuracyChangedListener: OnAccuracyChangedListener? = null,
+    @Volatile var attitudeAvailableListener: OnAttitudeAvailableListener? = null,
+    @Volatile var accuracyChangedListener: OnAccuracyChangedListener? = null,
     adjustGravityNorm: Boolean = true
 ) {
     /**
      * Processes accelerometer + magnetometer measurements.
      */
-    private val accelerometerProcessor = AccelerometerGeomagneticAttitudeProcessor()
+    private val accelerometerProcessor =
+        AccelerometerGeomagneticAttitudeProcessor(
+            accelerometerAveragingFilter = accelerometerAveragingFilter
+        )
 
     /**
      * Processes gravity + magnetometer measurements.
@@ -190,21 +202,34 @@ class GeomagneticAttitudeEstimator(
         }
 
     /**
-     * Indicates whether accurate leveling must be used or not.
+     * Gets or sets the calibration result used to correct raw sensor samples (bias, scale
+     * factors and cross-couplings, see [CalibrationResult.toMeasurementCorrector]) before they
+     * reach the internal processor. Null (default) restores the behaviour without any
+     * calibration.
      *
-     * @throws IllegalStateException if estimator is running.
+     * It cannot be changed while the estimator is running: the processor keeps its state, and
+     * switching the compensation of the measurements in the middle of a run would show as a
+     * transient in the estimated attitude.
+     *
+     * Each sensor is corrected only when the result has a block for it; the others keep the
+     * compensation Android reports. The result must have been solved with the sensor types this
+     * estimator uses (see [CalibrationResult.requireSensorTypes]).
+     *
+     * @throws IllegalStateException if set while the estimator is running.
+     * @throws IllegalArgumentException if a calibrated sensor was solved with another sensor type.
      */
-    var useAccurateLevelingEstimation: Boolean = useAccurateLevelingEstimation
-        @Throws(IllegalStateException::class)
+    var calibration: CalibrationResult? = null
+        @Throws(IllegalStateException::class, IllegalArgumentException::class)
         set(value) {
-            check(!running)
-            if (value) {
-                checkNotNull(location)
-            }
-
-            accelerometerProcessor.useAccurateLevelingProcessor = value
-            gravityProcessor.useAccurateLevelingProcessor = value
+            check(!running) { "calibration cannot be changed while the estimator is running" }
+            value?.requireSensorTypes(
+                accelerometerSensorType = if (useAccelerometer) accelerometerSensorType else null,
+                magnetometerSensorType = magnetometerSensorType
+            )
             field = value
+            val corrector = value?.toMeasurementCorrector()
+            accelerometerProcessor.measurementCorrector = corrector
+            gravityProcessor.measurementCorrector = corrector
         }
 
     /**
@@ -253,6 +278,7 @@ class GeomagneticAttitudeEstimator(
     /**
      * Indicates whether this estimator is running or not.
      */
+    @Volatile
     var running: Boolean = false
         private set
 
@@ -291,6 +317,9 @@ class GeomagneticAttitudeEstimator(
 
     /**
      * Notifies changes in sensor accuracy.
+     *
+     * @param sensorType sensor that has changed its accuracy.
+     * @param accuracy new accuracy.
      */
     private fun notifyAccuracyChanged(
         sensorType: SensorType,
@@ -304,7 +333,7 @@ class GeomagneticAttitudeEstimator(
      * Euler angles.
      *
      * @param timestamp time in nanoseconds at which the measurement was made. Each measurement
-     * wil be monotonically increasing using the same time base as
+     * will be monotonically increasing using the same time base as
      * [SystemClock.elapsedRealtimeNanos].
      */
     private fun postProcessAttitudeAndNotify(timestamp: Long) {
@@ -347,7 +376,6 @@ class GeomagneticAttitudeEstimator(
         this.worldMagneticModel = worldMagneticModel
         this.timestamp = timestamp
         this.useWorldMagneticModel = useWorldMagneticModel
-        this.useAccurateLevelingEstimation = useAccurateLevelingEstimation
 
         accelerometerProcessor.adjustGravityNorm = adjustGravityNorm
         gravityProcessor.adjustGravityNorm = adjustGravityNorm
@@ -355,15 +383,20 @@ class GeomagneticAttitudeEstimator(
 
     /**
      * Interface to notify when a new attitude measurement is available.
+     * It is called on the background thread of the sensor collector that drives the estimator,
+     * not on the main thread.
+     *
+     * @see "Attitude estimators" page (attitude-estimators.adoc) of the documentation site.
      */
     fun interface OnAttitudeAvailableListener {
         /**
          * Called when a new attitude measurement is available.
          *
          * @param estimator attitude estimator that raised this event.
-         * @param attitude attitude expressed in NED coordinates.
+         * @param attitude estimated attitude as a body-to-navigation quaternion expressed in NED
+         * coordinates. The instance is reused by the estimator: copy it to keep it.
          * @param timestamp time in nanoseconds at which the measurement was made. Each measurement
-         * wil be monotonically increasing using the same time base as
+         * will be monotonically increasing using the same time base as
          * [SystemClock.elapsedRealtimeNanos].
          * @param roll roll angle expressed in radians respect to NED coordinate system. Only
          * available if [estimateEulerAngles] is true.
@@ -371,8 +404,9 @@ class GeomagneticAttitudeEstimator(
          * available if [estimateEulerAngles] is true.
          * @param yaw yaw angle expressed in radians respect to NED coordinate system. Only
          * available if [estimateEulerAngles] is true.
-         * @param coordinateTransformation coordinate transformation containing measured leveled
-         * geomagnetic attitude. Only available if [estimateCoordinateTransformation] is true.
+         * @param coordinateTransformation the same attitude as a body-to-navigation (NED)
+         * coordinate transformation. The instance is reused by the estimator. Only available if
+         * [estimateCoordinateTransformation] is true.
          */
         fun onAttitudeAvailable(
             estimator: GeomagneticAttitudeEstimator,
@@ -388,6 +422,10 @@ class GeomagneticAttitudeEstimator(
     /**
      * Interface to notify when sensor (either accelerometer, gravity or magnetometer) accuracy
      * changes.
+     * It is called on the background thread of the sensor collector that drives the estimator,
+     * not on the main thread.
+     *
+     * @see "Attitude estimators" page (attitude-estimators.adoc) of the documentation site.
      */
     fun interface OnAccuracyChangedListener {
         /**

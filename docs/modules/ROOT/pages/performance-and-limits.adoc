@@ -1,0 +1,446 @@
+= Measured performance and limits
+:stem: latexmath
+
+NOTE: This documentation was generated with the assistance of AI. Please report any inaccuracies.
+
+This page gathers, in one place, what has been measured for the three goals of the library (3DoF attitude, 6DoF pose,
+calibration) and what each of them cannot do. It adds no new measurement: every figure is copied from the page or the
+test named next to it, where the scenario and the method are described.
+
+IMPORTANT: *Every figure on this page comes from simulation* (the ground-truth fixture of
+xref:simulation-tests.adoc[Simulation tests], deterministic seeds, 50, 200 and 500 Hz). Nothing has been validated on a
+phone: wherever a device figure would go, the page says _not measured on a device_ and points to the procedure to
+measure it.
+
+== How to read the figures
+
+[cols="2,5",options="header"]
+|===
+|Term
+|Meaning
+
+|Ideal sensors
+|Noise-free, bias-free simulated streams. They test the algorithm, not the hardware.
+
+|Consumer-grade errors
+|The errors of `PoseDriftScenariosTest`: accelerometer bias 0.05 m/s^2^, gyroscope bias 0.5 °/s (norm, spread evenly
+over the three axes), white noise per sample of 0.015 m/s^2^, 0.001 rad/s and 0.15 µT
+(xref:stationarity-zero-updates.adoc#drift[Measured drift (simulation)]).
+
+|`TYPICAL_PHONE`
+|`ImuErrorModel.TYPICAL_PHONE` of the fixture: bias, scale, cross-coupling, noise and bias random walk on the three
+sensors (xref:simulation-tests.adoc[Simulation tests], section "Error model").
+
+|Attitude error
+|Angle between the estimated and the true attitude, in degrees. It needs ground truth, so it exists in simulation only.
+
+|Angle to the Android rotation vector
+|Angle between an attitude of this library and the attitude Android fuses on the same device. Android's attitude is
+itself an estimate: this is a distance to Android, *not an error*.
+|===
+
+[#attitude]
+== 3DoF attitude
+
+=== What simulation measures
+
+Simulation compares each attitude processor with the true attitude. It cannot produce the Android rotation vector,
+which is computed by vendor firmware, so it says nothing about how the library compares with Android.
+
+.Maximum attitude error with ideal sensors, in degrees (xref:simulation-tests.adoc[Simulation tests], sections "Attitude with ideal sensors" and "Effect of the sample rate")
+[cols="3,1,1,1",options="header"]
+|===
+|Scenario and processor |50 Hz |200 Hz |500 Hz
+
+|Hand tremor (0.02 rad at about 8 Hz), gyroscope integration, `StepType.EULER` |1.83 |0.455 |0.178
+|Hand tremor, gyroscope integration, `StepType.RUNGE_KUTTA` |0.239 |0.015 |0.002
+|Hand tremor, complementary filter with heading |0.176 |0.011 |0.002
+|Hand tremor, Kalman filter without magnetometer |0.245 |0.014 |0.002
+|Hand tremor, Kalman filter with magnetometer |0.286 |0.014 |0.002
+|Slow translation, Kalman filter without magnetometer |0.95 |1.04 |1.06
+|Slow translation, Kalman filter with magnetometer |12.62 |12.62 |12.62
+|===
+
+The static and the constant-rotation scenarios are exact (0°) for every processor. The two slow-translation rows are
+a limit, not noise: a horizontal acceleration looks like tilt to a gravity reference, and with the magnetometer the
+Kalman filter levels itself from the first sample, which carries the peak acceleration
+(xref:kalman-attitude.adoc#limits[Kalman attitude filter, assumptions and limits]).
+
+.Typical phone sensor errors without calibration, 200 Hz, in degrees (xref:simulation-tests.adoc[Simulation tests], section "Typical phone sensor errors")
+[cols="3,1,1",options="header"]
+|===
+|Processor |Maximum error, static |Noise at rest
+
+|Complementary, `TILT_AND_HEADING` |3.84 |0.095
+|Complementary, `TILT_ONLY` |1.71 |0.461
+|Kalman with magnetometer |3.65 |0.031
+|Kalman without magnetometer (10 s run; its heading drifts with time) |0.854 |0.231
+|===
+
+The 3.6° to 3.8° with heading are the heading error of the simulated magnetometer bias, which no fusion removes
+without calibration.
+
+*Noise.* Against a measurement-only reference built from the same stream (`GeomagneticAttitudeProcessor`), the noise at
+rest of `ComplementaryAttitudeProcessor` is 0.090°, 0.095° and 0.107° at 50, 200 and 500 Hz, and that of the reference
+0.132°, 0.108° and 0.106° (xref:complementary-attitude.adoc[Complementary attitude filter], section "Tuning evidence").
+The Kalman filter's noise at rest with typical phone errors is 0.03° to 0.24° depending on the mode and rate
+(xref:kalman-attitude.adoc#measured[Kalman attitude filter, measured behaviour]).
+
+*Lag.* The complementary filter reaches 90 % of a 30° step in at most one sample
+(xref:complementary-attitude.adoc[Complementary attitude filter], section "Tuning evidence"). With the magnetometer the
+Kalman filter brings a 90° heading error below 1° in three sample intervals: 0.06 s, 0.015 s and 0.006 s at 50, 200
+and 500 Hz (xref:kalman-attitude.adoc#measured[Kalman attitude filter, measured behaviour]).
+
+=== Noise and lag versus the Android rotation vector
+
+_Not measured on a device._ There are two ways to measure it, and neither has been run:
+
+* *On screen.* The attitude screen of the sample app (`AttitudeActivity`) runs the complementary or the Kalman
+  estimator next to an `AttitudeEstimator` that reads the Android rotation vector, and shows the angle between both,
+  stem:[2 \arccos(\lvert q \cdot q_{ref} \rvert)] (xref:sample-app.adoc[Sample app], section "Text rate and
+  diagnostics"). It tells how far the library is from Android at that instant. It does not tell which of the two is
+  right, and it mixes tilt, heading (Android may refer to magnetic north and uses its own declination and gains), noise
+  and lag in one number.
+* *From a recording.* `DeviceRecordingReplayTest` replays a recording of the Sensor Recorder through the complementary
+  filter and compares the mean angle to the recorded rotation vector, the noise at rest of both and, by inspection, the
+  time each takes to follow a 90° step (xref:complementary-attitude.adoc#device-validation[Device validation
+  procedure]). The test is skipped while no recording exists.
+
+=== Limits of the attitude
+
+* The Kalman filter was cross-checked against Suh (2010) through L. Bisogni's open implementation and Dang and Suh 2021,
+  not against the paywalled paper itself (issue #32). The equation numbers come from that implementation, and the
+  differences found are deliberate or equivalent (xref:kalman-attitude.adoc#deliberate-differences[Kalman attitude
+  filter, Deliberate differences]).
+* Sustained linear acceleration is read as tilt by both fused filters, below their acceleration gates.
+* Without a magnetometer the heading is relative and drifts with the gyroscope bias about the vertical, which gravity
+  cannot observe.
+* Indoors the magnetometer is disturbed; disturbances are gated by norm (and dip, in the Kalman filter), not modelled.
+
+[#pose]
+== 6DoF pose
+
+Position comes from integrating the accelerometer twice, so every attitude or accelerometer error grows with the
+square of time (xref:pose-mechanisation.adoc#drift[Drift without a filter]). The integration itself is not the
+problem: with the true attitude and ideal sensors the position error after 10 s is at most 0.111 mm
+(xref:pose-mechanisation.adoc#accuracy[Integration result for ideal data]).
+
+=== Drift at rest and after a move
+
+`PoseDriftScenariosTest`, consumer-grade errors, default `PoseFilterSettings` and `StationarityDetectorSettings`, 50,
+200 and 500 Hz, every attitude source that can be simulated
+(xref:stationarity-zero-updates.adoc#drift[Measured drift (simulation)], which has the table per rate and source).
+
+[cols="3,2,3",options="header"]
+|===
+|Scenario
+|Without the filter
+|With the filter (default of `LocalPoseEstimator`)
+
+|Rest for 60 s
+|51 to 2499 m
+|At most 1.1 cm at any time, with every attitude source and rate.
+
+|Move 0.5 m and stop, 30 s, steady attitude or hand tremor of 0.2° at 5 Hz
+|5 to 373 m
+|The position settles: it changes at most 1.9 mm over the last 10 s. Error at 30 s: 0.3 to 3.2 cm, except with the
+complementary attitude source, 0.27 to 0.29 m.
+
+|Device, either scenario
+|_not measured on a device_
+|_not measured on a device_ (xref:stationarity-zero-updates.adoc#device[Device figures] has the empty table and the
+procedure).
+|===
+
+=== Per attitude source
+
+Figures at 200 Hz from the same tables; the other rates are within the ranges above.
+
+[cols="2,2,2,2,2",options="header"]
+|===
+|Attitude source |Rest 60 s, filter off (m) |Rest 60 s, filter on, maximum (m) |Move and stop, filter off, at 30 s (m) |Move and stop, filter on, at 30 s (m)
+
+|True attitude |90.0 |0.0102 |22.4 |0.0044
+|Gyroscope integration only |2499.0 |0.0106 |373.0 |0.0032
+|Complementary |130.7 |0.0095 |35.0 |0.2776
+|Kalman with magnetometer |67.7 |0.0057 |9.4 |0.0174
+|Kalman without magnetometer |67.4 |0.0109 |21.3 |0.0112
+|Geomagnetic (simulated gravity sensor, which flatters it) |51.9 |0.0056 |5.4 |0.0049
+|Android rotation vector (default of `LocalPoseEstimator`) |cannot be simulated |cannot be simulated |cannot be simulated |cannot be simulated
+|===
+
+On ideal sensors and *without* the filter (`PoseScenariosTest`, 10 s), the attitude source alone already limits the
+pose during motion: 1.97 to 1.99 m (translation and return) and 3.64 to 3.68 m (translation with rotation) with the
+complementary source, 1.28 to 1.29 m with the Kalman source, against 0.008 mm for a static device
+(xref:pose-estimators.adoc#accuracy[Pose estimators, measured accuracy]).
+
+=== Distance and path length
+
+Between two marked points (xref:distance-estimation.adoc[Distance and path length], 20 seeds, 50 to 500 Hz, `TYPICAL_PHONE`):
+with the true or the Kalman attitude, a 0.5 m straight move has a distance error of 1 to 5 mm and the margins and the
+ellipsoid cover (share 1.00), and the end point does not drift in 60 s of rest. The standard deviation from the cloned
+filter is 3 to 4 times smaller than the naive sum of two position variances with the same coverage. The path length of
+3 s curves is 0.10 to 0.25 cm short with the true attitude and the new default `minimumSpeed` of 0.01 m/s (1.05 to 1.07 cm
+at the former 0.05). Known limits: the complementary source, 0.24 to 0.42 m, not in the covariance; and the Kalman source
+on the 3 s arc, 2.5 to 6 cm short, because it takes part of the acceleration as tilt, unless
+`maxTiltCorrectionPauseSeconds` is set (about 1 cm, inside of the margin). Cost when on: 4 to 24% of a processor step, no allocation; free when off or without uncertainty.
+
+[#pose-limits]
+=== Known limits
+
+[cols="2,4,3",options="header"]
+|===
+|Limit
+|What happens
+|Recorded in
+
+|Complementary attitude source
+|The attitude filter reads the linear acceleration of a move as tilt; the position lost during the move is not
+recovered by zero-velocity updates after the stop. Error after a 0.5 m move: 0.27 to 0.29 m.
+|`@Ignore`d test `PoseDriftScenariosTest.moveAndStop_complementary_errorAtThirtySecondsStaysBelowTenCentimetres`
+(asserts 10 cm); xref:stationarity-zero-updates.adoc#drift[Measured drift].
+
+|Drift is corrected only at rest
+|Between rests the error grows as in the plain integration; `positionStandardDeviation` is the filter's own estimate
+of how much.
+|xref:pose-error-state-filter.adoc#limits[Pose error-state Kalman filter, limits].
+
+|Constant velocity is undetectable
+|An IMU measures the same at rest and in uniform motion. A device moving smoothly at constant speed is reported
+stationary and the zero-velocity update applied then is wrong.
+|xref:stationarity-zero-updates.adoc#limits[Stationarity detection, limits].
+
+|Slow move detected as rest
+|A 0.5 m move spread over 3 to 4 s is reported stationary in the middle of the motion.
+|`@Ignore`d test `StationarityDetectorTest.process_whenVerySlowMotionBetweenRests_isStationaryOnlyAtRest`.
+
+|Constant acceleration at a fixed attitude
+|A noise-free acceleration of 1 m/s^2^ changes the specific force magnitude by 0.05 m/s^2^, under the tolerance of
+0.5 m/s^2^, and has no variance: it is detected as rest.
+|`@Ignore`d test `LocalPoseEstimatorTest.measurement_whenConstantAcceleration_isNotStationary`.
+
+|Hand tremor
+|Accepted as rest only up to about 0.2° at 5 Hz, with thin margins (statistics at 0.8 to 1.03 of their thresholds);
+0.2° at 10 Hz and 0.3° or more at any frequency never is, and the position then drifts as without the filter. The
+simulated tremor is a pure rotation: a real hand also translates.
+|xref:stationarity-zero-updates.adoc#limits[Stationarity detection, limits].
+
+|Heading is not observable
+|Gravity carries no heading information, so the heading error is a consider state the filter never corrects. With a
+free gain the published heading drifted by up to 28° per minute at rest. A heading drift of the attitude source stays,
+and the yaw component of the gyroscope-bias estimate is meaningless.
+|xref:pose-error-state-filter.adoc#heading[Heading is not corrected]; `PoseDriftScenariosTest` bounds the difference
+between the published and the injected heading to 0.05°.
+
+|Horizontal accelerometer bias and tilt
+|They are not separable at constant attitude: the filter corrects their sum, which is what drives the position.
+|xref:pose-error-state-filter.adoc#limits[Pose error-state Kalman filter, limits].
+
+|Meaning of the gyroscope-bias state
+|With a fused attitude source (every source of `LocalPoseEstimator`) `getGyroscopeBias` is the drift rate of the
+injected attitude, not the bias of the gyroscope. For that reason there is no zero-angular-rate update: it was
+evaluated and removed.
+|xref:pose-error-state-filter.adoc#gyro-bias[What the gyroscope-bias state means];
+xref:stationarity-zero-updates.adoc#evaluation[What was evaluated].
+
+|Defaults
+|Every default of the filter and of the detector is an unvalidated order of magnitude for a consumer phone IMU, not a
+value tuned on one.
+|xref:pose-error-state-filter.adoc#limits[Pose error-state Kalman filter, limits].
+
+|Local filter
+|`PoseErrorStateKalmanFilter` is local to this library and is to be replaced by the upstream one (issue #35).
+|xref:pose-error-state-filter.adoc#limits[Pose error-state Kalman filter, limits].
+|===
+
+What to expect on a phone: _not measured on a device_. From the mechanisation alone, a tilt error of 0.1° is 0.85 m
+after 10 s and an accelerometer bias of 0.04 m/s^2^ is 2 m after 10 s
+(xref:pose-mechanisation.adoc#drift[Drift without a filter]), so the position is expected to drift by meters within
+seconds whenever the device is not detected at rest.
+
+[#no-magnetometer]
+=== Heading without the magnetometer
+
+With `useMagnetometer = false` the heading has no reference and drifts with the residual yaw gyroscope bias; tilt does not
+drift. Simulation only (`NoMagnetometerScenariosTest`, `TYPICAL_PHONE` errors, seed 17); not measured on a device.
+
+*Heading drift over 60 s* (`headingDrift_complementaryTiltOnly_staysWithinMeasuredBound`,
+`headingDrift_kalmanNoMagnetometer_staysWithinMeasuredBound`), flat static phone:
+
+[cols="3,1,1,1",options="header"]
+|===
+|Source
+|50 Hz
+|200 Hz
+|500 Hz
+
+|Complementary `TILT_ONLY`
+|5.313 deg (0.0886 deg/s)
+|4.971 deg
+|4.987 deg
+
+|Kalman without magnetometer
+|5.314 deg
+|4.972 deg
+|4.988 deg
+|===
+
+The yaw gyroscope bias of 0.0015 rad/s alone gives 5.2 deg in 60 s. The tests assert 4.0 to 6.0 deg.
+
+*Magnetic disturbance* (`disturbance_complementary_headingErrorWithoutMagnetometerStaysBelowWithMagnetometer`,
+`disturbance_kalman_headingErrorWithoutMagnetometerStaysBelowWithMagnetometer`): a 15 uT hard-iron offset on the device
+x axis from t = 5 s to 10 s in a 20 s run, field about 44 uT. Largest heading error:
+
+[cols="3,1,1,1",options="header"]
+|===
+|Source
+|50 Hz
+|200 Hz
+|500 Hz
+
+|Without magnetometer
+|1.754 deg
+|1.723 deg
+|1.710 deg
+
+|Complementary `TILT_AND_HEADING`
+|22.91 deg
+|22.91 deg
+|22.89 deg
+
+|Kalman with magnetometer
+|2.239 deg
+|4.967 deg
+|9.280 deg
+|===
+
+Caveats. The heading of the sources without magnetometer is aligned to the true heading at the first estimate (heading
+only), so the comparison does not include an initial heading error. The error of the Kalman filter with magnetometer
+grows with the sample rate, against the rule that gains are derived from `dt`: its magnetometer measurement covariance is
+per sample, while the accelerometer one is scaled with the sample rate. This is tracked in
+https://github.com/albertoirurueta/irurueta-android-navigation-inertial/issues/65[#65]. The comparison depends on the
+disturbance (`strongDisturbance_kalmanWithMagnetometerBeatsWithoutOnlyAtLowRate`): with 30 uT the Kalman filter rejects
+more of the disturbed samples and its largest error is 1.467 deg at 50 Hz, below the drift without magnetometer, but
+2.830 deg at 200 Hz and 4.917 deg at 500 Hz; the complementary filter reaches 36.6 deg.
+
+*Translation.* In the ideal-sensor translation scenarios of `PoseScenariosTest` (10 s), the position error without
+the magnetometer is the same as with it:
+
+[cols="3,2,2",options="header"]
+|===
+|Scenario
+|Without magnetometer
+|With magnetometer
+
+|Complementary, translation and return
+|1.97 to 1.99 m
+|1.97 to 1.99 m
+
+|Complementary, translation with rotation
+|3.64 to 3.68 m
+|3.64 to 3.68 m
+
+|Kalman, translation and return
+|1.28 to 1.29 m
+|1.28 to 1.29 m
+|===
+
+Both filters apply the magnetometer to the heading only, and the translation error comes from the tilt, which is
+estimated in the same way with or without it. The sources without magnetometer have an arbitrary heading, so the
+scenarios align only their heading to the truth at the first estimate (`AttitudeRunner`, `headingOnly = true`). An earlier
+version of these scenarios aligned the whole first estimate; that froze the tilt error of the first estimate into the
+offset and re-injected it once the filter converged, which produced a 4 to 8 times larger error that does not belong to
+the estimator. Static, rest and move-and-stop scenarios hold the same bounds.
+
+[#calibration]
+== Calibration
+
+=== Recovering the errors
+
+With `TYPICAL_PHONE` errors at 50 to 500 Hz the accelerometer and the combined calibrators recover the injected
+accelerometer and gyroscope errors. What they do not recover
+(xref:calibrators.adoc[Calibrators], section "Assumptions, failure modes and limits"):
+
+* the covariance reported by `SingleSensorStaticIntervalAccelerometerCalibrator` is not consistent with its real error
+  (`@Ignore`d test
+  `StaticIntervalAccelerometerCalibratorSimulationTest.singleSensorAccelerometerCalibrator_recoversBiasWithinReportedCovariance`);
+* the magnetometer soft iron is recovered only up to a global scale (true field norm divided by the reference norm),
+  with an oversized reported covariance;
+* the gyroscope-only calibrator needs the accelerometer bias and `Ma`;
+* the antisymmetric part of the cross-coupling is unobservable from static intervals.
+
+=== Benefit of applying a calibration
+
+`CalibrationBenefitSimulationTest`, `TYPICAL_PHONE` errors, fixed seed. `A` uses the Android bias only (the worst case
+here, because the simulated streams report no bias), `C` the calibration solved on a simulated static session, `O` the
+true errors (xref:calibration-experiment.adoc[Calibration experiment], which has the full table).
+
+[cols="3,1,1,1",options="header"]
+|===
+|Metric |A |C |O
+
+|Attitude error after 300 s at rest, complementary (deg), 50 / 200 / 500 Hz
+|5.957 / 5.940 / 5.935 |0.808 / 0.700 / 0.685 |0.010 / 0.012 / 0.017
+
+|Attitude error after 300 s at rest, Kalman (deg), 50 / 200 / 500 Hz
+|5.854 / 5.845 / 5.832 |0.811 / 0.695 / 0.672 |0.011 / 0.006 / 0.008
+
+|6DoF largest drift over 60 s at rest, true attitude (m), 50 / 200 / 500 Hz
+|0.0110 / 0.0111 / 0.0114 |0.0038 / 0.0036 / 0.0032 |0.0023 / 0.0011 / 0.0009
+|===
+
+Calibration cuts the attitude error from about 5.9° to 0.7° and the 6DoF drift at rest to about a third. It does not
+reach the oracle: 0.7° to 0.8° remain at rest, recorded as the `@Ignore`d test
+`CalibrationBenefitSimulationTest.calibrated_attitudeAtRestIsAsGoodAsTheOracle`; the cause is not isolated.
+
+=== On a device
+
+*The benefit of calibration on a device is not measured, and it is unknown.* Phone sensors are factory calibrated and
+Android removes most of the bias itself, while in the simulation the "Android only" variant removes nothing: the simulated gain is the
+most favourable case for calibration, not a prediction of what a phone shows. The device columns of
+xref:calibration-experiment.adoc[Calibration experiment] read _not measured_; the calibration experiment screen of the
+sample app is how to fill them.
+
+The rule of that page decides which calibrators stay once the figures exist: a calibrator (or a variant) is kept if
+applying its result improves at least one metric on at least two devices, beyond the run-to-run spread of the warm
+repeatability repetitions; the single-sensor variants and the combined calibrators that duplicate another one are
+removed if they show no measurable gain. The removal is deferred to a follow-up issue.
+
+== Summary of what is not measured on a device
+
+[cols="3,4",options="header"]
+|===
+|Figure
+|How to measure it
+
+|Attitude noise and lag versus the Android rotation vector
+|xref:complementary-attitude.adoc#device-validation[Device validation procedure]; attitude screen of the sample app.
+
+|6DoF drift at rest and after a move
+|xref:stationarity-zero-updates.adoc#device[Device figures]: record with the Sensor Recorder, replay with
+`DeviceRecordingReplayTest`.
+
+|Distance and path length between two marked points
+|The *Measure* region of the pose screen (xref:ui/screens/LocalPoseEstimatorActivity.adoc[Pose estimator screen]) against a
+tape measure at known distances; nothing is recorded yet.
+
+|Benefit of calibration, per sensor, cold and warm
+|xref:calibration-experiment.adoc[Calibration experiment], on at least two devices.
+
+|Heading drift and disturbance without the magnetometer
+|xref:pose-estimators.adoc#device-experiment[Device experiment: magnetometer on and off].
+
+|Sample app rendering and smoke tests
+|The instrumented tests under `app/src/androidTest` are compiled but have not been run
+(xref:sample-app.adoc[Sample app], section "Limits").
+|===
+
+== References
+
+* P. D. Groves, _Principles of GNSS, Inertial, and Multisensor Integrated Navigation Systems_, 2nd ed., Artech House,
+  2013: section 15.3 (zero-velocity updates and what they observe).
+* xref:simulation-tests.adoc[Simulation tests], xref:complementary-attitude.adoc[Complementary attitude filter],
+  xref:kalman-attitude.adoc[Kalman attitude filter], xref:pose-mechanisation.adoc[Pose mechanisation],
+  xref:pose-error-state-filter.adoc[Pose error-state Kalman filter],
+  xref:stationarity-zero-updates.adoc[Stationarity detection and zero updates], xref:calibrators.adoc[Calibrators] and
+  xref:calibration-experiment.adoc[Calibration experiment].

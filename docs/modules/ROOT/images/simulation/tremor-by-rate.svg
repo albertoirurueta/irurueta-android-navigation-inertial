@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 400" width="760" height="400" role="img" aria-label="Hand-held tremor: maximum attitude error against the sample rate">
+<rect width="760" height="400" fill="#fcfcfb"/>
+<text x="56" y="24" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#0b0b0b">Hand-held tremor: maximum attitude error against the sample rate</text>
+<text x="56" y="42" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" fill="#6b6a63">A correct integrator improves with the rate. The relative gyroscope processor stops improving.</text>
+<rect x="56" y="56" width="10" height="10" rx="2" fill="#7a5bd6"/>
+<text x="71" y="65" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" fill="#0b0b0b">Relative gyroscope (Euler)</text>
+<rect x="260.6" y="56" width="10" height="10" rx="2" fill="#2a78d6"/>
+<text x="275.6" y="65" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" fill="#0b0b0b">Relative gyroscope (Runge-Kutta)</text>
+<rect x="504.8" y="56" width="10" height="10" rx="2" fill="#e87ba4"/>
+<text x="519.8" y="65" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" fill="#0b0b0b">Reference integrator</text>
+<rect x="669.8" y="56" width="10" height="10" rx="2" fill="#eb6834"/>
+<text x="684.8" y="65" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" fill="#0b0b0b">Kalman (no magnetometer)</text>
+<rect x="861.1999999999999" y="56" width="10" height="10" rx="2" fill="#d6409f"/>
+<text x="876.1999999999999" y="65" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" fill="#0b0b0b">Kalman (magnetometer)</text>
+<rect x="1032.8" y="56" width="10" height="10" rx="2" fill="#1baf7a"/>
+<text x="1047.8" y="65" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" fill="#0b0b0b">Complementary (heading)</text>
+<line x1="56" x2="744" y1="352" y2="352" stroke="#e3e2dc" stroke-width="1"/>
+<text x="48" y="356" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#6b6a63">0</text>
+<line x1="56" x2="744" y1="300" y2="300" stroke="#e3e2dc" stroke-width="1"/>
+<text x="48" y="304" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#6b6a63">0.400</text>
+<line x1="56" x2="744" y1="248" y2="248" stroke="#e3e2dc" stroke-width="1"/>
+<text x="48" y="252" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#6b6a63">0.800</text>
+<line x1="56" x2="744" y1="196" y2="196" stroke="#e3e2dc" stroke-width="1"/>
+<text x="48" y="200" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#6b6a63">1.20</text>
+<line x1="56" x2="744" y1="144" y2="144" stroke="#e3e2dc" stroke-width="1"/>
+<text x="48" y="148" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#6b6a63">1.60</text>
+<line x1="56" x2="744" y1="92" y2="92" stroke="#e3e2dc" stroke-width="1"/>
+<text x="48" y="96" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#6b6a63">2.00</text>
+<text x="12" y="82" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" fill="#6b6a63">degrees</text>
+<path d="M80.66666666666667,352 V118.56799999999998 Q80.66666666666667,114.56799999999998 84.66666666666667,114.56799999999998 H104.66666666666667 Q108.66666666666667,114.56799999999998 108.66666666666667,118.56799999999998 V352 Z" fill="#7a5bd6"><title>50 Hz · Relative gyroscope (Euler): 1.83 degrees</title></path>
+<path d="M110.66666666666667,352 V324.865 Q110.66666666666667,320.865 114.66666666666667,320.865 H134.66666666666669 Q138.66666666666669,320.865 138.66666666666669,324.865 V352 Z" fill="#2a78d6"><title>50 Hz · Relative gyroscope (Runge-Kutta): 0.239 degrees</title></path>
+<path d="M140.66666666666669,352 V123.56 Q140.66666666666669,119.56 144.66666666666669,119.56 H164.66666666666669 Q168.66666666666669,119.56 168.66666666666669,123.56 V352 Z" fill="#e87ba4"><title>50 Hz · Reference integrator: 1.79 degrees</title></path>
+<path d="M170.66666666666669,352 V324.189 Q170.66666666666669,320.189 174.66666666666669,320.189 H194.66666666666669 Q198.66666666666669,320.189 198.66666666666669,324.189 V352 Z" fill="#eb6834"><title>50 Hz · Kalman (no magnetometer): 0.245 degrees</title></path>
+<path d="M200.66666666666669,352 V318.781 Q200.66666666666669,314.781 204.66666666666669,314.781 H224.66666666666669 Q228.66666666666669,314.781 228.66666666666669,318.781 V352 Z" fill="#d6409f"><title>50 Hz · Kalman (magnetometer): 0.286 degrees</title></path>
+<path d="M230.66666666666669,352 V333.146 Q230.66666666666669,329.146 234.66666666666669,329.146 H254.66666666666669 Q258.6666666666667,329.146 258.6666666666667,333.146 V352 Z" fill="#1baf7a"><title>50 Hz · Complementary (heading): 0.176 degrees</title></path>
+<text x="170.66666666666669" y="370" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#0b0b0b">50 Hz</text>
+<path d="M310.00000000000006,352 V296.915 Q310.00000000000006,292.915 314.00000000000006,292.915 H334.00000000000006 Q338.00000000000006,292.915 338.00000000000006,296.915 V352 Z" fill="#7a5bd6"><title>200 Hz · Relative gyroscope (Euler): 0.455 degrees</title></path>
+<path d="M340.00000000000006,352 V352 Q340.00000000000006,350 342.00000000000006,350 H366.00000000000006 Q368.00000000000006,350 368.00000000000006,352 V352 Z" fill="#2a78d6"><title>200 Hz · Relative gyroscope (Runge-Kutta): 0.015 degrees</title></path>
+<path d="M370.00000000000006,352 V298.514 Q370.00000000000006,294.514 374.00000000000006,294.514 H394.00000000000006 Q398.00000000000006,294.514 398.00000000000006,298.514 V352 Z" fill="#e87ba4"><title>200 Hz · Reference integrator: 0.442 degrees</title></path>
+<path d="M400.00000000000006,352 V352 Q400.00000000000006,350 402.00000000000006,350 H426.00000000000006 Q428.00000000000006,350 428.00000000000006,352 V352 Z" fill="#eb6834"><title>200 Hz · Kalman (no magnetometer): 0.014 degrees</title></path>
+<path d="M430.00000000000006,352 V352 Q430.00000000000006,350 432.00000000000006,350 H456.00000000000006 Q458.00000000000006,350 458.00000000000006,352 V352 Z" fill="#d6409f"><title>200 Hz · Kalman (magnetometer): 0.014 degrees</title></path>
+<path d="M460.00000000000006,352 V352 Q460.00000000000006,350 462.00000000000006,350 H486.00000000000006 Q488.00000000000006,350 488.00000000000006,352 V352 Z" fill="#1baf7a"><title>200 Hz · Complementary (heading): 0.011 degrees</title></path>
+<text x="400.00000000000006" y="370" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#0b0b0b">200 Hz</text>
+<path d="M539.3333333333334,352 V332.821 Q539.3333333333334,328.821 543.3333333333334,328.821 H563.3333333333334 Q567.3333333333334,328.821 567.3333333333334,332.821 V352 Z" fill="#7a5bd6"><title>500 Hz · Relative gyroscope (Euler): 0.178 degrees</title></path>
+<path d="M569.3333333333334,352 V352 Q569.3333333333334,350 571.3333333333334,350 H595.3333333333334 Q597.3333333333334,350 597.3333333333334,352 V352 Z" fill="#2a78d6"><title>500 Hz · Relative gyroscope (Runge-Kutta): 0.002 degrees</title></path>
+<path d="M599.3333333333334,352 V333.10699999999997 Q599.3333333333334,329.10699999999997 603.3333333333334,329.10699999999997 H623.3333333333334 Q627.3333333333334,329.10699999999997 627.3333333333334,333.10699999999997 V352 Z" fill="#e87ba4"><title>500 Hz · Reference integrator: 0.176 degrees</title></path>
+<path d="M629.3333333333334,352 V352 Q629.3333333333334,350 631.3333333333334,350 H655.3333333333334 Q657.3333333333334,350 657.3333333333334,352 V352 Z" fill="#eb6834"><title>500 Hz · Kalman (no magnetometer): 0.002 degrees</title></path>
+<path d="M659.3333333333334,352 V352 Q659.3333333333334,350 661.3333333333334,350 H685.3333333333334 Q687.3333333333334,350 687.3333333333334,352 V352 Z" fill="#d6409f"><title>500 Hz · Kalman (magnetometer): 0.002 degrees</title></path>
+<path d="M689.3333333333334,352 V352 Q689.3333333333334,350 691.3333333333334,350 H715.3333333333334 Q717.3333333333334,350 717.3333333333334,352 V352 Z" fill="#1baf7a"><title>500 Hz · Complementary (heading): 0.002 degrees</title></path>
+<text x="629.3333333333334" y="370" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#0b0b0b">500 Hz</text>
+<line x1="56" x2="744" y1="352" y2="352" stroke="#6b6a63" stroke-width="1"/>
+</svg>

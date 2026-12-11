@@ -1,0 +1,461 @@
+= Pose error-state Kalman filter
+:stem: latexmath
+
+NOTE: This documentation was generated with the assistance of AI. Please report any inaccuracies.
+
+WARNING: Every figure on this page comes from simulated sensor streams. Nothing has been validated on a device, and
+the default settings are orders of magnitude for a consumer phone IMU, not values tuned on one. The filter is a local
+implementation that is meant to be replaced by the one of `irurueta-navigation-inertial` (issue #35).
+
+`PoseErrorStateKalmanFilter` (package `processors.pose`) is the covariance and gain computation of a 15-state
+error-state (indirect) Kalman filter for a strapdown inertial solution in a local, Cartesian, north-east-down frame.
+`LocalPoseProcessor` runs it around its mechanisation when it is given a `PoseFilterSettings`, and
+`LocalPoseEstimator` does so by default; see xref:pose-estimators.adoc[Pose estimators]. The measurements it accepts
+are the zero updates applied while the device is detected at rest; see
+xref:stationarity-zero-updates.adoc[Stationarity detection and zero updates], which also holds the measured drift.
+
+== What the filter is and is not
+
+The filter does not integrate the IMU. The strapdown mechanisation of `LocalPoseProcessor` is the _nominal state_:
+attitude stem:[C_b^n], velocity stem:[v], position stem:[p] and the bias estimates stem:[b_a] and stem:[b_g]. The filter
+tracks how uncertain that solution is. When a measurement arrives it returns the estimated errors, the caller removes
+them from the nominal state (closed loop) and the error state is zero again. That is why the class stores no state
+vector: only the covariance stem:[P] survives between calls.
+
+[mermaid]
+....
+flowchart LR
+    S["Sample\nattitude, accelerometer, gyroscope"] --> M["Mechanisation\nnominal v, p, attitude correction"]
+    M -- "C, f - b_a, dt" --> PR["predict\nP = Phi (P + Q/2) Phi' + Q/2"]
+    S --> D["StationarityDetector"]
+    D -- "stationary, confidence" --> U["Zero updates\nK, P (Joseph form)"]
+    PR --> U
+    U -- "estimated errors" --> FB["Feedback\nv, p, attitude, biases"]
+    FB --> M
+....
+
+== Conventions
+
+* Body frame with NED-style axes (Android device x and y swapped, z negated). stem:[C_b^n] is the body-to-navigation
+  rotation of a Hamilton quaternion.
+* The accelerometer measures specific force: at rest and level it reads stem:[-g] on the down axis of this body frame
+  (Groves eq. 5.100).
+* Errors follow Groves: *error = estimate − truth*. So stem:[\hat v = v + \delta v], stem:[\hat p = p + \delta p], the
+  estimated attitude is the true one rotated by the small vector stem:[\delta\psi], and the bias-compensated sensor
+  outputs still contain the residual biases, stem:[\hat f_b = f_b + b_a] and stem:[\hat\omega_b = \omega_b + b_g].
+  Corrections are therefore *subtracted* from the nominal state and *added* to the bias estimates (see <<feedback>>).
+* Units: rad, m/s, m, m/s^2^, rad/s; time intervals in seconds.
+
+xref:conventions.adoc[Conventions] has the frames, signs and units of the whole library in full.
+
+== Inputs
+
+The filter never reads a sensor. Its caller, `LocalPoseProcessor`, gives it what the mechanisation used for the same
+sample; the results are in <<Outputs>>.
+
+[cols="2,3,3",options="header"]
+|===
+|Argument
+|Frame and unit
+|Used by
+
+|`dt`
+|Seconds, between 0 and `MAX_PROPAGATION_INTERVAL_SECONDS`.
+|`predict`
+
+|`bodyToNav`
+|stem:[C_b^n] as 9 elements in row-major order, or a Hamilton quaternion; body and navigation frames with NED-style
+axes.
+|`predict`
+
+|`specificForceBody`
+|Bias-compensated specific force stem:[f_b], body frame, m/s^2^ (stem:[[0, 0, -g]] at rest and level).
+|`predict`
+
+|`velocityNed`
+|Velocity of the nominal state, NED, m/s.
+|`updateZeroVelocity`
+
+|`positionNed`, `heldPositionNed`
+|Position of the nominal state now and when the rest began, NED, m.
+|`updateZeroPositionDisplacement`
+
+|`noiseSd`
+|Standard deviation per axis of the measurement noise, m/s or m; strictly positive.
+|Both updates
+|===
+
+== State vector
+
+Groves' order (eq. 15.29), 15 elements. The companion object gives the first index of each block.
+
+[cols="1,1,4,1",options="header"]
+|===
+|Index
+|Symbol
+|Meaning
+|Unit
+
+|0 to 2 (`ATTITUDE_INDEX`)
+|stem:[\delta\psi]
+|Attitude error, a small rotation vector resolved in the navigation frame.
+|rad
+
+|3 to 5 (`VELOCITY_INDEX`)
+|stem:[\delta v]
+|Velocity error, NED.
+|m/s
+
+|6 to 8 (`POSITION_INDEX`)
+|stem:[\delta p]
+|Position error, Cartesian NED (not latitude, longitude and height).
+|m
+
+|9 to 11 (`ACCELEROMETER_BIAS_INDEX`)
+|stem:[b_a]
+|Residual accelerometer bias, body frame.
+|m/s^2^
+
+|12 to 14 (`GYROSCOPE_BIAS_INDEX`)
+|stem:[b_g]
+|Residual gyroscope bias, body frame. In `LocalPoseProcessor` it is the drift rate of the injected attitude; see
+<<gyro-bias>>.
+|rad/s
+|===
+
+== System model
+
+The model is Groves eq. 14.73, the approximation for consumer-grade sensors that neglects the Earth rate and the
+transport rate (far below the gyroscope errors of a phone), written for a Cartesian position error:
+
+[stem]
+++++
+\begin{aligned}
+\dot{\delta\psi} &= C_b^n\, b_g + w_g \\
+\dot{\delta v} &= -\left[(C_b^n f_b)\wedge\right]\delta\psi + C_b^n\, b_a + w_a \\
+\dot{\delta p} &= \delta v \\
+\dot b_a &= w_{ba} \\
+\dot b_g &= w_{bg}
+\end{aligned}
+++++
+
+where stem:[f_b] is the bias-compensated specific force, the term in brackets is the skew-symmetric matrix of
+stem:[C_b^n f_b] (the block stem:[F_{21}] of eq. 14.67) and the stem:[w] are white noises. In words: a gyroscope bias
+turns into attitude error; an attitude error tilts the measured specific force (mostly gravity), which turns into
+velocity error; an accelerometer bias turns into velocity error directly; velocity error turns into position error.
+
+Two simplifications:
+
+* The gravity-gradient block stem:[F'_{23}] of eq. 14.73 (about 3·10^-6^ s^-2^, the change of gravity with height) is
+  neglected.
+* Groves gives eq. 14.73 for a curvilinear position error. The variant with a Cartesian position error is in his
+  Appendix I.2, which is on the CD of the book and was not available; the position block used here,
+  stem:[\dot{\delta p} = \delta v], is the direct analogue of the ECEF one (eq. 14.47).
+
+== Propagation
+
+`predict(dt, bodyToNav, specificForceBody)` propagates the covariance over one interval stem:[\tau] with the first-order
+transition matrix (eq. 14.72), the system noise for short intervals (eq. 14.82) and the covariance propagation of
+eq. 3.46:
+
+[stem]
+++++
+\Phi = I + F\,\tau, \qquad
+Q = \operatorname{diag}\left(S_{rg} I_3,\; S_{ra} I_3,\; 0_3,\; S_{bad} I_3,\; S_{bgd} I_3\right)\tau, \qquad
+P \leftarrow \Phi\left(P + \tfrac{1}{2}Q\right)\Phi^T + \tfrac{1}{2}Q
+++++
+
+Both approximations hold for stem:[\tau \le 0.2] s (`MAX_PROPAGATION_INTERVAL_SECONDS`). The filter is meant to be
+propagated on every IMU sample (2 to 20 ms); `LocalPoseProcessor` splits a longer gap into equal steps no longer than
+0.2 s. A `dt` of zero leaves the covariance unchanged. A second overload takes the attitude as a quaternion.
+
+The four power spectral densities (PSD) come from measurable quantities. With stem:[\sigma] the standard deviation of
+the noise of one sample and stem:[\tau_i] the interval between samples (eq. 14.83), and stem:[\sigma_{bd}] the change of
+a bias over a time stem:[\tau_{bd}] (eq. 14.84):
+
+[stem]
+++++
+S_{ra} = \sigma_{ra}^2\,\tau_i, \qquad S_{rg} = \sigma_{rg}^2\,\tau_i, \qquad
+S_{bad} = \frac{\sigma_{bad}^2}{\tau_{bad}}, \qquad S_{bgd} = \frac{\sigma_{bgd}^2}{\tau_{bgd}}
+++++
+
+A white-noise PSD does not depend on the sampling rate: sampling faster gives a proportionally larger variance per
+sample. This is how the filter meets the rule that gains must not depend on the rate.
+
+== Measurement updates
+
+Both measurements observe one 3-element block of the state with stem:[H = -I] on that block and uncorrelated noise
+stem:[R = \sigma^2 I_3].
+
+[cols="2,2,2,2",options="header"]
+|===
+|Method
+|Innovation stem:[\delta z]
+|stem:[H]
+|Groves
+
+|`updateZeroVelocity(velocityNed, noiseSd)`
+|stem:[-\hat v]
+|stem:[(0 \;\; {-I} \;\; 0 \;\; 0 \;\; 0)]
+|eq. 15.31, 15.33
+
+|`updateZeroPositionDisplacement(positionNed, heldPositionNed, noiseSd)`
+|stem:[\hat p(t_0) - \hat p(t)]
+|stem:[(0 \;\; 0 \;\; {-I} \;\; 0 \;\; 0)]
+|eq. 15.26, 15.30
+|===
+
+[stem]
+++++
+S = H P H^T + R, \qquad K = P H^T S^{-1}, \qquad \hat x = K\,\delta z, \qquad
+P \leftarrow (I - K H)\,P\,(I - K H)^T + K R K^T
+++++
+
+stem:[S] is 3×3 and is inverted in closed form (adjugate over determinant). The covariance update is the Joseph form,
+which stays symmetric and positive semi-definite under rounding, and stem:[P] is re-symmetrised after every propagation
+and update. Each method returns the 15 estimated errors stem:[\hat x] in an array owned by the filter.
+
+A zero-velocity update measures only velocity, but the propagation builds correlations between the velocity error and
+the position, attitude and bias errors in the off-diagonal terms of stem:[P]. Through them one update also removes most
+of the position drift accumulated since the previous one and corrects tilt and biases (Groves §15.3.2).
+
+[#heading]
+=== Heading is not corrected
+
+The attitude error about the down axis (`HEADING_INDEX`, state 2) is a _consider_ state (Schmidt-Kalman). It is
+propagated like the others, so its uncertainty and its coupling with velocity are accounted for, but its row of
+stem:[K] is set to zero before stem:[\hat x] and stem:[P] are computed. The element returned for it is always zero
+and the Joseph form, valid for any gain, keeps stem:[P] consistent with the gain that was applied.
+
+Gravity carries no heading information, so a zero update at rest cannot observe the heading. With a free gain the
+filter attributed part of the velocity left by a move to a heading error and to the gyroscope bias about the vertical,
+and `LocalPoseProcessor` then kept turning the attitude at that bias: the published heading drifted by up to 28° per
+minute at rest with the Kalman and complementary attitude sources, although those sources were steady. For the same
+reason `LocalPoseProcessor` does not remove the component about the down axis of the estimated drift
+stem:[C_b^n b_g]. The published heading is therefore exactly the one of the injected attitude
+(`PoseDriftScenariosTest` bounds the difference to 0.05°), and a heading drift of a gyroscope-only attitude source is
+left uncorrected: nothing in an IMU at rest can observe it.
+
+There is no zero-angular-rate update (Groves eq. 15.35, 15.36). It was implemented, evaluated and removed; see
+xref:stationarity-zero-updates.adoc#evaluation[what was evaluated].
+
+[#feedback]
+== Feedback into the nominal state
+
+The caller removes the estimated errors at once:
+
+[stem]
+++++
+C_b^n \leftarrow \left(I - [\delta\psi\wedge]\right) C_b^n, \qquad
+v \leftarrow v - \delta v, \qquad
+p \leftarrow p - \delta p, \qquad
+b_a \leftarrow b_a + \hat x_{9..11}, \qquad
+b_g \leftarrow b_g + \hat x_{12..14}
+++++
+
+`LocalPoseProcessor` does not own the attitude: a new one is injected with every sample, so a correction applied to
+one sample would be lost with the next. It keeps an *accumulated attitude correction* stem:[q_c], a rotation of the
+navigation frame that starts as the identity and multiplies every injected attitude on the left,
+stem:[q = q_c \otimes q_{inj}]. Each feedback multiplies stem:[q_c] on the left by the unit quaternion of the rotation
+vector stem:[-\delta\psi], which is the quaternion form of the matrix expression above; normalising it is the
+re-orthonormalisation.
+
+[#gyro-bias]
+=== What the gyroscope-bias state means
+
+The model lets the attitude error grow at stem:[C_b^n b_g]. The processor does not integrate the gyroscope, so it cannot
+subtract stem:[b_g] from it. It removes the same drift from the correction on every sample instead:
+
+[stem]
+++++
+q_c \leftarrow q\!\left(-C_b^n\, b_g\, \Delta t\right) \otimes q_c
+++++
+
+This closes the loop on stem:[b_g] exactly as subtracting it from the gyroscope would. It also defines what
+`getGyroscopeBias` returns: *the drift rate of the injected attitude*, in the body frame. It equals the gyroscope bias
+only when the injected attitude is the plain integration of that gyroscope. With a fused attitude (Android rotation
+vector, complementary filter, Kalman filter) the tilt is already corrected with gravity and does not drift at the bias
+rate, so the estimate stays near zero on the observable axes and is not the bias of the gyroscope. Every attitude
+source of `LocalPoseEstimator` is fused.
+
+`getAccelerometerBias` is the bias left in the measurements after the one Android reports for an uncalibrated sensor
+has been subtracted; it is what the mechanisation subtracts before integrating. Both biases are resolved in the body
+frame with NED-style axes: in Android device axes they are `(y, x, -z)` of the returned values.
+
+== Parameters and their effect
+
+`PoseFilterSettings` is a data class that only holds numbers. `PoseErrorStateKalmanFilter` takes the first nine as
+constructor parameters with the same defaults (they are also properties that can be set later); the measurement noise
+values are used by `LocalPoseProcessor`. The settings are given at construction: `filterSettings` of
+`LocalPoseProcessor` (`null`, the default there, runs the plain mechanisation) and `poseFilterSettings` of
+`LocalPoseEstimator` (the defaults below unless `null` is passed).
+
+[cols="3,2,5",options="header"]
+|===
+|Setting
+|Default
+|Effect
+
+|`gyroscopeNoisePsd` stem:[S_{rg}]
+|1e-7 rad^2^/s
+|Growth of the attitude error variance, stem:[S_{rg}\tau] per propagation (the square of the angle random walk,
+0.018 °/√s). Equivalent to 4.5e-3 rad/s per sample at 200 Hz. Increase it for a noisy gyroscope or under vibration.
+
+|`accelerometerNoisePsd` stem:[S_{ra}]
+|1e-5 m^2^/s^3^
+|Growth of the velocity error variance, stem:[S_{ra}\tau] per propagation (velocity random walk of 3.2e-3 m/s^1.5^).
+Equivalent to 0.045 m/s^2^ per sample at 200 Hz. Increase it for a noisy accelerometer or a hand-held device.
+
+|`accelerometerBiasPsd` stem:[S_{bad}]
+|1e-6 m^2^/s^5^
+|Lets the accelerometer bias estimate change with time: a bias that moves 0.01 m/s^2^ in 100 s. Zero models a constant
+bias, which the filter stops correcting once its variance has collapsed.
+
+|`gyroscopeBiasPsd` stem:[S_{bgd}]
+|1e-8 rad^2^/s^3^
+|The same for the gyroscope bias: 1e-3 rad/s in 100 s.
+
+|`initialAttitudeStandardDeviation`
+|0.05 rad (2.9°)
+|Expected error per axis of the injected attitude when the filter starts.
+
+|`initialVelocityStandardDeviation`
+|0.1 m/s
+|The velocity starts at `initialVelocity` (zero by default): how fast the device may really be moving at the start.
+
+|`initialPositionStandardDeviation`
+|0.01 m
+|The pose is relative to the start position, which is the origin by definition, so this is small.
+
+|`initialAccelerometerBiasStandardDeviation`
+|0.1 m/s^2^
+|Must cover the bias left after the factory calibration. A large value lets the first updates move the bias quickly; a
+small one freezes it near zero.
+
+|`initialGyroscopeBiasStandardDeviation`
+|0.01 rad/s (0.57 °/s)
+|Must cover the drift rate of the attitude that is injected.
+
+|`minZeroVelocityNoiseStandardDeviation`, `maxZeroVelocityNoiseStandardDeviation`
+|0.01 m/s, 0.1 m/s
+|Noise of the zero-velocity update at full and at zero detector confidence; see
+xref:stationarity-zero-updates.adoc#zvu[Zero-velocity update]. A smaller value pulls the velocity to zero harder and
+passes more of the correction on to position, attitude and biases.
+
+|`zeroUpdateReferenceInterval`
+|5 ms
+|Sample interval at which the noise values of the zero updates apply. At another interval stem:[\tau] the noise
+variance is multiplied by stem:[\tau_{ref}/\tau], so the correction per second does not depend on the sensor rate.
+
+|`zeroPositionDisplacementUpdateEnabled`, `zeroPositionDisplacementNoiseStandardDeviation`
+|`false`, 0.01 m
+|Optional update that holds the position of the start of each rest; see
+xref:stationarity-zero-updates.adoc#zpd[Zero position-displacement update].
+|===
+
+A larger PSD makes the covariance grow faster between updates, so the filter relies more on the zero updates and less
+on the integrated solution. A PSD that is too small makes the filter overconfident: it stops correcting and may
+diverge. The values must overbound the real errors, including those that are not states (scale factor,
+cross-coupling, vibration), which Groves §14.2.6 recommends covering by enlarging the white noise. All axes of a
+sensor are assumed to have the same noise. Negative or non-finite values, a measurement noise that is not strictly
+positive, or a minimum zero-velocity noise above the maximum throw `IllegalArgumentException`.
+
+=== Settings from measured noise
+
+The white-noise PSDs can be computed from a noise estimation made with the device at rest (see
+xref:calibration.adoc#noise-estimators[Noise estimators]):
+
+[source,kotlin]
+----
+// both estimators have completed with the device at rest
+val settings = PoseFilterSettings.fromNoiseEstimators(accelerometerNoiseEstimator, gyroscopeNoiseEstimator)
+
+// or from plain values: standard deviation of one sample and interval between samples
+val fromValues = PoseFilterSettings.fromNoiseStandardDeviations(
+    accelerometerNoiseStandardDeviation = 0.015, // m/s²
+    accelerometerTimeInterval = 0.005,           // s
+    gyroscopeNoiseStandardDeviation = 0.001,     // rad/s
+    gyroscopeTimeInterval = 0.005                // s
+)
+----
+
+`fromNoiseEstimators` uses stem:[S = \sigma^2 \tau_i] with stem:[\sigma^2] the mean of the variances of the three axes
+and stem:[\tau_i] the `averageTimeInterval` of each estimator; it throws `IllegalStateException` when an estimator has
+no result or its result is unreliable. `fromAccelerometerNoiseEstimator` and `fromGyroscopeNoiseEstimator` replace one
+PSD only, and `noisePsd(noiseStandardDeviation, timeInterval)` is the formula alone. Every other value is copied from
+the `base` argument (the defaults). Noise measured at rest contains no vibration or hand tremor, so enlarge the result
+with `copy` if the filter turns out to be overconfident. Whether measured noise improves the pose on a device has not
+been measured.
+
+== Outputs
+
+[cols="2,5",options="header"]
+|===
+|Member
+|Meaning
+
+|`getCovariance(result)`, `getCovarianceAt(row, column)`
+|The 15×15 covariance, row-major, in the state order and units above.
+
+|`getStandardDeviations(result)`
+|Square roots of the diagonal of stem:[P].
+
+|`reset()`
+|Restores the diagonal initial covariance. Changing an initial standard deviation does not alter the current
+covariance until then.
+|===
+
+`LocalPoseProcessor` and `LocalPoseEstimator` expose what an application needs: `positionStandardDeviation` and
+`velocityStandardDeviation` (root sum square of the three axes, NaN without the filter),
+`getPositionStandardDeviations` and `getVelocityStandardDeviations` (per NED axis), `getAccelerometerBias` and
+`getGyroscopeBias`. The standard deviations are the filter's own estimate of the drift: as good as its tuning, not a
+measured error. `getPositionCovariance` returns the full 3x3 position block in the local NED, pose, ECEF or geodetic frame and `getFilterAttitudeCovariance` the 3x3 block of stem:[\delta\psi] (NED, a full angle; its heading element is a consider state, not a calibrated figure). The error ellipse and ellipsoid, the confidence factors and the measured consistency are in xref:uncertainty.adoc[Uncertainty of attitude and position]: in simulation the 95% position ellipsoid contains the true error at rest and after a 0.5 m move with the true and the Kalman attitude, but not with the complementary attitude, whose error (0.27 to 0.30 m) the covariance does not model.
+
+No method of the filter allocates. The class is not thread-safe.
+
+[#limits]
+[#augmented]
+== Augmented states (optional)
+
+The filter can carry up to ten extra error states next to the 15 above, with their joint covariance: *clones* of the
+position error at marked instants (stem:[\delta a = \delta p(t_{mark})], no dynamics, no noise) and the error of an
+accumulated path length. They exist so that a quantity that involves two instants, such as the distance between two points,
+has the covariance that includes the correlation between the errors at both. They are off by default (`augmentation = null`,
+one null check per call, bit-identical results) and are switched on by the `DistanceSettings` of `LocalPoseProcessor`.
+Propagation and update act on the cross covariance stem:[C] (15 x m) and on stem:[\Sigma] (m x m) only; the 15 states and
+their gain, including the zero heading row, are never altered. The equations, the slots, the cost (4 to 24% of a processor
+step, measured) and the checks against a brute-force reference are on
+xref:distance-estimation.adoc[Distance and path length].
+
+== Assumptions and limits
+
+* *Simulation only.* The filter was checked against hand-computed steps, against injected biases and on the simulated
+  scenarios of xref:stationarity-zero-updates.adoc#drift[Measured drift]. Nothing has been validated on a device.
+* *Unvalidated defaults.* The defaults are orders of magnitude chosen to overbound a consumer phone IMU.
+* *Heading is not observable and is not corrected.* Zero-velocity updates barely observe the heading error and the
+  gyroscope bias about the vertical (Groves §15.3.2). The heading is a consider state
+  (xref:#heading[Heading is not corrected]) and the component of the gyroscope-bias estimate about the vertical is
+  not meaningful.
+* *Horizontal accelerometer bias and tilt are not separable at constant attitude.* A zero-velocity update only fixes
+  the combination stem:[C_b^n b_a - (C_b^n f_b) \times \delta\psi] (the velocity error rate of the model), which is what drives the position. The
+  filter corrects that sum and splits it between tilt and bias according to their variances; the individual values are
+  only right if the device has been at rest in different attitudes.
+* *Corrections happen only at rest.* Between rests the error grows as in the plain integration, and the covariance says
+  by how much. The filter cannot recover position lost while moving: with the complementary attitude source, which
+  takes linear acceleration for tilt, the error after a simulated 0.5 m move is 0.27 to 0.29 m.
+* *The gyroscope-bias state is the drift of the injected attitude*, not the bias of the gyroscope, with fused attitude
+  sources (see <<gyro-bias>>).
+* *Linear model.* The attitude error must stay within a few degrees.
+* *Flat, non-rotating Earth* over the tens of metres and seconds this is meant for.
+* *Local implementation.* `irurueta-navigation-inertial` has a loosely coupled ECEF filter without the velocity-only
+  zero-velocity update. This class is to be replaced by the upstream one once it has it (issue #35), so its API should
+  not be relied on beyond `PoseFilterSettings`.
+
+== References
+
+* P. D. Groves, _Principles of GNSS, Inertial, and Multisensor Integrated Navigation Systems_, 2nd ed.: eq. 3.46
+  (covariance propagation), section 14.2.4 (system model in the local navigation frame, eq. 14.63 to 14.73),
+  section 14.2.6 (system noise, eq. 14.79 to 14.84), section 15.2.2 (position-displacement measurement, eq. 15.26 to
+  15.30) and section 15.3 (zero updates, eq. 15.31 to 15.36).
+* xref:pose-estimators.adoc[Pose estimators], xref:stationarity-zero-updates.adoc[Stationarity detection and zero
+  updates] and xref:simulation-tests.adoc[Simulation tests].

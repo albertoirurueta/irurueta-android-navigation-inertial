@@ -20,11 +20,13 @@ import android.content.Context
 import android.hardware.Sensor
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.os.Handler
 import android.location.Location
 import android.os.SystemClock
 import android.util.Log
 import com.irurueta.algebra.Matrix
 import com.irurueta.android.navigation.inertial.GravityHelper
+import com.irurueta.android.navigation.inertial.calibration.builder.InternalAccelerometerCalibratorBuilder
 import com.irurueta.android.navigation.inertial.calibration.intervals.AccelerometerIntervalDetector
 import com.irurueta.android.navigation.inertial.calibration.intervals.ErrorReason
 import com.irurueta.android.navigation.inertial.calibration.intervals.IntervalDetector
@@ -84,9 +86,11 @@ import io.mockk.every
 import io.mockk.impl.annotations.MockK
 import io.mockk.junit4.MockKRule
 import io.mockk.justRun
+import io.mockk.mockkConstructor
 import io.mockk.mockkStatic
 import io.mockk.spyk
 import io.mockk.verify
+import java.util.concurrent.Executor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -96,12 +100,17 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 import java.lang.reflect.InvocationTargetException
 import java.util.Random
 import kotlin.math.pow
 import kotlin.math.sqrt
 
+@RunWith(RobolectricTestRunner::class)
 class SingleSensorStaticIntervalAccelerometerCalibratorTest {
+
+    private val testRandom = Random(RANDOM_SEED)
 
     @get:Rule
     val mockkRule = MockKRule(this)
@@ -248,13 +257,13 @@ class SingleSensorStaticIntervalAccelerometerCalibratorTest {
             0.0
         )
         assertEquals(
-            TriadStaticIntervalDetector.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD,
+            SingleSensorStaticIntervalAccelerometerCalibrator.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD,
             calibrator.baseNoiseLevelAbsoluteThreshold,
             0.0
         )
         val baseNoiseLevel1 = calibrator.baseNoiseLevelAbsoluteThresholdAsMeasurement
         assertEquals(
-            calibrator.baseNoiseLevelAbsoluteThreshold,
+            sqrt(calibrator.baseNoiseLevelAbsoluteThreshold),
             baseNoiseLevel1.value.toDouble(),
             0.0
         )
@@ -468,13 +477,13 @@ class SingleSensorStaticIntervalAccelerometerCalibratorTest {
             0.0
         )
         assertEquals(
-            TriadStaticIntervalDetector.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD,
+            SingleSensorStaticIntervalAccelerometerCalibrator.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD,
             calibrator.baseNoiseLevelAbsoluteThreshold,
             0.0
         )
         val baseNoiseLevel1 = calibrator.baseNoiseLevelAbsoluteThresholdAsMeasurement
         assertEquals(
-            calibrator.baseNoiseLevelAbsoluteThreshold,
+            sqrt(calibrator.baseNoiseLevelAbsoluteThreshold),
             baseNoiseLevel1.value.toDouble(),
             0.0
         )
@@ -935,7 +944,7 @@ class SingleSensorStaticIntervalAccelerometerCalibratorTest {
 
         // check default value
         assertEquals(
-            TriadStaticIntervalDetector.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD,
+            SingleSensorStaticIntervalAccelerometerCalibrator.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD,
             calibrator.baseNoiseLevelAbsoluteThreshold,
             0.0
         )
@@ -978,7 +987,7 @@ class SingleSensorStaticIntervalAccelerometerCalibratorTest {
         // check default value
         val value1 = calibrator.baseNoiseLevelAbsoluteThresholdAsMeasurement
         assertEquals(
-            TriadStaticIntervalDetector.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD,
+            sqrt(SingleSensorStaticIntervalAccelerometerCalibrator.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD),
             value1.value.toDouble(),
             0.0
         )
@@ -1032,7 +1041,7 @@ class SingleSensorStaticIntervalAccelerometerCalibratorTest {
         calibrator.getBaseNoiseLevelAbsoluteThresholdAsMeasurement(value1)
 
         assertEquals(
-            TriadStaticIntervalDetector.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD,
+            sqrt(SingleSensorStaticIntervalAccelerometerCalibrator.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD),
             value1.value.toDouble(),
             0.0
         )
@@ -2294,7 +2303,7 @@ class SingleSensorStaticIntervalAccelerometerCalibratorTest {
     }
 
     @Test
-    fun onDynamicIntervalDetected_whenEnoughMeasurementsAndNotSolveCalibrator_stopsCollectorAndGravityNormEstimatorAndBuildInternalCalibrator() {
+    fun onDynamicIntervalDetected_whenEnoughMeasurementsAndNotSolveCalibrator_stopsCollectorAndGravityNormEstimatorAndDoesNotBuildInternalCalibrator() {
         every { context.getSystemService(Context.SENSOR_SERVICE) }
             .returns(sensorManager)
         every {
@@ -2372,13 +2381,14 @@ class SingleSensorStaticIntervalAccelerometerCalibratorTest {
         }
 
         assertEquals(reqMeasurements, calibrator.measurements.size)
-        assertTrue(calibrator.running)
+        assertFalse(calibrator.running)
         verify(exactly = 1) { intervalDetectorSpy.stop() }
         verify(exactly = 1) { gravityNormEstimatorSpy.stop() }
 
+        // internal calibrators are not built until calibration is solved
         val internalCalibrator2: AccelerometerNonLinearCalibrator? =
             calibrator.getPrivateProperty("internalCalibrator")
-        assertNotNull(internalCalibrator2)
+        assertNull(internalCalibrator2)
 
         assertTrue(calibrator.isReadyToSolveCalibration)
     }
@@ -2464,7 +2474,7 @@ class SingleSensorStaticIntervalAccelerometerCalibratorTest {
         }
 
         assertEquals(reqMeasurements, calibrator.measurements.size)
-        assertTrue(calibrator.running)
+        assertFalse(calibrator.running)
         verify(exactly = 1) { readyToSolveCalibrationListener.onReadyToSolveCalibration(calibrator) }
         verify(exactly = 1) { stoppedListener.onStopped(calibrator) }
 
@@ -2495,6 +2505,7 @@ class SingleSensorStaticIntervalAccelerometerCalibratorTest {
             location = location,
             solveCalibrationWhenEnoughMeasurements = true
         )
+        calibrator.solveExecutor = Executor { it.run() }
 
         assertFalse(calibrator.isCommonAxisUsed)
         assertFalse(calibrator.isGroundTruthInitialBias)
@@ -2538,8 +2549,8 @@ class SingleSensorStaticIntervalAccelerometerCalibratorTest {
             gyroQuantLevel
         )
 
-        val randomizer = UniformRandomizer()
-        val random = Random()
+        val randomizer = UniformRandomizer(testRandom)
+        val random = testRandom
 
         (1..reqMeasurements).forEach { _ ->
             val roll = Math.toRadians(randomizer.nextDouble(MIN_ANGLE_DEGREES, MAX_ANGLE_DEGREES))
@@ -2646,6 +2657,7 @@ class SingleSensorStaticIntervalAccelerometerCalibratorTest {
                 calibrationCompletedListener = calibrationCompletedListener,
                 errorListener = errorListener
             )
+            calibrator.solveExecutor = Executor { it.run() }
 
             assertFalse(calibrator.isCommonAxisUsed)
             assertFalse(calibrator.isGroundTruthInitialBias)
@@ -2689,8 +2701,8 @@ class SingleSensorStaticIntervalAccelerometerCalibratorTest {
                 gyroQuantLevel
             )
 
-            val randomizer = UniformRandomizer()
-            val random = Random()
+            val randomizer = UniformRandomizer(testRandom)
+            val random = testRandom
 
             (1..reqMeasurements).forEach { _ ->
                 val roll =
@@ -3984,7 +3996,7 @@ class SingleSensorStaticIntervalAccelerometerCalibratorTest {
         calibrator.start()
 
         // check
-        assertNull(calibrator.gravityNorm)
+        assertEquals(gravityNorm, calibrator.gravityNorm)
         assertFalse(calibrator.resultUnreliable)
         assertEquals(0.0, calibrator.initialBiasX, 0.0)
         assertEquals(0.0, calibrator.initialBiasY, 0.0)
@@ -4058,7 +4070,8 @@ class SingleSensorStaticIntervalAccelerometerCalibratorTest {
         every {
             sensorManager.registerListener(
                 any<SensorEventListener>(), any(),
-                any()
+                any(),
+                any<Handler>()
             )
         }.returns(true)
         every {
@@ -4220,19 +4233,36 @@ class SingleSensorStaticIntervalAccelerometerCalibratorTest {
     }
 
     @Test
-    fun calibrate_whenReadyNotRunningAndNoInternalCalibrator_makesNoAction() {
-        val calibrator = SingleSensorStaticIntervalAccelerometerCalibrator(context)
+    fun calibrate_whenReadyNotRunning_buildsInternalCalibratorFromCollectedMeasurements() {
+        val calibrator = SingleSensorStaticIntervalAccelerometerCalibrator(
+            context,
+            location = getLocation()
+        )
+        // the solve is held, so that only what calibrate() builds is checked
+        val pending = mutableListOf<Runnable>()
+        calibrator.solveExecutor = Executor { pending.add(it) }
 
-        (1..13).forEach { _ ->
+        (1..calibrator.requiredMeasurements).forEach { _ ->
             calibrator.measurements.add(measurement)
         }
 
         assertTrue(calibrator.isReadyToSolveCalibration)
         assertFalse(calibrator.running)
 
+        // internal calibrator is not built while measurements are collected
+        assertNull(calibrator.getPrivateProperty("internalCalibrator"))
+
         assertTrue(calibrator.calibrate())
 
         assertFalse(calibrator.running)
+        assertTrue(calibrator.isSolving)
+        assertEquals(1, pending.size)
+
+        val builtCalibrator: AccelerometerNonLinearCalibrator? =
+            calibrator.getPrivateProperty("internalCalibrator")
+        requireNotNull(builtCalibrator)
+        val builtCalibrator2 = builtCalibrator as KnownPositionAccelerometerCalibrator
+        assertSame(calibrator.measurements, builtCalibrator2.measurements)
     }
 
     @Test
@@ -4242,6 +4272,7 @@ class SingleSensorStaticIntervalAccelerometerCalibratorTest {
             calibrationSolvingStartedListener = calibrationSolvingStartedListener,
             calibrationCompletedListener = calibrationCompletedListener
         )
+        calibrator.solveExecutor = Executor { it.run() }
 
         (1..13).forEach { _ ->
             calibrator.measurements.add(measurement)
@@ -4251,9 +4282,15 @@ class SingleSensorStaticIntervalAccelerometerCalibratorTest {
         assertFalse(calibrator.running)
 
         justRun { internalCalibrator.calibrate() }
-        calibrator.setPrivateProperty("internalCalibrator", internalCalibrator)
+        // internal calibrator is built from current settings when the solve starts
+        mockkConstructor(InternalAccelerometerCalibratorBuilder::class) {
+            every { anyConstructed<InternalAccelerometerCalibratorBuilder>().build() }.returns(internalCalibrator)
 
-        assertTrue(calibrator.calibrate())
+            assertTrue(calibrator.calibrate())
+        }
+
+        assertSame(internalCalibrator, calibrator.getPrivateProperty("internalCalibrator"))
+        verify(exactly = 1) { internalCalibrator.calibrate() }
 
         assertFalse(calibrator.running)
         verify(exactly = 1) {
@@ -4276,6 +4313,7 @@ class SingleSensorStaticIntervalAccelerometerCalibratorTest {
             }.returns(1)
 
             val calibrator = SingleSensorStaticIntervalAccelerometerCalibrator(context)
+            calibrator.solveExecutor = Executor { it.run() }
 
             (1..13).forEach { _ ->
                 calibrator.measurements.add(measurement)
@@ -4285,9 +4323,15 @@ class SingleSensorStaticIntervalAccelerometerCalibratorTest {
             assertFalse(calibrator.running)
 
             every { internalCalibrator.calibrate() }.throws(CalibrationException())
-            calibrator.setPrivateProperty("internalCalibrator", internalCalibrator)
+            // internal calibrator is built from current settings when the solve starts
+            mockkConstructor(InternalAccelerometerCalibratorBuilder::class) {
+                every { anyConstructed<InternalAccelerometerCalibratorBuilder>().build() }.returns(internalCalibrator)
 
-            assertFalse(calibrator.calibrate())
+                assertTrue(calibrator.calibrate())
+            }
+
+            assertSame(internalCalibrator, calibrator.getPrivateProperty("internalCalibrator"))
+            verify(exactly = 1) { internalCalibrator.calibrate() }
 
             assertFalse(calibrator.running)
         }
@@ -4309,6 +4353,7 @@ class SingleSensorStaticIntervalAccelerometerCalibratorTest {
                     context,
                     errorListener = errorListener
                 )
+            calibrator.solveExecutor = Executor { it.run() }
 
             (1..13).forEach { _ ->
                 calibrator.measurements.add(measurement)
@@ -4318,9 +4363,15 @@ class SingleSensorStaticIntervalAccelerometerCalibratorTest {
             assertFalse(calibrator.running)
 
             every { internalCalibrator.calibrate() }.throws(CalibrationException())
-            calibrator.setPrivateProperty("internalCalibrator", internalCalibrator)
+            // internal calibrator is built from current settings when the solve starts
+            mockkConstructor(InternalAccelerometerCalibratorBuilder::class) {
+                every { anyConstructed<InternalAccelerometerCalibratorBuilder>().build() }.returns(internalCalibrator)
 
-            assertFalse(calibrator.calibrate())
+                assertTrue(calibrator.calibrate())
+            }
+
+            assertSame(internalCalibrator, calibrator.getPrivateProperty("internalCalibrator"))
+            verify(exactly = 1) { internalCalibrator.calibrate() }
 
             assertFalse(calibrator.running)
             verify(exactly = 1) {
@@ -13723,7 +13774,7 @@ class SingleSensorStaticIntervalAccelerometerCalibratorTest {
     }
 
     private fun getLocation(): Location {
-        val randomizer = UniformRandomizer()
+        val randomizer = UniformRandomizer(testRandom)
         val latitudeDegrees = randomizer.nextDouble(MIN_LATITUDE_DEGREES, MAX_LATITUDE_DEGREES)
         val longitudeDegrees =
             randomizer.nextDouble(MIN_LONGITUDE_DEGREES, MAX_LONGITUDE_DEGREES)
@@ -13737,6 +13788,10 @@ class SingleSensorStaticIntervalAccelerometerCalibratorTest {
     }
 
     private companion object {
+        // fixed seed: the synthetic measurements of the tests that solve a calibration are the same
+        // in every run, because a solve can fail to converge (singular matrix) for a few random inputs
+        const val RANDOM_SEED = 1L
+
         const val MA_SIZE = 3
 
         const val INITIAL_STATIC_SAMPLES = 2500

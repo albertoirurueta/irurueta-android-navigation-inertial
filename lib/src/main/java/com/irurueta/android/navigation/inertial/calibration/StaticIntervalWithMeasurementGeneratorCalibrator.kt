@@ -30,6 +30,8 @@ import com.irurueta.units.Time
  *
  * @param C an implementation of [StaticIntervalWithMeasurementGeneratorCalibrator].
  * @param I type of input data to be processed.
+ * @see "Calibrators" page (calibrators.adoc) of the documentation site.
+ * @see "Calibration" page (calibration.adoc, section "Lifecycle") of the documentation site.
  */
 interface StaticIntervalWithMeasurementGeneratorCalibrator<C : StaticIntervalWithMeasurementGeneratorCalibrator<C, I>, I> {
     /**
@@ -172,8 +174,17 @@ interface StaticIntervalWithMeasurementGeneratorCalibrator<C : StaticIntervalWit
     /**
      * Gets or sets overall absolute threshold to determine whether there has been excessive motion
      * during the whole initialization phase. Failure will be detected if estimated base noise level
-     * exceeds this threshold when initialization completes. This threshold is expressed in meters
-     * per squared second (m/s^2).
+     * exceeds this threshold when initialization completes.
+     *
+     * This raw value is variance based, like the base noise level it is compared with: the norm of the
+     * per-axis variances, `sqrt(varX^2 + varY^2 + varZ^2)`, over the initial static samples (in the
+     * squared sensor unit). Static intervals are always detected from the accelerometer, so it is
+     * in (m/s^2)^2 for every calibrator, including the gyroscope and magnetometer ones. It defaults
+     * to [BaseStaticIntervalWithMeasurementGeneratorCalibrator.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD],
+     * (0.1 m/s^2)^2: without a limit (`Double.MAX_VALUE`, the upstream default) a device that moves
+     * from the start of the initialization is not detected, because the sudden-movement check
+     * compares each window with noise that already contains the motion; the still/moving threshold
+     * then derived from that noise is never crossed and no measurement is generated.
      *
      * @throws IllegalArgumentException if provided value is zero or negative.
      * @throws IllegalStateException if calibrator is currently running.
@@ -185,6 +196,10 @@ interface StaticIntervalWithMeasurementGeneratorCalibrator<C : StaticIntervalWit
      * during the whole initialization phase. Failure will be detected if estimated base noise level
      * exceeds this threshold when initialization completes.
      *
+     * The measurement is the square root of the raw `baseNoiseLevelAbsoluteThreshold`, expressed in
+     * m/s^2, so by default it reads 0.1 m/s^2.
+     * Setting it stores the square of the provided value as the raw threshold.
+     *
      * @throws IllegalArgumentException if provided value is zero or negative.
      * @throws IllegalStateException if calibrator is currently running.
      */
@@ -195,13 +210,18 @@ interface StaticIntervalWithMeasurementGeneratorCalibrator<C : StaticIntervalWit
      * the whole initialization phase. Failure will be detected if estimated base noise level
      * exceeds this threshold when initialization completes.
      *
+     * The measurement is the square root of the raw `baseNoiseLevelAbsoluteThreshold`, expressed in
+     * m/s^2, so by default it reads 0.1 m/s^2.
+     *
      * @param result instance where result will be stored.
      */
     fun getBaseNoiseLevelAbsoluteThresholdAsMeasurement(result: Acceleration)
 
     /**
-     * Gets accelerometer measurement base noise level that has been detected during initialization
-     * expressed in meters per squared second (m/s^2).
+     * Gets accelerometer measurement base noise level that has been detected during initialization.
+     * The raw value is variance based: it is the norm of the per-axis variances measured during the
+     * initialization period, so it is expressed in (m/s^2)^2, the squared unit of the sensor, and
+     * not in m/s^2. The measurement variant of this value returns its square root, in m/s^2.
      * This is only available once internal generator completes initialization.
      */
     val accelerometerBaseNoiseLevel: Double?
@@ -235,8 +255,10 @@ interface StaticIntervalWithMeasurementGeneratorCalibrator<C : StaticIntervalWit
     val accelerometerBaseNoiseLevelRootPsd: Double?
 
     /**
-     * Gets estimated threshold to determine static/dynamic period changes expressed in meters per
-     * squared second (m/s^2).
+     * Gets estimated threshold to determine static/dynamic period changes.
+     * The raw value is variance based: it is the base noise level multiplied by the threshold
+     * factor, so it is expressed in (m/s^2)^2, the squared unit of the sensor, and not in m/s^2.
+     * The measurement variant of this value returns its square root, in m/s^2.
      * This is only available once internal generator completes initialization.
      */
     val threshold: Double?
@@ -373,14 +395,15 @@ interface StaticIntervalWithMeasurementGeneratorCalibrator<C : StaticIntervalWit
     fun stop()
 
     /**
-     * Solves calibration using collected measurements.
+     * Starts solving calibration using collected measurements. Solving is run off the calling
+     * thread, and its start, completion or numerical error are notified on the callback handler.
      * This must be explicitly called after enough measurements are collected if
      * [solveCalibrationWhenEnoughMeasurements] is false.
      *
-     * @return true if calibration completes successfully, false if a numerical error occurs while
-     * solving calibration (which is notified using provided [errorListener].
-     * @throws IllegalStateException if calibrator is already running or not enough measurements
-     * have already been collected.
+     * @return true when solving has been started (its outcome is notified using
+     * [calibrationCompletedListener] or [errorListener]).
+     * @throws IllegalStateException if calibrator is already running, not enough measurements
+     * have already been collected or a solve is already in progress.
      */
     @Throws(IllegalStateException::class)
     fun calibrate(): Boolean
@@ -540,6 +563,8 @@ interface StaticIntervalWithMeasurementGeneratorCalibrator<C : StaticIntervalWit
      * Interface to notify when measurement collection stops.
      * This happens automatically when enough measurements are found after periods when
      * device stops being static, or if an error occurs.
+     *
+     * @param C an implementation of [StaticIntervalWithMeasurementGeneratorCalibrator].
      */
     fun interface OnStoppedListener<C : StaticIntervalWithMeasurementGeneratorCalibrator<C, *>> {
         /**

@@ -1,0 +1,121 @@
+= Architecture
+
+NOTE: This documentation was generated with the assistance of AI. Please report any inaccuracies.
+
+All library code lives in the `lib/` Gradle module under the package `com.irurueta.android.navigation.inertial`.
+The repository also contains a sample application in `app/` (see xref:sample-app.adoc[Sample app]).
+
+== Layers
+
+[mermaid]
+....
+flowchart TB
+    EST["estimators\nattitude, pose"] --> PROC["processors\nattitude, pose, stationarity, filters"]
+    EST --> COL["collectors\nsingle and synced sensors"]
+    CAL["calibration\nintervals, noise, builder"] --> COL
+    COL --> MEAS["collectors.measurements\nconverters, interpolators"]
+    PROC --> MEAS
+    PROC --> NAV["irurueta-navigation\nirurueta-navigation-inertial(-extra)"]
+    CAL --> NAV
+    CAL -->|"CalibrationResult"| COR["processors.correction\nMeasurementCorrector"]
+    COR --> PROC
+....
+
+* *Estimators* are the high-level, Android-aware entry points: they own collectors, wire them to processors and
+  expose `start()` / `stop()` plus listeners.
+* *Processors* contain the algorithms and work on measurements only, without touching `SensorManager`.
+* *Collectors* read Android sensors and produce measurements; synced collectors combine several sensors.
+* *Calibration* classes detect static/dynamic intervals and solve calibration or estimate noise, delegating the
+  numerical work to the `irurueta-navigation-inertial` libraries.
+
+== Threading
+
+Collectors own a background `HandlerThread` (created in `start()`, quit in `stop()`), so sensor events, estimator
+processing and listener notifications run off the main thread. Applications must marshal to the UI thread when
+updating views (or set `listenerHandler` on a collector to get copies posted to another `Handler`). Live-tunable
+setters of processors are not synchronised against the processor. See xref:sensor-collectors.adoc#threading[Threading
+in sensor collectors].
+
+== Packages
+
+[cols="2,5",options="header"]
+|===
+|Package (relative to `com.irurueta.android.navigation.inertial`)
+|Contents
+
+|(root)
+|Services and helpers: `LocationService`, `LocationPermissionService`, `SensorAvailabilityService`,
+`GravityHelper` (gravity at a location), `ENUtoNEDConverter`, `QuaternionHelper`,
+`DisplayOrientationHelper` and location extension functions.
+
+|`collectors`
+|Single-sensor collectors (`AccelerometerSensorCollector`, `GyroscopeSensorCollector`,
+`MagnetometerSensorCollector`, `GravitySensorCollector`, `AttitudeSensorCollector`), synced collectors such as
+`AccelerometerGyroscopeAndMagnetometerSyncedSensorCollector`, the base classes `SensorCollector` and
+`SyncedSensorCollector`, and `SensorDelay`.
+
+|`collectors.measurements`
+|Measurement types (`AccelerometerSensorMeasurement`, `GyroscopeSensorMeasurement`, ...), synced measurement types,
+sensor type enums (`SensorType`, `AccelerometerSensorType`, `GyroscopeSensorType`, `MagnetometerSensorType`,
+`AttitudeSensorType`), `SensorAccuracy` and `SensorCoordinateSystem`.
+
+|`collectors.converters`
+|Converters from `SensorEvent` to measurements, between ENU and NED coordinate systems, to triads and to norms.
+
+|`collectors.interpolators`
+|Interpolators used by synced collectors to align measurements of different sensors in time.
+
+|`calibration`
+|Static-interval calibrators for accelerometer, gyroscope and magnetometer (see xref:calibration.adoc[Calibration]) and
+`CalibrationResult`, the saveable result that estimators apply.
+
+|`calibration.intervals`
+|Interval detectors (`AccelerometerIntervalDetector`, `GyroscopeIntervalDetector`, `MagnetometerIntervalDetector`)
+and their `Status`.
+
+|`calibration.intervals.measurements`
+|Generators of calibration measurements from static and dynamic intervals.
+
+|`calibration.noise`
+|Noise and norm estimators and processors (`AccelerometerNoiseEstimator`, `GyroscopeNoiseEstimator`,
+`MagnetometerNoiseEstimator`, `GravityNormEstimator`, ...), `StopMode` and `SensorNoiseProfile`.
+
+|`calibration.builder`
+|Internal builders of accelerometer, gyroscope and magnetometer calibrators.
+
+|`processors.correction`
+|`MeasurementCorrector`, which applies the bias, scale, cross-coupling, g-dependent and hard-iron parameters of a
+`CalibrationResult` to raw NED triads without allocation (see xref:calibration-application.adoc[Applying a calibration]).
+
+|`processors.filters`
+|Averaging filters used to estimate gravity from accelerometer samples: `LowPassAveragingFilter`,
+`MeanAveragingFilter`, `MedianAveragingFilter`.
+
+|`processors.attitude`
+|Attitude, leveling and gravity processors, including the Kalman attitude processor (`KalmanAbsoluteAttitudeProcessor`, absolute and relative) and the complementary one.
+
+|`processors.attitude.kalman`
+|Building blocks of the Kalman attitude filters: gyroscope predictor, accelerometer and magnetometer correctors,
+phi-matrix estimators, process-noise covariance integrators (`PreciseProcessNoiseCovarianceIntegrator`, exact via Van
+Loan, and `BetterProcessNoiseCovarianceIntegrator`) and external-acceleration covariance estimators
+(`SabatiniExternalAccelerationCovarianceMatrixEstimator`, `SuhExternalAccelerationCovarianceMatrixEstimator`). See
+xref:kalman-attitude.adoc[Kalman attitude filter].
+
+|`processors.pose`
+|`LocalPoseProcessor`, the single 6DoF pose processor: a strapdown mechanisation in a local tangent plane with the
+attitude injected per sample (see xref:pose-mechanisation.adoc[Pose mechanisation]), and `PoseErrorStateKalmanFilter` with
+its `PoseFilterSettings`, the 15-state filter that bounds its drift (see
+xref:pose-error-state-filter.adoc[Pose error-state Kalman filter]).
+
+|`processors.pose.zupt`
+|`StationarityDetector` and `StationarityDetectorSettings`, which decide when the device is at rest so that zero
+updates can be applied (see xref:stationarity-zero-updates.adoc[Stationarity detection and zero updates]).
+
+|`estimators.attitude`
+|Attitude estimators (see xref:attitude-estimators.adoc[Attitude estimators]).
+
+|`estimators.pose`
+|`LocalPoseEstimator`, the single pose estimator, with a selectable attitude source (see
+xref:pose-estimators.adoc[Pose estimators]).
+
+|===

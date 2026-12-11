@@ -1,0 +1,205 @@
+= Attitude screen
+
+NOTE: This documentation was generated with the assistance of AI. Please report any inaccuracies.
+
+`AttitudeActivity` shows the 3DoF attitude (orientation) of the device as a rotating cube, plus the attitude and
+diagnostics as text. It is the only attitude screen of the sample app: the estimator is chosen on the screen. See
+xref:attitude-estimators.adoc[Attitude estimators], xref:complementary-attitude.adoc[Complementary attitude filter] and
+xref:kalman-attitude.adoc[Kalman attitude filter] for the algorithms.
+
+== Where it is used
+
+Reached from the *3DoF Attitude* button of xref:ui/screens/MainActivity.adoc[`MainActivity`] (see
+xref:ui/navigation.adoc[Navigation flows]). It takes no `Intent` extras and needs no permission or location.
+
+The screen is immersive: it has no title bar and hides the status and navigation bars (a swipe from an edge shows them
+for a moment over the content), so the cube view fills the screen; the content is still padded by a display cutout
+(`SystemBarInsets`). The cube is drawn over the window background, which follows the light or dark theme together with
+the text. See xref:sample-app.adoc#edge-to-edge[Edge-to-edge and system bars].
+
+== Regions
+
+[cols="2,5",options="header"]
+|===
+|Region
+|Content
+
+|Cube view (`CubeTextureView`)
+|A cube that turns against the device, so it looks fixed in the world while the device rotates.
+
+|Attitude text fields
+|Roll, pitch and yaw in degrees (NED convention, yaw from north towards east), and *Heading accuracy* in degrees, shown
+only with the rotation-vector source and when Android reports one.
+
+|Diagnostics fields
+|*Sample rate*: attitudes notified per second, in Hz, counted by `SampleRateMeter` over the last complete second
+("measuring" during the first second). *Angle to rotation vector*: the angle in degrees between the shown attitude and
+the Android rotation vector, shown only with a fused source ("measuring" until the reference notifies an attitude).
+
+|Attitude-source selector
+|A `RadioGroup` with *Rotation vector* (default), *Complementary* and *Kalman*.
+
+|Use magnetometer
+|A switch (default on, persisted in `SampleOptions` and shared with the other estimator screen). When off the estimator
+never requests the magnetometer and the heading drifts with the residual yaw gyroscope bias; the reference becomes the game rotation vector and the angle field shows only the tilt difference to it (*Tilt difference to game rotation vector*), since both headings have unrelated origins; see xref:pose-estimators.adoc#without-magnetometer[Pose estimators, without magnetometer].
+
+|Use stored calibration
+|A switch, visible only when the xref:ui/screens/CalibrationExperimentScreen.adoc[calibration experiment screen] has
+saved a `CalibrationResult`. While the rotation-vector source is selected it is disabled and turned off, because that
+source takes no calibration. A stored result that does not fit the sensors in use turns the switch off and shows a
+short message.
+|===
+
+== Sources
+
+[cols="2,3",options="header"]
+|===
+|Source
+|Estimator
+
+|Rotation vector
+|`AttitudeEstimator` with `AttitudeSensorType.ABSOLUTE_ATTITUDE`: the attitude Android fuses itself.
+
+|Complementary
+|`ComplementaryAttitudeEstimator`
+
+|Kalman
+|`KalmanAbsoluteAttitudeEstimator`
+|===
+
+All of them run with `SensorDelay.GAME` and their default settings.
+
+With a fused source (complementary or Kalman) a second `AttitudeEstimator` runs at the same time as a reference, and the
+screen shows the angle between both attitudes, `2·acos(|q · q_ref|)` on the normalised quaternions
+(`AttitudeDiagnostics.angleBetweenRadians`), which does not depend on the sign of either quaternion. The two estimators
+sample different sensors on different threads, so the two attitudes are up to one sample period apart. The Android
+rotation vector is not ground truth: the angle says how far the library is from Android, not which one is right.
+
+== Calibration
+
+When the switch is on, the stored result is set on the `calibration` property of the fused estimator before it starts,
+so its raw samples are corrected with the library calibration instead of the bias reported by Android (see
+xref:calibration-application.adoc[Applying a calibration]). `AttitudeEstimator` has no `calibration` property, because
+Android computes the rotation vector from its own sensor compensation. That is why the switch is disabled for that
+source and the reference estimator is never calibrated. The switch keeps its position while disabled, so it applies
+again when a fused source is selected. A result solved with other sensor types than the ones the estimator uses is
+rejected: the estimator runs without it and the switch goes back to off.
+
+== Inputs
+
+[cols="2,2,4",options="header"]
+|===
+|Name
+|Type
+|Meaning
+
+|attitude
+|`Quaternion`
+|Body-to-navigation attitude in NED coordinates, notified by the selected estimator on its collector thread with its
+timestamp in nanoseconds. The activity copies it into a new instance, counts it in the sample rate and, at most every
+100 ms (`RateLimiter`), computes the text values. The copy is handed to the main thread through `UiThreadCoalescer`,
+which keeps only the latest update.
+
+|reference attitude
+|`Quaternion` (fused sources only)
+|Notified by the reference estimator on its own collector thread. A new copy is published per notification and is never
+modified afterwards.
+
+|stored calibration
+|`CalibrationResult` (optional)
+|Read from the private storage of the app through `CalibrationResultStore` when the screen is resumed. A missing,
+unreadable or invalid file counts as no result and hides the switch.
+|===
+
+== Events
+
+[cols="2,2,4",options="header"]
+|===
+|Name
+|Payload
+|When it fires
+
+|source selected
+|`Source` (`ROTATION_VECTOR`, `COMPLEMENTARY` or `KALMAN`)
+|The user picks another source. The running estimators are stopped and the one of the new source is started, with the
+reference estimator when the source is fused.
+
+|calibration toggled
+|on or off
+|The estimators are restarted with or without the stored calibration.
+|===
+
+The estimators run between `onResume` and `onPause`. Notifications of an estimator that has been replaced are ignored.
+
+== Cube rotation and threading
+
+With `q` the notified attitude and `ρ` the rotation of the display content, the rotation given to the cube is
+`d(ρ) ⊗ C(q⁻¹)`: the inverse turns the cube against the device, `C` changes from the NED axes of the library to the
+ENU-style axes of OpenGL (`ENUtoNEDConverter.convert`), and `d(ρ)` is a rotation about the screen z axis that keeps the
+cube upright for the current display orientation. This screen is not locked to an orientation, so `ρ` is read on every
+update.
+
+The rotation is computed on the main thread in a new `Quaternion` and assigned to `CubeTextureView.cubeRotation` as the
+last step. The renderer therefore only holds an instance that nobody modifies afterwards, so no frame is drawn with a
+partially updated rotation. The text fields are set about 10 times per second.
+
+== States
+
+The cube view is an OpenGL surface, which the JVM screenshot tests do not render, so the captures show an empty area in
+its place.
+
+=== Rotation vector
+
+The default source. The angle to the rotation vector is hidden and no calibration is stored, so the switch is hidden.
+
+[cols="1h,2a,2a",options="header",frame=none,grid=none]
+|===
+| | Light | Dark
+| Left-to-right
+| image::ui/screen/AttitudeActivity/rotation-vector--ltr--light.png[Attitude screen, rotation vector source, left-to-right, light theme]
+| image::ui/screen/AttitudeActivity/rotation-vector--ltr--dark.png[Attitude screen, rotation vector source, left-to-right, dark theme]
+| Right-to-left
+| image::ui/screen/AttitudeActivity/rotation-vector--rtl--light.png[Attitude screen, rotation vector source, right-to-left, light theme]
+| image::ui/screen/AttitudeActivity/rotation-vector--rtl--dark.png[Attitude screen, rotation vector source, right-to-left, dark theme]
+|===
+
+=== Fused
+
+A fused source (complementary or Kalman) is selected: the angle to the rotation vector is visible.
+
+[cols="1h,2a,2a",options="header",frame=none,grid=none]
+|===
+| | Light | Dark
+| Left-to-right
+| image::ui/screen/AttitudeActivity/fused--ltr--light.png[Attitude screen, fused source with the angle to the rotation vector, left-to-right, light theme]
+| image::ui/screen/AttitudeActivity/fused--ltr--dark.png[Attitude screen, fused source with the angle to the rotation vector, left-to-right, dark theme]
+| Right-to-left
+| image::ui/screen/AttitudeActivity/fused--rtl--light.png[Attitude screen, fused source with the angle to the rotation vector, right-to-left, light theme]
+| image::ui/screen/AttitudeActivity/fused--rtl--dark.png[Attitude screen, fused source with the angle to the rotation vector, right-to-left, dark theme]
+|===
+
+=== Calibration available
+
+A calibration result is stored: the *Use stored calibration* switch is visible.
+
+[cols="1h,2a,2a",options="header",frame=none,grid=none]
+|===
+| | Light | Dark
+| Left-to-right
+| image::ui/screen/AttitudeActivity/calibration-available--ltr--light.png[Attitude screen, stored calibration switch visible, left-to-right, light theme]
+| image::ui/screen/AttitudeActivity/calibration-available--ltr--dark.png[Attitude screen, stored calibration switch visible, left-to-right, dark theme]
+| Right-to-left
+| image::ui/screen/AttitudeActivity/calibration-available--rtl--light.png[Attitude screen, stored calibration switch visible, right-to-left, light theme]
+| image::ui/screen/AttitudeActivity/calibration-available--rtl--dark.png[Attitude screen, stored calibration switch visible, right-to-left, dark theme]
+|===
+
+== Accessibility
+
+The cube view has the content description "Cube rotated with the estimated attitude of the device". The selector is
+labelled "Attitude source" (a visible label linked with `labelFor`, and the same content description on the group), and
+each option and the switch carry their own text. The automated check (level `report`) found no violation. No device or
+screen reader run was done.
+
+== Limits
+
+Nothing on this screen has been validated on a device.

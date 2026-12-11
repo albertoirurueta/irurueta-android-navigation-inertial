@@ -54,6 +54,8 @@ import com.irurueta.units.MagneticFluxDensityUnit
  * @property generatedMeasurementListener listener to notify when a new calibration measurement is
  * generated.
  * @property resetListener listener to notify when generator is restarted.
+ * @see "Static interval detection" page (static-interval-detection.adoc, section "From intervals to
+ * calibration measurements") of the documentation site.
  */
 class MagnetometerMeasurementGeneratorProcessor(
     initializationStartedListener: OnInitializationStartedListener<MagnetometerMeasurementGeneratorProcessor>? = null,
@@ -266,8 +268,8 @@ class MagnetometerMeasurementGeneratorProcessor(
     ) {
         // convert from device ENU coordinates to local plane NED coordinates
         measurement.toNed(nedAccelerometerMeasurement)
-        // convert to triad taking into account measurement bias if available
-        nedAccelerometerMeasurement.toTriad(accelerationTriad)
+        // convert to triad using raw (uncompensated) values, since calibration estimates the bias
+        nedAccelerometerMeasurement.toRawTriad(accelerationTriad)
 
         // set accelerometer information (gyroscope information is filled on the corresponding
         // gyroscope processing method)
@@ -302,8 +304,10 @@ class MagnetometerMeasurementGeneratorProcessor(
     fun processMagnetometerMeasurement(
         measurement: MagnetometerSensorMeasurement
     ) {
+        initialBiasSeeder?.onMagnetometerMeasurement(measurement)
+
         measurement.toNed(nedMagnetometerMeasurement)
-        nedMagnetometerMeasurement.toTriad(magneticFluxDensityTriad)
+        nedMagnetometerMeasurement.toRawTriad(magneticFluxDensityTriad)
 
         magneticFluxDensity.setCoordinates(magneticFluxDensityTriad)
 

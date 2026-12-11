@@ -33,6 +33,9 @@ import com.irurueta.units.AngularSpeed
  * (depending on the accuracy of the sensor).
  *
  * @param context Android context.
+ * @property sensorType One of the supported gyroscope sensor types. It selects whether the norm is
+ * computed from measurements that Android has already bias compensated or from uncalibrated ones
+ * (the default, [GyroscopeSensorType.GYROSCOPE_UNCALIBRATED]).
  * @param sensorDelay Delay of sensor between samples.
  * @param maxSamples Maximum number of samples to take into account before completion. This is
  * only taken into account if using either [StopMode.MAX_SAMPLES_ONLY] or
@@ -43,6 +46,7 @@ import com.irurueta.units.AngularSpeed
  * @param stopMode Determines when this estimator will consider its estimation completed.
  * @param completedListener listener to notify when estimation completes.
  * @param unreliableListener listener to notify when measurements become unreliable.
+ * @see "Noise estimation" page (noise-estimation.adoc) of the documentation site.
  */
 class GyroscopeNormEstimator(
     context: Context,

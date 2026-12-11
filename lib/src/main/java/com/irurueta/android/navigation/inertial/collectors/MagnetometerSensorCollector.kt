@@ -22,11 +22,17 @@ import android.hardware.SensorEvent
 import com.irurueta.android.navigation.inertial.collectors.measurements.MagnetometerSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.MagnetometerSensorType
 import com.irurueta.android.navigation.inertial.collectors.measurements.SensorAccuracy
-import com.irurueta.android.navigation.inertial.old.collectors.MagnetometerSensorMeasurementConverter
+import com.irurueta.android.navigation.inertial.collectors.converters.MagnetometerSensorEventMeasurementConverter
 
 /**
  * Manages and collects magnetometer sensor measurements.
  * This collector does not have an internal buffer.
+ *
+ * Each sensor event is converted into a single reused measurement instance and notified as
+ * it arrives, on the background thread owned by the collector (or, when [listenerHandler] is
+ * set, a copy is posted to that handler). Values are delivered as reported by Android: in
+ * the ENU-based device frame, with the bias fields of uncalibrated sensor types when the
+ * sensor has them. Threading and lifecycle are those of [SensorCollector].
  *
  * @property context Android context.
  * @property sensorType One of the supported magnetometer sensor types.
@@ -34,6 +40,7 @@ import com.irurueta.android.navigation.inertial.old.collectors.MagnetometerSenso
  * @property accuracyChangedListener listener to notify changes in accuracy.
  * @property measurementListener listener to notify new measurements. It must be noticed that
  * measurements notification might be delayed.
+ * @see "Sensor collectors" page (sensor-collectors.adoc) of the documentation site.
  */
 class MagnetometerSensorCollector(
     context: Context,
@@ -70,7 +77,7 @@ class MagnetometerSensorCollector(
         measurement: MagnetometerSensorMeasurement,
         event: SensorEvent?
     ): Boolean {
-        return MagnetometerSensorMeasurementConverter.convert(event, measurement)
+        return MagnetometerSensorEventMeasurementConverter.convert(event, measurement)
     }
 
     /**
@@ -88,6 +95,6 @@ class MagnetometerSensorCollector(
         }
 
         val sensorAccuracy = SensorAccuracy.from(accuracy)
-        accuracyChangedListener?.onAccuracyChanged(this, sensorAccuracy)
+        notifyAccuracyChanged(sensorAccuracy)
     }
 }

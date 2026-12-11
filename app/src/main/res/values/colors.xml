@@ -7,4 +7,6 @@
     <color name="teal_700">#FF018786</color>
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
+    <!-- Background of the 6DoF screen: the clear colour of PoseSceneRenderer (0.07, 0.08, 0.10) -->
+    <color name="pose_scene_background">#FF12141A</color>
 </resources>

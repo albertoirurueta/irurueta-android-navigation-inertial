@@ -1,0 +1,387 @@
+= Sample app
+:stem: latexmath
+
+NOTE: This documentation was generated with the assistance of AI. Please report any inaccuracies.
+
+The `app/` module (application id `com.irurueta.android.navigation.inertial.app`, `minSdk` 26) is a demo
+application that runs the library's attitude and pose estimators on a real device. It is how the 3DoF and 6DoF results
+are judged by eye, so it must not add errors of its own to the ones of the library. It is not published; build and
+install it from source:
+
+[source,bash]
+----
+./gradlew :app:installDebug
+----
+
+== Screens
+
+`MainActivity` shows four buttons, one per screen. Every screen is started without `Intent` extras: its options are
+chosen on the screen itself.
+
+[cols="2,4",options="header"]
+|===
+|Screen
+|What it shows
+
+|`AttitudeActivity` (3DoF)
+|The attitude of the device as a rotating cube, with roll, pitch and yaw. A selector chooses the source: the Android
+rotation vector (`AttitudeEstimator`), `ComplementaryAttitudeEstimator` or `KalmanAbsoluteAttitudeEstimator`. With the
+last two it also shows the angle to the Android rotation vector. See
+xref:ui/screens/AttitudeActivity.adoc[Attitude screen].
+
+|`LocalPoseEstimatorActivity` (6DoF)
+|The pose from `LocalPoseEstimator` as a scene fixed in the world, with a floor grid and three cubes, or as a single
+cube; the attitude source (rotation vector, complementary or Kalman) is chosen on the screen. It shows the position,
+the velocity, whether the device is detected at rest and the position standard deviation of the drift filter, and has a
+reset button, and a *Measure* region (Start, Mark end and Clear buttons) that estimates the straight-line and the horizontal
+distance and the path length between two points with their margin (`distanceSettings = DistanceSettings()`, see
+xref:distance-estimation.adoc[Distance and path length]). It works indoors and without the location permission (relative pose only), and restarts with the location
+when one arrives. See xref:ui/screens/LocalPoseEstimatorActivity.adoc[Pose estimator screen] and
+xref:pose-estimators.adoc[Pose estimators].
+
+|`SensorRecorderActivity`
+|Records the raw sensor streams, including the Android rotation vector, to a CSV file that the library tests replay; it
+is the data source of the xref:complementary-attitude.adoc#device-validation[device validation procedure]. See
+xref:ui/screens/SensorRecorderScreen.adoc[Sensor recorder screen].
+
+|`CalibrationExperimentActivity`
+|Runs a static interval calibrator and compares, on the same motion, Android calibrated sensors, the Android bias and
+the library calibration. See xref:ui/screens/CalibrationExperimentScreen.adoc[Calibration experiment screen] and
+xref:calibration-experiment.adoc[Calibration experiment].
+|===
+
+The app used to have one screen per estimator configuration (36 launcher buttons). The leveling, geomagnetic, relative
+gyroscope and per-estimator attitude screens were removed from the app only: `LevelingEstimator`,
+`GeomagneticAttitudeEstimator` and `RelativeGyroscopeAttitudeEstimator` remain in the library. The single attitude
+screen no longer shows the gyroscope and accelerometer biases or the covariance of the Kalman estimator.
+
+Both estimator screens have a *Use magnetometer* switch (`SampleOptions`, preference `use_magnetometer`, shared by the
+two screens and persisted). With it off, the estimator never requests the magnetometer: the rotation-vector source uses
+the game rotation vector, the complementary source `TILT_ONLY` and the Kalman source `useMagnetometer = false` (see
+xref:pose-estimators.adoc#without-magnetometer[Pose estimators, without magnetometer]). The attitude screen then
+compares against the game rotation vector instead of the (magnetometer-based) rotation vector. Both headings then have
+unrelated arbitrary origins, so the field shows only the tilt difference (the angle between both gravity directions,
+`AttitudeDiagnostics.tiltAngleBetweenRadians`) and is labelled *Tilt difference to game rotation vector*; it is still a
+distance to Android, not an error, and it does not show heading drift. The heading is relative to the start and drifts; the comparison on a
+phone is the xref:pose-estimators.adoc#device-experiment[device experiment], which is not measured yet. The pose screen shows the
+state of the switch in a status line and hides latitude, longitude and height while it is off, since the estimator then
+has no absolute frame.
+
+Both estimator screens have a *Use stored calibration* switch. It is visible only when the calibration experiment
+screen has saved a `CalibrationResult` (`CalibrationResultStore`, private storage of the app); when on, the result is
+set on the estimator's `calibration` property before it starts (see
+xref:calibration-application.adoc[Applying a calibration]). A result solved with other sensor types than the ones the
+estimator uses is rejected, and the switch goes back to off. In the attitude screen the switch is disabled for the
+rotation-vector source, because `AttitudeEstimator` has no `calibration` property: Android computes that attitude from
+its own sensor compensation.
+
+[#edge-to-edge]
+== Edge-to-edge and system bars
+
+The app targets SDK 37. On Android 15 (API 35) and later the system therefore draws every window edge to edge, behind
+the status bar and the navigation bar, and the opt-out attribute (`windowOptOutEdgeToEdgeEnforcement`) is ignored since
+target SDK 36. Before issue #49 no screen handled window insets, so the title bar covered the top of every screen (on the
+launcher it hid almost all of the first button) and the navigation bar covered the controls at the bottom.
+
+The theme has no action bar (`Theme.MaterialComponents.DayNight.NoActionBar`): the app name is not repeated on every
+screen, and the Compose screens show their own title. The attitude and pose screens are immersive:
+`SystemBarInsets.hideSystemBars(activity)` hides the status and navigation bars with
+`WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE`, so a swipe from an edge shows them for a moment,
+over the content, and they hide again by themselves. The launcher, the sensor recorder and the calibration experiment
+keep the system bars visible.
+
+`SystemBarInsets.apply(activity)` is called right after `setContentView` in the `onCreate` of all five activities
+(`MainActivity`, `AttitudeActivity`, `LocalPoseEstimatorActivity`, `SensorRecorderActivity`,
+`CalibrationExperimentActivity`). It sets a `ViewCompat.setOnApplyWindowInsetsListener` on `android.R.id.content` that:
+
+. takes the union of the system-bar, display-cutout and keyboard (IME) insets,
+  `WindowInsetsCompat.Type.systemBars() or displayCutout() or ime()`;
+. pads the content view by them, so the top padding is the status bar and the bottom padding is the navigation bar, or
+  the keyboard when it is shown (which keeps the file-name field of the sensor recorder visible). On the immersive
+  screens the hidden bars report zero insets, so only a display cutout is avoided, and the transient bars shown by a
+  swipe do not change the insets, so the content does not jump;
+. returns `WindowInsetsCompat.CONSUMED`, so no child applies the insets a second time.
+
+It then calls `ViewCompat.requestApplyInsets` so the padding is applied at once, and every later dispatch (rotation,
+keyboard shown or hidden) replaces it.
+
+* Below API 35 the decor view already fits the system windows, the dispatched insets are zero and the padding stays
+  zero: nothing changes on those devices.
+* The OpenGL views of the attitude and pose screens fill the screen while the bars are hidden and stop at a cutout. Their
+  cameras are built from the actual view size (`PoseCamera.fromView(width, height)` on the pose screen, the camera
+  created on `onSurfaceChanged` on the attitude screen), so the smaller view is not
+  distorted: the intrinsic matrix stem:[K] follows the view, not the screen.
+* The Compose screens (sensor recorder, calibration experiment) are hosted in a `ComposeView` set as the content view,
+  so the same padding applies to them; they do not use `windowInsetsPadding` themselves.
+
+The padding is checked by Robolectric tests that dispatch synthetic insets (`SystemBarInsetsTest` and the
+`*ActivityTest` classes), which also check that the theme has no action bar and that only the two 3D screens hide the
+system bars. The launcher check of `ScreensSmokeTest` asserts on a device that the first button is completely displayed
+below the status bar; that instrumented test has been compiled but not run.
+
+*Light and dark theme on the pose screen.* Both pose renderers draw on a dark background in either theme: the scene
+clears to `PoseSceneRenderer.CLEAR_COLOR` (0.07, 0.08, 0.10), the single-cube `CubeTextureView` is given the same colour
+(`clearColor = PoseSceneRenderer.CLEAR_COLOR_ARGB`, its default is transparent), and the screen uses
+`Theme.Iruruetaandroidnavigationinertial.Pose`, whose window background is that colour, so it is dark before the first
+frame. The overlay of `activity_local_pose_estimator.xml` uses `ThemeOverlay.MaterialComponents.Dark`, so its text and
+controls are white in both themes. Before this, in the light theme the text was black on the dark scene. The attitude
+screen keeps the cube over the window background, which follows the theme together with its text.
+
+[#pose-to-view]
+== From the pose to the view of the scene
+
+=== Frames
+
+[cols="1,4",options="header"]
+|===
+|Frame
+|Axes
+
+|Start (world)
+|The frame in which `LocalPoseEstimator` reports the pose: ENU-style axes with z up, in meters, with the origin at the
+start position. The scene is defined in this frame, so the floor grid is horizontal.
+
+|Device
+|The Android sensor frame: x to the right of the screen, y to its top, z out of the screen towards the user, for the
+natural orientation of the display.
+
+|Eye
+|The OpenGL camera frame: x right, y up, looking along -z.
+|===
+
+With the display in its natural orientation the device axes are the eye axes: what is in front of a user who holds the
+phone lies on the device -z axis (behind the screen), which is where the OpenGL camera looks, and the right and top of
+the screen are the right and top of the picture. So no fixed axis swap is needed; only the rotation of the display
+content has to be compensated.
+
+=== View matrix
+
+The pose is the transformation stem:[T] that maps device coordinates into the start frame, with rotation stem:[R] and
+translation stem:[t] (the position of the device):
+
+[stem]
+++++
+p_{start} = R \, p_{device} + t
+++++
+
+The OpenGL view matrix maps the other way, from the scene to the eye, so it is the inverse of the pose followed by the
+display compensation (`PoseViewTransform.viewMatrix`):
+
+[stem]
+++++
+V = D(\rho) \, T^{-1} =
+\begin{bmatrix} D(\rho) R^T & -D(\rho) R^T t \\ 0 & 1 \end{bmatrix},
+\qquad
+D(\rho) = R_z(-\rho) =
+\begin{bmatrix} \cos\rho & \sin\rho & 0 \\ -\sin\rho & \cos\rho & 0 \\ 0 & 0 & 1 \end{bmatrix}
+++++
+
+stem:[\rho] is the counter-clockwise rotation of the display content from its natural orientation (0, 90, 180 or 270
+degrees, `Display.getRotation()`). When the content is rotated by stem:[\rho] the screen axes are the device axes
+rotated by stem:[\rho] about z, so coordinates are rotated by stem:[-\rho] about the eye z axis. A point fixed in the
+scene, stem:[p], is drawn at stem:[V p], which changes with the pose exactly so that the point seems to stay where it is
+while the device rotates and translates.
+
+Before this change the screen inverted the pose and then the camera helper inverted the rotation again, and it placed
+the cube with the wrong sign, so the cube was not in front of the user and did not stay fixed.
+
+=== Anchors
+
+The first pose notified after each start, stem:[T_0], fixes the scene once (`LocalPoseEstimatorActivity.computeCubeCenters`,
+`PoseViewTransform.pointInFront`):
+
+* the main cube is at stem:[T_0 \, (0, 0, -d)^T] with stem:[d = 2] m, that is 2 m in front of the back of the device, so
+  it starts at the centre of the view;
+* two more cubes are 1 m to each side of it, at the same height, along the horizontal direction perpendicular to the
+  viewing direction;
+* the floor grid (±10 m, a line every 0.5 m) is 1.2 m below the start position.
+
+The cubes are 0.25 m wide in both render modes (the cube of `irurueta-android-gl-cube` spans -1 to 1 before its size
+factor is applied, so the cube view is given half that width). The projection has a vertical field of view of 60º, a near plane at 0.05 m and a far plane at
+100 m (`SceneGeometry`), so a cube at 2 m is well inside the picture and is not clipped when the device approaches it.
+
+Later poses only change stem:[V]. This is the same camera as rendering objects expressed in the first device frame with
+the relative pose stem:[T_0^{-1} T] (`PoseViewTransform.relativePose`).
+
+=== Two renderers, one conversion
+
+The scene region has two renderers, chosen on the screen, both driven by the same stem:[V]:
+
+* *Scene* (default): `PoseSceneView` with `PoseSceneRenderer`, which draw the floor grid and the three cubes with
+  stem:[MVP = P \, V \, M] in OpenGL ES 2.0. The view is a `GLTextureView` of `irurueta-android-glutils` (the base
+  class of `CubeTextureView`), so it is composed in the view hierarchy like any other view: views can be placed above
+  or below it and it can be made translucent, which a `GLSurfaceView` (a separate window layer) does not allow
+  together. The renderer takes the pinhole camera of `PoseCamera` and lets the `CameraConverter` of
+  `irurueta-android-glutils` derive stem:[P \, V] from it, on the GL thread.
+* *Cube*: `CubeTextureView` from `irurueta-android-gl-cube`, which draws only the main cube. It takes the same pinhole
+  camera and a cube position.
+
+Both renderers therefore share one camera path, in the conventions of the two libraries (`PoseCamera`):
+
+** `CameraToOpenGlHelper.computeModelViewMatrix` (`irurueta-android-glutils` 1.2.0), for a camera with rotation
+   stem:[R_c] and centre stem:[C], returns the camera-to-world pose, not the world-to-camera matrix:
++
+[stem]
+++++
+M = \begin{bmatrix} R_c^T & C \\ 0 & 1 \end{bmatrix}
+++++
++
+This is a convention, not a bug: any view matrix can be reached. Making stem:[M = V] gives
++
+[stem]
+++++
+R_c = R \, R_z(\rho), \qquad C = -R_c^T \, t
+++++
++
+which is what `PoseCamera.createCamera` passes. Neither value is the physical rotation or centre of the device; they
+are the ones that make the helper return stem:[V]. The intrinsic parameters have square pixels, the principal point at
+the centre of the view and the focal length stem:[f = (h/2) / \tan(fov_y / 2)] in pixels for a view stem:[h] pixels
+high, so both renderers have the same field of view.
+** `CubeRenderer` builds its model matrix by translating by *minus* `cubePosition`, so the cube is drawn at
+   stem:[V \, (-cubePosition)]. To draw it at an anchor stem:[a], `PoseCamera.cubePosition` returns stem:[-a].
+
+Unit tests check both paths against known poses: a point placed with `pointInFront` maps to stem:[(0, 0, -d)] in eye
+coordinates, moving the device to its right moves a fixed point to the left of the picture, and the matrix returned by
+the helper for the camera of `PoseCamera` equals `PoseViewTransform.viewMatrix` for random poses and the four
+display rotations.
+
+=== Orientation lock
+
+The pose screen is locked to the orientation it was opened in (`android:screenOrientation="locked"`). Rotating the
+device therefore does not recreate the activity, which would restart the estimator and reset the pose, and
+stem:[\rho] is read once when the screen is resumed. The attitude screen is not locked and reads stem:[\rho] on every
+update.
+
+== Threading
+
+Estimator listeners run on the sensor collector thread, the views are updated on the main thread and OpenGL draws on its
+own thread. Data crosses each boundary as an object that nobody modifies afterwards:
+
+. On the collector thread the activity copies the notified pose or attitude (the estimator reuses its instance).
+. The copy goes to the main thread through `UiThreadCoalescer`, which keeps only the latest update because sensors run
+  faster than the display.
+. On the main thread each update builds a new object for the renderer and hands it over with a single reference
+  assignment: a `PoseSceneState` (a new pinhole camera, cube centres and floor height, not touched by its creator
+  after construction) that `PoseSceneRenderer` keeps in an `AtomicReference` and reads once per frame, converting its
+  camera inside the frame that draws it; a new `PinholeCamera` for the cube
+  renderer; or, in the attitude screen, a new `Quaternion` assigned to `CubeTextureView.cubeRotation` as the last step.
+
+So a frame is drawn with the old object or with the new one, never with a partially updated rotation. The former
+attitude screens gave the renderer one quaternion and then modified it in several steps while OpenGL was reading it.
+
+== Text rate and diagnostics
+
+The scene follows every coalesced update, but text is refreshed about 10 times per second: a `RateLimiter` of 100 ms,
+driven by the sensor timestamps on the collector thread, decides when the values of the text fields are computed, and
+the main thread shows them on its next update. Text set at the display rate is unreadable and costs layout work.
+
+[cols="2,1,2,3",options="header"]
+|===
+|Value
+|Unit
+|Screen
+|Source
+
+|Roll, pitch, yaw
+|degrees
+|both
+|Euler angles of the attitude, NED convention.
+
+|Heading accuracy
+|degrees
+|attitude (rotation vector)
+|Reported by Android with the rotation vector, when available. Its confidence level is not documented by Android.
+
+|Attitude margin (95%)
+|degrees
+|attitude (Kalman), pose (Kalman)
+|Roll, pitch and yaw margins of the Kalman attitude (`errorMarginFactor` times the standard deviation). On the pose screen the rotation-vector source shows the heading accuracy instead.
+
+|Position margin (95%) and horizontal ellipse
+|m
+|pose
+|North, east and down margins and the semi-axes of the horizontal error ellipse (chi-square factor of 2 degrees of freedom), formatted by `UncertaintyReadout`. See xref:uncertainty.adoc[Uncertainty of attitude and position].
+
+|Angle to rotation vector
+|degrees
+|attitude (complementary, Kalman)
+|`AttitudeDiagnostics.angleBetweenRadians`: stem:[2 \arccos(\lvert q \cdot q_{ref} \rvert)] on the normalised
+quaternions, between the shown attitude and the one of a second `AttitudeEstimator` that runs as a reference. Android's
+attitude is not ground truth: the angle is the distance to Android, not an error.
+
+|Sample rate
+|Hz
+|both
+|`SampleRateMeter`: notifications of the estimator counted over the last complete second of sensor timestamps. The pose
+screen asks for `SensorDelay.FASTEST` and the attitude screen for `SensorDelay.GAME`; the value is what the device
+actually delivers.
+
+|x, y, z
+|m
+|pose
+|Translation of the pose: displacement from the start in the start frame.
+
+|Velocity and speed
+|m/s
+|pose
+|`LocalPoseEstimator.getVelocity` in the start frame, and its Euclidean norm.
+
+|Stationary
+|yes / no
+|pose
+|`LocalPoseEstimator.isStationary`: whether zero-velocity updates are being applied.
+
+|Position standard deviation
+|m
+|pose
+|`LocalPoseEstimator.positionStandardDeviation`, the filter's own estimate.
+
+|Time since reset
+|s
+|pose
+|Timestamp of the shown pose minus the timestamp of the first pose of the current estimator.
+
+|Latitude, longitude, height
+|degrees, degrees, m
+|pose (with a location and the magnetometer)
+|`LocalPoseEstimator.getNedFrame`.
+|===
+
+The *Reset pose* button, a change of the attitude source and the calibration switch restart the estimator, which starts
+the pose, the anchors, the sample rate and the time since reset again. Changing the renderer does not.
+
+== Permissions
+
+The app manifest declares the permissions it uses instead of relying on the merge of the library manifest: fine and
+coarse location (optional; only the pose screen uses a location, to show the absolute position) and
+`HIGH_SAMPLING_RATE_SENSORS` (sensors are read above 200 Hz).
+
+== Tests
+
+The helpers (`PoseViewTransform`, `SceneGeometry`, `PoseCamera`, `RateLimiter`, `SampleRateMeter`,
+`AttitudeDiagnostics`) are pure and have JVM unit tests; the screens have Robolectric tests that feed poses and
+attitudes without sensors. `app/src/androidTest` has one instrumented smoke test per screen (`ScreensSmokeTest`: launch,
+check a key view, resume, close), run with a device or emulator connected:
+
+[source,bash]
+----
+./gradlew :app:connectedDebugAndroidTest
+----
+
+== Limits
+
+* Nothing in the app has been validated on a device. The instrumented smoke tests need a device; they have been compiled
+  but not run.
+* The floor is drawn 1.2 m below the start position. That height is assumed, not measured, so the grid does not match
+  the real floor.
+* The scene shows the estimated pose with its drift (see xref:pose-estimators.adoc[Pose estimators]): the cubes stay in
+  place only as well as the position is estimated.
+* OpenGL surfaces are not rendered in the JVM tests, so what is unit-tested is the matrices handed to the renderers,
+  not the pixels.
+* The *Measure* region has not been compared with a tape measure on a device: the distance and its margin are simulation
+  figures (xref:distance-estimation.adoc[Distance and path length]), and the margin is only honest while the device stands
+  still at both points.
+* The Android rotation vector used as the reference of the attitude screen is itself an estimate.
+
+The sources in `app/src/main/java/com/irurueta/android/navigation/inertial/` are a reference for wiring an estimator,
+its listeners and the location lookup in a real `Activity`. See also xref:ui/index.adoc[User interface].

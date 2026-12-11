@@ -1,0 +1,557 @@
+/*
+ * Copyright (C) 2026 Alberto Irurueta Carro (alberto@irurueta.com)
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *         http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.irurueta.android.navigation.inertial.processors.pose
+
+import com.irurueta.android.navigation.inertial.calibration.noise.AccelerometerNoiseEstimator
+import com.irurueta.android.navigation.inertial.calibration.noise.AccumulatedTriadEstimator
+import com.irurueta.android.navigation.inertial.calibration.noise.GyroscopeNoiseEstimator
+import kotlin.math.sqrt
+
+/**
+ * Tuning of the 15-state error-state Kalman filter that bounds the drift of the 6DoF pose.
+ *
+ * The filter carries the errors `δψ` (attitude), `δv` (velocity), `δp` (position), `b_a`
+ * (accelerometer bias) and `b_g` (gyroscope bias), three components each, in the order of Groves
+ * eq. 15.29. This class only holds numbers: it says how much the filter trusts the inertial sensors
+ * (system noise), how uncertain the state is when the filter starts (initial covariance) and how
+ * much it trusts the zero updates applied while the device is detected as stationary (measurement
+ * noise). It has no dependency on the filter itself.
+ *
+ * **System noise.** On each propagation of duration `τ` the filter adds
+ *
+ * `Q = diag(S_rg I3, S_ra I3, 0, S_bad I3, S_bgd I3) τ` (Groves eq. 14.82, valid for `τ ≤ 0.2 s`)
+ *
+ * to the error covariance, where the four power spectral densities (PSD) are
+ * [gyroscopeNoisePsd] (`S_rg`), [accelerometerNoisePsd] (`S_ra`), [accelerometerBiasPsd]
+ * (`S_bad`) and [gyroscopeBiasPsd] (`S_bgd`). All gyroscope axes and all accelerometer axes are
+ * assumed to have the same noise. The white-noise PSDs follow from the standard deviation `σ` of
+ * the noise of one sample and the interval `τ_i` between samples:
+ *
+ * `S_ra = σ_ra² τ_i`, `S_rg = σ_rg² τ_i` (Groves eq. 14.83)
+ *
+ * which is what the factories of the companion object compute from measured noise. The bias
+ * variation PSDs follow from the standard deviation of the bias change `σ_bd` over a time
+ * `τ_bd`:
+ *
+ * `S_bad = σ_bad² / τ_bad`, `S_bgd = σ_bgd² / τ_bgd` (Groves eq. 14.84)
+ *
+ * A larger PSD makes the covariance grow faster between updates, so the filter relies more on the
+ * zero updates and less on the integrated inertial solution. A PSD that is too small makes the
+ * filter overconfident: it stops correcting and may diverge. The values must overbound the real
+ * errors, including the ones that are not modelled as states (scale factor, cross-coupling,
+ * vibration), which Groves §14.2.6 recommends covering by enlarging the white noise.
+ *
+ * **Initial covariance.** The initial covariance is diagonal, with the square of each initial
+ * standard deviation repeated on the three axes of its block. These values set how fast each state
+ * is corrected by the first updates: a large initial bias uncertainty lets the first zero-velocity
+ * updates move the biases quickly; a small one freezes them near their initial value (zero).
+ *
+ * **Zero updates.** While the stationarity detector reports that the device is at rest, the filter
+ * receives a zero-velocity update (ZVU, Groves eq. 15.31 and 15.33) with a measurement noise
+ * covariance `R = σ_zv² I3`. Groves §15.3.2 requires `σ_zv` to reflect the residual motion that the
+ * detector lets through, so it is not constant here: it goes from
+ * [minZeroVelocityNoiseStandardDeviation] when the detector is fully confident to
+ * [maxZeroVelocityNoiseStandardDeviation] when its confidence is zero (see
+ * [zeroVelocityNoiseStandardDeviation]). One more update exists and is disabled by default: the
+ * zero position-displacement update (eq. 15.26 and 15.30), which holds the position the device
+ * had when the rest began ([zeroPositionDisplacementUpdateEnabled]).
+ *
+ * A zero-angular-rate update (Groves eq. 15.35 and 15.36) is not implemented. It observes the
+ * bias of the gyroscope, whereas the gyroscope-bias state of this filter is the drift rate of the
+ * attitude that is injected into the pose processor. Both are the same only for an attitude that
+ * is the plain integration of the gyroscope: there the update changed the simulated drift by less
+ * than a millimetre, and with a fused attitude it increased the error after a move (4 to 5 cm
+ * instead of 0.5 to 4 cm, measured before the heading became a consider state).
+ *
+ * **Defaults.** The default values are orders of magnitude for a consumer-grade phone IMU, chosen
+ * to overbound rather than to match a specific device. None of them has been validated on a
+ * device; they are a starting point for tuning. Prefer measured noise through
+ * [fromNoiseEstimators] when a noise estimation at rest is available.
+ *
+ * Reference: P. D. Groves, *Principles of GNSS, Inertial, and Multisensor Integrated Navigation
+ * Systems*, 2nd ed., sections 14.2.6 (system noise, eq. 14.80 to 14.84), 15.2.2 (zero
+ * position-displacement, eq. 15.26 to 15.30) and 15.3 (zero updates, eq. 15.31 to 15.33).
+ *
+ * @property gyroscopeNoisePsd PSD of the gyroscope white noise `S_rg`, in rad²/s (equivalently
+ * (rad/s)²/Hz). It drives the growth of the attitude error variance: `S_rg τ` per propagation,
+ * which is the square of the angle random walk. Increase it for a noisy gyroscope or under
+ * vibration. Default [DEFAULT_GYROSCOPE_NOISE_PSD].
+ * @property accelerometerNoisePsd PSD of the accelerometer white noise `S_ra`, in m²/s³
+ * (equivalently (m/s²)²/Hz). It drives the growth of the velocity error variance: `S_ra τ` per
+ * propagation, the square of the velocity random walk. Increase it for a noisy accelerometer,
+ * under vibration or for a hand-held device. Default [DEFAULT_ACCELEROMETER_NOISE_PSD].
+ * @property accelerometerBiasPsd PSD of the accelerometer bias variation `S_bad`, in m²/s⁵
+ * (equivalently (m/s²)²/s). It lets the estimated accelerometer bias change with time; zero
+ * models a constant bias, which the filter stops correcting once its variance has collapsed.
+ * Default [DEFAULT_ACCELEROMETER_BIAS_PSD].
+ * @property gyroscopeBiasPsd PSD of the gyroscope bias variation `S_bgd`, in rad²/s³
+ * (equivalently (rad/s)²/s). It lets the estimated gyroscope bias change with time; zero models a
+ * constant bias. Default [DEFAULT_GYROSCOPE_BIAS_PSD].
+ * @property initialAttitudeStandardDeviation initial standard deviation of each component of the
+ * attitude error `δψ`, in rad. It is the expected error of the attitude injected into the pose
+ * processor when the filter starts. Default [DEFAULT_INITIAL_ATTITUDE_STANDARD_DEVIATION].
+ * @property initialVelocityStandardDeviation initial standard deviation of each component of the
+ * velocity error `δv`, in m/s. The velocity starts at zero, so this is how fast the device may
+ * actually be moving when the filter starts. Default
+ * [DEFAULT_INITIAL_VELOCITY_STANDARD_DEVIATION].
+ * @property initialPositionStandardDeviation initial standard deviation of each component of the
+ * position error `δp`, in m. The pose is relative to the start position, which is the origin by
+ * definition, so this is small. Default [DEFAULT_INITIAL_POSITION_STANDARD_DEVIATION].
+ * @property initialAccelerometerBiasStandardDeviation initial standard deviation of each component
+ * of the accelerometer bias `b_a`, in m/s². It must cover the residual bias left after the factory
+ * calibration. Default [DEFAULT_INITIAL_ACCELEROMETER_BIAS_STANDARD_DEVIATION].
+ * @property initialGyroscopeBiasStandardDeviation initial standard deviation of each component of
+ * the gyroscope bias `b_g`, in rad/s. It must cover the bias of the gyroscope stream that is
+ * used: larger for an uncalibrated sensor than for one Android already compensates. Default
+ * [DEFAULT_INITIAL_GYROSCOPE_BIAS_STANDARD_DEVIATION].
+ * @property minZeroVelocityNoiseStandardDeviation standard deviation per axis of the zero-velocity
+ * measurement noise when the stationarity detector is fully confident (confidence 1), in m/s. It
+ * is the residual velocity of a device that is really at rest (for example lying on a table). A
+ * smaller value pulls the velocity to zero harder and transfers more of the correction to
+ * position, attitude and biases. Default [DEFAULT_MIN_ZERO_VELOCITY_NOISE_STANDARD_DEVIATION].
+ * @property maxZeroVelocityNoiseStandardDeviation standard deviation per axis of the zero-velocity
+ * measurement noise when the confidence of the stationarity detector is zero, in m/s. It is the
+ * largest residual velocity the detector may accept as stationary (for example a hand-held device
+ * that is nearly still). Default [DEFAULT_MAX_ZERO_VELOCITY_NOISE_STANDARD_DEVIATION].
+ * @property zeroPositionDisplacementNoiseStandardDeviation standard deviation per axis of the zero
+ * position-displacement measurement noise, in m. It is how far the device may really move from
+ * the position held at the start of a rest. Only used when
+ * [zeroPositionDisplacementUpdateEnabled] is true. Default
+ * [DEFAULT_ZERO_POSITION_DISPLACEMENT_NOISE_STANDARD_DEVIATION].
+ * @property zeroUpdateReferenceInterval sample interval `τ_ref` at which the three measurement
+ * noise standard deviations above apply, in seconds. Consecutive samples of a rest are not
+ * independent measurements, so the noise of each update is scaled with the sample interval `τ`
+ * as `R = σ² τ_ref / τ` ([zeroUpdateNoiseScale]): the information the updates add per second is
+ * then the same at any sensor rate. Must be positive. Default
+ * [DEFAULT_ZERO_UPDATE_REFERENCE_INTERVAL].
+ * @property zeroPositionDisplacementUpdateEnabled true to apply zero position-displacement updates
+ * while stationary, in addition to the zero-velocity updates. Groves §15.3.2 suggests it for
+ * extended stationary periods. Off by default. In simulation (rest for 60 s and a 0.5 m move
+ * followed by a rest, consumer-grade sensor errors) it left the drift at rest within a few
+ * millimetres of the one without it (final 4 to 5 mm with every attitude source, instead of 1 to
+ * 13 mm) and reduced the error after the move from 1.1–3.3 cm to 0.7–1.4 cm with a Kalman attitude; it
+ * has not been tried on a device. A rest that is detected by mistake while the device moves
+ * slowly pulls the position back to where that rest began.
+ * @throws IllegalArgumentException if any PSD or initial standard deviation is negative or not
+ * finite, if any measurement noise standard deviation is not strictly positive or not finite, if
+ * [minZeroVelocityNoiseStandardDeviation] is greater than
+ * [maxZeroVelocityNoiseStandardDeviation].
+ * @see PoseErrorStateKalmanFilter
+ * @see LocalPoseProcessor
+ * @see "Pose error-state Kalman filter" page (pose-error-state-filter.adoc, section "Parameters and
+ * their effect") of the documentation site.
+ * @see "Stationarity detection and zero updates" page (stationarity-zero-updates.adoc, section
+ * "Zero updates") of the documentation site.
+ */
+data class PoseFilterSettings(
+    val gyroscopeNoisePsd: Double = DEFAULT_GYROSCOPE_NOISE_PSD,
+    val accelerometerNoisePsd: Double = DEFAULT_ACCELEROMETER_NOISE_PSD,
+    val accelerometerBiasPsd: Double = DEFAULT_ACCELEROMETER_BIAS_PSD,
+    val gyroscopeBiasPsd: Double = DEFAULT_GYROSCOPE_BIAS_PSD,
+    val initialAttitudeStandardDeviation: Double = DEFAULT_INITIAL_ATTITUDE_STANDARD_DEVIATION,
+    val initialVelocityStandardDeviation: Double = DEFAULT_INITIAL_VELOCITY_STANDARD_DEVIATION,
+    val initialPositionStandardDeviation: Double = DEFAULT_INITIAL_POSITION_STANDARD_DEVIATION,
+    val initialAccelerometerBiasStandardDeviation: Double =
+        DEFAULT_INITIAL_ACCELEROMETER_BIAS_STANDARD_DEVIATION,
+    val initialGyroscopeBiasStandardDeviation: Double =
+        DEFAULT_INITIAL_GYROSCOPE_BIAS_STANDARD_DEVIATION,
+    val minZeroVelocityNoiseStandardDeviation: Double =
+        DEFAULT_MIN_ZERO_VELOCITY_NOISE_STANDARD_DEVIATION,
+    val maxZeroVelocityNoiseStandardDeviation: Double =
+        DEFAULT_MAX_ZERO_VELOCITY_NOISE_STANDARD_DEVIATION,
+    val zeroPositionDisplacementNoiseStandardDeviation: Double =
+        DEFAULT_ZERO_POSITION_DISPLACEMENT_NOISE_STANDARD_DEVIATION,
+    val zeroPositionDisplacementUpdateEnabled: Boolean = false,
+    val zeroUpdateReferenceInterval: Double = DEFAULT_ZERO_UPDATE_REFERENCE_INTERVAL
+) {
+    init {
+        requireNonNegative(gyroscopeNoisePsd, "gyroscopeNoisePsd")
+        requireNonNegative(accelerometerNoisePsd, "accelerometerNoisePsd")
+        requireNonNegative(accelerometerBiasPsd, "accelerometerBiasPsd")
+        requireNonNegative(gyroscopeBiasPsd, "gyroscopeBiasPsd")
+        requireNonNegative(initialAttitudeStandardDeviation, "initialAttitudeStandardDeviation")
+        requireNonNegative(initialVelocityStandardDeviation, "initialVelocityStandardDeviation")
+        requireNonNegative(initialPositionStandardDeviation, "initialPositionStandardDeviation")
+        requireNonNegative(
+            initialAccelerometerBiasStandardDeviation,
+            "initialAccelerometerBiasStandardDeviation"
+        )
+        requireNonNegative(
+            initialGyroscopeBiasStandardDeviation,
+            "initialGyroscopeBiasStandardDeviation"
+        )
+        requirePositive(
+            minZeroVelocityNoiseStandardDeviation,
+            "minZeroVelocityNoiseStandardDeviation"
+        )
+        requirePositive(
+            maxZeroVelocityNoiseStandardDeviation,
+            "maxZeroVelocityNoiseStandardDeviation"
+        )
+        requirePositive(
+            zeroPositionDisplacementNoiseStandardDeviation,
+            "zeroPositionDisplacementNoiseStandardDeviation"
+        )
+        requirePositive(zeroUpdateReferenceInterval, "zeroUpdateReferenceInterval")
+        require(minZeroVelocityNoiseStandardDeviation <= maxZeroVelocityNoiseStandardDeviation) {
+            "minZeroVelocityNoiseStandardDeviation ($minZeroVelocityNoiseStandardDeviation) " +
+                    "must not be greater than maxZeroVelocityNoiseStandardDeviation " +
+                    "($maxZeroVelocityNoiseStandardDeviation)"
+        }
+    }
+
+    /**
+     * Standard deviation per axis of the zero-velocity measurement noise for a given confidence of
+     * the stationarity detector, in m/s.
+     *
+     * Groves §15.3.2 ties the measurement noise of a zero-velocity update to the residual motion
+     * that the stationarity detector accepts. The detector reports a confidence `c` in `[0, 1]`
+     * (1 when every test quantity is far below its threshold, 0 at the threshold), and the noise
+     * is interpolated linearly between the two bounds:
+     *
+     * `σ_zv(c) = σ_max − (σ_max − σ_min) c`
+     *
+     * so `σ_zv(1)` is [minZeroVelocityNoiseStandardDeviation] and `σ_zv(0)` is
+     * [maxZeroVelocityNoiseStandardDeviation]. The measurement noise covariance of the update is
+     * `R = (σ_zv k)² I3`, with `k` the factor of [zeroUpdateNoiseScale] for the sample interval.
+     * A confidence outside `[0, 1]` is clamped; a NaN confidence is treated as no
+     * confidence and gives the maximum.
+     *
+     * @param confidence confidence of the stationarity detector, unitless, nominally in `[0, 1]`.
+     * @return standard deviation of the zero-velocity measurement noise, in m/s, between
+     * [minZeroVelocityNoiseStandardDeviation] and [maxZeroVelocityNoiseStandardDeviation].
+     */
+    fun zeroVelocityNoiseStandardDeviation(confidence: Double): Double {
+        if (confidence.isNaN()) {
+            return maxZeroVelocityNoiseStandardDeviation
+        }
+        val c = confidence.coerceIn(0.0, 1.0)
+        return maxZeroVelocityNoiseStandardDeviation -
+                (maxZeroVelocityNoiseStandardDeviation - minZeroVelocityNoiseStandardDeviation) * c
+    }
+
+    /**
+     * Factor that multiplies a zero-update noise standard deviation for a given sample interval:
+     * `k = sqrt(τ_ref / τ)`, so that `R = σ² τ_ref / τ`.
+     *
+     * A zero update is applied on every sample of a rest. With a fixed `R` a sensor at 500 Hz
+     * would weigh the same second of rest ten times more than one at 50 Hz, and the covariance
+     * would shrink as if those samples were independent. Scaling `R` with `1 / τ` treats the
+     * residual motion as a white noise of constant power spectral density `σ² τ_ref`, as the
+     * system noise is, so the correction per second does not depend on the rate. At the reference
+     * interval the factor is 1.
+     *
+     * @param timeInterval sample interval `τ` in seconds.
+     * @return the factor `k`, unitless; 1 when [timeInterval] is not finite and positive.
+     */
+    fun zeroUpdateNoiseScale(timeInterval: Double): Double =
+        if (timeInterval.isFinite() && timeInterval > 0.0) {
+            sqrt(zeroUpdateReferenceInterval / timeInterval)
+        } else {
+            1.0
+        }
+
+    /**
+     * Default values of every setting, used by the primary constructor when a value is not given,
+     * and the factories that compute the white-noise PSDs from measured noise (`S = σ² τ_i`).
+     */
+    companion object {
+        /**
+         * Default PSD of the gyroscope white noise `S_rg`: 1e-7 rad²/s.
+         *
+         * Its square root, 3.2e-4 rad/√s (0.018 °/√s, about 1.1 °/√h), is the angle random walk.
+         * By eq. 14.83 it corresponds to a noise of 4.5e-3 rad/s per sample at 200 Hz. It is the
+         * same value as the attitude Kalman filter of this library uses and is a few times larger
+         * than the noise density of a phone gyroscope at rest, to leave room for vibration and
+         * unmodelled errors.
+         */
+        const val DEFAULT_GYROSCOPE_NOISE_PSD = 1e-7
+
+        /**
+         * Default PSD of the accelerometer white noise `S_ra`: 1e-5 m²/s³.
+         *
+         * Its square root, 3.2e-3 m/s^1.5 (about 320 µg/√Hz), is the velocity random walk. By
+         * eq. 14.83 it corresponds to a noise of 0.045 m/s² per sample at 200 Hz. It is a few
+         * times larger than the noise density of a phone accelerometer at rest, to leave room for
+         * vibration and unmodelled errors.
+         */
+        const val DEFAULT_ACCELEROMETER_NOISE_PSD = 1e-5
+
+        /**
+         * Default PSD of the accelerometer bias variation `S_bad`: 1e-6 m²/s⁵.
+         *
+         * By eq. 14.84 (`S_bad = σ_bad² / τ_bad`) it corresponds to a bias that changes by
+         * 0.01 m/s² (about 1 mg) in 100 s, or 1e-3 m/s² in one second.
+         */
+        const val DEFAULT_ACCELEROMETER_BIAS_PSD = 1e-6
+
+        /**
+         * Default PSD of the gyroscope bias variation `S_bgd`: 1e-8 rad²/s³.
+         *
+         * By eq. 14.84 (`S_bgd = σ_bgd² / τ_bgd`) it corresponds to a bias that changes by
+         * 1e-3 rad/s (0.057 °/s) in 100 s, or 1e-4 rad/s in one second, which follows the thermal
+         * drift of a phone gyroscope. It is the same value as the attitude Kalman filter of this
+         * library uses.
+         */
+        const val DEFAULT_GYROSCOPE_BIAS_PSD = 1e-8
+
+        /**
+         * Default initial standard deviation of the attitude error: 0.05 rad (2.9°) per axis.
+         */
+        const val DEFAULT_INITIAL_ATTITUDE_STANDARD_DEVIATION = 0.05
+
+        /**
+         * Default initial standard deviation of the velocity error: 0.1 m/s per axis.
+         */
+        const val DEFAULT_INITIAL_VELOCITY_STANDARD_DEVIATION = 0.1
+
+        /**
+         * Default initial standard deviation of the position error: 0.01 m per axis.
+         */
+        const val DEFAULT_INITIAL_POSITION_STANDARD_DEVIATION = 0.01
+
+        /**
+         * Default initial standard deviation of the accelerometer bias: 0.1 m/s² (about 10 mg)
+         * per axis.
+         */
+        const val DEFAULT_INITIAL_ACCELEROMETER_BIAS_STANDARD_DEVIATION = 0.1
+
+        /**
+         * Default initial standard deviation of the gyroscope bias: 0.01 rad/s (0.57 °/s) per
+         * axis.
+         */
+        const val DEFAULT_INITIAL_GYROSCOPE_BIAS_STANDARD_DEVIATION = 0.01
+
+        /**
+         * Default zero-velocity measurement noise standard deviation at full confidence:
+         * 0.01 m/s per axis.
+         */
+        const val DEFAULT_MIN_ZERO_VELOCITY_NOISE_STANDARD_DEVIATION = 0.01
+
+        /**
+         * Default zero-velocity measurement noise standard deviation at zero confidence:
+         * 0.1 m/s per axis.
+         */
+        const val DEFAULT_MAX_ZERO_VELOCITY_NOISE_STANDARD_DEVIATION = 0.1
+
+        /**
+         * Default zero position-displacement measurement noise standard deviation: 0.01 m per
+         * axis.
+         */
+        const val DEFAULT_ZERO_POSITION_DISPLACEMENT_NOISE_STANDARD_DEVIATION = 0.01
+
+        /**
+         * Default sample interval at which the zero-update noise standard deviations apply:
+         * 5 ms (200 Hz), the rate the other defaults were chosen at.
+         */
+        const val DEFAULT_ZERO_UPDATE_REFERENCE_INTERVAL = 0.005
+
+        /**
+         * Number of axes of a sensor triad.
+         */
+        private const val AXES = 3
+
+        /**
+         * PSD of a white noise from the standard deviation of one sample and the interval between
+         * samples:
+         *
+         * `S = σ² τ_i` (Groves eq. 14.83)
+         *
+         * The result does not depend on the sample rate for a white noise: sampling faster gives
+         * a proportionally larger variance per sample.
+         *
+         * @param noiseStandardDeviation standard deviation `σ` of the noise of one sample, in the
+         * unit of the sensor (m/s² for the accelerometer, rad/s for the gyroscope).
+         * @param timeInterval interval `τ_i` between successive samples, in seconds.
+         * @return PSD in the squared unit of the sensor times seconds (m²/s³ for the
+         * accelerometer, rad²/s for the gyroscope).
+         * @throws IllegalArgumentException if [noiseStandardDeviation] is negative or not finite,
+         * or [timeInterval] is not strictly positive or not finite.
+         */
+        fun noisePsd(noiseStandardDeviation: Double, timeInterval: Double): Double {
+            requireNonNegative(noiseStandardDeviation, "noiseStandardDeviation")
+            requirePositive(timeInterval, "timeInterval")
+            return noiseStandardDeviation * noiseStandardDeviation * timeInterval
+        }
+
+        /**
+         * Builds settings whose white-noise PSDs come from measured noise standard deviations,
+         * using `S = σ² τ_i` (Groves eq. 14.83, see [noisePsd]). Every other value is copied from
+         * [base].
+         *
+         * Noise measured with the device at rest does not include vibration or hand tremor, which
+         * Groves §14.2.6 says can increase the effective noise significantly; enlarge the result
+         * with [copy] if the filter turns out to be overconfident.
+         *
+         * @param accelerometerNoiseStandardDeviation standard deviation of the accelerometer noise
+         * of one sample, in m/s².
+         * @param accelerometerTimeInterval interval between accelerometer samples, in seconds.
+         * @param gyroscopeNoiseStandardDeviation standard deviation of the gyroscope noise of one
+         * sample, in rad/s.
+         * @param gyroscopeTimeInterval interval between gyroscope samples, in seconds.
+         * @param base settings that provide every value other than the two white-noise PSDs.
+         * Defaults to the consumer-grade defaults.
+         * @return a copy of [base] with [accelerometerNoisePsd] and [gyroscopeNoisePsd] replaced.
+         * @throws IllegalArgumentException if a standard deviation is negative or not finite, or
+         * a time interval is not strictly positive or not finite.
+         */
+        fun fromNoiseStandardDeviations(
+            accelerometerNoiseStandardDeviation: Double,
+            accelerometerTimeInterval: Double,
+            gyroscopeNoiseStandardDeviation: Double,
+            gyroscopeTimeInterval: Double,
+            base: PoseFilterSettings = PoseFilterSettings()
+        ): PoseFilterSettings = base.copy(
+            accelerometerNoisePsd = noisePsd(
+                accelerometerNoiseStandardDeviation,
+                accelerometerTimeInterval
+            ),
+            gyroscopeNoisePsd = noisePsd(gyroscopeNoiseStandardDeviation, gyroscopeTimeInterval)
+        )
+
+        /**
+         * Builds settings whose white-noise PSDs come from two completed noise estimations made
+         * with the device at rest. Every other value is copied from [base].
+         *
+         * For each sensor the variance `σ²` is the mean of the variances of the three axes
+         * (`varianceX`, `varianceY`, `varianceZ`), because the filter assumes the same noise on
+         * every axis, and `τ_i` is the `averageTimeInterval` measured by that estimator, so
+         * `S = σ² τ_i` (Groves eq. 14.83). See [fromNoiseStandardDeviations] for the caveat about
+         * vibration.
+         *
+         * @param accelerometerNoiseEstimator completed accelerometer noise estimation.
+         * @param gyroscopeNoiseEstimator completed gyroscope noise estimation.
+         * @param base settings that provide every value other than the two white-noise PSDs.
+         * Defaults to the consumer-grade defaults.
+         * @return a copy of [base] with [accelerometerNoisePsd] and [gyroscopeNoisePsd] replaced.
+         * @throws IllegalStateException if an estimator has no result available yet
+         * (`resultAvailable` is false) or its result was flagged as unreliable
+         * (`resultUnreliable` is true).
+         * @throws IllegalArgumentException if an estimated variance is negative or not finite, or
+         * an estimated time interval is not strictly positive or not finite.
+         */
+        fun fromNoiseEstimators(
+            accelerometerNoiseEstimator: AccelerometerNoiseEstimator,
+            gyroscopeNoiseEstimator: GyroscopeNoiseEstimator,
+            base: PoseFilterSettings = PoseFilterSettings()
+        ): PoseFilterSettings = base.copy(
+            accelerometerNoisePsd = estimatedNoisePsd(accelerometerNoiseEstimator, "accelerometer"),
+            gyroscopeNoisePsd = estimatedNoisePsd(gyroscopeNoiseEstimator, "gyroscope")
+        )
+
+        /**
+         * Builds settings whose accelerometer white-noise PSD comes from a completed noise
+         * estimation made with the device at rest. Every other value, the gyroscope noise PSD
+         * included, is copied from [base]. See [fromNoiseEstimators].
+         *
+         * @param accelerometerNoiseEstimator completed accelerometer noise estimation.
+         * @param base settings that provide every value other than [accelerometerNoisePsd].
+         * Defaults to the consumer-grade defaults.
+         * @return a copy of [base] with [accelerometerNoisePsd] replaced.
+         * @throws IllegalStateException if the estimator has no result available yet or its
+         * result was flagged as unreliable.
+         * @throws IllegalArgumentException if an estimated variance is negative or not finite, or
+         * the estimated time interval is not strictly positive or not finite.
+         */
+        fun fromAccelerometerNoiseEstimator(
+            accelerometerNoiseEstimator: AccelerometerNoiseEstimator,
+            base: PoseFilterSettings = PoseFilterSettings()
+        ): PoseFilterSettings = base.copy(
+            accelerometerNoisePsd = estimatedNoisePsd(accelerometerNoiseEstimator, "accelerometer")
+        )
+
+        /**
+         * Builds settings whose gyroscope white-noise PSD comes from a completed noise estimation
+         * made with the device at rest. Every other value, the accelerometer noise PSD included,
+         * is copied from [base]. See [fromNoiseEstimators].
+         *
+         * @param gyroscopeNoiseEstimator completed gyroscope noise estimation.
+         * @param base settings that provide every value other than [gyroscopeNoisePsd]. Defaults
+         * to the consumer-grade defaults.
+         * @return a copy of [base] with [gyroscopeNoisePsd] replaced.
+         * @throws IllegalStateException if the estimator has no result available yet or its
+         * result was flagged as unreliable.
+         * @throws IllegalArgumentException if an estimated variance is negative or not finite, or
+         * the estimated time interval is not strictly positive or not finite.
+         */
+        fun fromGyroscopeNoiseEstimator(
+            gyroscopeNoiseEstimator: GyroscopeNoiseEstimator,
+            base: PoseFilterSettings = PoseFilterSettings()
+        ): PoseFilterSettings = base.copy(
+            gyroscopeNoisePsd = estimatedNoisePsd(gyroscopeNoiseEstimator, "gyroscope")
+        )
+
+        /**
+         * Computes `S = σ² τ_i` (eq. 14.83) from a completed triad noise estimation, with `σ²` the
+         * mean of the three axis variances and `τ_i` the average time interval between samples.
+         *
+         * @param estimator completed noise estimator.
+         * @param sensorName name of the sensor used in error messages.
+         * @return noise PSD in the squared unit of the sensor times seconds.
+         * @throws IllegalStateException if no reliable result is available.
+         * @throws IllegalArgumentException if an estimated value is out of range.
+         */
+        private fun estimatedNoisePsd(
+            estimator: AccumulatedTriadEstimator<*, *, *, *, *, *, *>,
+            sensorName: String
+        ): Double {
+            check(estimator.resultAvailable) {
+                "$sensorName noise estimator has no result available"
+            }
+            check(!estimator.resultUnreliable) {
+                "$sensorName noise estimator result is unreliable"
+            }
+            val varianceX = checkNotNull(estimator.varianceX) { "$sensorName varianceX is missing" }
+            val varianceY = checkNotNull(estimator.varianceY) { "$sensorName varianceY is missing" }
+            val varianceZ = checkNotNull(estimator.varianceZ) { "$sensorName varianceZ is missing" }
+            val timeInterval = checkNotNull(estimator.averageTimeInterval) {
+                "$sensorName averageTimeInterval is missing"
+            }
+            requireNonNegative(varianceX, "$sensorName varianceX")
+            requireNonNegative(varianceY, "$sensorName varianceY")
+            requireNonNegative(varianceZ, "$sensorName varianceZ")
+            requirePositive(timeInterval, "$sensorName averageTimeInterval")
+            return (varianceX + varianceY + varianceZ) / AXES * timeInterval
+        }
+
+        /**
+         * Requires a finite value greater than or equal to zero.
+         *
+         * @param value value to check.
+         * @param name name of the value used in the error message.
+         * @throws IllegalArgumentException if the value is negative, NaN or infinite.
+         */
+        private fun requireNonNegative(value: Double, name: String) {
+            require(value.isFinite() && value >= 0.0) {
+                "$name must be finite and not negative, but was $value"
+            }
+        }
+
+        /**
+         * Requires a finite value strictly greater than zero.
+         *
+         * @param value value to check.
+         * @param name name of the value used in the error message.
+         * @throws IllegalArgumentException if the value is zero, negative, NaN or infinite.
+         */
+        private fun requirePositive(value: Double, name: String) {
+            require(value.isFinite() && value > 0.0) {
+                "$name must be finite and positive, but was $value"
+            }
+        }
+    }
+}

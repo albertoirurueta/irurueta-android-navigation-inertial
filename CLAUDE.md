@@ -1,0 +1,230 @@
+# irurueta-android-navigation-inertial
+
+Android library (Kotlin) for inertial navigation using only the phone's IMU sensors
+(accelerometer, gyroscope, magnetometer), with no camera.
+
+## Goal
+
+1. **3DoF**: estimate device orientation.
+2. **6DoF**: estimate orientation + position, like a camera-less ARCore. Position from an IMU
+   alone drifts within seconds; the aim is the best short-term result, not drift-free tracking.
+3. **Calibration**: only where it measurably improves 1 and 2. Phone sensors are already
+   factory-calibrated and Android removes most bias itself, so the benefit must be shown by a
+   device experiment, not assumed.
+
+Anything that does not serve these three goals (experiments, duplicate variants, legacy
+packages) should be removed rather than maintained.
+
+## Modules
+
+- `lib`: the library. Base package `com.irurueta.android.navigation.inertial`
+  (`lib/src/main/java/com/irurueta/android/navigation/inertial`).
+  - `collectors`: sensor sampling, multi-sensor sync, measurements, interpolators, converters.
+  - `processors`: pure algorithms (attitude, pose, zero-velocity detection, filters). No Android
+    sensor access, so they are unit-testable with synthetic data.
+  - `estimators`: wire a collector to a processor and expose listeners.
+  - `calibration`: noise estimation, static-interval detection, sensor calibrators.
+- `app`: sample app with four screens behind `MainActivity`: `AttitudeActivity` (3DoF as a rotating
+  cube; source rotation vector, complementary or Kalman), `LocalPoseEstimatorActivity` (6DoF as a
+  world-fixed scene: a floor grid with cubes drawn on a `GLTextureView` of
+  `irurueta-android-glutils`, or the single cube of `irurueta-android-gl-cube`; both take the
+  same pinhole camera), the sensor recorder and the calibration experiment. The pose to
+  view conversion is `PoseViewTransform` (`V = D(displayRotation)·T⁻¹`); see
+  `docs/modules/ROOT/pages/sample-app.adoc`.
+- `docs`: Antora documentation site.
+
+## Dependencies owned by the same author
+
+`irurueta-navigation`, `irurueta-navigation-inertial`, `irurueta-navigation-inertial-extra`
+(pure Java algorithms), `irurueta-android-glutils`, `irurueta-android-gl-cube`,
+`irurueta-android-test-utils`. Sources are on GitHub under `albertoirurueta`; several are
+checked out next to this repository (`~/repositories/android`, `~/repositories/common`).
+When an upstream default or API changes, tests here that assert default values break.
+
+**Read the irurueta sources before coding against them.** A code change that touches, or could
+reuse, one of these dependencies must take its actual source into account: what the class does,
+its conventions (frames, signs, units, matrix layout), its threading and what it already offers,
+so that the change builds on the library and does not re-implement or contradict it. Read the
+source of the version this project depends on (`gradle/libs.versions.toml`): the public GitHub
+repository at that tag, the sources jar on Maven Central, or the local checkout at that tag
+(`git show <tag>:<path>`; a checkout may be ahead of the released version). Do not rely on
+memory or on the API surface alone, and prefer an irurueta class (for example `GLTextureView`
+and `CameraConverter` for OpenGL views) over a platform or hand-written equivalent.
+
+## Commands
+
+```bash
+./gradlew :lib:compileDebugKotlin :app:compileDebugKotlin
+./gradlew :lib:testDebugUnitTest
+./gradlew :lib:testDebugUnitTest --tests '*.SomeClassTest'
+./gradlew :lib:lintDebug
+```
+
+The unit suite has about 7,700 tests; run a selector while iterating.
+
+Gradle must run on JDK 21 (the pure-Java irurueta dependencies are Java 21 class files); the
+library still targets JVM 17.
+
+## Conventions that are easy to get wrong
+
+- **Frames.** Android reports sensors in the device frame with an ENU world frame. The library
+  converts to NED (swap x and y, negate z) for the navigation algorithms.
+- **Attitude.** Quaternions are body-to-navigation (Hamilton). A gyroscope increment is a
+  body-frame rotation, so it multiplies on the **right**: `q_new = q ⊗ dq_body`
+  (Groves eq. 5.7).
+- **Accelerometer.** Measures specific force: at rest it reads the reaction to gravity, i.e.
+  `-g` on the NED down axis (Groves eq. 5.100). Some papers (e.g. Suh) model it as `+g`;
+  check the sign when porting formulas.
+- **Uncalibrated sensors.** Android defines `uncalibrated = calibrated + bias`, so
+  compensation is `uncalibrated - bias`.
+- **Units.** Timestamps are nanoseconds; acceleration m/s²; angular speed rad/s; Android
+  magnetometer values are microtesla while the world magnetic model returns tesla.
+- **Rates.** Sensor rates vary by device and delay setting (50–500 Hz). Filter gains must be
+  expressed as time constants and derived from `dt`, never as a fixed per-sample factor.
+
+## API design
+
+The irurueta libraries aim to let callers use them in the way they prefer (primitives, unit
+types, arrays or matrices; NED or ECEF; with or without a listener) and always with performance
+in mind: no allocation or copying on per-sample paths, and reusable instances and result objects.
+
+Offer that flexibility through **setters and builders, not constructor overloads**. Every
+optional parameter and representation added to the constructors multiplies their number
+(upstream calibrators reach 234 constructors each, and constructor tests are about 75% of that
+test suite). For a new or edited class:
+
+- keep a no-argument constructor and at most one constructor with the inputs the class cannot
+  work without, each optionally with the listener; in Kotlin prefer default arguments;
+- put everything else in setters, and add a builder when a class has more than a few optional
+  settings; the builder accepts the alternative representations;
+- builders are for configuration time only: never require one per sample, and do not add one to
+  small value classes created in sensor loops.
+
+## Member ordering
+
+Order the members of a class, in main and test code, so that a reader meets the public surface
+first. Within each group, order by accessibility: `public`, then `protected`, then `internal`
+(Kotlin) or package-private (Java), then `private`.
+
+**Kotlin** (follows the Kotlin coding conventions):
+
+1. Property declarations and initializer blocks. Properties are initialised in textual order, so
+   a property that another initializer reads must stay above it even if it is less visible.
+2. Secondary constructors.
+3. Methods: public first, private last. Keep overloads together, and keep a private helper that
+   serves a single public method below the public methods, not between them.
+4. Companion object.
+5. Nested classes and interfaces meant for callers (for example listener interfaces), after the
+   companion object. A nested class used only inside the class goes next to the code that uses it.
+
+**Java** (follows the Oracle/Google conventions):
+
+1. Constants (`static final`), then other static fields.
+2. Instance fields.
+3. Constructors.
+4. Methods: public first, private last; static factory methods go with the constructors.
+5. Nested classes, interfaces and enums.
+
+**Tests.** The `@Test` methods are the public surface of a test class: put them first, in an order
+that follows the class under test, then the private helper methods, then the companion object
+(Kotlin) with constants. `@Before`/`@After` methods go before the tests.
+
+Do not reorder a file only to apply this in an unrelated change; apply it to files the change
+creates or already edits.
+
+## Known state (December 2026)
+
+The library is experimental and only partly fixed. The audit findings and the fix plan are
+tracked in the GitHub milestone "Fix and simplify inertial navigation". Read the relevant issue
+before changing an area.
+
+- **3DoF.** Attitude fusion was fixed and reduced to one complementary and one error-state
+  Kalman estimator (#14, #15). The Kalman filter was cross-checked against Suh (2010) through
+  Bisogni's implementation, not against the paper itself (#32); the yaw-only magnetometer update
+  keeps the restricted-H_m form as a documented deliberate difference.
+- **6DoF.** One local pipeline remains: `LocalPoseProcessor` and `LocalPoseEstimator` (#16).
+  Given the true attitude it integrates a simulated trajectory to under 1 mm after 10 s. Since
+  #17 it is the nominal state of a local 15-state error-state Kalman filter
+  (`PoseErrorStateKalmanFilter`, `PoseFilterSettings`), corrected with zero-velocity updates
+  while one `StationarityDetector` reports rest; the estimator enables it by default and the old
+  `Zupt*` family is gone. In simulation with consumer-grade errors and default settings, rest for
+  60 s drifts at most 1.1 cm (51 to 2499 m unfiltered) and a 0.5 m move and stop settles within
+  3 mm with an error of 0.3 to 3.2 cm at 30 s. Known limits, recorded as `@Ignore`d tests or in the
+  docs:
+  - with the complementary attitude source the error after the move is 0.27 to 0.29 m, because
+    the attitude filter reads linear acceleration as tilt, and zero updates cannot recover it;
+  - the drift is only corrected at rest; constant velocity is undetectable with an IMU, a slow
+    3 to 4 s move is reported stationary mid-motion and a noise-free constant acceleration at a
+    fixed attitude is detected as rest;
+  - hand tremor is accepted only up to about 0.2° at 5 Hz, with thin margins, and the simulated
+    tremor does not translate as a real hand does;
+  - heading is not observable from zero-velocity updates, so it is a consider state the filter
+    never corrects (a free gain made the published heading drift up to 28° per minute at rest);
+    the yaw gyroscope bias estimate is meaningless and a heading drift of the attitude source
+    stays; a horizontal accelerometer bias is not separable from tilt at constant attitude;
+  - with fused attitude sources the gyroscope-bias state is the drift of the injected attitude,
+    not the gyroscope bias, so there is no zero-angular-rate update (evaluated and removed);
+  - every default is an unvalidated order of magnitude.
+  - the reported covariances and margins (#51, `processors.uncertainty`) are consistent in simulation for roll, pitch
+    and the 6DoF position ellipsoid with the true and Kalman attitude (shares inside the 95% region of 0.83 to 1.000),
+    but not for the Kalman heading (0.000: error about 5.9 degrees against a reported sigma of about 0.12 degrees, the
+    filter models only white magnetometer noise), not for pitch under rotation, and not for the position with the
+    complementary attitude (the 0.27 to 0.30 m error is not in the covariance); a share of 1.000 shows only that the
+    region is not over-confident. The confidence level of Android's heading accuracy is undocumented.
+  - the distance and the path length between two marked points (#53, `processors.distance`, optional `DistanceSettings`
+    of `LocalPoseProcessor` and `LocalPoseEstimator`, off by default) come from the same filter augmented with clones of
+    the position at the marks and a path-length state (`FilterAugmentation`, up to 10 columns). In simulation with the true
+    or the Kalman attitude, a 0.5 m move has an error of 1 to 5 mm with covering margins that are 3 to 4 times tighter than
+    two independent position variances, and no drift in 60 s of rest after the end mark; it costs 4 to 24% of a processor
+    step (none when off). Known limits: the complementary source (0.24 to 0.42 m, not in the covariance) and the Kalman source
+    on a 3 s arc (2.5 to 6 cm short: it takes acceleration as tilt), fixed in simulation by the opt-in
+    `LocalPoseEstimator.maxTiltCorrectionPauseSeconds` (about 1 cm, inside of the margin). The default `minimumSpeed` is 0.01 m/s. Not measured on a device (the sample app has a Measure region for it).
+
+  The filter is to be replaced by the upstream one (#35). The device figures of #17 are still
+  to be measured (slot in `docs/modules/ROOT/pages/stationarity-zero-updates.adoc`).
+- **Calibration.** Calibrators were fixed (#18): atomic `start()`, `calibrate()` valid when ready, the solve runs on
+  a background executor, initial bias seeded from the Android-reported bias, gyroscope accelerometer-bias input. They
+  are measured in simulation only: accelerometer and combined calibrators recover `TYPICAL_PHONE` errors at 50 to
+  500 Hz, but the single-sensor accelerometer covariance is not consistent with its real error (`@Ignore`d test),
+  magnetometer soft iron is recovered only up to a global scale (true / reference field norm) with an oversized
+  reported covariance, the gyroscope-only calibrator needs the accelerometer bias and Ma, and the antisymmetric
+  cross-coupling is unobservable. Since #19 a `CalibrationResult` (saveable, optional noise profile) is applied through
+  `calibration` on the attitude estimators and `LocalPoseEstimator` (`MeasurementCorrector` replaces the Android bias;
+  `SensorNoiseProfile` derives filter settings that were left at their defaults). In simulation (`TYPICAL_PHONE`, 50 to
+  500 Hz) it cuts the attitude error from about 5.9 to 0.7 degrees and the 6DoF rest drift to about a third; it does not
+  reach the oracle (0.7 to 0.8 degrees remain, an `@Ignore`d test). The benefit on a device is not measured, so the
+  removal of calibrators that do not help is deferred to a follow-up issue (rule in
+  `docs/modules/ROOT/pages/calibration-experiment.adoc`).
+- **Device.** None of the above has been validated on a device; the evidence is simulation only. Since #20 the sample
+  app has four screens (3DoF attitude, 6DoF pose, sensor recorder, calibration experiment) and shows on screen what is
+  needed to judge a device run: sample rate, velocity and speed, stationarity, position standard deviation and time
+  since reset on the pose screen, and the angle to the Android rotation vector on the attitude screen (a distance to
+  Android, not an error); both screens can apply the stored calibration. Its rendering (cube in front at start,
+  world-fixed, atomic handoff to the GL thread) is checked by unit tests on the matrices only, and the instrumented smoke
+  tests (`app/src/androidTest`) are compiled but have not been run. The calibration experiment screen
+  (`CalibrationExperimentScreen`) measures the variants on a phone; its device columns in the docs are still
+  "not measured".
+
+Unit tests currently verify getters, defaults and wiring, and in places assert the buggy
+behaviour. A passing test is not evidence that an algorithm is right; prefer tests that
+simulate a known trajectory and compare against ground truth.
+
+**Testing.** A ground-truth fixture lives in `lib/src/test/.../simulation`: analytic trajectories,
+`SensorStreamSimulator` + `ImuErrorModel`, recording replay, `AttitudeRunner` and `Metrics`, with
+scenarios at 50/200/500 Hz under `simulation/scenarios` (record a known bug as an `@Ignore`d
+test that asserts the correct behaviour). Use it for new algorithm tests; see
+`docs/modules/ROOT/pages/simulation-tests.adoc`.
+
+## Documentation
+
+Every algorithm and public class that remains in the library must be documented with an
+explanation of how it works, not only how to call it: equations, data flow, parameters and
+their effect, assumptions and limits, and references. This means complete KDoc plus an Antora
+page per algorithm under `docs/modules/ROOT/pages`. Update both in the same change as the code.
+
+## Reference
+
+P. D. Groves, *Principles of GNSS, Inertial, and Multisensor Integrated Navigation Systems*,
+2nd ed. (local PDF under `~/libros`). Useful sections: 4.4 sensor errors, 5.2–5.4 navigation
+equations, 5.6 leveling and alignment, 14 INS/GNSS error-state Kalman filter, 15.3
+zero-velocity and zero-angular-rate updates.

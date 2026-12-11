@@ -1,0 +1,76 @@
+= Variant metrics row
+
+NOTE: This documentation was generated with the assistance of AI. Please report any inaccuracies.
+
+`VariantMetricsRow` shows the name of one experiment variant and its metrics: the attitude drift in degrees and the
+position error in meters, or why there are none. It is a stateless Compose component of the sample app.
+
+== Where it is used
+
+Composed by xref:ui/screens/CalibrationExperimentScreen.adoc[Calibration experiment screen], one row per variant.
+
+== Inputs
+
+[cols="2,2,4",options="header"]
+|===
+|Name
+|Type
+|Meaning
+
+|`state`
+|`VariantMetricsState`
+|Stable `id`, display `name`, `status`, `attitudeDriftDegrees`, `positionErrorMeters` (both optional) and `error`
+(shown only for `ERROR`).
+
+|`modifier`
+|`Modifier`
+|Modifier of the row.
+|===
+
+== Events
+
+None: the row is read-only.
+
+== States
+
+[cols="2,5",options="header"]
+|===
+|State |Content
+
+|`DEFAULT` |Name and the metrics.
+|`RUNNING` |"Running" followed by the partial metrics.
+|`EMPTY` |"No data yet".
+|`ERROR` |The error reason.
+|===
+
+=== Default
+
+[cols="1h,2a,2a",options="header",frame=none,grid=none]
+|===
+| | Light | Dark
+| Left-to-right
+| image::ui/component/VariantMetricsRow/default--ltr--light--typical.png[Variant metrics row, default state, left-to-right, light theme]
+| image::ui/component/VariantMetricsRow/default--ltr--dark--typical.png[Variant metrics row, default state, left-to-right, dark theme]
+| Right-to-left
+| image::ui/component/VariantMetricsRow/default--rtl--light--typical.png[Variant metrics row, default state, right-to-left, light theme]
+| image::ui/component/VariantMetricsRow/default--rtl--dark--typical.png[Variant metrics row, default state, right-to-left, dark theme]
+|===
+
+=== Running
+
+image::ui/component/VariantMetricsRow/running--ltr--light--typical.png[Variant metrics row, running state, left-to-right, light theme]
+
+=== Empty
+
+image::ui/component/VariantMetricsRow/empty--ltr--light--typical.png[Variant metrics row, empty state, left-to-right, light theme]
+
+=== Error
+
+image::ui/component/VariantMetricsRow/error--ltr--light--typical.png[Variant metrics row, error state, left-to-right, light theme]
+
+image::ui/component/VariantMetricsRow/error--ltr--dark--typical.png[Variant metrics row, error state, left-to-right, dark theme]
+
+== Accessibility
+
+The whole row is one accessibility node (descendants merged) whose content description reads the name followed by the
+content, and it keeps a minimum height of 48 dp. The report level of the UI test run listed no violations.

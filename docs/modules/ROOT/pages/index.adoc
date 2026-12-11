@@ -1,0 +1,85 @@
+= irurueta-android-navigation-inertial
+
+NOTE: This documentation was generated with the assistance of AI. Please report any inaccuracies.
+
+WARNING: This library is *experimental and under active development*. Public APIs may change between versions
+without notice, and some estimators are still being tuned. Do not rely on it for safety-critical navigation.
+
+*irurueta-android-navigation-inertial* is an Android library (Kotlin, `minSdk` 26) that provides services and
+estimators to support *inertial navigation* using the IMU sensors of an Android device: accelerometer, gyroscope,
+magnetometer, and the derived Android gravity and rotation-vector sensors.
+
+It builds on top of the pure-Java navigation libraries `com.irurueta:irurueta-navigation`,
+`com.irurueta:irurueta-navigation-inertial` and `com.irurueta:irurueta-navigation-inertial-extra` (exposed as `api`
+dependencies), and adds the Android-specific part: reading sensors through `SensorManager`, synchronizing
+measurements of several sensors, converting them from Android's ENU device coordinates to NED, and running
+attitude and pose estimators on them in real time.
+
+== What the library offers
+
+* *Sensor collectors* -- collect measurements of a single sensor, or synchronize several sensors (for example
+  accelerometer + gyroscope + magnetometer) into one timestamped measurement. See
+  xref:sensor-collectors.adoc[Sensor collectors].
+* *Calibration and noise estimation* -- detect static and dynamic intervals and solve accelerometer, gyroscope and
+  magnetometer calibration parameters, or estimate sensor noise while the device stays still, and apply the result to
+  the estimators. See xref:calibration.adoc[Calibration] (how to run a calibrator), xref:calibrators.adoc[Calibrators],
+  xref:static-interval-detection.adoc[Static interval detection], xref:noise-estimation.adoc[Noise estimation] and
+  xref:calibration-application.adoc[Applying a calibration].
+* *Attitude estimators (3DoF)* -- leveling (roll and pitch), relative gyroscope attitude, geomagnetic absolute
+  attitude, one complementary filter and one error-state Kalman filter. See
+  xref:attitude-estimators.adoc[Attitude estimators] (which one to choose), xref:leveling.adoc[Leveling and geomagnetic
+  attitude], xref:gyroscope-integration.adoc[Gyroscope integration],
+  xref:complementary-attitude.adoc[Complementary attitude filter] and xref:kalman-attitude.adoc[Kalman attitude filter].
+* *Pose estimator (6DoF)* -- attitude and position relative to the start in a local tangent plane, with
+  absolute NED/ECEF frames derived when an initial location is given. See xref:pose-estimators.adoc[Pose estimators]
+  and xref:pose-mechanisation.adoc[Pose mechanisation].
+* *Drift bounding* -- a 15-state error-state Kalman filter around the pose integration, corrected with zero-velocity
+  updates while a stationarity detector reports the device at rest. Evidence is simulation only. See
+  xref:pose-error-state-filter.adoc[Pose error-state Kalman filter] and
+  xref:stationarity-zero-updates.adoc[Stationarity detection and zero updates].
+* *Helpers and services* -- location, location permissions, sensor availability, gravity at a
+  location, ENU/NED conversion and quaternion helpers. See xref:architecture.adoc[Architecture].
+
+== Core concept
+
+Every high-level estimator follows the same pipeline: it owns one or more collectors that receive Android
+`SensorEvent`s, converts them into library measurements, feeds them to a processor that implements the actual
+algorithm, and notifies the result to a listener supplied by the application.
+
+[mermaid]
+....
+flowchart LR
+    S["Android sensors\n(SensorManager)"] --> C["Collectors\nsingle or synced"]
+    C --> P["Processors\nattitude, pose, stationarity"]
+    P --> E["Estimators\nstart / stop"]
+    E --> L["Application listener\nattitude or pose"]
+    LOC["Location (optional)"] -.-> P
+....
+
+Estimators are created with an Android `Context`, started with `start()` and stopped with `stop()`; results are
+delivered through `fun interface` listeners such as `OnAttitudeAvailableListener` or `OnPoseAvailableListener`.
+
+== Coordinate systems
+
+Android reports sensor values in an ENU (East, North, Up) device coordinate system, whereas the navigation
+algorithms work in NED (North, East, Down). The library converts between both (`ENUtoNEDConverter`,
+`SensorCoordinateSystem.ENU` / `SensorCoordinateSystem.NED`), and attitude listeners report quaternions and Euler
+angles respect to NED. Frames, the direction of the quaternions, the sign of the accelerometer, units and bias
+compensation are defined once, in xref:conventions.adoc[Conventions].
+
+== What has been measured
+
+Every algorithm page explains how the algorithm works (equations, data flow, parameters, limits, references). What
+they achieve is gathered in xref:performance-and-limits.adoc[Measured performance and limits]. All the evidence is
+simulation: nothing has been validated on a device, position from an IMU alone drifts within seconds, and the benefit
+of calibration on a phone is not measured.
+
+== Next steps
+
+* xref:installation.adoc[Getting started] -- add the Gradle dependency and the required permissions.
+* xref:architecture.adoc[Architecture] -- package layout.
+* xref:conventions.adoc[Conventions] -- frames, signs and units.
+* xref:performance-and-limits.adoc[Measured performance and limits] -- figures and known limits.
+* xref:migration.adoc[Migration] -- classes removed from earlier versions and their replacements.
+* xref:sample-app.adoc[Sample app] -- see the 3DoF attitude and the 6DoF pose on a device.
+* xref:reference.adoc[Reference] -- API documentation and quality reports.

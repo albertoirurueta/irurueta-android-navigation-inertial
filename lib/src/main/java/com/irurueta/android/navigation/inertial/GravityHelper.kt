@@ -25,15 +25,31 @@ import com.irurueta.navigation.inertial.ECEFGravity
 import com.irurueta.navigation.inertial.estimators.ECEFGravityEstimator
 
 /**
- * Utility class to obtain gravity at a given location.
+ * Computes the expected gravity at a given Earth location.
+ *
+ * The position (latitude, longitude and height) is converted to ECEF coordinates and evaluated
+ * with `ECEFGravityEstimator` of irurueta-navigation-inertial, which implements the gravity model
+ * of Groves (section 2.4.7): the gravitational acceleration plus the centripetal term due to
+ * Earth rotation (Groves eq. 2.133). The result is the acceleration due to gravity resolved along
+ * the ECEF axes, in m/s²; its norm is the value an accelerometer at rest should measure, which is
+ * what attitude processors and calibrators use as a reference instead of the standard gravity
+ * constant.
+ *
+ * Every call allocates its result and intermediate objects, so it is meant to be used when a
+ * location becomes available, not per sensor sample.
+ *
+ * @see "Conventions" page (conventions.adoc) of the documentation site.
  */
 object GravityHelper {
 
     /**
-     * Gets gravity at provided location.
+     * Gets gravity at provided Android location.
+     * Latitude, longitude (degrees) and altitude (meters) of the location are used; any other
+     * field (accuracy, speed, time) is ignored.
      *
      * @param location Earth location where gravity needs to be found.
-     * @return expected gravity.
+     * @return new instance containing the expected gravity resolved along ECEF axes and expressed
+     * in meters per squared second (m/s²).
      */
     fun getGravityForLocation(location: Location): ECEFGravity {
         return getGravityForPosition(location.toNEDPosition())
@@ -41,9 +57,13 @@ object GravityHelper {
 
     /**
      * Gets gravity at provided NED position.
+     * The position is converted to ECEF coordinates (with zero velocity) before evaluating the
+     * gravity model.
      *
-     * @param nedPosition Earth position expressed in NED coordinates.
-     * @return expected gravity.
+     * @param nedPosition Earth position expressed as curvilinear coordinates: latitude and
+     * longitude in radians and height in meters.
+     * @return new instance containing the expected gravity resolved along ECEF axes and expressed
+     * in meters per squared second (m/s²).
      */
     fun getGravityForPosition(nedPosition: NEDPosition): ECEFGravity {
         val nedVelocity = NEDVelocity()
@@ -64,9 +84,11 @@ object GravityHelper {
 
     /**
      * Gets gravity norm at provided location expressed in meters per squared second (m/s^2).
+     * This is the magnitude of the specific force an accelerometer at rest measures at that
+     * location (about 9.78 m/s² at the equator and 9.83 m/s² at the poles, at sea level).
      *
      * @param location Earth location where gravity needs to be found.
-     * @return expected gravity norm.
+     * @return expected gravity norm expressed in meters per squared second (m/s²).
      */
     fun getGravityNormForLocation(location: Location): Double {
         return getGravityForLocation(location).norm

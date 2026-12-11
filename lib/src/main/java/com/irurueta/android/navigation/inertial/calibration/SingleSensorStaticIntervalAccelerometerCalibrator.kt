@@ -18,7 +18,6 @@ package com.irurueta.android.navigation.inertial.calibration
 
 import android.content.Context
 import android.location.Location
-import android.util.Log
 import com.irurueta.algebra.Matrix
 import com.irurueta.android.navigation.inertial.GravityHelper
 import com.irurueta.android.navigation.inertial.calibration.builder.InternalAccelerometerCalibratorBuilder
@@ -77,6 +76,8 @@ import kotlin.math.sqrt
  * based on the amount of standard deviation (the larger the variability, the worse the score
  * will be).
  * @see StaticIntervalAccelerometerCalibrator
+ * @see "Calibrators" page (calibrators.adoc) of the documentation site.
+ * @see "Calibration" page (calibration.adoc) of the documentation site.
  */
 class SingleSensorStaticIntervalAccelerometerCalibrator private constructor(
     context: Context,
@@ -184,8 +185,11 @@ class SingleSensorStaticIntervalAccelerometerCalibrator private constructor(
      */
     override val intervalDetectorInitializationCompletedListener =
         IntervalDetector.OnInitializationCompletedListener<AccelerometerIntervalDetector> { _, _ ->
-            gravityNorm = gravityNormEstimator.averageNorm
-            initializationCompletedListener?.onInitializationCompleted(
+            // gravity norm obtained from a location is kept, sensor is only used otherwise
+            if (isGravityNormEstimated) {
+                gravityNorm = gravityNormEstimator.averageNorm
+            }
+            this@SingleSensorStaticIntervalAccelerometerCalibrator.initializationCompletedListener?.onInitializationCompleted(
                 this@SingleSensorStaticIntervalAccelerometerCalibrator
             )
         }
@@ -209,7 +213,7 @@ class SingleSensorStaticIntervalAccelerometerCalibrator private constructor(
                 requiredMeasurements.coerceAtLeast(minimumRequiredMeasurements)
             val measurementsSize = measurements.size
 
-            newCalibrationMeasurementAvailableListener?.onNewCalibrationMeasurementAvailable(
+            this@SingleSensorStaticIntervalAccelerometerCalibrator.newCalibrationMeasurementAvailableListener?.onNewCalibrationMeasurementAvailable(
                 this@SingleSensorStaticIntervalAccelerometerCalibrator,
                 measurement,
                 measurementsSize,
@@ -219,19 +223,13 @@ class SingleSensorStaticIntervalAccelerometerCalibrator private constructor(
             // check if enough measurements have been collected
             val isReadyToCalibrate = measurementsSize >= reqMeasurements
             if (isReadyToCalibrate) {
-                readyToSolveCalibrationListener?.onReadyToSolveCalibration(
-                    this@SingleSensorStaticIntervalAccelerometerCalibrator
-                )
-
-                // stop interval detector since no more measurements need to be collected
+                // stop collecting since no more measurements are needed. This also notifies
+                // that calibrator is ready to solve calibration, once it is actually stopped
                 internalStop(true)
-
-                // build calibrator
-                internalCalibrator = buildInternalCalibrator()
 
                 if (solveCalibrationWhenEnoughMeasurements) {
                     // execute calibration
-                    internalCalibrate()
+                    solve()
                 }
             }
         }
@@ -243,7 +241,10 @@ class SingleSensorStaticIntervalAccelerometerCalibrator private constructor(
      */
     private val gravityNormCompletedListener =
         AccumulatedMeasurementEstimator.OnEstimationCompletedListener<GravityNormEstimator> { estimator ->
-            gravityNorm = estimator.averageNorm
+            // gravity norm obtained from a location is kept, sensor is only used otherwise
+            if (isGravityNormEstimated) {
+                gravityNorm = estimator.averageNorm
+            }
         }
 
     /**
@@ -254,10 +255,16 @@ class SingleSensorStaticIntervalAccelerometerCalibrator private constructor(
     private val gravityNormUnreliableListener =
         AccumulatedMeasurementEstimator.OnUnreliableListener<GravityNormEstimator> {
             resultUnreliable = true
-            unreliableGravityNormEstimationListener?.onUnreliableGravityEstimation(
+            this@SingleSensorStaticIntervalAccelerometerCalibrator.unreliableGravityNormEstimationListener?.onUnreliableGravityEstimation(
                 this@SingleSensorStaticIntervalAccelerometerCalibrator
             )
         }
+
+    /**
+     * Seeds initial biases from the bias reported by Android with the first measurement of
+     * each sensor, unless they have been explicitly set.
+     */
+    private val initialBiasSeeder = InitialBiasSeeder()
 
     /**
      * Internal interval detector to detect periods when device remains static.
@@ -271,6 +278,12 @@ class SingleSensorStaticIntervalAccelerometerCalibrator private constructor(
         intervalDetectorErrorListener,
         dynamicIntervalDetectedListener = intervalDetectorDynamicIntervalDetectedListener
     )
+
+    init {
+        intervalDetector.initialBiasSeeder = initialBiasSeeder
+        // detect motion during the whole initialization (disabled upstream by default)
+        intervalDetector.baseNoiseLevelAbsoluteThreshold = DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD
+    }
 
     /**
      * Gravity norm estimator. It is used to estimate gravity norm when no location is provided.
@@ -309,6 +322,9 @@ class SingleSensorStaticIntervalAccelerometerCalibrator private constructor(
     /**
      * Gets or sets X-coordinate of bias used as an initial guess and expressed in meters per
      * squared second (m/s^2).
+     * If not set explicitly, it is seeded once the calibrator starts from the bias reported by the
+     * first measurement of the sensor and expressed in NED coordinates. A value set explicitly
+     * takes precedence and is kept when the calibrator is started or reset.
      * If [isGroundTruthInitialBias] is true, this is assumed to be the true bias, and
      * [estimatedBiasX] will be equal to this value, otherwise [estimatedBiasX] will be the
      * estimated bias after solving calibration, which will differ from [estimatedBiasX].
@@ -316,15 +332,24 @@ class SingleSensorStaticIntervalAccelerometerCalibrator private constructor(
      * @throws IllegalStateException if calibrator is currently running.
      */
     var initialBiasX: Double = 0.0
+        get() = if (initialBiasSeeder.accelerometer.isXExplicit) {
+            field
+        } else {
+            initialBiasSeeder.accelerometer.x ?: field
+        }
         @Throws(IllegalStateException::class)
         set(value) {
             check(!running)
             field = value
+            initialBiasSeeder.accelerometer.isXExplicit = true
         }
 
     /**
      * Gets or sets Y-coordinate of bias used as an initial guess and expressed in meters per
      * squared second (m/s^2).
+     * If not set explicitly, it is seeded once the calibrator starts from the bias reported by the
+     * first measurement of the sensor and expressed in NED coordinates. A value set explicitly
+     * takes precedence and is kept when the calibrator is started or reset.
      * If [isGroundTruthInitialBias] is true, this is assumed to be the true bias, and
      * [estimatedBiasY] will be equal to this value, otherwise [estimatedBiasY] will be the
      * estimated bias after solving calibration, which will differ from [estimatedBiasY].
@@ -332,15 +357,24 @@ class SingleSensorStaticIntervalAccelerometerCalibrator private constructor(
      * @throws IllegalStateException if calibrator is currently running.
      */
     var initialBiasY: Double = 0.0
+        get() = if (initialBiasSeeder.accelerometer.isYExplicit) {
+            field
+        } else {
+            initialBiasSeeder.accelerometer.y ?: field
+        }
         @Throws(IllegalStateException::class)
         set(value) {
             check(!running)
             field = value
+            initialBiasSeeder.accelerometer.isYExplicit = true
         }
 
     /**
-     * Gets Z-coordinate of bias used as an initial guess and expressed in meters per squared second
-     * (m/s^2).
+     * Gets or sets Z-coordinate of bias used as an initial guess and expressed in meters per
+     * squared second (m/s^2).
+     * If not set explicitly, it is seeded once the calibrator starts from the bias reported by the
+     * first measurement of the sensor and expressed in NED coordinates. A value set explicitly
+     * takes precedence and is kept when the calibrator is started or reset.
      * If [isGroundTruthInitialBias] is true, this is assumed to be the true bias, and
      * [estimatedBiasZ] will be equal to this value, otherwise [estimatedBiasZ] will be the
      * estimated bias after solving calibration, which will differ from [estimatedBiasZ].
@@ -348,10 +382,16 @@ class SingleSensorStaticIntervalAccelerometerCalibrator private constructor(
      * @throws IllegalStateException if calibrator is currently running.
      */
     var initialBiasZ: Double = 0.0
+        get() = if (initialBiasSeeder.accelerometer.isZExplicit) {
+            field
+        } else {
+            initialBiasSeeder.accelerometer.z ?: field
+        }
         @Throws(IllegalStateException::class)
         set(value) {
             check(!running)
             field = value
+            initialBiasSeeder.accelerometer.isZExplicit = true
         }
 
     /**
@@ -419,6 +459,9 @@ class SingleSensorStaticIntervalAccelerometerCalibrator private constructor(
      * If [isGroundTruthInitialBias] is true, this is assumed to be the true bias, and
      * [estimatedBiasY] will be equal to this value, otherwise [estimatedBiasY] will be the
      * estimated bias after solving calibration, which will differ from [estimatedBiasY].
+     *
+     * @param result instance where the y-coordinate of the initial bias will be stored, in meters
+     * per squared second (m/s^2).
      */
     fun getInitialBiasYAsMeasurement(result: Acceleration) {
         result.value = initialBiasY
@@ -455,6 +498,9 @@ class SingleSensorStaticIntervalAccelerometerCalibrator private constructor(
      * If [isGroundTruthInitialBias] is true, this is assumed to be the true bias, and
      * [estimatedBiasZ] will be equal to this value, otherwise [estimatedBiasZ] will be the
      * estimated bias after solving calibration, which will differ from [estimatedBiasZ].
+     *
+     * @param result instance where the z-coordinate of the initial bias will be stored, in meters
+     * per squared second (m/s^2).
      */
     fun getInitialBiasZAsMeasurement(result: Acceleration) {
         result.value = initialBiasZ
@@ -669,6 +715,11 @@ class SingleSensorStaticIntervalAccelerometerCalibrator private constructor(
     /**
      * Gets estimated average gravity norm as Acceleration.
      * This is only available if no location is provided and initialization has completed.
+     *
+     * @param result instance where the estimated average gravity norm will be stored, in meters per
+     * squared second (m/s^2).
+     * @return true if the gravity norm is estimated (no location is provided) and a value is
+     * available, in which case result is updated; false otherwise, leaving result unmodified.
      */
     fun getAverageGravityNormAsMeasurement(result: Acceleration): Boolean {
         return if (isGravityNormEstimated) {
@@ -850,7 +901,8 @@ class SingleSensorStaticIntervalAccelerometerCalibrator private constructor(
      * Gets estimated covariance matrix for estimated accelerometer parameters or null if not
      * available.
      * When bias is known, diagonal elements of the covariance matrix contains variance for the
-     * following parameters (following indicated order): sx, sy, sz, mxy, mxz, myz, mzx, mzy.
+     * following parameters (following indicated order): sx, sy, sz, mxy, mxz, myx, myz, mzx,
+     * mzy.
      * When bias is not known, diagonal elements of the covariance matrix contains variance for
      * the following parameters (following indicated order): bx, by, bz, sx, sy, sz, mxy, mxz,
      * myx, myz, mzx, mzy.
@@ -1186,41 +1238,45 @@ class SingleSensorStaticIntervalAccelerometerCalibrator private constructor(
         }
 
     /**
-     * Starts calibrator.
-     * This method starts collecting accelerometer measurements.
-     * When calibrator is started, it begins with an initialization stage where accelerometer noise
-     * is estimated while device remains static. If no location is provided, during initialization
-     * gravity norm is also estimated.
-     * Once initialization is completed, calibrator determines intervals where device remains static
-     * when device has different poses, so that measurements are collected to solve calibration.
-     * If [solveCalibrationWhenEnoughMeasurements] is true, calibration is automatically solved
-     * once enough measurements are collected, otherwise a call to [calibrate] must be done to solve
-     * calibration.
+     * Starts the gravity norm estimator when gravity norm is not known from a location. It is
+     * started before measurements are collected, so that a missing gravity sensor leaves nothing
+     * running.
      *
-     * @throws IllegalStateException if calibrator is already running or a sensor is missing
-     * (either accelerometer or gravity if it is being used when no location is provided).
+     * @throws IllegalStateException if gravity sensor is missing.
      */
     @Throws(IllegalStateException::class)
-    override fun start() {
-        super.start()
+    override fun startAuxiliaryEstimators() {
         if (isGravityNormEstimated) {
             gravityNormEstimator.start()
         }
     }
 
     /**
-     * Stops calibrator.
-     * When this is called, no more accelerometer or gravity measurements are collected.
-     *
-     * @param running specifies the running parameter to be set. This is true when stop occurs
-     * internally during measurement collection to start solving calibration, otherwise is false
-     * when calling public [stop] method.
+     * Stops the gravity norm estimator if it is running.
      */
-    override fun internalStop(running: Boolean) {
+    override fun stopAuxiliaryEstimators() {
         if (gravityNormEstimator.running) {
             gravityNormEstimator.stop()
         }
-        super.internalStop(running)
+    }
+
+    /**
+     * Drops the internal calibrators of a solve that has been discarded, so that its estimated
+     * values are never exposed.
+     */
+    override fun discardSolveResults() {
+        internalCalibrator = null
+    }
+
+    /**
+     * Builds the internal calibrators using collected measurements and current settings.
+     * This is executed on the thread starting the solve.
+     *
+     * @throws IllegalStateException if no suitable calibrator can be built.
+     */
+    @Throws(IllegalStateException::class)
+    override fun prepareToSolve() {
+        internalCalibrator = buildInternalCalibrator()
     }
 
     /**
@@ -1228,28 +1284,15 @@ class SingleSensorStaticIntervalAccelerometerCalibrator private constructor(
      * (if either calibrator is already running or enough measurements are available).
      * This is called when calibration occurs automatically when enough measurements are collected.
      * When calling [calibrate] method, pre-requisites are checked before calling this method.
+     * This is executed on the solve executor and does not notify listeners.
+     *
+     * @throws NavigationException if the internal calibrator fails to solve, for instance because
+     * of numerical instability. The caller reports it as
+     * [CalibratorErrorReason.NUMERICAL_INSTABILITY_DURING_CALIBRATION].
      */
-    @Throws(IllegalStateException::class)
-    override fun internalCalibrate(): Boolean {
-        return try {
-            calibrationSolvingStartedListener?.onCalibrationSolvingStarted(this)
-            internalCalibrator?.calibrate()
-            calibrationCompletedListener?.onCalibrationCompleted(this)
-            running = false
-            true
-        } catch (e: NavigationException) {
-            Log.e(
-                SingleSensorStaticIntervalAccelerometerCalibrator::class.qualifiedName,
-                "Calibration estimation failed",
-                e
-            )
-            errorListener?.onError(
-                this,
-                CalibratorErrorReason.NUMERICAL_INSTABILITY_DURING_CALIBRATION
-            )
-            running = false
-            false
-        }
+    @Throws(NavigationException::class)
+    override fun internalCalibrate() {
+        internalCalibrator?.calibrate()
     }
 
     /**
@@ -1257,7 +1300,10 @@ class SingleSensorStaticIntervalAccelerometerCalibrator private constructor(
      */
     override fun reset() {
         super.reset()
-        gravityNorm = null
+        // explicit initial biases are kept, seeded ones are taken again from the first measurement
+        initialBiasSeeder.reset()
+        // gravity norm obtained from a location is kept, otherwise it is estimated on start
+        gravityNorm = location?.let { GravityHelper.getGravityNormForLocation(it) }
         resultUnreliable = false
         internalCalibrator = null
     }
@@ -1302,6 +1348,15 @@ class SingleSensorStaticIntervalAccelerometerCalibrator private constructor(
     }
 
     companion object {
+        /**
+         * Default overall absolute threshold of the accelerometer noise level measured during the
+         * initialization at rest, in (m/s^2)^2: (0.1 m/s^2)^2, the same as
+         * [BaseStaticIntervalWithMeasurementGeneratorCalibrator.DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD].
+         * Phones at rest read about 0.01 to 0.05 m/s^2 and moving by hand 0.3 m/s^2 or more. It is an
+         * order of magnitude, still to be validated on devices.
+         */
+        const val DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD = 0.01
+
         /**
          * Number of unknowns when common z-axis is assumed for both the accelerometer and
          * gyroscope and bias is unknown.

@@ -19,6 +19,7 @@ package com.irurueta.android.navigation.inertial.calibration.noise
 import android.content.Context
 import android.hardware.Sensor
 import android.hardware.SensorManager
+import android.os.Handler
 import com.irurueta.android.navigation.inertial.collectors.AccelerometerSensorCollector
 import com.irurueta.android.navigation.inertial.collectors.SensorCollector
 import com.irurueta.android.navigation.inertial.collectors.SensorDelay
@@ -677,7 +678,8 @@ class AccelerometerNormEstimatorTest {
         every {
             sensorManager.registerListener(
                 any(), any<Sensor>(),
-                any()
+                any(),
+                any<Handler>()
             )
         }.returns(true)
         justRun { sensorManager.unregisterListener(any(), any<Sensor>()) }
@@ -1438,7 +1440,8 @@ class AccelerometerNormEstimatorTest {
             sensorManager.registerListener(
                 any(),
                 any<Sensor>(),
-                any()
+                any(),
+                any<Handler>()
             )
         }
     }
@@ -1457,9 +1460,12 @@ class AccelerometerNormEstimatorTest {
         every {
             sensorManager.registerListener(
                 any(), any<Sensor>(),
-                any()
+                any(),
+                any<Handler>()
             )
         }.returns(false)
+
+        justRun { sensorManager.unregisterListener(any(), any<Sensor>()) }
 
         val estimator = AccelerometerNormEstimator(context)
 
@@ -1471,7 +1477,8 @@ class AccelerometerNormEstimatorTest {
             sensorManager.registerListener(
                 any(),
                 sensor,
-                SensorDelay.FASTEST.value
+                SensorDelay.FASTEST.value,
+                any<Handler>()
             )
         }
     }
@@ -1490,7 +1497,8 @@ class AccelerometerNormEstimatorTest {
         every {
             sensorManager.registerListener(
                 any(), any<Sensor>(),
-                any()
+                any(),
+                any<Handler>()
             )
         }.returns(true)
 
@@ -1503,7 +1511,8 @@ class AccelerometerNormEstimatorTest {
             sensorManager.registerListener(
                 any(),
                 sensor,
-                SensorDelay.FASTEST.value
+                SensorDelay.FASTEST.value,
+                any<Handler>()
             )
         }
     }

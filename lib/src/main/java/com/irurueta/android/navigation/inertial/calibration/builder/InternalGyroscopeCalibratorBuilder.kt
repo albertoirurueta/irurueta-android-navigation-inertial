@@ -42,6 +42,29 @@ import com.irurueta.numerical.robust.RobustEstimatorMethod
 /**
  * Builds a gyroscope calibrator to be used internally by other calibrators.
  *
+ * [build] chooses and configures the upstream solver of `irurueta-navigation-inertial` from the
+ * settings held by this builder:
+ * - bias unknown ([isGroundTruthInitialBias] false): `EasyGyroscopeCalibrator`;
+ * - bias known: `KnownBiasEasyGyroscopeCalibrator`, where the initial bias is taken as ground
+ * truth and is not estimated, so its three coordinates must be available.
+ *
+ * Both solvers work on sequences of gyroscope samples collected between two static intervals and
+ * need the accelerometer bias and cross-coupling matrix, because the gravity direction before and
+ * after each sequence is obtained from the accelerometer.
+ *
+ * When [robustMethod] is not null the robust variant of the same solver is created (RANSAC, MSAC,
+ * PROSAC, LMedS or PROMedS): it solves many subsets of [robustPreliminarySubsetSize] measurements
+ * (never fewer than [minimumRequiredMeasurements]) and keeps the solution that most measurements
+ * agree with, so that outliers such as an interval where the device was not really at rest are
+ * discarded. The inlier threshold of RANSAC, MSAC and PROSAC is [robustThreshold] when provided,
+ * otherwise `robustThresholdFactor * baseNoiseLevel`; LMedS and PROMedS use [robustThreshold], or
+ * otherwise `robustThresholdFactor * robustStopThresholdFactor * baseNoiseLevel`, as their stop
+ * threshold. PROSAC and PROMedS additionally use one quality score per measurement, computed by
+ * [qualityScoreMapper].
+ *
+ * The builder only chooses and configures the solver; it does not solve anything. It is used at
+ * configuration time, when a calibrator is about to solve, never per sensor sample.
+ *
  * @property measurements List of gyroscope measurements.
  * @property robustMethod Indicates robust method used to solve gyroscope calibration.
  * @property isGroundTruthInitialBias Indicates whether gyroscope initial bias is considered a
@@ -81,10 +104,13 @@ import com.irurueta.numerical.robust.RobustEstimatorMethod
  * @property accelerometerMzx accelerometer z-x cross coupling error.
  * @property accelerometerMzy accelerometer z-y cross coupling error.
  * @property baseNoiseLevel gyroscope measurement base noise level that has been detected during
- * initialization expressed in radians per second (rad/s).
+ * initialization. It is only used by robust methods when no [robustThreshold] is given, to derive
+ * the threshold, and it is used as given. The calibrators of this library pass the norm of the
+ * standard deviations of the gyroscope during initialization, in radians per second (rad/s).
  * @property qualityScoreMapper mapper to convert collected gyroscope measurements into quality
  * scores, based on the amount of standard deviation (the larger the variability, the worse the
  * score will be).
+ * @see "Calibrators" page (calibrators.adoc, section "Builders") of the documentation site.
  */
 class InternalGyroscopeCalibratorBuilder private constructor(
     var measurements: List<BodyKinematicsSequence<StandardDeviationTimedBodyKinematics>>,
@@ -178,7 +204,10 @@ class InternalGyroscopeCalibratorBuilder private constructor(
      * @param accelerometerMzx accelerometer z-x cross coupling error.
      * @param accelerometerMzy accelerometer z-y cross coupling error.
      * @param baseNoiseLevel gyroscope measurement base noise level that has been detected during
-     * initialization expressed in radians per second (rad/s).
+     * initialization. It is only used by robust methods when no robust threshold is given, to
+     * derive the threshold, and it is used as given. The calibrators of this library pass the norm
+     * of the standard deviations of the gyroscope during initialization, in radians per second
+     * (rad/s).
      * @param qualityScoreMapper mapper to convert collected gyroscope measurements into quality
      * scores, based on the amount of standard deviation (the larger the variability, the worse the
      * score will be).
@@ -396,7 +425,9 @@ class InternalGyroscopeCalibratorBuilder private constructor(
      * Builds an internal gyroscope calibrator based on all provided parameters.
      *
      * @return an internal gyroscope calibrator.
-     * @throws IllegalStateException if no suitable calibrator can be built.
+     * @throws IllegalStateException if no suitable calibrator can be built, or if the initial
+     * bias is assumed to be ground truth but no value was provided (it is never replaced by
+     * zero).
      */
     @Throws(IllegalStateException::class)
     fun build(): GyroscopeNonLinearCalibrator {
@@ -420,9 +451,9 @@ class InternalGyroscopeCalibratorBuilder private constructor(
             result.sequences = measurements
             result.isCommonAxisUsed = isCommonAxisUsed
             result.setBiasCoordinates(
-                initialBiasX ?: 0.0,
-                initialBiasY ?: 0.0,
-                initialBiasZ ?: 0.0
+                requireGroundTruthInitialValue(initialBiasX),
+                requireGroundTruthInitialValue(initialBiasY),
+                requireGroundTruthInitialValue(initialBiasZ)
             )
             result.setInitialScalingFactorsAndCrossCouplingErrors(
                 initialSx,
@@ -522,9 +553,9 @@ class InternalGyroscopeCalibratorBuilder private constructor(
         result.sequences = measurements
         result.isCommonAxisUsed = isCommonAxisUsed
         result.setBiasCoordinates(
-            initialBiasX ?: 0.0,
-            initialBiasY ?: 0.0,
-            initialBiasZ ?: 0.0
+            requireGroundTruthInitialValue(initialBiasX),
+            requireGroundTruthInitialValue(initialBiasY),
+            requireGroundTruthInitialValue(initialBiasZ)
         )
         result.setInitialScalingFactorsAndCrossCouplingErrors(
             initialSx,

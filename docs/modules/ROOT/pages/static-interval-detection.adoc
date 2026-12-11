@@ -1,0 +1,478 @@
+= Static interval detection
+:stem: latexmath
+
+NOTE: This documentation was generated with the assistance of AI. Please report any inaccuracies.
+
+The calibrators of this library need to know when the phone is at rest and when it is being moved: an accelerometer
+or magnetometer calibration measurement is the average of a sensor over a period of rest, and a gyroscope calibration
+measurement is the sequence of samples between two periods of rest. This page explains how those periods (static and
+dynamic _intervals_) are detected and how they are turned into calibration measurements. How the measurements are
+solved is in xref:calibrators.adoc[Calibrators]; the lifecycle of a calibration is in
+xref:calibration.adoc[Calibration].
+
+This detector is not the one used by the 6DoF pipeline. Zero-velocity updates use `StationarityDetector`, described in
+xref:stationarity-zero-updates.adoc[Stationarity and zero-velocity updates].
+
+== Problem
+
+Given the stream of one triaxial sensor, classify every sample as _static_ (only sensor noise) or _dynamic_ (the
+device is being moved), without knowing the noise of the sensor beforehand. The detector therefore works in two
+phases:
+
+. *Initialization.* The user keeps the device still while the detector measures the noise of the sensor (the _base
+noise level_).
+. *Detection.* The noise in a sliding window is compared with a threshold derived from the base noise level.
+
+The algorithm is the one of the upstream `TriadStaticIntervalDetector` (irurueta-navigation-inertial), which follows
+the variance test of Tedaldi et al. The classes of this library collect the Android sensor, convert each sample and
+delegate to it.
+
+== Classes
+
+[cols="2,4",options="header"]
+|===
+|Class (package `calibration.intervals`)
+|Role
+
+|`IntervalDetector`
+|Base class. Owns a sensor collector and an upstream detector, exposes the parameters, the base noise level, the
+threshold, the accumulated and instantaneous statistics, the `status` and the listeners.
+
+|`AccelerometerIntervalDetector`
+|Detects intervals with the accelerometer (wraps `AccelerationTriadStaticIntervalDetector`).
+
+|`GyroscopeIntervalDetector`
+|Detects intervals with the gyroscope (wraps `AngularSpeedTriadStaticIntervalDetector`).
+
+|`MagnetometerIntervalDetector`
+|Detects periods of constant magnetic field with the magnetometer (wraps
+`MagneticFluxDensityTriadStaticIntervalDetector`).
+
+|`Status`
+|State of a detector or generator (see <<status>>).
+
+|`ErrorReason`
+|Why detection failed (see <<failures>>).
+|===
+
+The measurement generators of package `calibration.intervals.measurements` contain their own accelerometer based
+detector and are described in <<generators>>.
+
+== Inputs and outputs
+
+[cols="1,2,3",options="header"]
+|===
+|Detector
+|Input (Android sensor, default type)
+|Value processed
+
+|`AccelerometerIntervalDetector`
+|`AccelerometerSensorType.ACCELEROMETER_UNCALIBRATED`
+|Specific force, m/s^2^
+
+|`GyroscopeIntervalDetector`
+|`GyroscopeSensorType.GYROSCOPE_UNCALIBRATED`
+|Angular rate, rad/s
+
+|`MagnetometerIntervalDetector`
+|`MagnetometerSensorType.MAGNETOMETER_UNCALIBRATED`
+|Magnetic flux density, T (Android reports microtesla; the triad is converted)
+|===
+
+All detectors use `SensorDelay.FASTEST` by default. Each sample is converted from the Android device frame to the body
+frame with NED-style axes (`toNed()`) and then to a triad with `toRawTriad()`, so every x, y, z value reported by a
+detector is in the body frame of xref:conventions.adoc[Conventions], and it is the *raw* reading: the bias reported by
+an uncalibrated Android sensor is not subtracted. This is deliberate, because the accumulated averages become
+calibration measurements and the calibration estimates the bias itself. A constant bias does not change a variance, so
+it does not change the detection either.
+
+Outputs:
+
+* `status`, and the events `OnInitializationStartedListener`, `OnInitializationCompletedListener`,
+`OnStaticIntervalDetectedListener`, `OnDynamicIntervalDetectedListener`, `OnErrorListener` and `OnResetListener`;
+* `baseNoiseLevel` and `threshold` (available once initialized), also as `baseNoiseLevelAsMeasurement`,
+`thresholdAsMeasurement`, `baseNoiseLevelPsd` and `baseNoiseLevelRootPsd`;
+* _accumulated_ average and standard deviation of the last static interval (`accumulatedAvgTriad`,
+`accumulatedStdTriad` and per-axis variants);
+* _instantaneous_ (windowed) average and standard deviation (`instantaneousAvgTriad`, `instantaneousStdTriad`);
+* the average, variance and standard deviation of the time between samples measured during initialization
+(`averageTimeInterval`, `timeIntervalVariance`, `timeIntervalStandardDeviation`).
+
+== Algorithm
+
+=== Statistic
+
+Let stem:[x_k = (x_{k,x}, x_{k,y}, x_{k,z})] be sample stem:[k] and stem:[\sigma_x^2, \sigma_y^2, \sigma_z^2] the
+per-axis variances of a set of samples. The detector summarises the noise of the set by the norm of the variances:
+
+[stem]
+++++
+\varsigma = \sqrt{\left(\sigma_x^2\right)^2 + \left(\sigma_y^2\right)^2 + \left(\sigma_z^2\right)^2}
+++++
+
+stem:[\varsigma] has the *squared* unit of the sensor ((m/s^2^)^2^, (rad/s)^2^ or T^2^). Two sets are used:
+
+* the *window*: the last stem:[N_w] samples (`windowSize`), giving stem:[\varsigma_w(k)], the _instantaneous_ noise
+level. Its average and standard deviation are the instantaneous values;
+* the *accumulated* set: all samples since the start of the current static interval, giving
+stem:[\varsigma_a(k)] and the accumulated average stem:[\bar{x}_a] and standard deviation.
+
+=== Initialization
+
+The first processed sample moves the detector from `IDLE` to `INITIALIZING`. While fewer than stem:[N_0] samples
+(`initialStaticSamples`) have been processed, every sample is added to both sets and, once the window is full, the
+detector checks that no movement happened:
+
+[stem]
+++++
+\frac{\varsigma_w(k)}{\varsigma_a(k)} > f_i \quad \Rightarrow \quad \text{FAILED, sudden excessive movement}
+++++
+
+where stem:[f_i] is `instantaneousNoiseLevelFactor`. When sample stem:[N_0] arrives the base noise level and the
+threshold are fixed:
+
+[stem]
+++++
+\varsigma_0 = \varsigma_a(N_0), \qquad T = f_t \, \varsigma_0
+++++
+
+with stem:[f_t] the `thresholdFactor`. If stem:[\varsigma_0 > \varsigma_{max}] (`baseNoiseLevelAbsoluteThreshold`)
+the detector fails with overall excessive movement; otherwise the status becomes `INITIALIZATION_COMPLETED`. The
+accumulated set is not cleared: the initialization period is static, so it is the beginning of the first static
+interval.
+
+Because stem:[\varsigma] is built from variances, both factors act on variances. A factor stem:[f] here corresponds
+to about stem:[\sqrt{f}] in terms of standard deviation: the default stem:[f_t = 4] lets the windowed standard
+deviation double before the sample is called dynamic.
+
+During initialization the wrapper also feeds a `TimeIntervalEstimator` with the timestamps of the samples. When
+initialization completes, the average interval stem:[\bar{\tau}] is passed to the upstream detector, which uses it for
+the power spectral density of the base noise:
+
+[stem]
+++++
+\sigma_0 = \sqrt{\sigma_x^2 + \sigma_y^2 + \sigma_z^2}, \qquad S = \sigma_0^2 \, \bar{\tau}, \qquad
+\sqrt{S} = \sigma_0 \sqrt{\bar{\tau}}
+++++
+
+Note that the PSD uses the norm of the standard deviations stem:[\sigma_0] of the initialization period, not
+stem:[\varsigma_0]. The relation stem:[S = \sigma^2 \tau] is explained in xref:noise-estimation.adoc[Noise estimation].
+
+=== Detection
+
+After initialization each new sample updates the window and the sample at the *centre* of the window is classified:
+
+[stem]
+++++
+\text{status} = \begin{cases}
+\text{STATIC\_INTERVAL} & \varsigma_w(k) < T \\
+\text{DYNAMIC\_INTERVAL} & \text{otherwise}
+\end{cases}
+++++
+
+The classified sample is stem:[d = \lfloor N_w / 2 \rfloor] samples older than the newest one, so every change of
+status is reported with a delay of half a window. In exchange the boundaries are symmetric: an interval changes about
+half a window before a trailing window would exceed the threshold and about half a window after the movement ends.
+The first stem:[d] samples after initialization are not classified, and the status stays `INITIALIZATION_COMPLETED`
+until then.
+
+* While the status is static, the classified (delayed) sample is added to the accumulated set.
+* On a change from static to dynamic, the accumulated average and standard deviation are stored
+(`accumulatedAvg*`, `accumulatedStd*`), the accumulated set is cleared and `OnDynamicIntervalDetectedListener` receives
+both the stored accumulated values and the instantaneous ones.
+* On a change from dynamic to static, `OnStaticIntervalDetectedListener` receives the instantaneous values.
+
+There is no hysteresis or minimum duration in the detector itself: a single window above or below the threshold
+changes the status. Short intervals are filtered by the generators (see <<generators>>).
+
+[#status]
+=== Status
+
+[mermaid]
+....
+stateDiagram-v2
+    [*] --> IDLE
+    IDLE --> INITIALIZING: first sample
+    INITIALIZING --> INITIALIZATION_COMPLETED: initial samples processed
+    INITIALIZING --> FAILED: sudden or overall movement
+    INITIALIZATION_COMPLETED --> STATIC_INTERVAL: window noise below threshold
+    INITIALIZATION_COMPLETED --> DYNAMIC_INTERVAL: window noise above threshold
+    STATIC_INTERVAL --> DYNAMIC_INTERVAL: window noise above threshold
+    DYNAMIC_INTERVAL --> STATIC_INTERVAL: window noise below threshold
+    STATIC_INTERVAL --> FAILED: sensor unreliable
+    DYNAMIC_INTERVAL --> FAILED: sensor unreliable
+    FAILED --> IDLE: start again
+....
+
+[cols="2,4",options="header"]
+|===
+|`Status`
+|Meaning
+
+|`IDLE`
+|No sample processed yet.
+
+|`INITIALIZING`
+|Measuring the base noise level; the device must be still.
+
+|`INITIALIZATION_COMPLETED`
+|The base noise level and the threshold are known; no sample has been classified yet.
+
+|`STATIC_INTERVAL`
+|The window noise is below the threshold.
+
+|`DYNAMIC_INTERVAL`
+|The window noise is at or above the threshold.
+
+|`FAILED`
+|Movement during initialization, or the sensor became unreliable. No more samples are processed until the detector
+is started again.
+|===
+
+A sensor accuracy change to `SensorAccuracy.UNRELIABLE` can happen in any state; it stops the detector and forces
+`FAILED`.
+
+== Data flow
+
+[mermaid]
+....
+flowchart TD
+    S["Android sensor<br/>device frame, raw"] --> C["Sensor collector"]
+    C --> N["toNed and toRawTriad<br/>body frame, SI units"]
+    C --> TI["TimeIntervalEstimator<br/>during initialization"]
+    N --> W["Window of the last samples<br/>instantaneous average and std"]
+    N --> D["Delay buffer<br/>half a window"]
+    W --> V["Variance norm of the window"]
+    V --> I{"Initializing?"}
+    I -- yes --> B["Accumulated set<br/>base noise level and threshold"]
+    I -- no --> T{"Below threshold?"}
+    B --> T
+    T -- yes --> ST["STATIC_INTERVAL<br/>add delayed sample to accumulated set"]
+    T -- no --> DY["DYNAMIC_INTERVAL<br/>store and clear accumulated set"]
+    D --> ST
+    ST --> L["Listeners"]
+    DY --> L
+    TI --> P["Base noise PSD"]
+....
+
+== Parameters
+
+The Kotlin classes do not define their own defaults: every value below is the constant of the upstream class at the
+version the library depends on. All of them can only be set while the detector (or generator, or calibrator) is not
+running; setting one while running throws `IllegalStateException`.
+
+[cols="2,3,2,4,2",options="header"]
+|===
+|Name
+|Meaning
+|Default
+|Effect
+|Where it is set
+
+|`windowSize`
+|Samples in the sliding window, stem:[N_w]. Must be odd and at least 3.
+|101 (`TriadStaticIntervalDetector.DEFAULT_WINDOW_SIZE`)
+|Longer: a less noisy statistic, but a longer detection delay (half a window) and short movements are averaged
+away. The cost per sample grows with the window, which is recomputed for each sample.
+|`IntervalDetector`, generators, calibrators
+
+|`initialStaticSamples`
+|Samples of the initialization, stem:[N_0]. At least 2.
+|5000 (`DEFAULT_INITIAL_STATIC_SAMPLES`)
+|Longer: a better estimate of the base noise and of the sample interval, and a longer time the user must keep the
+device still.
+|same
+
+|`thresholdFactor`
+|Factor stem:[f_t] from base noise level to threshold. Positive, unit-less, variance based.
+|4.0 (`DEFAULT_THRESHOLD_FACTOR`)
+|Higher: slow or gentle movements are taken as static (static averages get contaminated and gyroscope sequences
+shortened). Lower: noise alone ends static intervals.
+|same
+
+|`instantaneousNoiseLevelFactor`
+|Factor stem:[f_i] of the sudden movement test during initialization. Positive, unit-less, variance based.
+|9.0 (`DEFAULT_INSTANTANEOUS_NOISE_LEVEL_FACTOR`)
+|Lower: initialization fails more easily (also falsely, because the variance norm of a short window is noisy).
+Higher: movement during initialization is tolerated and inflates the base noise level.
+|same
+
+|`baseNoiseLevelAbsoluteThreshold`
+|Upper bound stem:[\varsigma_{max}] of the base noise level, in the squared unit of the sensor.
+`baseNoiseLevelAbsoluteThresholdAsMeasurement` is its square root, in the unit of the sensor.
+|`Double.MAX_VALUE` (`DEFAULT_BASE_NOISE_LEVEL_ABSOLUTE_THRESHOLD`), no limit, for the detectors. The calibrators set
+their own default: (0.1 m/s²)² when intervals are detected from the accelerometer (every generator-based calibrator and
+the single-sensor accelerometer calibrator) and (2 µT)² = 4·10⁻¹² T² for the single-sensor magnetometer calibrator, see
+xref:calibrators.adoc[Calibrators].
+|Lower it to reject an initialization done on a vibrating support or in a moving hand.
+|same
+
+|`minStaticSamples`
+|Shortest static interval that produces a measurement. At least 3.
+|202 (`MeasurementsGenerator.DEFAULT_MIN_STATIC_SAMPLES`, twice the default window)
+|Higher: fewer but better averaged measurements.
+|generators only (the calibrators do not expose it and always use the upstream default)
+
+|`maxDynamicSamples`
+|Longest dynamic interval that is kept. At least 3.
+|3030 (`MeasurementsGenerator.DEFAULT_MAX_DYNAMIC_SAMPLES`, thirty times the default window)
+|Lower: long movements are discarded, which limits the gyroscope integration time and its drift.
+|generators only (the calibrators do not expose it and always use the upstream default)
+
+|`sensorType`, `sensorDelay`
+|Android sensor variant and sampling delay.
+|uncalibrated sensor, `SensorDelay.FASTEST`
+|The delay sets the sample rate and therefore the duration of every sample count above.
+|constructor
+|===
+
+All the lengths are *sample counts*, not durations, so their meaning depends on the sample rate: at the 50 to 500 Hz
+that phones deliver, the default initialization lasts between 100 and 10 seconds and the default window between about
+2 and 0.2 seconds. Set them for the rate of the device (`averageTimeInterval` reports it after initialization).
+
+[#generators]
+== From intervals to calibration measurements
+
+The measurement generators run an accelerometer based detector and build the inputs of the calibrators. In all of
+them the static or dynamic decision is taken with the *accelerometer* only; the other sensors are attached to the
+intervals it finds.
+
+[cols="3,3,4",options="header"]
+|===
+|Generator
+|Upstream class
+|Measurement generated
+
+|`AccelerometerMeasurementGenerator`
+|`AccelerometerMeasurementsGenerator`
+|One `StandardDeviationBodyKinematics` per static interval: the average specific force.
+
+|`GyroscopeMeasurementGenerator`
+|`GyroscopeMeasurementsGenerator`
+|One `BodyKinematicsSequence` of `StandardDeviationTimedBodyKinematics` per dynamic interval: the timed gyroscope
+samples of the movement, with the average specific force of the static interval before and after it.
+
+|`MagnetometerMeasurementGenerator`
+|`MagnetometerMeasurementsGenerator`
+|One `StandardDeviationBodyMagneticFluxDensity` per static interval: the average magnetic flux density.
+
+|`AccelerometerAndGyroscopeMeasurementGenerator`
+|`AccelerometerAndGyroscopeMeasurementsGenerator`
+|The accelerometer and the gyroscope measurements above.
+
+|`AccelerometerGyroscopeAndMagnetometerMeasurementGenerator`
+|`AccelerometerGyroscopeAndMagnetometerMeasurementsGenerator`
+|The three kinds of measurement above.
+|===
+
+Each generator is split in two: the generator class owns the Android sensor collectors, and a processor without
+Android sensor access (`AccelerometerMeasurementGeneratorProcessor`, `GyroscopeMeasurementGeneratorProcessor`,
+`MagnetometerMeasurementGeneratorProcessor`, `AccelerometerAndGyroscopeMeasurementGeneratorProcessor`,
+`AccelerometerGyroscopeAndMagnetometerMeasurementGeneratorProcessor`, on the bases
+`CalibrationMeasurementGeneratorProcessor` and `SingleSensorCalibrationMeasurementGeneratorProcessor`) does the work
+and can be fed with recorded or simulated measurements. The single-sensor generators share
+`SingleSensorCalibrationMeasurementGenerator`, and all of them `CalibrationMeasurementGenerator`.
+
+[mermaid]
+....
+flowchart TD
+    A["Accelerometer collector"] --> PA["Processor<br/>one sample per accelerometer measurement"]
+    G["Gyroscope or magnetometer collector"] --> H["Latest value held"]
+    H --> PA
+    PA --> DET["Accelerometer static interval detector"]
+    DET -- "static to dynamic" --> SA["Static average<br/>accelerometer or magnetometer measurement"]
+    DET -- "dynamic samples" --> SEQ["Gyroscope sequence<br/>closed when the next static interval ends"]
+    SA --> CAL["Calibrator"]
+    SEQ --> CAL
+....
+
+Rules, as implemented upstream:
+
+* *Sensors are not synchronised.* The sensors are collected separately. Each accelerometer measurement produces one
+sample that carries the most recent gyroscope or magnetometer value received; the timestamp of a gyroscope item is the
+accelerometer time since the first sample, in seconds.
+* *Static measurement.* The value is the average of the samples that the detector classified as static, and the
+initialization period counts as part of the first static interval. Its standard deviation is the one of the average:
+the mean of the three per-axis standard deviations divided by the square root of the number of averaged samples.
+* *Short static intervals are skipped.* When a static interval ends with fewer than `minStaticSamples`, no measurement
+is produced and `OnStaticIntervalSkippedListener` is called.
+* *Long dynamic intervals are skipped.* When a dynamic interval exceeds `maxDynamicSamples`, it is discarded and
+`OnDynamicIntervalSkippedListener` is called.
+* *Gyroscope sequences* follow Tedaldi et al.: a sequence needs a valid static interval before and after it, whose
+average specific forces are the gravity directions at its start and end; when a static interval is too short, the
+dynamic intervals on both of its sides are joined into one sequence; the sequence is emitted when the static interval
+that follows it *ends*, so that the "after" average covers the whole interval; items are aligned with the samples
+classified as dynamic, taking the half-window delay into account.
+* The gyroscope and magnetometer base noise levels reported by the generators are the norm of the standard deviations
+accumulated during the initialization.
+
+The single-sensor calibrators (`SingleSensorStaticIntervalAccelerometerCalibrator`,
+`SingleSensorStaticIntervalMagnetometerCalibrator`) do not use a generator: they take the accumulated average that
+`AccelerometerIntervalDetector` or `MagnetometerIntervalDetector` reports at each change from static to dynamic as the
+measurement.
+
+[#failures]
+== Assumptions, failure modes and limits
+
+[cols="2,4",options="header"]
+|===
+|`ErrorReason`
+|Cause
+
+|`SUDDEN_EXCESSIVE_MOVEMENT_DETECTED_DURING_INITIALIZATION`
+|The window noise exceeded the accumulated noise by `instantaneousNoiseLevelFactor` before initialization finished.
+
+|`OVERALL_EXCESSIVE_MOVEMENT_DETECTED_DURING_INITIALIZATION`
+|The base noise level exceeded `baseNoiseLevelAbsoluteThreshold` when initialization finished.
+
+|`UNRELIABLE_SENSOR`
+|Android reported `SensorAccuracy.UNRELIABLE`.
+|===
+
+On any error the detector stops itself, the status is `FAILED` and it must be started again, which repeats the
+initialization.
+
+* *The device must be still during initialization.* Everything depends on the base noise level. A sudden movement is
+caught by the first test. A *steady* disturbance during the whole initialization (a hand held device, a vibrating
+table) is not: it only raises stem:[\varsigma_0], and with the default `baseNoiseLevelAbsoluteThreshold` of the
+detector (no limit) initialization succeeds with a threshold that is too high, so later movements are classified as
+static. Set the absolute threshold to detect this; the calibrators do so by default (issue #49).
+* *A movement in the very first samples is not tested* until the window is full, and by then it is part of both the
+window and the accumulated set, so the ratio test is weak at the start.
+* *Only changes are detected.* The statistic is a variance, so a constant value is static whatever it is: a constant
+acceleration or a constant rotation rate is not distinguished from rest, and a slow, smooth movement whose windowed
+variance stays under the threshold is taken as static. The same limit is discussed for the 6DoF detector in
+xref:stationarity-zero-updates.adoc[Stationarity and zero-velocity updates].
+* *The accelerometer decides for all sensors* in the generators. A rotation in place about the vertical axis hardly
+changes the specific force, so it can be missed.
+* *`MagnetometerIntervalDetector` detects a constant field, not rest.* A magnetic disturbance near a still phone ends
+a static interval, and a movement that keeps the field in the body frame unchanged does not.
+* *Detection is delayed* by half a window, and the first half window after initialization is not classified.
+* *Lengths are sample counts.* The upstream documentation describes the defaults for 50 and 100 samples per
+second; see the note under
+the parameter table.
+* *The base noise level is only available one sample after `OnInitializationCompletedListener` is called.* The
+listener receives the value as an argument; the `baseNoiseLevel` and `threshold` properties still return `null` inside
+that callback.
+* *Units of `baseNoiseLevel` and `threshold`.* The raw `Double` values are the variance norm stem:[\varsigma_0] and
+stem:[T], in the squared unit of the sensor. `baseNoiseLevelAsMeasurement` and `thresholdAsMeasurement` return their square root, in the unit of
+the sensor. The same holds for the `baseNoiseLevel` argument of `OnInitializationCompletedListener`.
+* *The last gyroscope sequence can be lost.* A sequence is emitted when the static interval after it ends; if the
+calibration stops while the device is resting after the last movement, that sequence is still pending. The upstream
+generator offers a flush operation for this case, which the library does not call.
+* *Not validated on a device.* The detection has only been exercised with simulated and unit-test data; its behaviour
+on a phone is not measured on a device.
+
+== References
+
+* D. Tedaldi, A. Pretto and E. Menegatti, "A Robust and Easy to Implement Method for IMU Calibration without External
+Equipments", IEEE International Conference on Robotics and Automation (ICRA), 2014: static interval detection by the
+variance of the accelerometer in a window compared with the variance of an initial static period, and the use of the
+intervals for accelerometer and gyroscope calibration.
+* Source of `TriadStaticIntervalDetector`, `MeasurementsGenerator` and `GyroscopeMeasurementsGenerator` in
+irurueta-navigation-inertial (the version in `gradle/libs.versions.toml`), which implement the algorithm described
+here.
+* P. D. Groves, _Principles of GNSS, Inertial, and Multisensor Integrated Navigation Systems_, 2nd ed., section 4.4
+(sensor errors and noise) and section 15.3 (detection of a stationary sensor for zero-velocity updates).
+* xref:conventions.adoc[Conventions], xref:calibration.adoc[Calibration], xref:calibrators.adoc[Calibrators],
+xref:noise-estimation.adoc[Noise estimation].

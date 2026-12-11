@@ -1,0 +1,607 @@
+= Ground-truth simulation tests
+:stem: latexmath
+
+NOTE: This documentation was generated with the assistance of AI. Please report any inaccuracies.
+
+Unit tests that only check getters and wiring cannot tell whether an algorithm is right. The simulation fixture lets a
+test generate sensor streams from a known trajectory, feed them to a real processor and compare the output against the
+ground truth. It also replays streams recorded on a real device through exactly the same code. The fixture lives in the
+test source set of the `lib` module, package `com.irurueta.android.navigation.inertial.simulation`
+(`lib/src/test/java/com/irurueta/android/navigation/inertial/simulation`); it is not part of the published library.
+
+== Data flow
+
+[mermaid]
+....
+flowchart LR
+    T["Trajectory\n(analytic truth)"] --> S["SensorStreamSimulator\n+ ImuErrorModel"]
+    R["Recording CSV\n(device or simulator)"] --> RR["RecordingReader\nRecordingReplay"]
+    S --> F["SensorFrame / SimulatedSample"]
+    RR --> F
+    F --> M["toSynced* helpers\n(SyncedSensorMeasurement)"]
+    M --> P["Processor under test\n(AttitudeRunner adapter)"]
+    P --> E["AttitudeRunResult\nMetrics"]
+    T -. truth .-> E
+....
+
+== Frames and units
+
+* Device frame and ENU world frame follow Android: x right, y up the screen, z out of the screen; east, north, up.
+* Quaternions are Hamilton and body-to-navigation (here device-to-ENU). A body-frame rotation increment multiplies on
+  the right: stem:[q_{k+1} = q_k \otimes \Delta q_{body}].
+* The processors work in NED. `AttitudeRunner` adapters convert the processor output to ENU with `ENUtoNEDConverter`
+  before comparing, so estimate and truth are expressed in the same frames. Relative processors have an arbitrary
+  heading, so their adapters apply a constant world rotation that aligns them with the truth at the first estimate;
+  later error is drift or wrong integration, not a heading offset.
+* Timestamps are nanoseconds, acceleration m/s^2^, angular rate rad/s and magnetic field microtesla (µT). Positions are
+  meters in ENU and trajectory time is in seconds.
+
+== From truth to measurements
+
+For a sample at time stem:[t = k/f_s], with stem:[R] the device-to-ENU rotation of the true attitude, stem:[a_{enu}] the
+true acceleration, stem:[g = 9.80665] m/s^2^ and stem:[B_{enu}] the magnetic field in ENU, the ideal measurements are
+derived directly in ENU and device frames, independently of the converters under test:
+
+[stem]
+++++
+f = R^T (a_{enu} + [0, 0, g]^T), \qquad \omega = \omega_{body}(t), \qquad B = R^T B_{enu}
+++++
+
+A flat static device therefore reads stem:[+g] on its z axis, as Android does. Then the error model of each sensor is
+applied:
+
+[stem]
+++++
+m = b(t) + (I + S + C)\,x + n, \qquad b_k = b_{k-1} + \mathcal{N}(0,\, rw^2 \Delta t), \qquad n \sim \mathcal{N}(0, \sigma^2)
+++++
+
+where stem:[x] is the ideal reading, stem:[b] the bias (constant offset plus optional random walk), stem:[S] the diagonal
+of relative scale-factor errors and stem:[C] the cross-coupling (misalignment) matrix with a zero diagonal. All random
+generators are seeded (`seed`, default 1), so runs are deterministic.
+
+Timestamps start at 1 s and are spaced by stem:[10^9 / f_s] ns, plus optional seeded jitter (`timestampJitterNs`, below a
+quarter of the period so they stay strictly increasing). The gravity sensor reading is stem:[R^T [0, 0, g]^T]
+corrupted with the *accelerometer* error model (same bias, scale factor and cross-coupling, independent noise): Android
+derives gravity from the accelerometer, so it inherits its errors but not the linear acceleration. With
+`ImuErrorModel.NONE` the gravity reading is therefore ideal, and the gravity-based adapters see perfect leveling;
+use an error model to exercise leveling.
+
+=== Magnetic field
+
+The default field is a constant ENU vector `[0.0, 24.5, -36.0]` µT (about 43.5 µT, zero declination and inclination
+about 56° down, close to Madrid in 2026 apart from its declination of about -1°). It is *not* taken from
+`WorldMagneticModel`. Declination is zero on purpose: the processors run without declination correction by default, so
+an east component would add a constant heading offset to every fused scenario (0.94° for -0.4 µT east) and use up the
+test tolerances. Declination is covered by its own scenario instead. Pass `magneticFieldEnuMicroTesla` to `simulate` to use
+another field.
+
+== Error model
+
+`ImuErrorModel` has, for each of accelerometer, gyroscope and magnetometer: `Bias` (3), `ScaleFactor` (3),
+`CrossCoupling` (row-major 3x3), `NoiseStd` and `BiasRandomWalk`. Units are the sensor's own (m/s^2^, rad/s, µT; random
+walk in unit/√s). Two presets exist:
+
+[cols="2,2,2,2",options="header"]
+|===
+|Parameter
+|`NONE`
+|`TYPICAL_PHONE` accelerometer / gyroscope
+|`TYPICAL_PHONE` magnetometer
+
+|Bias
+|0
+|`[0.02, -0.03, 0.04]` m/s^2^ / `[0.002, -0.001, 0.0015]` rad/s
+|`[1.0, -1.5, 0.8]` µT
+
+|Scale factor
+|0
+|`[0.002, -0.001, 0.0015]` / `[0.002, 0.001, -0.002]`
+|`[0.01, -0.01, 0.005]`
+
+|Cross coupling (off-diagonal magnitude)
+|0
+|0.001 / 0.001
+|0.005
+
+|Noise standard deviation
+|0
+|0.01 m/s^2^ / 0.001 rad/s
+|0.15 µT
+
+|Bias random walk
+|0
+|1e-4 / 1e-5
+|1e-3
+|===
+
+`TYPICAL_PHONE` is an order-of-magnitude model of an already factory-calibrated phone, not a measured device.
+
+`ImuErrorModel.fromImuErrors(errors, sampleRateHz)` converts an upstream `IMUErrors` (`irurueta-navigation-inertial`) into
+this model. `IMUErrors` is not used directly because it is expressed in the NED body frame, has no magnetometer or bias
+random-walk terms and stores noise as a root power spectral density. The conversion permutes the axes to the device frame
+(swap x and y, negate z) and turns the density into a per-sample standard deviation,
+stem:[\sigma = \sqrt{S f_s}]. Gyroscope g-dependent bias and quantization are not supported and are rejected.
+
+== Trajectories
+
+`Trajectories` builds analytic `Trajectory` objects (`truthAt`, `angularRateDevice`, `accelerationEnu`):
+`staticAt`, `staticFlat`, `staticUprightPortrait`, `staticYaw(degrees)`, `rotationAboutBodyAxis(axis, rate, start,
+duration)` (stem:[q = q_0 \otimes \exp(\omega t)]), `slowTranslationAndReturn(amplitude, period, attitude)` (smooth
+cosine profile along east that ends at the origin with zero velocity, held at a constant start attitude, flat by
+default), `translationWithRotation(amplitudes, periods, axis, rate, start, duration)` (the same cosine profile on each of
+the east, north and up axes, with its own amplitude and period and zero initial velocity, while the device rotates at a
+constant body rate, stem:[q = q_0 \otimes \exp(\omega t)]; translation and rotation are independent, so the specific
+force seen by the device mixes both), `handHeldTremor(seed, amplitude, frequency)` (small attitude wobble, no
+net translation) and `moveAndStop(distanceMeters, moveSeconds, restSeconds, duration, directionEnu, orientation)` (rest,
+one smooth straight move and rest again: with stem:[s] the fraction of the move elapsed, the position along the
+direction is stem:[D\,(s - \sin(2\pi s)/2\pi)], so the device starts and stops with zero velocity and zero
+acceleration; attitude and angular rate are taken from the `orientation` trajectory, a constant attitude or a hand
+tremor), and, with an analytic displacement and path length (`PathTrajectory`) and a rest at both ends,
+`lShapedMove(firstLegMeters, secondLegMeters, ...)` (two perpendicular legs), `circularArc(...)` and
+`outAndBack(...)` (path length twice the leg, displacement zero). `TrajectoriesTest` checks that finite differences of attitude and position match the analytic rates and
+that the start attitude is honoured.
+
+== Metrics
+
+[cols="2,5",options="header"]
+|===
+|Metric
+|Definition
+
+|`attitudeErrorRad`
+|Rotation angle of stem:[q_{est}^{-1} \otimes q_{true}], computed as stem:[2\,\mathrm{atan2}(\lVert v \rVert, \lvert w \rvert)];
+invariant to the quaternion double cover. Range stem:[[0, \pi]].
+
+|`positionError`
+|Euclidean distance between estimated and true position, in meters.
+
+|`convergenceTimeSeconds`
+|Time from the first sample until the start of the first interval in which the error stays below a threshold for at
+least a hold time, or null if it never does.
+
+|`noiseAtRest`
+|Standard deviation of an error series.
+
+|`rmse`, `maxError`
+|Root mean square and maximum of an error series.
+|===
+
+`AttitudeRunResult` exposes them as `rmse()`, `max()`, `convergenceTime(threshold)` and `restNoise()`.
+
+== Attitude runner
+
+`AttitudeRunner.run(samples, adapter)` feeds each `SimulatedSample` to an `AttitudeRunnerAdapter` (a `fun interface`
+returning the estimated ENU device attitude, or null while there is none) and collects estimates, truth and errors.
+Ready-made adapters wrap `ComplementaryAttitudeProcessor`, `GeomagneticAttitudeProcessor`,
+`RelativeGyroscopeAttitudeProcessor` and `KalmanAbsoluteAttitudeProcessor` (with `useMagnetometer` off, `AttitudeRunner.kalmanRelative`, or on, `AttitudeRunner.kalmanAbsolute`; there is no separate relative Kalman class any more). Processors log through `android.util.Log`, so
+tests that run them use `RobolectricTestRunner`. `toSynced*` helpers in `SyncedMeasurements.kt` build the real
+`*SyncedSensorMeasurement` instances (float ENU values, `SensorAccuracy.HIGH`) from a sample.
+
+== Scenario catalogue
+
+Scenarios live in `lib/src/test/java/.../simulation/scenarios` and each runs at 50, 200 and 500 Hz.
+
+[cols="2,3,3",options="header"]
+|===
+|Test class
+|Scenarios
+|Processors and assertions
+
+|`AttitudeScenariosTest`
+|Static flat, static upright portrait, static yaw 90°, rotation about each body axis from a start attitude with distinct
+yaw/pitch/roll, slow translation and return, hand-held tremor, gyroscope bias, accelerometer bias, declination, and
+static and tremor with `TYPICAL_PHONE` errors.
+|Relative gyroscope (Euler and Runge-Kutta), the Kalman filter without and with magnetometer and `ComplementaryAttitudeProcessor` in both modes.
+Noise-free gyro integration must be exact (below 0.01°); static, translation and rotation cases stay below 1°, tremor
+below 2°; with a gyroscope bias the error does not exceed stem:[\lvert b \rvert t]. With `TYPICAL_PHONE` errors the
+bounds are those of the error model (complementary and Kalman with magnetometer below 6°, Kalman without magnetometer below 1.5° in 10 s, noise at rest below 1° for every filter, the Kalman filter included: measured 0.03° to 0.24°). The slow translation case asserts the Kalman filter at the same bound at every rate: below 1.5° without magnetometer (measured 0.95°, 1.04° and 1.06° at 50, 200 and 500 Hz) and below 13.3° with it (measured 12.62° at every rate, the leveling of the first sample, which carries the peak acceleration; an accelerometer-only filter would show the apparent tilt of 14.5°), see xref:kalman-attitude.adoc#limits[Kalman attitude filter].
+
+|`ComplementaryScenariosTest`
+|One scenario per audit item fixed by the complementary filter (gyroscope increment on the wrong side from yaw 90° and
+upright starts, Euler singularity with the phone upright, 63° to 150° disagreement between gyroscope and accelerometer,
+free fall and magnetometer spike, `reset()`), plus at-rest noise and step-rotation lag against a measurement-only
+reference.
+|Final errors below 2° for every item; heading-mode noise at rest within 10 % of the measurement-only reference.
+
+|`GeomagneticScenariosTest`
+|Constant magnetic field at yaw 0°, 90° and 180°, magnetometer spike.
+|`GeomagneticAttitudeProcessor`: absolute yaw within 2°; a spike does not move the output.
+
+|`PoseScenariosTest`
+|10 s each, from five start attitudes (flat, upright portrait, yaw 90°, upright and yaw 90°, distinct yaw/pitch/roll):
+static, translation of 1 m along east and return, and translation on three axes (1 m, 0.5 m and 0.25 m with periods of
+10 s, 5 s and 2.5 s) while rotating at 0.5 rad/s about the body axis `[1, 2, 3]`. Plus a restart after drift.
+|`LocalPoseProcessor`, compared with the truth at every sample in the local NED frame and in the start frame (position)
+and in the start frame (velocity). With the *true attitude* injected, position error below 1 cm and velocity error below
+1 cm/s for every scenario, start attitude and rate (the acceptance criterion of issue #16). With
+`ComplementaryAttitudeProcessor` (`TILT_AND_HEADING`) on ideal data, the static case keeps 1 cm; the moving cases assert
+the measured bounds of the attitude source (and, with `KalmanAbsoluteAttitudeProcessor` with magnetometer, the static
+case keeps 1 cm and the translation and return asserts 1.45 m and 0.72 m/s): 2.2 m and 0.5 m/s (translation and return), 4.0 m and 0.7 m/s (translation
+with rotation). A flat start at yaw 0°, 90° and 200° checks that the start frame is the initial device frame. After an
+injected accelerometer bias has drifted the position by more than 1 m, `reset()` returns the displacement to exactly
+zero and `getNedFrame` to the configured location. See <<Position>> and
+xref:pose-estimators.adoc#accuracy[Pose estimators]. These runs use ideal sensors and the pure mechanisation; the drift
+with sensor errors is asserted by `PoseDriftScenariosTest`.
+
+|`PoseDriftScenariosTest`
+|With consumer-grade errors (accelerometer bias 0.05 m/s^2^, gyroscope bias 0.5 °/s, white noise; seed 17): rest for
+60 s; move 0.5 m in 1.5 s after 2 s at rest and stay until 30 s, from a tilted attitude; the same move with a hand
+tremor of 0.2° at 5 Hz. Each with the true attitude and with five attitude sources (relative gyroscope,
+complementary, Kalman with and without magnetometer, geomagnetic).
+|`LocalPoseProcessor` with the default `PoseFilterSettings` and `StationarityDetectorSettings`. The bounds are the
+acceptance criteria of issue #17, fixed before measuring: at rest, final and maximum drift under 5 cm, while the same
+stream without the filter drifts more than 1 m (so the bound is not met trivially); after the move, a position change
+under 5 mm over the last 10 s and an error at 30 s under 10 cm. One assertion is `@Ignore`d as a known limit: the
+error at 30 s with the complementary source (0.27 to 0.29 m; a second, active test asserts that it is above 10 cm and
+does not run away, so it fails when the limit is fixed). Two labelled non-default variants: the detector without
+tremor tolerance (never stationary, drifts as without the filter) and the zero position-displacement update. See
+xref:stationarity-zero-updates.adoc#drift[Measured drift (simulation)].
+
+|`UncertaintyScenariosTest`
+|Consistency of the reported covariances with the true error (see xref:uncertainty.adoc[Uncertainty of attitude and position]): Kalman attitude at rest and under a 2 deg/s rotation, and the 6DoF position ellipsoid at rest for 60 s and after a 0.5 m move, with the true, Kalman and complementary attitudes; 20 seeds, `TYPICAL_PHONE`, 50, 200 and 500 Hz, one check every 0.5 s after 10 s.
+|Share of checks inside the 95% region of at least 0.80. Twelve tests: eight pass (roll and pitch at rest, roll under rotation, position with the true and Kalman attitude); four are `@Ignore`d known limits (yaw and the 3x3 NEES of the Kalman attitude, pitch under rotation, position with the complementary attitude) and assert the correct behaviour with the measured figures in the message.
+
+|`DistanceScenariosTest`
+|Distance and path length between two marked points (see xref:distance-estimation.adoc[Distance and path length]): a 0.5 m
+straight move, an L, a 90 degree arc, an out and back and a long rest after the end mark, with the true, Kalman and
+complementary attitude, 20 seeds, `TYPICAL_PHONE` errors, 50, 200 and 500 Hz; the naive margins (`P11 + P22`, `P22`)
+next to the cloned one; the tremor scenario for `pathLengthInterval` 0, 0.05, 0.1 and 0.5 s; and the sweep of the
+defaults (`minimumSpeed`, `pathLengthInterval`). The tables (`DISTANCE` lines) and the 20 seeds
+need the environment variable `DISTANCE_TABLES=true` (about 15 minutes); otherwise 5 seeds and only the assertions.
+|Share of runs inside the 95% margin of the distance, of the path length and of the displacement ellipsoid, and the bias
+of the path length. The complementary source (error 0.24 to 0.42 m, tilt read from linear acceleration) and the Kalman
+source on the arc are known limits that are only printed. With the tilt correction of the Kalman source paused while moving
+(`maxTiltCorrectionPauseSeconds`) every path is asserted to be inside of its margins.
+
+|`DistanceCostBenchmarkTest`
+|Time per `LocalPoseProcessor.process` at 500 Hz with the distance feature off, start and end only, path only (velocity and
+chord) and everything on, and the heap allocated per sample while a segment is open.
+|Prints `COST` lines, never asserts a timing; asserts only a generous allocation bound (512 B/sample). The figures are in
+xref:distance-estimation.adoc#cost[Distance and path length, cost].
+
+|`KalmanScenariosTest`
+|Acceptance scenarios of the Kalman filter at 50, 200 and 500 Hz with the same tuning: static face-up converges to identity, tilted static to the true roll and pitch, estimated gyroscope bias converges to the injected one (with and without magnetometer, with and without noise), heading converges from a 90° start with the magnetometer, and 10 minute runs at 50 and 500 Hz, with and without magnetometer, keep the covariance symmetric and positive semi-definite. A static high-dip scenario (70° dip, 20° initial heading offset, 60 s) compares the library's yaw-only magnetometer update with Suh's projected gain on the same inputs, at start-up and after a 2° heading step once converged.
+|`KalmanAbsoluteAttitudeProcessor`. Without magnetometer the error of the observable bias component (perpendicular to gravity) is below 1e-9 rad/s noise-free and, with noise, 1.8e-4, 1.9e-5 and 7.2e-5 rad/s after 120 s at 50, 200 and 500 Hz and 5.6e-5 rad/s after 600 s at 50 Hz (limit 1e-3 rad/s), with a final tilt error below 0.05°; this test was `@Ignore`d before the covariance of the relative mode was restricted and is now active. With the magnetometer every axis is within 2e-5 rad/s noise-free and 7e-5 rad/s with noise (limit 2e-3 rad/s). A 90° heading error is below 1° after 0.06 s, 0.015 s and 0.006 s at 50, 200 and 500 Hz. The smallest relative eigenvalue of the covariance is 1.5e-5 with the magnetometer and zero to rounding (-3e-19, limit -1e-9) without it, where the covariance is singular by construction. In the high-dip scenario the library form converges no slower than Suh's projected gain: both reach 1° on the first update, and the heading error at 1 s is 0.0122° against 0.0125° at 50 Hz, 0.0030° against 0.0031° at 200 Hz and 0.0012° against 0.0013° at 500 Hz After converging for 10 s, a 2° heading step is removed (error below 0.2°) in 7.92 s against 7.98 s at 50 Hz, 4.88 s against 4.98 s at 200 Hz and 3.55 s against 3.70 s at 500 Hz (see xref:kalman-attitude.adoc#deliberate-differences[Deliberate differences]). No test of this class is `@Ignore`d.
+
+|`KnownBugScenariosTest`
+|Complementary attitude from a yaw 90° start rotating about body y at 45°/s for 2 s at 200 Hz; relative gyroscope under
+hand-held tremor at 500 Hz.
+|Both known bugs of issue #14 are fixed, so no test is `@Ignore`d any more: they assert a final error below 2° and an
+error within 1.2 times that of the reference integrator.
+
+|`DeviceRecordingReplayTest`
+|Recordings made on a device with the Sensor Recorder: an attitude recording with a rotation vector stream
+(`recordings/device_attitude.csv` or `ATTITUDE_RECORDING`), a pose recording at rest for about 60 s
+(`recordings/device_pose_rest.csv` or `POSE_REST_RECORDING`) and a pose recording of a 0.5 m move followed by a stop,
+about 30 s (`recordings/device_pose_move_and_stop.csv` or `POSE_MOVE_AND_STOP_RECORDING`). The same replays also run
+over simulated recordings written and parsed through the recording format.
+|The attitude replay validates `ComplementaryAttitudeProcessor` against the rotation vector; see
+xref:complementary-attitude.adoc#device-validation[Device validation procedure]. The pose replays run
+`LocalPoseProcessor` with the rotation vector, the complementary and the Kalman attitude, with the filter on and off,
+and print the drift figures; they assert only sanity (finite positions, time advances), because no device figure has
+been measured yet. Every device test is skipped when its recording is not present, which is the case today. See
+<<Recordings>> and xref:stationarity-zero-updates.adoc#device[Device figures].
+|===
+
+Each run prints a `SCENARIO` line (RMSE, maximum, noise at rest and convergence time: the first time the error stays below
+1° for one second) and each pose run a `POSE` line (scenario, start attitude, rate, attitude source, maximum and final
+position error in local NED and in the start frame, maximum velocity error and final speed). <<Benchmark results>> is drawn
+from those lines. `PoseDriftScenariosTest.driftTable_printsEveryCombination` prints one `DRIFT` line per scenario, rate,
+attitude source and filter mode (the tables of xref:stationarity-zero-updates.adoc#drift[Measured drift]), and the pose
+replays of `DeviceRecordingReplayTest` one `DEVICE_POSE` line per recording, attitude source and filter mode.
+
+Cases that are known to be wrong are documented in the test KDoc and not asserted as correct, or listed as an
+`@Ignore("fails until #N")` test asserting the correct behaviour.
+
+=== Fixed known bugs of issue #14
+
+Two bugs were reproduced before being fixed, and their tests are now active:
+
+* A rotation about a non-vertical body axis from a start with non-zero heading. The previous fused processors
+  left-multiplied the gyroscope increment instead of right-multiplying it, so the rotation was applied about the wrong
+  world axis once the heading was not zero (final error of 23.82° for rotating about body y from yaw 90°). A rotation
+  about body z does not reproduce it, because the body z axis coincides with the world vertical and both orders commute.
+  `ComplementaryAttitudeProcessor` right-multiplies (Groves eq. 5.7) and its error is below 0.001° there.
+* `RelativeGyroscopeAttitudeProcessor` multiplied the increment on the left, which is only exact when the rotation axis is
+  fixed, so under multi-axis tremor its error stopped shrinking with the sample rate. `ScenarioSupport.referenceGyroscopeIntegrator()`
+  integrates the same samples with the increment on the right and the exact quaternion exponential, and its only error is
+  the half-sample delay of using the rate at the end of each interval. With the fix the processor tracks that reference;
+  the left-multiplied reference reproduces the old behaviour.
+
+Maximum error under tremor, in degrees:
+
+[cols="1,1,1,1,1,1"]
+|===
+|Rate |Euler step |Runge-Kutta step |Reference (right) |Reference (left) |Kalman (no magnetometer)
+
+|50 Hz |1.83 |0.240 |1.79 |1.79 |0.245
+|200 Hz |0.455 |0.015 |0.442 |0.654 |0.014
+|500 Hz |0.178 |0.002 |0.176 |0.587 |0.002
+|===
+
+== Benchmark results
+
+These are the results of the scenarios on the code after issue #14 (complementary attitude fusion), issue #15 (Kalman attitude filter) and issue #16 (single local pose pipeline), December 2026. They
+are the baseline the following issues have to improve. All runs are deterministic (seed 1), so the numbers reproduce
+exactly.
+
+To refresh the charts and tables after an algorithm changes, run the scenarios and the chart script, then paste the tables
+it prints:
+
+[source,bash]
+----
+./gradlew :lib:testDebugUnitTest --tests '*.simulation.scenarios.*'
+cd docs && node scripts/simulation-benchmark/make-charts.mjs
+----
+
+=== Attitude with ideal sensors
+
+With noise-free sensors every processor is exact while the device is still, except the Kalman filter during the slow translation case (1.0° without and 12.6° with the magnetometer, at 200 Hz and practically the same at 50 and 500 Hz: a horizontal acceleration looks like tilt to a gravity reference, and with the magnetometer the filter levels itself from the first sample, which carries the peak acceleration, while the run without magnetometer is aligned to the truth at the first sample; see xref:kalman-attitude.adoc#limits[Kalman attitude filter]), and the gyroscope-based
+processors also follow a rotation about any body axis. `ComplementaryAttitudeProcessor` does as well in both modes,
+including the upright portrait pose that produced NaN with the previous fused processors.
+
+image::simulation/attitude-ideal-200hz.svg[Bar chart of the maximum attitude error per scenario and processor at 200 Hz with ideal sensors,760]
+
+.Maximum attitude error with ideal sensors at 200 Hz, in degrees
+[cols="1,1,1,1,1,1",options="header"]
+|===
+|Scenario |Relative gyroscope |Kalman (no magnetometer) |Kalman (magnetometer) |Complementary (heading) |Complementary (tilt only)
+
+|Static flat |0 |0 |0 |0 |0
+|Static yaw 90° |0 |0 |0 |0 |0
+|Translation |0 |1.04 |12.6 |0 |0
+|Tremor |0.015 |0.014 |0.014 |0.011 |0.012
+|Rotation x |0 |0 |0 |0 |0
+|Rotation y |0 |0 |0 |0 |0
+|Rotation z |0 |0 |0 |0 |0
+|===
+
+=== Effect of the sample rate
+
+Under hand-held tremor (0.02 rad at about 8 Hz on three axes) the error of a correct integrator is proportional to the
+sampling period (Euler step and reference integrator) or much smaller (Runge-Kutta, the Kalman filter and the complementary
+filter, whose gravity correction also bounds the error).
+
+image::simulation/tremor-by-rate.svg[Bar chart of the maximum attitude error under tremor at 50, 200 and 500 Hz,760]
+
+.Maximum attitude error under hand-held tremor, in degrees
+[cols="1,1,1,1,1,1,1",options="header"]
+|===
+|Rate |Relative gyroscope (Euler) |Relative gyroscope (Runge-Kutta) |Reference integrator |Kalman (no magnetometer) |Kalman (magnetometer) |Complementary (heading)
+
+|50 Hz |1.83 |0.239 |1.79 |0.245 |0.286 |0.176
+|200 Hz |0.455 |0.015 |0.442 |0.014 |0.014 |0.011
+|500 Hz |0.178 |0.002 |0.176 |0.002 |0.002 |0.002
+|===
+
+=== Typical phone sensor errors
+
+With `ImuErrorModel.TYPICAL_PHONE` and no calibration, the complementary filter in heading mode settles about 3.8° from
+the truth. That is the heading error of the simulated magnetometer bias (up to 1.5 µT on a 24.5 µT horizontal field),
+which no fusion can remove without calibration: it is the case calibration (#18, #19) has to improve. Without heading
+(tilt only) the error is 1.7°, from the accelerometer and gyroscope biases. Noise at rest is below 0.1° in heading mode.
+The Kalman filter with the magnetometer ends 3.6° from the truth for the same reason (the magnetometer bias); without the magnetometer it is aligned to the truth at the first sample and has no heading reference, so only the gyroscope and accelerometer biases limit it (0.9° in 10 s, a heading drift that grows with time).
+
+image::simulation/typical-phone-200hz.svg[Bar chart of the maximum attitude error with typical phone sensor errors at 200 Hz,760]
+
+.Typical phone sensor errors at 200 Hz: maximum error and noise at rest, in degrees
+[cols="1,1,1,1,1,1,1,1,1",options="header"]
+|===
+|Scenario |Kalman (no magnetometer) max |Kalman (no magnetometer) noise |Kalman (magnetometer) max |Kalman (magnetometer) noise |Complementary (heading) max |Complementary (heading) noise |Complementary (tilt only) max |Complementary (tilt only) noise
+
+|Static flat |0.854 |0.231 |3.65 |0.031 |3.84 |0.095 |1.71 |0.461
+|Hand-held tremor |0.871 |0.231 |3.70 |0.032 |3.84 |0.092 |1.71 |0.461
+|===
+
+=== Position
+
+`LocalPoseProcessor` runs for 10 s per scenario. The numbers are the worst case over the five start attitudes, which
+differ by less than 0.1 %: the mechanisation does not depend on the start attitude.
+
+With the *true attitude* the position error stays four orders of magnitude or more below the 1 cm criterion of
+issue #16. The static value is the rounding of the float sensor values; the moving ones are the second-order error of the
+trapezoidal rule, which shrinks with the square of the sampling period.
+
+.Local pose with the true attitude: maximum position error in millimeters (worst start attitude)
+[cols="1,1,1,1",options="header"]
+|===
+|Rate |Static |Translation and return |Translation with rotation
+
+|50 Hz |0.009 |0.026 |0.111
+|200 Hz |0.009 |0.008 |0.007
+|500 Hz |0.009 |0.008 |0.001
+|===
+
+With the *complementary attitude source* (`TILT_AND_HEADING`, ideal sensors, default settings) a static device is as
+exact (0.008 mm), but a moving one is meters away after 10 s. The pose mechanisation is not the cause: the filter
+corrects its tilt towards the accelerometer direction, which during a translation is gravity plus the linear acceleration
+(0.2 to 0.8 m/s^2^ in these trajectories, below its acceleration gate of 10 % of gravity), so the estimated tilt follows
+the acceleration, a fraction of gravity leaks into the horizontal acceleration and it is integrated twice. The error does
+not improve with the rate. This is the limit an attitude source imposes on 6DoF, and what the test asserts as measured
+bounds (2.2 m and 0.5 m/s; 4.0 m and 0.7 m/s).
+
+image::simulation/pose-position.svg[Bar chart of the maximum position error of the local pose processor with the complementary attitude source at 50, 200 and 500 Hz,760]
+
+.Local pose with the complementary attitude source: maximum position error in meters and maximum velocity error in m/s (worst start attitude)
+[cols="1,1,1,1,1,1,1",options="header"]
+|===
+|Rate |Static position |Static velocity |Translation and return position |Translation and return velocity |Translation with rotation position |Translation with rotation velocity
+
+|50 Hz |0 |0 |1.97 |0.456 |3.64 |0.625
+|200 Hz |0 |0 |1.98 |0.457 |3.67 |0.628
+|500 Hz |0 |0 |1.99 |0.457 |3.68 |0.629
+|===
+
+The static columns are 0.008 mm and 0.002 mm/s. These runs use the pure mechanisation on ideal sensors: no filter and
+no zero-velocity update. The drift with sensor errors, with and without the filter, is in
+xref:stationarity-zero-updates.adoc#drift[Measured drift (simulation)].
+
+== Calibration scenarios
+
+The static-interval calibrators need a stream where the device rests in several orientations and is rotated by hand in
+between. `StaticIntervalSimulator` generates it and `CalibrationSimulationRunner` pushes it through a real calibrator.
+
+=== StaticIntervalSimulator
+
+The analytic trajectory is `static(pose 0)`, `rotate`, `static(pose 1)`, ..., `static(pose n - 1)`. The first static
+period lasts `initialStaticSeconds` (default 8 s) because the interval detectors use the start of the session to estimate
+the base noise level; every other static period lasts `staticSeconds` (4 s) and each rotation `dynamicSeconds` (1.5 s).
+A rotation is the shortest body-frame rotation between consecutive poses, with unit axis stem:[u] and angle stem:[\Delta]:
+
+[stem]
+++++
+q(t) = q_k \otimes \exp\!\big(u\,\Delta\,h(s)\big), \qquad h(s) = 10 s^3 - 15 s^4 + 6 s^5, \qquad \omega(t) = u\,\Delta\,\frac{h'(s)}{T_{dyn}}
+++++
+
+where stem:[s] is the elapsed fraction of the rotation. The minimum-jerk profile starts and stops every rotation with zero
+angular rate and acceleration, so gyroscope-integrated rotation (Groves eq. 5.7, right multiplication) reaches the next pose
+exactly. There is no translation: the specific force always has norm stem:[g] and only its direction changes. Samples are
+then produced by `SensorStreamSimulator` (same frames, units, `ImuErrorModel`, seeding and timestamps as above), at 50, 200
+or 500 Hz (`StaticIntervalSimulator.RATES_HZ`).
+
+`defaultPoses(count = 20)` returns device-to-ENU attitudes. The first six are the faces of the device pointing up
+(`+z, -z, +x, -x, +y, -y`), the minimum for a determined accelerometer calibration; the others follow a Fibonacci spiral on
+the sphere of up directions with the heading advancing by the golden angle, so the magnetic field direction also changes
+between poses. `poseFromUp(up, heading)` builds one pose.
+
+`simulate(sampleRateHz, errors, poses, staticSeconds, dynamicSeconds, initialStaticSeconds, magneticFieldEnuMicroTesla,
+seed, timestampJitterNs)` returns a `StaticIntervalSimulation` with the `samples`, the `trajectory` (with
+`staticInterval(i)` and `dynamicInterval(i)` in seconds), the `errors` and the field.
+
+=== CalibrationSimulationRunner
+
+`CalibrationSimulationRunner.run(calibrator, simulation, options)` has one overload per calibrator: accelerometer,
+gyroscope, magnetometer, accelerometer and gyroscope, the three sensors together, and the single sensor accelerometer and
+magnetometer calibrators. It pushes the samples where the sensor collectors would push them (the measurement generator
+processor of generator based calibrators, the interval detector measurement listener of single sensor ones) so the real
+interval detection, measurement generation, `InitialBiasSeeder` seeding and solve run. The gyroscope and magnetometer
+sample is pushed before the accelerometer sample of the same instant, as the accelerometer drives the detector. Only sensor
+registration is skipped: the calibrator is marked as running instead of calling `start()`. The solve runs on a direct
+executor, so the call returns with the result; it must be made from a Robolectric test. Feeding stops when the calibrator
+stops collecting (enough measurements); set `requiredMeasurements` on the calibrator to collect more.
+
+By default (`RunOptions.autoTune`) the sample-count parameters of the detectors are scaled to the rate, because their
+defaults (`windowSize` 101, `initialStaticSamples` 5000, `minStaticSamples` 202, `maxDynamicSamples` 3030) do not fit 50,
+200 and 500 Hz alike (with them, 5000 initial samples need 100 s at 50 Hz): `windowSize` 0.4 s, `initialStaticSamples` half
+of the first static period, `minStaticSamples` 1 s and `maxDynamicSamples` three rotations. `reportAndroidBias` makes the
+uncalibrated measurements carry the true bias as the bias Android removed, to exercise the initial bias seeding.
+
+The result (`CalibrationRunResult`) holds `solved`, `errorReason`, `readyToSolve`, `fedSamples`, a `SensorEstimate` per
+estimated sensor (`bias`, `scaleAndCrossCoupling`, `covariance`, with `biasError`, `maxBiasError`,
+`maxScaleAndCrossCouplingError` and `standardDeviation(i)`) and the `CalibrationTruth`. Estimate and truth use the
+calibrators' frame and units: NED, bias in m/s^2^ and rad/s, magnetometer hard iron in tesla, and the row-major matrix
+stem:[M = S + C] of the model stem:[m = b + (I + M)x + n]. The truth is converted from the device frame model as stem:[P b]
+and stem:[P M P], with stem:[P] the ENU/NED permutation. `CalibrationSimulationRunnerTest` checks that the accelerometer,
+magnetometer and combined calibrators recover the injected bias at the three rates.
+
+=== Gyroscope and accelerometer pairing
+
+The gyroscope measurement generator keeps the latest gyroscope sample and pairs it with every accelerometer sample,
+instead of interpolating the gyroscope at the accelerometer timestamp. With unrelated sensor phases the gyroscope value
+is then stale by 0 to one sample period. `GyroscopePairingSimulationTest` delays the simulated gyroscope stream by one
+full period (worst case; half a period on average) and compares the calibration with the aligned (interpolated)
+stream, with `ImuErrorModel.TYPICAL_PHONE`:
+
+[cols="2,1,1,1,1"]
+|===
+|Calibrator |Rate |Bias change (rad/s) |Reported bias sigma (rad/s) |Max scale/cross-coupling change
+
+|Gyroscope only |50 Hz |5.3e-6 |1.7e-4 |9.5e-5
+|Accelerometer and gyroscope |50 Hz |5.2e-6 |1.7e-4 |7.8e-6
+|Gyroscope only |500 Hz |8.7e-7 |1.5e-4 |9.7e-6
+|Accelerometer and gyroscope |500 Hz |8.7e-7 |1.5e-4 |5.9e-7
+|===
+
+The change is about 30 times below the reported standard deviation at both rates, so interpolation is not implemented
+and the item is closed. The test asserts that the bias change stays below the reported sigma. The simulation also shows
+that the gyroscope-only calibrator has a 4.8e-3 rad/s bias error (30 sigma) at both rates, unrelated to pairing, while
+the combined accelerometer and gyroscope calibrator is within about 1 to 2 sigma.
+
+== Recordings
+
+`RecordingReader` parses, and `RecordingWriter` writes, a UTF-8 CSV format. The sample app recorder
+(xref:ui/screens/SensorRecorderScreen.adoc[Sensor recorder screen]) writes the same format with `SensorRecordingWriter`.
+
+----
+format=1,device=<model>,rateHz=<rate>
+SENSOR_TYPE,timestampNs,v0,v1,v2[,bias0,bias1,bias2]
+----
+
+* The first line is the header. Unknown `format` versions are rejected with `IllegalArgumentException`; commas in the
+  device model are replaced by spaces.
+* Sensor types: `ACCELEROMETER`, `GYROSCOPE`, `MAGNETOMETER`, `GRAVITY`, `ROTATION_VECTOR` (Android rotation vector
+  `[x, y, z]`, the device attitude in ENU, with `w` recovered as stem:[\sqrt{1 - x^2 - y^2 - z^2}]) and the
+  `ACCELEROMETER_UNCALIBRATED`, `GYROSCOPE_UNCALIBRATED`, `MAGNETOMETER_UNCALIBRATED` variants. Only uncalibrated types may carry the 3 bias columns
+  (Android `uncalibrated = calibrated + bias`).
+* Values are in Android units (m/s^2^, rad/s, µT) in the device frame. Timestamps are nanoseconds and must be strictly
+  increasing per sensor type; otherwise the reader rejects the file.
+* Blank lines are ignored.
+
+`RecordingReplay.toFrames` produces one `SensorFrame` per gyroscope event, combining it with the latest accelerometer,
+magnetometer and (if recorded) gravity and rotation vector events seen so far, without interpolation, and only once an accelerometer and a
+magnetometer event exist. The same `toSynced*` helpers then build the measurements, so a recording and a simulated stream
+are consumed by identical test code. `src/test/resources/recordings/static_flat_sample.csv` is a few seconds of
+simulator output used by the replay test. A real recording has no ground truth, so it can validate noise, stability and
+consistency (for example attitude noise at rest) but not absolute error unless the pose of the device is known.
+
+`DeviceRecordingReplayTest` uses device recordings in two ways. The recorded rotation vector is the reference of its
+attitude replay through `ComplementaryAttitudeProcessor` (see
+xref:complementary-attitude.adoc#device-validation[Device validation procedure]). Its pose replays give the drift of
+the 6DoF pose on a device, where the motion is known by construction: a phone that lies on a table has not moved, so
+its distance from the start is drift, and after a move and stop any later change of position is drift.
+
+[cols="2,2,2",options="header"]
+|===
+|Replay
+|System property or environment variable
+|Classpath resource
+
+|Attitude against the rotation vector
+|`ATTITUDE_RECORDING`
+|`recordings/device_attitude.csv`
+
+|6DoF pose at rest
+|`POSE_REST_RECORDING`
+|`recordings/device_pose_rest.csv`
+
+|6DoF pose, move and stop
+|`POSE_MOVE_AND_STOP_RECORDING`
+|`recordings/device_pose_move_and_stop.csv`
+|===
+
+The property or variable is looked up first, then the resource. A test whose recording is missing is skipped with a
+JUnit assumption; when the property or variable is set but names no file, the test is skipped too. The repository holds
+no device recording today. Each pose replay prints lines of the form
+
+----
+DEVICE_POSE|<scenario>|<device model>|<rate> Hz|<attitude source>|filter=on|n=<samples>|duration=<seconds> s|...|stationary=<share> %|position std=<meters> m
+----
+
+with the drift figures in the middle. They are the figures to copy into
+xref:stationarity-zero-updates.adoc#device[Device figures].
+
+== How to add a scenario
+
+. Pick or add a factory in `Trajectories` and cover it in `TrajectoriesTest`.
+. Add a test in `AttitudeScenariosTest` (or a new class under `scenarios`) that runs `SensorStreamSimulator.simulate`
+  for each rate in `ScenarioSupport.RATES_HZ`, then `AttitudeRunner.run` with an adapter, and asserts metrics with
+  tolerances derived from the scenario (never from the current output).
+. Call `ScenarioSupport.report` so the run appears in the printed table.
+. If a processor is currently wrong for the case, do not assert the buggy value: list it in the test KDoc, or add an
+  `@Ignore("fails until #N")` test asserting the correct behaviour.
+
+== How to add a recording
+
+. Record on a device with the sample app Sensor Recorder at the rate you need and copy the CSV from
+  `getExternalFilesDir(null)/recordings/`.
+. Place it under `lib/src/test/resources/recordings/` (keep it small: a few seconds).
+. Load it with `RecordingReader.read(...)` and `RecordingReplay.toFrames(...)` and assert only what a recording can
+  prove.
+
+== Referencing the fixture from later issues
+
+Later issues (#17 onwards) should state acceptance criteria in terms of the fixture: name the scenario and rate (for example
+"`AttitudeScenariosTest` rotation about body y at 50, 200 and 500 Hz"), the metric (`attitudeErrorRad` maximum or RMSE,
+convergence time, position error) and the threshold, and require the `@Ignore` of the related known-bug scenario to be
+removed and passing. #16 added position and velocity thresholds to `PoseScenariosTest`; #17 added drift bounds with
+zero-velocity updates in `PoseDriftScenariosTest`.

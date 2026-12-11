@@ -1,0 +1,447 @@
+= Sensor collectors
+:stem: latexmath
+
+NOTE: This documentation was generated with the assistance of AI. Please report any inaccuracies.
+
+Collectors (package `com.irurueta.android.navigation.inertial.collectors`) register with Android's `SensorManager`,
+turn each `SensorEvent` into a library measurement and notify it to a listener. Estimators use them internally, but
+they can also be used directly to record or process raw sensor data.
+
+== Single-sensor collectors
+
+All of them extend `SensorCollector` and have no internal buffer.
+
+[cols="2,3",options="header"]
+|===
+|Collector
+|Sensor types (enum and default)
+
+|`AccelerometerSensorCollector`
+|`AccelerometerSensorType`: `ACCELEROMETER`, `ACCELEROMETER_UNCALIBRATED` (default)
+
+|`GyroscopeSensorCollector`
+|`GyroscopeSensorType`: `GYROSCOPE`, `GYROSCOPE_UNCALIBRATED` (default)
+
+|`MagnetometerSensorCollector`
+|`MagnetometerSensorType`: `MAGNETOMETER`, `MAGNETOMETER_UNCALIBRATED` (default)
+
+|`GravitySensorCollector`
+|Android gravity sensor
+
+|`AttitudeSensorCollector`
+|`AttitudeSensorType`: `ABSOLUTE_ATTITUDE` (rotation vector), `RELATIVE_ATTITUDE` (game rotation vector)
+|===
+
+Common members of `SensorCollector`:
+
+* `sensor` and `sensorAvailable` -- the Android sensor used and whether the device has it.
+* `start(startTimestamp)` -- registers the listener; returns `false` if the collector is already running, the sensor
+  is not available or registration fails (a failed registration leaves nothing registered).
+* `stop()` -- unregisters the listener and stops the callback thread. It is safe to call it more than once.
+* `running`, `numberOfProcessedMeasurements`, `mostRecentTimestamp`.
+* `measurementListener` (`OnMeasurementListener`) and `accuracyChangedListener` (`OnAccuracyChangedListener`).
+  The measurement instance passed to the listener is reused between consecutive calls and is notified on the
+  collector thread (see <<threading>>).
+* `listenerHandler` -- optional `Handler` where listeners are notified, with a copy of the measurement.
+
+The sampling rate is selected with `SensorDelay`: `FASTEST` (default), `GAME`, `UI` and `NORMAL`, mapped to the
+corresponding `SensorManager.SENSOR_DELAY_*` constants.
+
+[source,kotlin]
+----
+val collector = AccelerometerSensorCollector(
+    context,
+    sensorType = AccelerometerSensorType.ACCELEROMETER_UNCALIBRATED,
+    sensorDelay = SensorDelay.FASTEST,
+    measurementListener = { _, measurement ->
+        // AccelerometerSensorMeasurement
+    }
+)
+if (collector.sensorAvailable) {
+    collector.start()
+}
+----
+
+== Synced collectors
+
+Synced collectors extend `SyncedSensorCollector`. They temporarily buffer the measurements of several sensors for
+`windowNanoseconds` (default `200_000_000` ns, that is 200 ms) and emit one synchronized measurement per sample of a
+*primary sensor*. Measurement values of the secondary sensors are interpolated by default
+(`interpolationEnabled = true`), using the interpolators in `collectors.interpolators`.
+
+Available combinations:
+
+* `AccelerometerAndGyroscopeSyncedSensorCollector`
+* `AccelerometerAndMagnetometerSyncedSensorCollector`
+* `AccelerometerGyroscopeAndMagnetometerSyncedSensorCollector`
+* `AccelerometerGravityAndMagnetometerSyncedSensorCollector`
+* `GravityAndGyroscopeSyncedSensorCollector`
+* `GravityAndMagnetometerSyncedSensorCollector`
+* `GravityGyroscopeAndMagnetometerSyncedSensorCollector`
+* `AttitudeAccelerometerAndGyroscopeSyncedSensorCollector`
+
+Each produces the matching synced measurement in `collectors.measurements` (for example
+`AccelerometerGyroscopeAndMagnetometerSyncedSensorMeasurement`), which exposes its parts through the
+`WithAccelerometerSensorMeasurement`, `WithGyroscopeSensorMeasurement`, `WithMagnetometerSensorMeasurement`,
+`WithGravitySensorMeasurement` and `WithAttitudeSensorMeasurement` interfaces.
+
+[source,kotlin]
+----
+val collector = AccelerometerGyroscopeAndMagnetometerSyncedSensorCollector(
+    context,
+    primarySensor = AccelerometerGyroscopeAndMagnetometerSyncedSensorCollector.PrimarySensor.GYROSCOPE,
+    measurementListener = { _, measurement ->
+        val accelerometer = measurement.accelerometerMeasurement
+        val gyroscope = measurement.gyroscopeMeasurement
+        val magnetometer = measurement.magnetometerMeasurement
+    }
+)
+collector.start()
+----
+
+=== Synchronization policy
+
+Sensors run at different rates and with jitter, so when a sample of the primary sensor arrives at time latexmath:[t]
+the other sensors usually have no sample exactly at that instant. Each sensor keeps its own queue of samples ordered
+by timestamp, and the value of a secondary sensor at the primary timestamp is obtained from the samples
+latexmath:[(t_0, x_0)] and latexmath:[(t_1, x_1)] that surround it, with latexmath:[t_0 \le t \le t_1]. With
+`interpolationEnabled = true` the value is linearly interpolated:
+
+[stem]
+++++
+x(t) = x_0 + \frac{t - t_0}{t_1 - t_0} (x_1 - x_0)
+++++
+
+When no sample at or after latexmath:[t] exists yet (only samples from the past), the most recent one is *held*
+(zero-order hold), which is stale by:
+
+[stem]
+++++
+age = t - t_0
+++++
+
+With `interpolationEnabled = false` the closest sample is used instead. Time synchronization errors degrade the
+navigation solution and are a trade-off between latency and staleness (see Groves, section 3.3.4).
+
+The age of every sample used is exposed with `measurement.sampleAgeNanoseconds(sensorType)`:
+
+* `0` for an exact or properly interpolated sample.
+* A positive value, in nanoseconds, for a sample held from the past.
+* A negative value, in nanoseconds, when the only sample available was measured after the target timestamp (for
+  example right after start, before the sensor delivered anything earlier).
+* `SyncedSensorMeasurement.AGE_NOT_AVAILABLE` when the sensor is not part of the measurement.
+
+==== Interpolation of each sensor
+
+`SensorMeasurementInterpolator` searches the queue of a sensor for the newest sample at or before latexmath:[t] and
+the oldest one at or after it, and computes the factor in single precision:
+
+[stem]
+++++
+\alpha = \begin{cases} 0 & t_1 = t_0 \\ \dfrac{t - t_0}{t_1 - t_0} & \text{otherwise} \end{cases},
+\qquad 0 \le \alpha \le 1
+++++
+
+A sample exactly at latexmath:[t] is both the previous and the next one, so latexmath:[\alpha = 0] and it is returned
+unchanged. What is interpolated depends on the sensor:
+
+[cols="2,5",options="header"]
+|===
+|Interpolator
+|Interpolated values
+
+|`AccelerometerSensorMeasurementInterpolator`, `GyroscopeSensorMeasurementInterpolator`,
+`MagnetometerSensorMeasurementInterpolator`, `GravitySensorMeasurementInterpolator`
+|Each component separately, latexmath:[x(t) = x_0 + \alpha (x_1 - x_0)]. The bias components reported by an
+uncalibrated sensor (the hard iron for the magnetometer) are interpolated in the same way when both samples have
+them, and are `null` otherwise.
+
+|`AttitudeSensorMeasurementInterpolator`
+|The attitude quaternion is interpolated on the unit sphere with `Quaternion.slerp` of irurueta-geometry (equation
+below), and the heading accuracy linearly when both samples have it.
+|===
+
+Spherical interpolation rotates at a constant angular speed from latexmath:[q_0] to latexmath:[q_1]. Both quaternions
+are normalized first, and latexmath:[q_1] is negated when latexmath:[q_0 \cdot q_1 < 0], so that the shortest of the two
+equivalent paths is followed:
+
+[stem]
+++++
+\theta_0 = \arccos (q_0 \cdot q_1), \qquad
+q(t) = \frac{\sin ((1 - \alpha)\, \theta_0)}{\sin \theta_0}\, q_0 +
+\frac{\sin (\alpha\, \theta_0)}{\sin \theta_0}\, q_1
+++++
+
+When latexmath:[|q_0 \cdot q_1| \ge 1] (the same attitude) latexmath:[q_0] is returned. The result takes the timestamp
+latexmath:[t], and the accuracy, sensor type and coordinate system of the earlier sample. Interpolation does not
+change frames or units: the values stay as the sensor reported them (see xref:conventions.adoc[Conventions]).
+
+When only one side exists the sample is copied, not extrapolated, and its timestamp is set to latexmath:[t]:
+
+[stem]
+++++
+x(t) = x_0, \quad age = t - t_0 > 0 \quad \text{(only earlier samples: held)}
+\qquad\qquad
+x(t) = x_1, \quad age = t - t_1 < 0 \quad \text{(only later samples)}
+++++
+
+With `interpolationEnabled = false` nothing is interpolated. The sample closest in time is copied keeping its own
+timestamp, the earlier one only when it is strictly closer, and its age is latexmath:[t - t_{closest}], which is
+positive, negative or zero:
+
+[stem]
+++++
+x(t) = \begin{cases} x_0 & t - t_0 < t_1 - t \\ x_1 & \text{otherwise} \end{cases}
+++++
+
+`syncPolicy` selects when a synced measurement is emitted:
+
+[cols="2,5",options="header"]
+|===
+|Policy
+|Behaviour
+
+|`SyncPolicy.HOLD_LAST` (default)
+|Emits as soon as a primary sample arrives (lowest latency). Secondary sensors without a later sample are held and
+their age is reported.
+
+|`SyncPolicy.DELAY_AND_INTERPOLATE`
+|Delays a primary sample until every other sensor has a sample at or after it, so values are interpolated and the age
+is `0`. The delay is bounded by `maxEmissionDelayNanoseconds` (default equal to `windowNanoseconds`, measured with
+sensor timestamps): when exceeded the measurement is emitted with held samples and a positive age. The latency added
+is therefore at most `maxEmissionDelayNanoseconds`, which cannot exceed `windowNanoseconds` (`IllegalArgumentException`
+otherwise) because samples older than the window are no longer buffered.
+|===
+
+Both options can only be changed while the collector is not running (`IllegalStateException` otherwise). A primary
+sample is never dropped in either policy once every sensor has delivered its first sample; before that nothing can be
+emitted (see <<emission-rules>>).
+
+[[emission-rules]]
+==== Emission rules
+
+Let latexmath:[t_p] be the timestamp of a primary sample, latexmath:[t_{new}^{(s)}] the newest timestamp received from
+the secondary sensor latexmath:[s] and latexmath:[t_{now} = \max_s t_{new}^{(s)}] the newest timestamp of any sensor,
+primary included. All of them are sensor timestamps, in nanoseconds; the wall clock is not used.
+
+`HOLD_LAST` emits when the primary sample arrives. For every secondary sensor without a sample at or after
+latexmath:[t_p] the newest one is held:
+
+[stem]
+++++
+t_{emit} = t_p, \qquad
+x^{(s)}(t_p) = x^{(s)}\big(t_{new}^{(s)}\big), \qquad
+age^{(s)} = t_p - t_{new}^{(s)} \qquad \text{when } t_{new}^{(s)} < t_p
+++++
+
+A secondary sensor that already has a sample at or after latexmath:[t_p] (events of different sensors are not delivered
+in timestamp order) is interpolated and its age is `0`. The held age is bounded by the sampling period of the secondary
+sensor plus its delivery delay, and grows without bound when the sensor stalls.
+
+`DELAY_AND_INTERPOLATE` stores latexmath:[t_p] in a queue of pending timestamps, kept in order, and checks the oldest
+one after every event of any sensor. It is emitted when:
+
+[stem]
+++++
+\underbrace{t_{new}^{(s)} \ge t_p \;\; \forall s}_{\text{every secondary sensor can be interpolated}}
+\qquad \text{or} \qquad
+\underbrace{t_{now} - t_p \ge \texttt{maxEmissionDelayNanoseconds}}_{\text{the wait is over}}
+++++
+
+In the first case every secondary age is `0`; in the second the sensors that did not arrive are held as in
+`HOLD_LAST`. Pending timestamps are emitted in order, so one that is not ready keeps the later ones waiting. The
+latency added to a primary sample, measured with sensor timestamps, is:
+
+[stem]
+++++
+0 \le t_{now} - t_p \lesssim \texttt{maxEmissionDelayNanoseconds}
+++++
+
+The upper bound is approximate because the condition is only evaluated when an event arrives. At most 1024 primary
+samples wait at the same time; when one more arrives the oldest is emitted early with held samples.
+
+In both policies a synced measurement is only built when every sensor of the collector has at least one buffered
+sample. Primary samples that arrive (or whose wait ends) before that, right after `start()`, produce no measurement.
+
+==== Data flow
+
+[mermaid]
+....
+flowchart TD
+    EV["SensorEvent on the collector thread"] --> CONV["Convert into a recycled measurement"]
+    CONV --> OLD{"Older than the window and<br/>older than the newest sample<br/>held for its sensor?"}
+    OLD -- yes --> DISC["Discard, count in<br/>numberOfDiscardedMeasurements"]
+    OLD -- no --> INS["Insert in the queue of its sensor,<br/>in timestamp order"]
+    INS --> TRIM["Trim every queue to windowNanoseconds<br/>(a queue is never emptied)"]
+    TRIM --> STALL["Check the other sensors against<br/>stalledSensorTimeoutNanoseconds"]
+    STALL -. "transition" .-> SL["stalledSensorListener"]
+    STALL --> PRIM{"Primary sensor?"}
+    PRIM -- "yes, HOLD_LAST" --> BUILD
+    PRIM -- "yes, DELAY_AND_INTERPOLATE" --> PEND["Add its timestamp to<br/>the pending queue"]
+    PRIM -- "no, DELAY_AND_INTERPOLATE" --> READY
+    PEND --> READY{"Oldest pending timestamp:<br/>every secondary sensor has a later<br/>sample, or maxEmissionDelayNanoseconds<br/>elapsed?"}
+    READY -- "yes, repeat for the next one" --> BUILD["Build the synced measurement at the<br/>primary timestamp: interpolate, hold or<br/>pick the closest sample of each sensor<br/>and store its age"]
+    BUILD --> ALL{"Every sensor has a sample?"}
+    ALL -- no --> NONE["Nothing is emitted"]
+    ALL -- yes --> H{"listenerHandler set?"}
+    H -- no --> DIRECT["measurementListener on the collector<br/>thread, with the reused instance"]
+    H -- yes --> POST["Post a copy to listenerHandler,<br/>measurementListener runs there"]
+....
+
+=== Buffer retention
+
+Samples older than `windowNanoseconds` with respect to the newest event of any sensor are removed, with one rule:
+a queue is never emptied. The newest sample of each sensor and the newest one at or before the start of the window are
+always kept. A slow sensor (for example 5 Hz next to a 400 Hz gyroscope) therefore produces a large, visible age
+instead of starving the primary sensor. An event is discarded, and counted in `numberOfDiscardedMeasurements`, only
+when it is older than the window and also older than the newest sample held for its sensor; a late event that is
+newer than everything held for its sensor is kept, so a sensor that delivers more than one window behind the others
+is still used. Out-of-order events inside the window are inserted in timestamp order.
+
+=== Stalled sensors
+
+A sensor is stalled when its newest sample is older than `stalledSensorTimeoutNanoseconds` (default 1 second) at the
+moment any other sensor delivers a sample. `stalledSensorListener` (`OnSensorStalledListener`) is notified with
+`onSensorStalledChanged(collector, sensorType, stalled)` only when a sensor becomes stalled or recovers. Detection
+piggybacks on the events of other sensors, so it cannot fire if every sensor stops.
+
+[[threading]]
+=== Threading
+
+Each collector owns a `HandlerThread` created by `start()` and quit by `stop()`; sensors are registered with its
+`Handler`. Listeners are notified on that thread, not on the main thread, with a measurement instance that is
+reused (it must not be retained nor read from other threads). Set `listenerHandler` (for example
+`Handler(Looper.getMainLooper())`) to be notified on another thread: the collector then posts a copy of the
+measurement per notification, which allocates. Accuracy and stalled-sensor notifications are posted to the same
+handler. Estimators built on collectors inherit this behaviour.
+
+=== Lifecycle
+
+* `start()` does nothing and returns `false` when already running, clears any buffered data, and when a sensor cannot
+  be registered it unregisters those already registered, stops the thread and leaves the collector not running.
+* `stop()` always unregisters the sensors, stops the thread, clears the buffer, pending emissions, ages and stalled
+  flags, and resets the counters. Events still being delivered when `stop()` is called, or left over from a previous
+  run, are ignored, so no listener is notified directly after `stop()` returns. The thread is stopped without holding
+  the collector lock, so `stop()` does not wait for an event that is being delivered.
+* `numberOfProcessedMeasurements` counts emitted synced measurements and `mostRecentTimestamp` is the newest timestamp
+  of any accepted event.
+* `startTimestamp` is informational and is not used to discard events.
+
+=== Parameters
+
+[cols="2,3,2,4,2",options="header"]
+|===
+|Parameter
+|Meaning
+|Default
+|Effect
+|Where it is set
+
+|`windowNanoseconds`
+|Time span of samples kept in the queue of each sensor, in nanoseconds of sensor timestamps.
+|`DEFAULT_WINDOW_NANOSECONDS` = `200_000_000` (200 ms)
+|A longer window keeps more samples to interpolate late events and allows a longer emission delay, and uses more
+memory. It does not limit the age of a held sample, because a queue is never emptied.
+|Constructor
+
+|`interpolationEnabled`
+|Whether the value at the primary timestamp is interpolated or the closest sample is picked.
+|`true`
+|With `false` the closest sample is used unchanged and its age can have either sign.
+|Constructor
+
+|`primarySensor`
+|Sensor whose samples define the timestamps and the rate of the synced measurements.
+|Depends on the collector: `GYROSCOPE` in the collectors that have a gyroscope, `MAGNETOMETER` in
+`GravityAndMagnetometerSyncedSensorCollector` and `ACCELEROMETER` in the other two.
+|The primary sensor is never interpolated nor held: its age is always `0`. Choose the sensor the algorithm integrates.
+|Constructor
+
+|Sensor delays (for example `accelerometerSensorDelay`)
+|`SensorDelay` requested for each sensor.
+|`SensorDelay.FASTEST`
+|Sets the rate of each sensor; the rate of the primary sensor is the output rate. The actual rate depends on the
+device (see xref:conventions.adoc[Conventions]).
+|Constructor
+
+|`syncPolicy`
+|`SyncPolicy` that decides when a synced measurement is emitted.
+|`SyncPolicy.HOLD_LAST`
+|`HOLD_LAST`: no added latency, stale secondary samples. `DELAY_AND_INTERPOLATE`: interpolated samples, latency of up
+to `maxEmissionDelayNanoseconds`.
+|Property, only while not running
+
+|`maxEmissionDelayNanoseconds`
+|Longest wait of a primary sample for the other sensors with `DELAY_AND_INTERPOLATE`, in nanoseconds of sensor
+timestamps. Not used by `HOLD_LAST`.
+|Equal to `windowNanoseconds`
+|Smaller: less latency, more samples emitted held when a sensor is slow. `0` emits at once, like `HOLD_LAST`. Must be
+between `0` and `windowNanoseconds` (`IllegalArgumentException` otherwise).
+|Property, only while not running
+
+|`stalledSensorTimeoutNanoseconds`
+|Time without samples of a sensor, while others deliver, after which it is reported as stalled, in nanoseconds of
+sensor timestamps. For a sensor that has not delivered yet it counts from the first event of any sensor.
+|`DEFAULT_STALLED_SENSOR_TIMEOUT_NANOSECONDS` = `1_000_000_000` (1 s)
+|Only drives `stalledSensorListener`; it does not change what is emitted. It must be longer than the sampling period
+of the slowest sensor, or that sensor is reported stalled and recovered at every sample.
+|Property, at any time
+
+|`listenerHandler`
+|`Handler` where measurement, stalled-sensor and accuracy listeners are notified.
+|`null` (the collector thread)
+|`null`: no allocation, the notified instance is reused and must not be retained. Set: one copy of the measurement is
+allocated per notification and the listener runs on the thread of the handler.
+|Property, at any time
+|===
+
+Buffer retention has no other parameter than `windowNanoseconds`: the rules of <<_buffer_retention,Buffer retention>> are fixed.
+
+=== Assumptions and limits
+
+* Timestamps of all sensors are assumed to come from the same clock (`SensorEvent.timestamp`). A constant offset
+  between the clocks of two sensors is not detected nor corrected, and becomes a time synchronization error (Groves,
+  section 3.3.4).
+* Linear interpolation assumes that the signal changes little between two samples of the secondary sensor. A slow
+  secondary sensor low-pass filters fast motion.
+* Samples are never extrapolated. A held sample is as old as its reported age, and the consumer decides whether it is
+  still usable.
+* Nothing is emitted until every sensor has delivered one sample, and stall detection needs another sensor delivering.
+
+== Measurements and converters
+
+Measurements keep the raw values, the optional bias reported by uncalibrated sensors, the timestamp, the
+`SensorAccuracy` and the `SensorCoordinateSystem` (`ENU` as reported by Android, or `NED`).
+The `collectors.converters` package provides, per sensor type:
+
+* `*SensorEventMeasurementConverter` -- `SensorEvent` to measurement.
+* `*SensorMeasurementCoordinateSystemConverter` -- ENU to NED and back. The attitude one delegates to
+  the root-package `ENUtoNEDConverter`, which also converts triads, points and transformations.
+* `*SensorMeasurementTriadConverter` -- measurement to a `Triad` of the navigation library, removing any available
+  bias (`convert`) or keeping the raw reading (`convertRaw`).
+* `*SensorMeasurementNormConverter` -- measurement to its norm, removing any available bias.
+
+=== Bias convention
+
+Android defines the uncalibrated sensor types (`TYPE_ACCELEROMETER_UNCALIBRATED`, `TYPE_GYROSCOPE_UNCALIBRATED` and
+`TYPE_MAGNETIC_FIELD_UNCALIBRATED`) as the calibrated value plus the bias estimated by the system
+(see the Android sensor types reference, https://source.android.com/docs/core/interaction/sensors/sensor-types):
+
+[stem]
+++++
+x_{uncalibrated} = x_{calibrated} + b
+++++
+
+Hence the compensated value, returned by `toTriad()` and `toNorm()`, is:
+
+[stem]
+++++
+x_{compensated} = x_{uncalibrated} - b
+++++
+
+The bias `b` is `bx`, `by`, `bz` for the accelerometer and gyroscope. For the magnetometer the bias is the hard iron
+offset (`hardIronX`, `hardIronY`, `hardIronZ`) while the field readings are `bx`, `by`, `bz`. The bias is `null`
+when the sensor type is not uncalibrated, and no compensation is applied in that case.
+
+Calibration needs the raw readings, because the calibrators estimate the bias themselves. Use `toRawTriad()` to get
+the reading without compensation.
