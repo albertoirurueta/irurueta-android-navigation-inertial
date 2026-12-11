@@ -89,11 +89,14 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import java.lang.reflect.InvocationTargetException
 import java.util.Date
+import java.util.Random
 import java.util.GregorianCalendar
 import kotlin.math.sqrt
 
 @RunWith(RobolectricTestRunner::class)
 class StaticIntervalMagnetometerCalibratorTest {
+
+    private val testRandom = Random(RANDOM_SEED)
 
     @get:Rule
     val mockkRule = MockKRule(this)
@@ -2829,7 +2832,7 @@ class StaticIntervalMagnetometerCalibratorTest {
         val wmmEstimator = WMMEarthMagneticFluxDensityEstimator()
 
         val location = getLocation()
-        val timestamp = Date()
+        val timestamp = Date(TIMESTAMP_MILLIS)
         val calibrator = StaticIntervalMagnetometerCalibrator(
             context,
             solveCalibrationWhenEnoughMeasurements = true
@@ -2851,10 +2854,10 @@ class StaticIntervalMagnetometerCalibratorTest {
 
         val nedPosition = location.toNEDPosition()
 
-        val hardIron = generateHardIron()
-        val mm = generateSoftIron()
+        val hardIron = generateHardIron(testRandom)
+        val mm = generateSoftIron(testRandom)
 
-        val randomizer = UniformRandomizer()
+        val randomizer = UniformRandomizer(testRandom)
 
         (1..reqMeasurements).forEach { _ ->
             val roll = Math.toRadians(randomizer.nextDouble(MIN_ANGLE_DEGREES, MAX_ANGLE_DEGREES))
@@ -2961,7 +2964,7 @@ class StaticIntervalMagnetometerCalibratorTest {
         val wmmEstimator = WMMEarthMagneticFluxDensityEstimator()
 
         val location = getLocation()
-        val timestamp = Date()
+        val timestamp = Date(TIMESTAMP_MILLIS)
         val calibrator = StaticIntervalMagnetometerCalibrator(
             context,
             solveCalibrationWhenEnoughMeasurements = true,
@@ -2988,10 +2991,10 @@ class StaticIntervalMagnetometerCalibratorTest {
 
         val nedPosition = location.toNEDPosition()
 
-        val hardIron = generateHardIron()
-        val mm = generateSoftIron()
+        val hardIron = generateHardIron(testRandom)
+        val mm = generateSoftIron(testRandom)
 
-        val randomizer = UniformRandomizer()
+        val randomizer = UniformRandomizer(testRandom)
 
         (1..reqMeasurements).forEach { _ ->
             val roll = Math.toRadians(randomizer.nextDouble(MIN_ANGLE_DEGREES, MAX_ANGLE_DEGREES))
@@ -8753,7 +8756,7 @@ class StaticIntervalMagnetometerCalibratorTest {
     }
 
     private fun getLocation(): Location {
-        val randomizer = UniformRandomizer()
+        val randomizer = UniformRandomizer(testRandom)
         val latitudeDegrees = randomizer.nextDouble(MIN_LATITUDE_DEGREES, MAX_LATITUDE_DEGREES)
         val longitudeDegrees =
             randomizer.nextDouble(MIN_LONGITUDE_DEGREES, MAX_LONGITUDE_DEGREES)
@@ -8767,6 +8770,12 @@ class StaticIntervalMagnetometerCalibratorTest {
     }
 
     private companion object {
+        // fixed seed and date: the synthetic measurements of the tests that solve a calibration are the same
+        // in every run, because a solve can fail to converge (singular matrix) for a few random inputs
+        const val RANDOM_SEED = 1L
+
+        const val TIMESTAMP_MILLIS = 1_796_860_800_000L
+
         const val MM_SIZE = 3
 
         const val INITIAL_STATIC_SAMPLES = 2500
@@ -8815,20 +8824,21 @@ class StaticIntervalMagnetometerCalibratorTest {
 
         const val ABSOLUTE_ERROR = 1e-6
 
-        fun generateHardIron(): DoubleArray {
+        fun generateHardIron(random: Random): DoubleArray {
             val result = DoubleArray(BodyMagneticFluxDensity.COMPONENTS)
-            val randomizer = UniformRandomizer()
+            val randomizer = UniformRandomizer(random)
             randomizer.fill(result, MIN_HARD_IRON, MAX_HARD_IRON)
             return result
         }
 
-        fun generateSoftIron(): Matrix? {
+        fun generateSoftIron(random: Random): Matrix? {
             return try {
                 Matrix.createWithUniformRandomValues(
                     BodyMagneticFluxDensity.COMPONENTS,
                     BodyMagneticFluxDensity.COMPONENTS,
                     MIN_SOFT_IRON,
-                    MAX_SOFT_IRON
+                    MAX_SOFT_IRON,
+                    random
                 )
             } catch (_: WrongSizeException) {
                 // never happens

@@ -110,6 +110,8 @@ import kotlin.math.sqrt
 @RunWith(RobolectricTestRunner::class)
 class SingleSensorStaticIntervalAccelerometerCalibratorTest {
 
+    private val testRandom = Random(RANDOM_SEED)
+
     @get:Rule
     val mockkRule = MockKRule(this)
 
@@ -2547,8 +2549,8 @@ class SingleSensorStaticIntervalAccelerometerCalibratorTest {
             gyroQuantLevel
         )
 
-        val randomizer = UniformRandomizer()
-        val random = Random()
+        val randomizer = UniformRandomizer(testRandom)
+        val random = testRandom
 
         (1..reqMeasurements).forEach { _ ->
             val roll = Math.toRadians(randomizer.nextDouble(MIN_ANGLE_DEGREES, MAX_ANGLE_DEGREES))
@@ -2699,8 +2701,8 @@ class SingleSensorStaticIntervalAccelerometerCalibratorTest {
                 gyroQuantLevel
             )
 
-            val randomizer = UniformRandomizer()
-            val random = Random()
+            val randomizer = UniformRandomizer(testRandom)
+            val random = testRandom
 
             (1..reqMeasurements).forEach { _ ->
                 val roll =
@@ -13772,7 +13774,7 @@ class SingleSensorStaticIntervalAccelerometerCalibratorTest {
     }
 
     private fun getLocation(): Location {
-        val randomizer = UniformRandomizer()
+        val randomizer = UniformRandomizer(testRandom)
         val latitudeDegrees = randomizer.nextDouble(MIN_LATITUDE_DEGREES, MAX_LATITUDE_DEGREES)
         val longitudeDegrees =
             randomizer.nextDouble(MIN_LONGITUDE_DEGREES, MAX_LONGITUDE_DEGREES)
@@ -13786,6 +13788,10 @@ class SingleSensorStaticIntervalAccelerometerCalibratorTest {
     }
 
     private companion object {
+        // fixed seed: the synthetic measurements of the tests that solve a calibration are the same
+        // in every run, because a solve can fail to converge (singular matrix) for a few random inputs
+        const val RANDOM_SEED = 1L
+
         const val MA_SIZE = 3
 
         const val INITIAL_STATIC_SAMPLES = 2500

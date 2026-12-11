@@ -38,14 +38,14 @@ attitude and pose estimators on the measurements in real time.
 | Status | Experimental, under active development |
 | Language | Kotlin 2.4.21 (JVM target 17) |
 | Build tool | Gradle 9.9.3 (Kotlin DSL), Android Gradle Plugin 9.5.3 |
-| Current development version | `1.1.0-SNAPSHOT` |
-| Latest release | `none yet` |
+| Current development version | `1.2.0-SNAPSHOT` |
+| Latest release | `1.1.0` |
 | Platform | Android (`minSdk` 26, `compileSdk` 37.1) |
 | License | Apache License 2.0 |
 | CI | GitHub Actions: `develop` branch builds (`develop.yml`), release builds and Maven Central publishing (`main.yml`), version sync (`sync.yml`) and security scans (`security.yml`) |
 | Quality | SonarCloud, JaCoCo coverage, Android Lint |
 
-No release has been published to Maven Central yet under `com.irurueta:irurueta-android-navigation-inertial`.
+Releases are published to Maven Central under `com.irurueta:irurueta-android-navigation-inertial`; `1.1.0` is the first one.
 
 ## Documentation
 
@@ -65,9 +65,7 @@ Pages of the documentation site worth reading first (sources under `docs/modules
 
 ## Installation
 
-The library will be distributed through Maven Central. **No version has been published yet**, so the snippet below
-only resolves once the first release is out; until then, build the library from source (see below). Make sure
-`mavenCentral()` is among your repositories.
+The library is distributed through Maven Central. Make sure `mavenCentral()` is among your repositories.
 
 Latest release
 ```kotlin

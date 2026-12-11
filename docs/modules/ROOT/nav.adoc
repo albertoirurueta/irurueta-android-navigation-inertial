@@ -1,4 +1,5 @@
 * xref:index.adoc[Overview]
+* xref:whats-new.adoc[What's new]
 * xref:installation.adoc[Getting started]
 * xref:architecture.adoc[Architecture]
 * xref:conventions.adoc[Conventions]
