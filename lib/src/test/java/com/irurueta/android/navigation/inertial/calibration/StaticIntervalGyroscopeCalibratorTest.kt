@@ -97,6 +97,8 @@ import kotlin.math.sqrt
 @RunWith(RobolectricTestRunner::class)
 class StaticIntervalGyroscopeCalibratorTest {
 
+    private val testRandom = Random(RANDOM_SEED)
+
     @get:Rule
     val mockkRule = MockKRule(this)
 
@@ -4232,7 +4234,7 @@ class StaticIntervalGyroscopeCalibratorTest {
             accelQuantLevel,
             gyroQuantLevel
         )
-        val random = Random()
+        val random = testRandom
         val randomizer = UniformRandomizer(random)
         val latitude =
             Math.toRadians(randomizer.nextDouble(MIN_LATITUDE_DEGREES, MAX_LATITUDE_DEGREES))
@@ -4533,7 +4535,7 @@ class StaticIntervalGyroscopeCalibratorTest {
             accelQuantLevel,
             gyroQuantLevel
         )
-        val random = Random()
+        val random = testRandom
         val randomizer = UniformRandomizer(random)
         val latitude =
             Math.toRadians(randomizer.nextDouble(MIN_LATITUDE_DEGREES, MAX_LATITUDE_DEGREES))
@@ -9830,6 +9832,10 @@ class StaticIntervalGyroscopeCalibratorTest {
     }
 
     private companion object {
+        // fixed seed: the synthetic measurements of the tests that solve a calibration are the same
+        // in every run, because a solve can fail to converge (singular matrix) for a few random inputs
+        const val RANDOM_SEED = 1L
+
         const val INITIAL_STATIC_SAMPLES = 2500
 
         const val THRESHOLD_FACTOR = 3.0

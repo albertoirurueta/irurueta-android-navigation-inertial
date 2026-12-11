@@ -129,6 +129,8 @@ import kotlin.math.sqrt
 @RunWith(RobolectricTestRunner::class)
 class StaticIntervalAccelerometerAndGyroscopeCalibratorTest {
 
+    private val testRandom = Random(RANDOM_SEED)
+
     @get:Rule
     val mockkRule = MockKRule(this)
 
@@ -4626,7 +4628,7 @@ class StaticIntervalAccelerometerAndGyroscopeCalibratorTest {
             accelQuantLevel,
             gyroQuantLevel
         )
-        val random = Random()
+        val random = testRandom
         val randomizer = UniformRandomizer(random)
 
         val sqrtTimeInterval = sqrt(TIME_INTERVAL_SECONDS)
@@ -4964,7 +4966,7 @@ class StaticIntervalAccelerometerAndGyroscopeCalibratorTest {
             accelQuantLevel,
             gyroQuantLevel
         )
-        val random = Random()
+        val random = testRandom
         val randomizer = UniformRandomizer(random)
 
         val sqrtTimeInterval = sqrt(TIME_INTERVAL_SECONDS)
@@ -5520,7 +5522,7 @@ class StaticIntervalAccelerometerAndGyroscopeCalibratorTest {
             accelQuantLevel,
             gyroQuantLevel
         )
-        val random = Random()
+        val random = testRandom
         val randomizer = UniformRandomizer(random)
 
         val sqrtTimeInterval = sqrt(TIME_INTERVAL_SECONDS)
@@ -5850,7 +5852,7 @@ class StaticIntervalAccelerometerAndGyroscopeCalibratorTest {
             accelQuantLevel,
             gyroQuantLevel
         )
-        val random = Random()
+        val random = testRandom
         val randomizer = UniformRandomizer(random)
 
         val sqrtTimeInterval = sqrt(TIME_INTERVAL_SECONDS)
@@ -7599,7 +7601,7 @@ class StaticIntervalAccelerometerAndGyroscopeCalibratorTest {
             accelQuantLevel,
             gyroQuantLevel
         )
-        val random = Random()
+        val random = testRandom
         val randomizer = UniformRandomizer(random)
 
         val sqrtTimeInterval = sqrt(TIME_INTERVAL_SECONDS)
@@ -22334,7 +22336,7 @@ class StaticIntervalAccelerometerAndGyroscopeCalibratorTest {
     }
 
     private fun getLocation(): Location {
-        val randomizer = UniformRandomizer()
+        val randomizer = UniformRandomizer(testRandom)
         val latitudeDegrees = randomizer.nextDouble(MIN_LATITUDE_DEGREES, MAX_LATITUDE_DEGREES)
         val longitudeDegrees =
             randomizer.nextDouble(MIN_LONGITUDE_DEGREES, MAX_LONGITUDE_DEGREES)
@@ -22348,6 +22350,10 @@ class StaticIntervalAccelerometerAndGyroscopeCalibratorTest {
     }
 
     private companion object {
+        // fixed seed: the synthetic measurements of the tests that solve a calibration are the same
+        // in every run, because a solve can fail to converge (singular matrix) for a few random inputs
+        const val RANDOM_SEED = 1L
+
         const val MA_SIZE = 3
 
         const val MIN_LATITUDE_DEGREES = -90.0

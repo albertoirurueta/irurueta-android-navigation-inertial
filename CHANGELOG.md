@@ -7,7 +7,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-No version has been published yet, so this section accumulates every change since the start of the project, in the
+## [1.1.0] - 2026-12-10
+
+First published version, so this section accumulates every change since the start of the project, in the
 order it was made. Some entries describe classes that a later entry of the same section removed; they are kept as
 history and marked "removed in #N". The "Migration" page of the documentation site (`docs/modules/ROOT/pages/migration.adoc`)
 lists every removed class with its replacement.
@@ -403,3 +405,6 @@ Every class below is listed with its replacement in the "Migration" page of the 
   weights and normalization factors of the soft score and `processorType` have no replacement.
 - **Breaking** (issue #17): removed `LocalPoseEstimator.zuptSettings` (use `poseFilterSettings` and
   `stationarityDetectorSettings`) and the `zuptScore` parameter of `LocalPoseProcessor.process`.
+
+[Unreleased]: https://github.com/albertoirurueta/irurueta-android-navigation-inertial/compare/1.1.0...HEAD
+[1.1.0]: https://github.com/albertoirurueta/irurueta-android-navigation-inertial/releases/tag/1.1.0

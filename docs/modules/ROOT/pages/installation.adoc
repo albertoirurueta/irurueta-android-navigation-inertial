@@ -15,7 +15,7 @@ WARNING: The library is experimental. Pin an exact version and expect API change
 == Gradle dependency
 
 The library is published to Maven Central with coordinates `com.irurueta:irurueta-android-navigation-inertial`.
-No release has been published yet while the library is experimental; check
+The first release is 1.1.0; check
 https://central.sonatype.com/artifact/com.irurueta/irurueta-android-navigation-inertial[Maven Central] for the
 versions actually published.
 

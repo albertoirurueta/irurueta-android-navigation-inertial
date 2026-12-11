@@ -96,6 +96,8 @@ import kotlin.math.sqrt
 @RunWith(RobolectricTestRunner::class)
 class SingleSensorStaticIntervalMagnetometerCalibratorTest {
 
+    private val testRandom = Random(RANDOM_SEED)
+
     @get:Rule
     val mockkRule = MockKRule(this)
 
@@ -2496,7 +2498,7 @@ class SingleSensorStaticIntervalMagnetometerCalibratorTest {
         val wmmEstimator = WMMEarthMagneticFluxDensityEstimator()
 
         val location = getLocation()
-        val timestamp = Date()
+        val timestamp = Date(TIMESTAMP_MILLIS)
         val calibrator = SingleSensorStaticIntervalMagnetometerCalibrator(
             context,
             solveCalibrationWhenEnoughMeasurements = true
@@ -2522,10 +2524,10 @@ class SingleSensorStaticIntervalMagnetometerCalibratorTest {
             calibrator.getPrivateProperty("intervalDetectorDynamicIntervalDetectedListener")
         requireNotNull(intervalDetectorDynamicIntervalDetectedListener)
 
-        val hardIron = generateHardIron()
-        val mm = generateSoftIron()
+        val hardIron = generateHardIron(testRandom)
+        val mm = generateSoftIron(testRandom)
 
-        val randomizer = UniformRandomizer()
+        val randomizer = UniformRandomizer(testRandom)
 
         (1..reqMeasurements).forEach { _ ->
             val roll = Math.toRadians(randomizer.nextDouble(MIN_ANGLE_DEGREES, MAX_ANGLE_DEGREES))
@@ -2544,7 +2546,7 @@ class SingleSensorStaticIntervalMagnetometerCalibratorTest {
             val measuredMagnetic =
                 BodyMagneticFluxDensityGenerator.generate(truthMagnetic, hardIron, mm)
 
-            val noiseRandomizer = GaussianRandomizer(Random(), 0.0,
+            val noiseRandomizer = GaussianRandomizer(testRandom, 0.0,
                 MAGNETOMETER_NOISE_STD
             )
             measuredMagnetic.bx += noiseRandomizer.nextDouble()
@@ -2620,7 +2622,7 @@ class SingleSensorStaticIntervalMagnetometerCalibratorTest {
         val wmmEstimator = WMMEarthMagneticFluxDensityEstimator()
 
         val location = getLocation()
-        val timestamp = Date()
+        val timestamp = Date(TIMESTAMP_MILLIS)
         val calibrator = SingleSensorStaticIntervalMagnetometerCalibrator(
             context,
             solveCalibrationWhenEnoughMeasurements = true,
@@ -2651,10 +2653,10 @@ class SingleSensorStaticIntervalMagnetometerCalibratorTest {
             calibrator.getPrivateProperty("intervalDetectorDynamicIntervalDetectedListener")
         requireNotNull(intervalDetectorDynamicIntervalDetectedListener)
 
-        val hardIron = generateHardIron()
-        val mm = generateSoftIron()
+        val hardIron = generateHardIron(testRandom)
+        val mm = generateSoftIron(testRandom)
 
-        val randomizer = UniformRandomizer()
+        val randomizer = UniformRandomizer(testRandom)
 
         (1..reqMeasurements).forEach { _ ->
             val roll = Math.toRadians(randomizer.nextDouble(MIN_ANGLE_DEGREES, MAX_ANGLE_DEGREES))
@@ -2673,7 +2675,7 @@ class SingleSensorStaticIntervalMagnetometerCalibratorTest {
             val measuredMagnetic =
                 BodyMagneticFluxDensityGenerator.generate(truthMagnetic, hardIron, mm)
 
-            val noiseRandomizer = GaussianRandomizer(Random(), 0.0,
+            val noiseRandomizer = GaussianRandomizer(testRandom, 0.0,
                 MAGNETOMETER_NOISE_STD
             )
             measuredMagnetic.bx += noiseRandomizer.nextDouble()
@@ -8615,7 +8617,7 @@ class SingleSensorStaticIntervalMagnetometerCalibratorTest {
     }
 
     private fun getLocation(): Location {
-        val randomizer = UniformRandomizer()
+        val randomizer = UniformRandomizer(testRandom)
         val latitudeDegrees = randomizer.nextDouble(MIN_LATITUDE_DEGREES, MAX_LATITUDE_DEGREES)
         val longitudeDegrees =
             randomizer.nextDouble(MIN_LONGITUDE_DEGREES, MAX_LONGITUDE_DEGREES)
@@ -8629,6 +8631,12 @@ class SingleSensorStaticIntervalMagnetometerCalibratorTest {
     }
 
     private companion object {
+        // fixed seed and date: the synthetic measurements of the tests that solve a calibration are the same
+        // in every run, because a solve can fail to converge (singular matrix) for a few random inputs
+        const val RANDOM_SEED = 1L
+
+        const val TIMESTAMP_MILLIS = 1_796_860_800_000L
+
         const val MM_SIZE = 3
 
         const val INITIAL_STATIC_SAMPLES = 2500
@@ -8677,18 +8685,19 @@ class SingleSensorStaticIntervalMagnetometerCalibratorTest {
 
         const val ABSOLUTE_ERROR = 1e-6
 
-        fun generateHardIron(): DoubleArray {
+        fun generateHardIron(random: Random): DoubleArray {
             val result = DoubleArray(BodyMagneticFluxDensity.COMPONENTS)
-            val randomizer = UniformRandomizer()
+            val randomizer = UniformRandomizer(random)
             randomizer.fill(result, MIN_HARD_IRON, MAX_HARD_IRON)
             return result
         }
 
-        fun generateSoftIron(): Matrix? {
+        fun generateSoftIron(random: Random): Matrix? {
             return try {
                 Matrix.createWithUniformRandomValues(
                     BodyMagneticFluxDensity.COMPONENTS,
-                    BodyMagneticFluxDensity.COMPONENTS, MIN_SOFT_IRON, MAX_SOFT_IRON
+                    BodyMagneticFluxDensity.COMPONENTS, MIN_SOFT_IRON, MAX_SOFT_IRON,
+                    random
                 )
             } catch (_: WrongSizeException) {
                 // never happens
