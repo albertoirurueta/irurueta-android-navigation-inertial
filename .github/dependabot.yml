@@ -8,6 +8,14 @@ updates:
       gradle-dependencies:
         patterns:
           - "*"
+    ignore:
+      # CodeQL (Security workflow) fails on Kotlin 2.4.30 and later: "Kotlin version ... is too recent".
+      # Remove these entries, and the ones in lint.xml, once CodeQL supports a newer Kotlin
+      # (https://github.com/github/codeql/issues/23167).
+      - dependency-name: "org.jetbrains.kotlin:*"
+        versions: [ ">= 2.4.30" ]
+      - dependency-name: "org.jetbrains.kotlin.*"
+        versions: [ ">= 2.4.30" ]
 
   - package-ecosystem: github-actions
     directory: /
