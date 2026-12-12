@@ -22,6 +22,7 @@ import com.irurueta.algebra.Utils
 import com.irurueta.geometry.Quaternion
 import com.irurueta.statistics.ChiSqDist
 import com.irurueta.statistics.MaxIterationsExceededException
+import com.irurueta.statistics.NormalDist
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.floor
@@ -370,6 +371,14 @@ object Metrics {
      * below the lower bound a pessimistic one (too large). The quantiles are those of
      * `com.irurueta.statistics.ChiSqDist`, the distribution `ConfidenceFactor` uses.
      *
+     * With `irurueta-statistics` 1.4.1 that quantile does not converge for the lower bound when
+     * `N · n` is between about 98 and 199 (a defect of its incomplete gamma series, recorded as
+     * an ignored test in `MetricsTest`). The bound that fails is then replaced by the
+     * Wilson-Hilferty approximation `ν (1 − 2 / (9ν) + z_p sqrt(2 / (9ν)))³`, with `ν = N · n`
+     * and `z_p` the quantile of the standard normal distribution
+     * (`com.irurueta.statistics.NormalDist`). At 98 degrees of freedom and more its relative
+     * error is about 1e-4, far below the width of the interval.
+     *
      * The bounds assume **independent** samples. The errors of a filter along one run are
      * correlated in time, so such a series has fewer effective samples than its length and the
      * true interval is wider than the one returned for it: thin the series (keep samples further
@@ -384,10 +393,6 @@ object Metrics {
      * @return closed range from the lower to the upper bound of the mean NEES.
      * @throws IllegalArgumentException if [dimension] or [samples] is less than 1, or
      * [confidence] is not in the open range (0, 1).
-     * @throws IllegalStateException if the numerical inversion of the chi-square distribution
-     * does not converge. With `irurueta-statistics` 1.4.1 this happens for the lower bound when
-     * `N · n` is between about 98 and 199 (a defect of its incomplete gamma series, recorded as
-     * an ignored test in `MetricsTest`): use fewer or more samples.
      */
     fun averageNeesBounds(
         dimension: Int,
@@ -398,13 +403,26 @@ object Metrics {
         require(samples >= 1)
         require(confidence > 0.0 && confidence < 1.0)
         val degreesOfFreedom = samples.toDouble() * dimension
-        try {
-            val lower = ChiSqDist.invcdf((1.0 - confidence) / 2.0, degreesOfFreedom) / samples
-            val upper = ChiSqDist.invcdf((1.0 + confidence) / 2.0, degreesOfFreedom) / samples
-            return lower..upper
-        } catch (e: MaxIterationsExceededException) {
-            throw IllegalStateException(e)
-        }
+        val lower = chiSquareQuantile((1.0 - confidence) / 2.0, degreesOfFreedom) / samples
+        val upper = chiSquareQuantile((1.0 + confidence) / 2.0, degreesOfFreedom) / samples
+        return lower..upper
+    }
+
+    /**
+     * Computes a quantile of the chi-square distribution with `ChiSqDist.invcdf`, or with the
+     * Wilson-Hilferty approximation when that does not converge (see [averageNeesBounds]).
+     *
+     * @param probability probability of the quantile, in range (0, 1).
+     * @param degreesOfFreedom degrees of freedom, positive.
+     * @return the quantile.
+     */
+    private fun chiSquareQuantile(probability: Double, degreesOfFreedom: Double): Double = try {
+        ChiSqDist.invcdf(probability, degreesOfFreedom)
+    } catch (_: MaxIterationsExceededException) {
+        val a = 2.0 / (9.0 * degreesOfFreedom)
+        val z = NormalDist.invcdf(probability, 0.0, 1.0)
+        val root = 1.0 - a + z * sqrt(a)
+        degreesOfFreedom * root * root * root
     }
 
     /**

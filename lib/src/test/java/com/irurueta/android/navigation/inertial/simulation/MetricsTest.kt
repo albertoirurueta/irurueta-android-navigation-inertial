@@ -17,6 +17,7 @@
 package com.irurueta.android.navigation.inertial.simulation
 
 import com.irurueta.geometry.Quaternion
+import com.irurueta.statistics.ChiSqDist
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -384,6 +385,25 @@ class MetricsTest {
         assertEquals(241.058 / 100.0, hundred.endInclusive, 1e-5)
     }
 
+    @Test
+    fun averageNeesBounds_hundredDegreesOfFreedom_matchTabulatedChiSquareValues() {
+        // 50 samples of dimension 2: 100 degrees of freedom, 74.2219 and 129.561, over 50. The
+        // lower bound comes from the Wilson-Hilferty approximation (the upstream quantile fails
+        // there), whose error at 100 degrees of freedom is below 0.01 on the quantile
+        val fifty = Metrics.averageNeesBounds(2, 50)
+        assertEquals(74.2219 / 50.0, fifty.start, 0.01 / 50.0)
+        assertEquals(129.561 / 50.0, fifty.endInclusive, 0.01 / 50.0)
+    }
+
+    @Test
+    fun averageNeesBounds_degreesOfFreedomOfTheUpstreamDefect_doNotThrow() {
+        for (degreesOfFreedom in 90..210) {
+            val bounds = Metrics.averageNeesBounds(1, degreesOfFreedom)
+            assertTrue("$degreesOfFreedom: $bounds", bounds.start < 1.0 && 1.0 < bounds.endInclusive)
+            assertTrue("$degreesOfFreedom: $bounds", bounds.start > 0.7 && bounds.endInclusive < 1.35)
+        }
+    }
+
     @Ignore(
         "Known upstream bug (irurueta-statistics 1.4.1): ChiSqDist.invcdf throws " +
             "MaxIterationsExceededException for the lower quantiles of about 98 to 199 degrees " +
@@ -391,11 +411,8 @@ class MetricsTest {
             "compares its running argument a + i, not the iteration count, with the limit of 100"
     )
     @Test
-    fun averageNeesBounds_hundredDegreesOfFreedom_matchTabulatedChiSquareValues() {
-        // 50 samples of dimension 2: 100 degrees of freedom, 74.2219 and 129.561, over 50
-        val fifty = Metrics.averageNeesBounds(2, 50)
-        assertEquals(74.2219 / 50.0, fifty.start, 1e-5)
-        assertEquals(129.561 / 50.0, fifty.endInclusive, 1e-4)
+    fun chiSquareQuantile_hundredDegreesOfFreedom_matchesTabulatedValue() {
+        assertEquals(74.2219, ChiSqDist.invcdf(0.025, 100.0), 1e-3)
     }
 
     @Test

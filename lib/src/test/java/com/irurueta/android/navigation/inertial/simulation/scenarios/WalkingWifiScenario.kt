@@ -97,10 +97,6 @@ import com.irurueta.android.navigation.inertial.simulation.WalkingTrajectory
  *   in the window, so the 20 windows end at 2, 5, …, 59 s and a fix is delivered 0.5 s
  *   ([RANGE_FIX_LATENCY_SECONDS]) after its ranges (0.6 s after its timestamp). They carry the
  *   real error structure: the offsets bias them and their covariance does not include that bias.
- *   With the default seed there are 19 fixes: the window that ends at 50 s
- *   ([RANGE_FIX_MISSING_SECONDS]) gives none, because the Gauss-Newton solve of
- *   [PositionFixSimulator] returns no solution for its ranges (the five are 1.3 to 2.5 m too
- *   long), as a real multilateration sometimes does.
  * - **Synthetic fixes**: [PositionFixSimulator.synthetic] with the default
  *   [SyntheticFixSettings] ([syntheticFixSettings]): a fix every 3 s (20 fixes at 0, 3, …, 57 s)
  *   with a white error of `σ = 4 m` per horizontal axis and 2 m in height, and a latency of 0.5 s.
@@ -143,13 +139,6 @@ internal object WalkingWifiScenario {
      * seconds.
      */
     const val RANGE_FIX_LATENCY_SECONDS = 0.5
-
-    /**
-     * Timestamps, in seconds of trajectory time, of the windows of ranges that give no fix with
-     * the default seed (see the description of the object). Other seeds lose other windows, or
-     * none.
-     */
-    val RANGE_FIX_MISSING_SECONDS = doubleArrayOf(50.0)
 
     /**
      * Mask combined (xor) with the seed of the scenario to seed the synthetic fixes, so that they

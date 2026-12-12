@@ -389,8 +389,7 @@ class WalkingWifiScenariosTest {
             val perWindow =
                 (WalkingWifiScenario.RANGE_FIX_PERIOD_SECONDS / errors.rangingPeriodSeconds)
                     .roundToLong().toInt()
-            // one fix per complete or partial window of requests, at its latest request,
-            // except the windows whose solve gives no fix
+            // one fix per complete or partial window of requests, at its latest request
             val windows = (requests + perWindow - 1) / perWindow
             val rangingPeriodNs = (errors.rangingPeriodSeconds * NANOS_PER_SECOND).roundToLong()
             val expectedTimestamps = (0 until windows).map { window ->
@@ -398,16 +397,7 @@ class WalkingWifiScenariosTest {
                 SensorStreamSimulator.START_TIMESTAMP_NS + request * rangingPeriodNs
             }
             val timestamps = fixes.map { it.timestampNs }
-            val missing = expectedTimestamps.filter { it !in timestamps }.map {
-                (it - SensorStreamSimulator.START_TIMESTAMP_NS) / NANOS_PER_SECOND.toDouble()
-            }
-            assertEquals(
-                "$rate Hz: fixes", expectedTimestamps.filter { it in timestamps }, timestamps
-            )
-            assertEquals(
-                "$rate Hz: windows without fix",
-                WalkingWifiScenario.RANGE_FIX_MISSING_SECONDS.toList(), missing
-            )
+            assertEquals("$rate Hz: fixes", expectedTimestamps, timestamps)
 
             val latencyNs = ((errors.latencySeconds +
                     WalkingWifiScenario.RANGE_FIX_LATENCY_SECONDS) * NANOS_PER_SECOND)

@@ -105,10 +105,13 @@ class SyntheticFixSettings(
  * solves the normal equations and moves the estimate
  *
  * ```
- * (Jᵀ W J) Δ = Jᵀ W r,        p ← p + Δ
+ * (Jᵀ W J) Δ = Jᵀ W r,        p ← p + α Δ
  * ```
  *
- * until `|Δ|` is below [STEP_TOLERANCE_METERS]. There is no fix when that does not happen in
+ * The step length `α` starts at 1 and is halved while the step would increase `S` (a full
+ * Gauss-Newton step can overshoot when the residuals are large, as with the access point
+ * offsets). The solve ends when the applied step `|α Δ|` is below [STEP_TOLERANCE_METERS], or
+ * when no shorter step lowers `S`. There is no fix when that does not happen in
  * [MAX_ITERATIONS] iterations, when `Jᵀ W J` is singular or when the result is not finite. The
  * matrix is inverted with `com.irurueta.algebra.Utils.inverse` (an LU decomposition with partial
  * pivoting, which reports a singular matrix only when a pivot is exactly zero).
@@ -169,7 +172,7 @@ object PositionFixSimulator {
     const val DEFAULT_HEIGHT_STD_METERS = 0.1
 
     /** Maximum number of Gauss-Newton iterations of a fix. */
-    const val MAX_ITERATIONS = 20
+    const val MAX_ITERATIONS = 100
 
     /** Length of the Gauss-Newton step below which the solve has converged, in meters. */
     const val STEP_TOLERANCE_METERS = 1e-6
@@ -197,6 +200,9 @@ object PositionFixSimulator {
 
     /** Distance below which the direction to an access point is undefined, in meters. */
     private const val MIN_DISTANCE_METERS = 1e-9
+
+    /** Maximum number of times a Gauss-Newton step is halved so that the cost does not grow. */
+    private const val MAX_HALVINGS = 30
 
     /**
      * Computes position fixes from simulated ranges (see the description of the object for the
@@ -375,14 +381,14 @@ object PositionFixSimulator {
     }
 
     /**
-     * Solves one fix by weighted Gauss-Newton least squares.
+     * Solves one fix by weighted Gauss-Newton least squares with step halving.
      *
      * @param used ranges of the window with their access points.
      * @param solve3D `true` to estimate the height too.
      * @param deviceHeightMeters assumed (2D) or initial (3D) height above the floor, in meters.
      * @param heightStdMeters standard deviation reported for the height in 2D, in meters.
      * @return position and covariance, or `null` if the normal matrix is singular, the estimate
-     * is not finite or the step does not fall below the tolerance in [MAX_ITERATIONS] iterations.
+     * is not finite or the solve does not converge in [MAX_ITERATIONS] iterations.
      */
     private fun solve(
         used: List<Observation>,
@@ -401,22 +407,50 @@ object PositionFixSimulator {
 
         var converged = false
         var iteration = 0
+        var cost = cost(used, position)
+        val step = DoubleArray(unknowns)
+        val candidate = position.copyOf()
         while (!converged && iteration < MAX_ITERATIONS) {
             fillNormalEquations(used, position, normal, gradient)
             val inverse = invert(normal) ?: return null
-            var stepSquared = 0.0
             for (i in 0 until unknowns) {
-                var step = 0.0
+                step[i] = 0.0
                 for (j in 0 until unknowns) {
-                    step += inverse.getElementAt(i, j) * gradient[j]
+                    step[i] += inverse.getElementAt(i, j) * gradient[j]
                 }
-                position[i] += step
-                stepSquared += step * step
             }
-            if (!stepSquared.isFinite()) {
+            if (!step.all { it.isFinite() }) {
                 return null
             }
-            converged = sqrt(stepSquared) < STEP_TOLERANCE_METERS
+            // step halving: a full Gauss-Newton step can overshoot when the residuals are large,
+            // so it is shortened until the cost does not grow
+            var scale = 1.0
+            var candidateCost = Double.POSITIVE_INFINITY
+            var halvings = 0
+            while (halvings <= MAX_HALVINGS) {
+                for (i in 0 until unknowns) {
+                    candidate[i] = position[i] + scale * step[i]
+                }
+                candidateCost = cost(used, candidate)
+                if (candidateCost <= cost) {
+                    break
+                }
+                scale /= 2.0
+                halvings++
+            }
+            if (candidateCost > cost) {
+                // no shorter step lowers the cost: the estimate is at a minimum
+                converged = true
+            } else {
+                var stepSquared = 0.0
+                for (i in 0 until unknowns) {
+                    val applied = candidate[i] - position[i]
+                    stepSquared += applied * applied
+                    position[i] = candidate[i]
+                }
+                cost = candidateCost
+                converged = sqrt(stepSquared) < STEP_TOLERANCE_METERS
+            }
             iteration++
         }
         if (!converged) {
@@ -489,6 +523,29 @@ object PositionFixSimulator {
                 normal.setElementAt(i, j, jtwj[i * unknowns + j])
             }
         }
+    }
+
+    /**
+     * Computes the weighted sum of squared range residuals `S(p)` at a position.
+     *
+     * @param used ranges of the window with their access points.
+     * @param position position `[x, y, height]` in the map frame, in meters.
+     * @return the cost.
+     */
+    private fun cost(used: List<Observation>, position: DoubleArray): Double {
+        var sum = 0.0
+        for (observation in used) {
+            val accessPoint = observation.accessPoint.positionMap
+            var squared = 0.0
+            for (i in 0 until COMPONENTS) {
+                val d = position[i] - accessPoint[i]
+                squared += d * d
+            }
+            val std = max(observation.range.reportedStdMeters, MIN_RANGE_STD_METERS)
+            val residual = observation.range.distanceMeters - sqrt(squared)
+            sum += residual * residual / (std * std)
+        }
+        return sum
     }
 
     /**

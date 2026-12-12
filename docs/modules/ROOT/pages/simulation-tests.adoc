@@ -470,11 +470,13 @@ solves the normal equations and moves the estimate,
 
 [stem]
 ++++
-(J^T W J)\,\Delta = J^T W r, \qquad p \leftarrow p + \Delta
+(J^T W J)\,\Delta = J^T W r, \qquad p \leftarrow p + \alpha\,\Delta
 ++++
 
-until stem:[\lVert \Delta \rVert] is below 1e-6 m. There is no fix when a window has too few access points, when that
-does not happen in 20 iterations, when stem:[J^T W J] is singular or when the result is not finite. The matrix is
+The step length stem:[\alpha] starts at 1 and is halved while the step would increase stem:[S]: a full Gauss-Newton step
+can overshoot when the residuals are large, as with the access point offsets. The solve ends when the applied step
+stem:[\lVert \alpha \Delta \rVert] is below 1e-6 m, or when no shorter step lowers stem:[S]. There is no fix when a
+window has too few access points, when that does not happen in 100 iterations, when stem:[J^T W J] is singular or when the result is not finite. The matrix is
 inverted with `com.irurueta.algebra.Utils.inverse`.
 
 * *2D* (default): the unknowns are x and y, at least 3 access points. The height of the device is the given
@@ -603,11 +605,13 @@ Limits:
   such a series has fewer effective samples than its length and its true interval is wider than the one returned. Thin
   the series (keep samples further apart than the correlation time of the error, or one sample per independent run) or
   read the result as indicative only.
-* *Upstream defect.* `averageNeesBounds` throws `IllegalStateException` when `samples` x `dimension` is between about 98
-  and 199, because `ChiSqDist.invcdf` of `irurueta-statistics` 1.4.1 does not converge for the lower quantile there (a
-  defect of its incomplete gamma series). It is recorded as the `@Ignore`d test
-  `averageNeesBounds_hundredDegreesOfFreedom_matchTabulatedChiSquareValues` of `MetricsTest`, which asserts the tabulated
-  values; until it is fixed upstream, use fewer or more samples.
+* *Upstream defect.* `ChiSqDist.invcdf` of `irurueta-statistics` 1.4.1 does not converge for the lower quantile when
+  `samples` x `dimension` is between about 98 and 199 (a defect of its incomplete gamma series, recorded as the
+  `@Ignore`d test `chiSquareQuantile_hundredDegreesOfFreedom_matchesTabulatedValue` of `MetricsTest`). The bound that
+  fails is replaced by the Wilson-Hilferty approximation
+  stem:[\nu \left(1 - \frac{2}{9\nu} + z_p \sqrt{\frac{2}{9\nu}}\right)^3], with stem:[\nu] the degrees of freedom and
+  stem:[z_p] the quantile of the standard normal distribution (`NormalDist`). Its relative error there is about 1e-4,
+  far below the width of the interval.
 
 == Attitude runner
 
@@ -817,8 +821,8 @@ is a plain `java.util.Random` like that of the sensor noise and the same seed wo
 1.270 m.
 
 |Range fixes
-|19
-|Horizontal error: RMS 1.891 m, 95th percentile 2.619 m, maximum 2.690 m.
+|20
+|Horizontal error: RMS 1.859 m, 95th percentile 2.615 m, maximum 2.690 m.
 
 |Synthetic fixes
 |20
@@ -865,14 +869,10 @@ Known limits of the scenario:
   error is roughly proportional to the period, unlike the second-order error of the smooth trajectories of
   <<Position>>. A fusion result on this scenario must be read against these figures: at 50 Hz, 0.9 m of the error of an
   inertial-only solution is in the fixture.
-* *One window gives no range fix.* With seed 1 there are 19 range fixes, not 20: the window that ends at 50 s
-  (`RANGE_FIX_MISSING_SECONDS`) gives none because the Gauss-Newton solve returns no solution for its ranges (the five
-  are 1.3 to 2.5 m too long). Why the solve fails there has not been isolated. Other seeds lose other windows, or none.
 * *The covariance of the range fixes is optimistic*, because of the offsets (see <<position-fixes>>); the synthetic
   fixes are the ones with a consistent covariance.
 * The 20 synthetic fixes are few: their statistics have wide tolerances (the test uses bounds of the mean NEES at
-  99.9%), and 20 fixes of dimension 3 are 60 degrees of freedom, below the range where `averageNeesBounds` fails
-  (see <<nees>>).
+  99.9%).
 
 === Fixed known bugs of issue #14
 
@@ -1257,8 +1257,8 @@ scenario of #56, so that their figures are comparable:
   `Metrics.angleDifferenceRad` against `walkingHeadingRadAt`.
 * *Consistency*: the mean `Metrics.nees` of the position error against the reported covariance, inside
   `Metrics.averageNeesBounds`. Thin the series or use one sample per seed, because the errors of one run are correlated
-  (see <<nees>>), and keep `samples` x `dimension` outside 98 to 199.
-* *Baselines*: compare against the figures of <<walking-wifi>>: the fixes alone (range fixes 1.89 m RMS, synthetic fixes
+  (see <<nees>>).
+* *Baselines*: compare against the figures of <<walking-wifi>>: the fixes alone (range fixes 1.86 m RMS, synthetic fixes
   5.83 m RMS horizontal) and the fixture error of inertial-only integration with ideal sensors (0.88, 0.19 and 0.065 m
   at 50, 200 and 500 Hz), below which a horizontal threshold cannot be met at that rate.
 * Record a behaviour that is wrong as an `@Ignore`d test that asserts the correct one, as elsewhere in the fixture.
