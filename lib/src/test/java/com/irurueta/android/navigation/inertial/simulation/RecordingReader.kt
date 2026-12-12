@@ -80,27 +80,147 @@ class RecordedEvent(
 )
 
 /**
+ * One Wi-Fi RTT range of a recording (a `RANGE` line): the distance measured from the device to an
+ * access point. It holds only what a device reports, not the ground truth of a [SimulatedRange].
+ *
+ * Both times are in the time base of the sensor events of the recording, in nanoseconds:
+ * [timestampNs] is when the distance was measured and [deliveryTimestampNs] is when the application
+ * received it.
+ *
+ * @property accessPointId identifier of the access point. A recording may have no
+ * [RecordedAccessPoint] with this identifier, because a device may not know where it is.
+ * @property timestampNs time of the measurement, in nanoseconds.
+ * @property deliveryTimestampNs time at which the application received the range, in nanoseconds;
+ * not before [timestampNs].
+ * @property distanceMeters measured distance, in meters. It can be negative (a short distance with
+ * a negative error is not clipped).
+ * @property stdMeters standard deviation reported for [distanceMeters], in meters; not negative.
+ */
+class RecordedRange(
+    val accessPointId: String,
+    val timestampNs: Long,
+    val deliveryTimestampNs: Long,
+    val distanceMeters: Double,
+    val stdMeters: Double
+)
+
+/**
+ * One absolute position fix of a recording (a `POSITION_FIX` line) in the map frame of a floor plan
+ * ([MapFrame]). It holds only what a device reports, not the ground truth of a
+ * [SimulatedPositionFix].
+ *
+ * Both times are in the time base of the sensor events of the recording, in nanoseconds.
+ *
+ * @property timestampNs time the fix refers to, in nanoseconds.
+ * @property deliveryTimestampNs time at which the application received the fix, in nanoseconds; not
+ * before [timestampNs].
+ * @property floor index of the floor of the plan ([MapFrame.floor]).
+ * @property positionMap position `[x, y, height above the floor]` in the map frame, in meters.
+ * @property covariance covariance of [positionMap]: a row-major 3x3 matrix (9 elements, element
+ * `(i, j)` at index `3 i + j`) in the map frame, in m². Only its upper triangle is stored in a
+ * recording, so a fix that was read is exactly symmetric.
+ * @throws IllegalArgumentException if [positionMap] does not have 3 elements or [covariance] does
+ * not have 9.
+ */
+class RecordedPositionFix(
+    val timestampNs: Long,
+    val deliveryTimestampNs: Long,
+    val floor: Int,
+    val positionMap: DoubleArray,
+    val covariance: DoubleArray
+) {
+    init {
+        require(positionMap.size == POSITION_SIZE) { "positionMap must have 3 elements" }
+        require(covariance.size == COVARIANCE_SIZE) { "covariance must have 9 elements" }
+    }
+}
+
+/**
+ * One access point of a recording (an `ACCESS_POINT` line): where a responder named by the
+ * [RecordedRange]s is, which is needed to replay them. It mirrors [AccessPoint].
+ *
+ * @property id identifier of the access point, unique in a recording.
+ * @property positionMap position `[x, y, height above the floor]` in the map frame, in meters.
+ * @property positionStdMeters standard deviation of each component of [positionMap], in meters; not
+ * negative.
+ * @throws IllegalArgumentException if [positionMap] does not have 3 elements.
+ */
+class RecordedAccessPoint(
+    val id: String,
+    val positionMap: DoubleArray,
+    val positionStdMeters: Double
+) {
+    init {
+        require(positionMap.size == POSITION_SIZE) { "positionMap must have 3 elements" }
+    }
+}
+
+/**
  * A parsed recording.
  *
  * @property formatVersion format version found in the header.
  * @property deviceModel device model text of the header.
  * @property rateHz nominal sampling rate of the header, in Hz.
- * @property events events in file order.
+ * @property events sensor events in file order.
+ * @property ranges Wi-Fi RTT ranges in file order; empty if the recording has none.
+ * @property fixes position fixes in file order; empty if the recording has none.
+ * @property accessPoints access points in file order; empty if the recording has none.
  */
 class Recording(
     val formatVersion: Int,
     val deviceModel: String,
     val rateHz: Int,
-    val events: List<RecordedEvent>
+    val events: List<RecordedEvent>,
+    val ranges: List<RecordedRange> = emptyList(),
+    val fixes: List<RecordedPositionFix> = emptyList(),
+    val accessPoints: List<RecordedAccessPoint> = emptyList()
 )
 
 /**
  * Parses recordings written by [RecordingWriter] or by the sample app recorder.
  *
  * Format (UTF-8 CSV): the first line is the header `format=1,device=<model>,rateHz=<rate>`; every
- * following non-empty line is `sensorType,timestampNs,v0,v1,v2[,bias0,bias1,bias2]`. Bias columns
- * are only valid for uncalibrated sensor types. Timestamps must be strictly increasing per sensor
- * type.
+ * following non-empty line is one record, and its first field says which:
+ *
+ * ```
+ * sensorType,timestampNs,v0,v1,v2[,bias0,bias1,bias2]
+ * ACCESS_POINT,id,x,y,z,positionStd
+ * RANGE,timestampNs,deliveryTimestampNs,accessPointId,distance,std
+ * POSITION_FIX,timestampNs,deliveryTimestampNs,floor,x,y,z,c00,c01,c02,c11,c12,c22
+ * ```
+ *
+ * - *Sensor event* ([RecordedEvent]): `sensorType` is a [RecordedSensorType.id]; values are in
+ *   Android units and device frame. Bias columns are only valid for uncalibrated sensor types.
+ *   Timestamps must be strictly increasing per sensor type.
+ * - *Access point* ([RecordedAccessPoint]): `x,y,z` is its position
+ *   `[x, y, height above the floor]` in the map frame of the floor plan ([MapFrame]) and
+ *   `positionStd` the standard deviation of each component, all in meters.
+ * - *Range* ([RecordedRange]): `distance` and `std` are the measured distance to the access point
+ *   and its reported standard deviation, in meters.
+ * - *Position fix* ([RecordedPositionFix]): `floor` is the integer index of the floor, `x,y,z` the
+ *   position in the map frame in meters, and `c00..c22` the upper triangle of its symmetric 3x3
+ *   covariance in m², by rows; the reader mirrors it into the lower triangle.
+ *
+ * All timestamps are integer nanoseconds in one time base, that of the sensor events (for a
+ * simulated recording, [SensorStreamSimulator.START_TIMESTAMP_NS] plus the trajectory time). A range
+ * and a fix have two: when the quantity was measured and when the application received it.
+ *
+ * The three radio line types were added without changing the format version: each has its own
+ * column count, and a recording without them is read as before, with empty lists.
+ *
+ * A radio line is rejected, with its line number in the message, if:
+ * - its column count is not the one above (6, 6 and 13 columns);
+ * - a timestamp or the floor is not an integer, or a number is not finite;
+ * - a standard deviation (`positionStd`, `std`) is negative;
+ * - the delivery time is before the measurement time;
+ * - the measurement time of a range is not strictly greater than that of the previous range of
+ *   the same access point (ranges of different access points may interleave in any order);
+ * - the measurement time of a fix is not strictly greater than that of the previous fix;
+ * - an access point identifier is empty or repeats that of a previous `ACCESS_POINT` line.
+ *
+ * A range may name an access point that has no `ACCESS_POINT` line: a device may measure a range
+ * to a responder whose position it does not know. The order of the line types is free, so an
+ * access point may also be declared after its ranges.
  */
 object RecordingReader {
 
@@ -110,31 +230,104 @@ object RecordingReader {
     const val SUPPORTED_FORMAT = 1
 
     /**
+     * First field of the line of an access point ([RecordedAccessPoint]).
+     */
+    const val ACCESS_POINT_ID = "ACCESS_POINT"
+
+    /**
+     * First field of the line of a Wi-Fi RTT range ([RecordedRange]).
+     */
+    const val RANGE_ID = "RANGE"
+
+    /**
+     * First field of the line of a position fix ([RecordedPositionFix]).
+     */
+    const val POSITION_FIX_ID = "POSITION_FIX"
+
+    /** Number of columns of an `ACCESS_POINT` line. */
+    private const val ACCESS_POINT_COLUMNS = 6
+
+    /** Number of columns of a `RANGE` line. */
+    private const val RANGE_COLUMNS = 6
+
+    /** Number of columns of a `POSITION_FIX` line. */
+    private const val POSITION_FIX_COLUMNS = 13
+
+    /**
      * Parses a recording.
+     *
+     * Each non-empty line after the header is dispatched on its first field: `ACCESS_POINT`,
+     * `RANGE` and `POSITION_FIX` go to their own parsers and anything else is parsed as a sensor
+     * event. The cross-line rules (increasing timestamps, unique access point identifiers) are
+     * checked here, with the state kept per sensor type and per access point.
      *
      * @param reader source of the recording text.
      * @return parsed recording.
      * @throws IllegalArgumentException if the header is missing or malformed, the format version is
-     * unsupported, a line is malformed or timestamps are not increasing per sensor.
+     * unsupported, or a line breaks one of the rules in the description of [RecordingReader]; the
+     * message of a line error starts with its 1-based line number.
      */
     fun read(reader: Reader): Recording {
         val lines = BufferedReader(reader).readLines()
         require(lines.isNotEmpty()) { "recording is empty" }
         val header = parseHeader(lines[0])
         val last = HashMap<RecordedSensorType, Long>()
+        val lastRange = HashMap<String, Long>()
+        var lastFix: Long? = null
+        val accessPointIds = HashSet<String>()
         val events = ArrayList<RecordedEvent>(lines.size - 1)
+        val ranges = ArrayList<RecordedRange>()
+        val fixes = ArrayList<RecordedPositionFix>()
+        val accessPoints = ArrayList<RecordedAccessPoint>()
         for (i in 1 until lines.size) {
             val line = lines[i].trim()
             if (line.isEmpty()) continue
-            val event = parseEvent(line, i + 1)
-            val previous = last[event.sensorType]
-            require(previous == null || event.timestampNs > previous) {
-                "line ${i + 1}: non-monotonic timestamp for ${event.sensorType.id}"
+            val lineNumber = i + 1
+            val fields = line.split(',').map { it.trim() }
+            when (fields[0]) {
+                ACCESS_POINT_ID -> {
+                    val accessPoint = parseAccessPoint(fields, lineNumber)
+                    require(accessPointIds.add(accessPoint.id)) {
+                        "line $lineNumber: duplicated access point ${accessPoint.id}"
+                    }
+                    accessPoints.add(accessPoint)
+                }
+
+                RANGE_ID -> {
+                    val range = parseRange(fields, lineNumber)
+                    val previous = lastRange[range.accessPointId]
+                    require(previous == null || range.timestampNs > previous) {
+                        "line $lineNumber: non-monotonic range timestamp for access point " +
+                                range.accessPointId
+                    }
+                    lastRange[range.accessPointId] = range.timestampNs
+                    ranges.add(range)
+                }
+
+                POSITION_FIX_ID -> {
+                    val fix = parsePositionFix(fields, lineNumber)
+                    val previous = lastFix
+                    require(previous == null || fix.timestampNs > previous) {
+                        "line $lineNumber: non-monotonic position fix timestamp"
+                    }
+                    lastFix = fix.timestampNs
+                    fixes.add(fix)
+                }
+
+                else -> {
+                    val event = parseEvent(fields, lineNumber)
+                    val previous = last[event.sensorType]
+                    require(previous == null || event.timestampNs > previous) {
+                        "line $lineNumber: non-monotonic timestamp for ${event.sensorType.id}"
+                    }
+                    last[event.sensorType] = event.timestampNs
+                    events.add(event)
+                }
             }
-            last[event.sensorType] = event.timestampNs
-            events.add(event)
         }
-        return Recording(header.first, header.second, header.third, events)
+        return Recording(
+            header.first, header.second, header.third, events, ranges, fixes, accessPoints
+        )
     }
 
     /**
@@ -176,8 +369,7 @@ object RecordingReader {
         return Triple(version, map["device"] ?: "", rate)
     }
 
-    private fun parseEvent(line: String, lineNumber: Int): RecordedEvent {
-        val fields = line.split(',').map { it.trim() }
+    private fun parseEvent(fields: List<String>, lineNumber: Int): RecordedEvent {
         require(fields.size == 5 || fields.size == 8) {
             "line $lineNumber: expected 5 or 8 columns but found ${fields.size}"
         }
@@ -200,4 +392,94 @@ object RecordingReader {
             if (numbers.size == 6) numbers.copyOfRange(3, 6) else null
         )
     }
+
+    /**
+     * Parses an `ACCESS_POINT,id,x,y,z,positionStd` line.
+     */
+    private fun parseAccessPoint(fields: List<String>, lineNumber: Int): RecordedAccessPoint {
+        requireColumns(fields, ACCESS_POINT_COLUMNS, lineNumber)
+        val id = fields[1]
+        require(id.isNotEmpty()) { "line $lineNumber: empty access point id" }
+        val position = DoubleArray(POSITION_SIZE) { parseNumber(fields[it + 2], lineNumber) }
+        return RecordedAccessPoint(id, position, parseStd(fields[5], lineNumber))
+    }
+
+    /**
+     * Parses a `RANGE,timestampNs,deliveryTimestampNs,accessPointId,distance,std` line.
+     */
+    private fun parseRange(fields: List<String>, lineNumber: Int): RecordedRange {
+        requireColumns(fields, RANGE_COLUMNS, lineNumber)
+        val timestamp = parseTimestamp(fields[1], lineNumber)
+        val delivery = parseDelivery(fields[2], timestamp, lineNumber)
+        val id = fields[3]
+        require(id.isNotEmpty()) { "line $lineNumber: empty access point id" }
+        return RecordedRange(
+            id,
+            timestamp,
+            delivery,
+            parseNumber(fields[4], lineNumber),
+            parseStd(fields[5], lineNumber)
+        )
+    }
+
+    /**
+     * Parses a `POSITION_FIX,timestampNs,deliveryTimestampNs,floor,x,y,z,c00,c01,c02,c11,c12,c22`
+     * line, mirroring the upper triangle of the covariance into a row-major 3x3 matrix.
+     */
+    private fun parsePositionFix(fields: List<String>, lineNumber: Int): RecordedPositionFix {
+        requireColumns(fields, POSITION_FIX_COLUMNS, lineNumber)
+        val timestamp = parseTimestamp(fields[1], lineNumber)
+        val delivery = parseDelivery(fields[2], timestamp, lineNumber)
+        val floor = fields[3].toIntOrNull()
+        requireNotNull(floor) { "line $lineNumber: invalid floor ${fields[3]}" }
+        val position = DoubleArray(POSITION_SIZE) { parseNumber(fields[it + 4], lineNumber) }
+        val c = DoubleArray(UPPER_TRIANGLE_SIZE) { parseNumber(fields[it + 7], lineNumber) }
+        val covariance = doubleArrayOf(
+            c[0], c[1], c[2],
+            c[1], c[3], c[4],
+            c[2], c[4], c[5]
+        )
+        return RecordedPositionFix(timestamp, delivery, floor, position, covariance)
+    }
+
+    private fun requireColumns(fields: List<String>, expected: Int, lineNumber: Int) {
+        require(fields.size == expected) {
+            "line $lineNumber: expected $expected columns for ${fields[0]} but found ${fields.size}"
+        }
+    }
+
+    private fun parseTimestamp(field: String, lineNumber: Int): Long {
+        val timestamp = field.toLongOrNull()
+        requireNotNull(timestamp) { "line $lineNumber: invalid timestamp $field" }
+        return timestamp
+    }
+
+    private fun parseDelivery(field: String, timestampNs: Long, lineNumber: Int): Long {
+        val delivery = parseTimestamp(field, lineNumber)
+        require(delivery >= timestampNs) {
+            "line $lineNumber: delivery time $delivery is before the measurement time $timestampNs"
+        }
+        return delivery
+    }
+
+    private fun parseNumber(field: String, lineNumber: Int): Double {
+        val value = field.toDoubleOrNull()
+        require(value != null && value.isFinite()) { "line $lineNumber: invalid value $field" }
+        return value
+    }
+
+    private fun parseStd(field: String, lineNumber: Int): Double {
+        val std = parseNumber(field, lineNumber)
+        require(std >= 0.0) { "line $lineNumber: negative standard deviation $field" }
+        return std
+    }
 }
+
+/** Number of components of a position. */
+private const val POSITION_SIZE = 3
+
+/** Number of elements of a row-major 3x3 covariance matrix. */
+private const val COVARIANCE_SIZE = 9
+
+/** Number of elements of the upper triangle of a 3x3 matrix. */
+private const val UPPER_TRIANGLE_SIZE = 6

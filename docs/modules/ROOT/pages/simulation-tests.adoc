@@ -141,6 +141,391 @@ tremor), and, with an analytic displacement and path length (`PathTrajectory`) a
 `outAndBack(...)` (path length twice the leg, displacement zero). `TrajectoriesTest` checks that finite differences of attitude and position match the analytic rates and
 that the start attitude is honoured.
 
+[#walking]
+=== Walking
+
+`WalkingTrajectory(segments, parameters)` is the truth of a device carried by a person who walks along a path of straight
+lines and circular arcs, with stops. Every quantity is a closed-form function of time: the gait is a function of the
+distance walked and not of time, so it slows down in the ramps, freezes at a stop and needs no numerical integration.
+
+The path is a list of `WalkSegment`: `Straight(lengthMeters)`, `Turn(angleRad, radiusMeters)` (an arc tangent to the
+current direction; a positive angle turns left, and the signed curvature is stem:[\kappa = \pm 1/R]) and `Stop(seconds)`.
+
+*Nominal arc length.* Consecutive straights and turns form a walking block, and stops separate the blocks. In a block of
+length stem:[D] the nominal speed goes from rest to the cruise speed stem:[V] in stem:[T_a] (`accelerationSeconds`),
+stays at stem:[V] through every segment of the block and returns to rest in stem:[T_a]. The ramp is the quintic
+smootherstep, with stem:[u = (t - t_0)/T_a]:
+
+[stem]
+++++
+\dot{s} = V\,(10u^3 - 15u^4 + 6u^5), \qquad
+\ddot{s} = \frac{V}{T_a}\,(30u^2 - 60u^3 + 30u^4), \qquad
+s = s_0 + V T_a\,(2.5u^4 - 3u^5 + u^6)
+++++
+
+so speed, acceleration and jerk are continuous and each ramp covers stem:[V T_a / 2]. A block shorter than
+stem:[V T_a] has no cruise and only reaches the peak speed stem:[D/T_a]. The duration follows from the segments:
+stem:[2 T_a + (D - V T_a)/V] per block plus the time of every stop.
+
+*Gait.* With the step length stem:[L = V / f_{step}] and stem:[k = 2\pi / L], the gait phase is stem:[\varphi = k s]
+(one cycle per step). The device oscillates along the track and vertically:
+
+[stem]
+++++
+\sigma = s + A_f \sin\varphi, \qquad
+up = up_0 + h_{carry} + A_v\,(1 - \cos\varphi)
+++++
+
+The horizontal position is the path evaluated at the along-track coordinate stem:[\sigma]: on a line of heading
+stem:[\psi_0] it is stem:[p_0 + d\,(\cos\psi_0, \sin\psi_0)], and on an arc it is
+stem:[p_0 + ((\sin\psi - \sin\psi_0)/\kappa,\; -(\cos\psi - \cos\psi_0)/\kappa)] with the walking heading
+stem:[\psi = \psi_0 + \kappa d], where stem:[d] is the distance from the start of the segment. Beyond the end of the
+path the last tangent is prolonged. The up coordinate is between the carry height and stem:[2 A_v] above it
+(stem:[A_v] is half of the peak-to-peak bounce).
+
+*Velocity and acceleration* follow from the chain rule, with the tangent stem:[\mathbf{t} = (\cos\psi, \sin\psi)] and the
+left normal stem:[\mathbf{n} = (-\sin\psi, \cos\psi)]:
+
+[stem]
+++++
+\begin{aligned}
+\dot\sigma &= \dot{s}\,(1 + A_f k \cos\varphi), &
+\ddot\sigma &= \ddot{s}\,(1 + A_f k \cos\varphi) - A_f k^2 \dot{s}^2 \sin\varphi \\
+v_h &= \dot\sigma\,\mathbf{t}, &
+a_h &= \ddot\sigma\,\mathbf{t} + \dot\sigma^2 \kappa\,\mathbf{n} \\
+v_{up} &= A_v k\,\dot{s} \sin\varphi, &
+a_{up} &= A_v k\,(\ddot{s} \sin\varphi + k\,\dot{s}^2 \cos\varphi)
+\end{aligned}
+++++
+
+The term stem:[\dot\sigma^2 \kappa\,\mathbf{n}] is the centripetal acceleration on an arc. At cruise the vertical
+acceleration is stem:[A_v (2\pi f_{step})^2 \cos(2\pi f_{step} t)].
+
+*Attitude.* stem:[q = R_z(\theta) \otimes R_x(tilt)] (Hamilton, device-to-ENU) with
+stem:[\theta = \psi + \beta - \pi/2] and stem:[\beta] the boresight yaw: stem:[R_z(\theta)] takes the device y axis to
+stem:[(-\sin\theta, \cos\theta, 0)], the walking direction rotated by the boresight yaw, after stem:[R_x(tilt)] has
+raised the top edge of the device. The attitude changes only with the walking heading, so the angular rate is
+stem:[\dot\psi = \dot\sigma \kappa] about the ENU up axis, which in the device frame is
+stem:[\dot\sigma \kappa\,(0, \sin tilt, \cos tilt)].
+
+.`WalkingParameters`
+[cols="2,1,5",options="header"]
+|===
+|Parameter |Default |Effect
+
+|`speedMetersPerSecond`
+|1.4
+|Cruise speed stem:[V] along the path. Positive.
+
+|`stepFrequencyHz`
+|1.9
+|Steps per second at cruise, in `[1.5, 2.2]` Hz. With the speed it fixes the step length stem:[L]; in a ramp the
+steps keep their length and their frequency drops.
+
+|`accelerationSeconds`
+|1.0
+|Time stem:[T_a] to reach the cruise speed from rest and to stop. Longer gives a smaller horizontal acceleration at the
+start, at every stop and at the end (peak stem:[1.875\,V/T_a]).
+
+|`verticalAmplitudeMeters`
+|0.02
+|stem:[A_v], half of the peak-to-peak vertical bounce; 0 removes it. The peak vertical acceleration at cruise is
+stem:[A_v (2\pi f_{step})^2] (2.85 m/s^2^ with the defaults).
+
+|`forwardAmplitudeMeters`
+|0.01
+|stem:[A_f], the oscillation along the track within each step. stem:[A_f k < 1] is required so that the walker never
+moves backwards.
+
+|`boresightYawRad`
+|0
+|Angle, counter-clockwise seen from above, from the walking direction to the horizontal projection of the device y
+axis. 0: the top of the device points to where the user walks.
+
+|`tiltRad`
+|30°
+|Pitch of the device about its x axis, in stem:[(-\pi/2, \pi/2)]; positive raises the top edge (screen tilted towards
+the user).
+
+|`carryHeightMeters`
+|1.2
+|Height at which the device is carried above the start position.
+
+|`startHeadingRad`
+|0
+|Walking direction at the start, counter-clockwise from east (0 east, stem:[\pi/2] north).
+
+|`startPositionEnu`
+|`[0, 0, 0]`
+|Point of the floor where the walk starts, ENU, meters.
+|===
+
+Besides the `Trajectory` members it exposes `walkingHeadingRadAt(t)` (continuous, not wrapped), `distanceWalkedAt(t)`
+(the nominal stem:[s], without the along-track oscillation), `isWalkingAt(t)`, `pathLengthMeters` and `stepCount`
+(stem:[\lfloor pathLength / L \rfloor]).
+
+Limits of the model:
+
+* The curvature is piecewise constant, so the centripetal acceleration and the yaw rate are discontinuous where an arc
+  starts and ends (steps of stem:[\dot\sigma^2 \kappa] and stem:[\dot\sigma \kappa]). A real walker eases into a turn.
+  This limits how well any integrator can follow the samples; see <<walking-wifi-dead-reckoning>>.
+* The gait freezes at a stop with the phase it has there: the height at rest is anywhere between the carry height and
+  stem:[2 A_v] above it, and the horizontal position at a stop and at the end of the path is displaced along the track
+  by stem:[A_f \sin\varphi] (up to stem:[A_f] ahead of or behind the nominal point). Both are exactly the nominal ones
+  when the distance walked is a whole number of steps.
+* There is no lateral sway and no attitude oscillation (roll, pitch and yaw do not swing with the steps), and the two
+  feet are not distinguished.
+* The gait is a model of the trajectory of the device, not of a body: the defaults are orders of magnitude, not values
+  measured on a person.
+
+`WalkingTrajectoryTest` checks the velocity and the acceleration against finite differences of the position on
+straights, arcs, ramps and stops, the angular rate against two close attitudes, the step frequency at 1.5, 1.9 and
+2.2 Hz, the rest during a stop, the end of the path and the boresight angle.
+
+[#floor-plan]
+== Floor plan and map frame
+
+Wi-Fi positions are expressed on the plan of one floor of a building, not in ENU. `MapFrame(originEnu, xAxisYawRad,
+yDown, floorHeightMeters, floor)` defines that frame and its relation to the ENU frame of the fixture:
+
+* *Origin*: the point `originEnu` of ENU, at the height of the floor (`floorHeightMeters` above the up component of
+  `originEnu`).
+* *x axis*: horizontal, rotated stem:[\psi] = `xAxisYawRad` counter-clockwise (seen from above) from east.
+* *y axis*: horizontal and perpendicular to x; 90° counter-clockwise from x (to its left) by default, or 90° clockwise
+  (to its right) with `yDown = true`, the convention of an image whose rows grow downwards.
+* *Third coordinate*: height above the floor, positive upwards, whatever `yDown` is. The frame is right-handed by
+  default and left-handed with `yDown`.
+* *Units*: meters and radians. `floor` is the index of the floor (0 is the ground floor), a label that takes no part in
+  the conversions.
+
+With stem:[d = p_{enu} - o], stem:[s_y = +1] (stem:[-1] with `yDown`) and stem:[h_f] the floor height, `enuToMap` and
+its exact inverse `mapToEnu` are
+
+[stem]
+++++
+\begin{aligned}
+x &= d_e \cos\psi + d_n \sin\psi, & e &= o_e + x \cos\psi - s_y\,y \sin\psi \\
+y &= s_y\,(-d_e \sin\psi + d_n \cos\psi), & n &= o_n + x \sin\psi + s_y\,y \cos\psi \\
+h &= d_u - h_f, & u &= o_u + h_f + h
+\end{aligned}
+++++
+
+The horizontal part is a rotation (followed by a reflection with `yDown`), so distances are preserved in both
+directions. `enuHeadingToMap(heading)` converts a direction of travel: stem:[\theta_{map} = s_y\,(\theta - \psi)],
+wrapped into stem:[[-\pi, \pi\]]; the reflection of the y axis reverses the sense of rotation.
+
+NOTE: `enuToMap` already returns the height above the floor. Code that works in the map frame (the range and fix
+simulators) must not add the floor height a second time.
+
+`AccessPoint(id, positionMap, positionStdMeters)` is an RTT responder at a known position `[x, y, height above the
+floor]` of the plan; its identifier must not be blank nor contain a comma (it is written in recordings).
+`FloorPlan(frame, accessPoints)` requires unique identifiers. `FloorPlans.office()` is the plan of the scenarios: a
+20 m x 15 m open office whose map frame coincides with ENU (origin at one corner at floor level, x east, y north,
+ground floor) with five access points, four 1 m from the walls at the corners and one at the centre:
+
+[cols="1,1,1,1",options="header"]
+|===
+|Id |x (m) |y (m) |Height (m)
+
+|`ap-1` |1 |1 |2.5
+|`ap-2` |19 |1 |2.8
+|`ap-3` |19 |14 |2.5
+|`ap-4` |1 |14 |2.8
+|`ap-5` |10 |7.5 |3.0
+|===
+
+The heights differ so that the access points are not coplanar, which a 3D position solve needs.
+
+[#rtt-ranges]
+== Wi-Fi RTT ranges
+
+`RttRangeSimulator.simulate(trajectory, floorPlan, errors, seed)` returns the Wi-Fi RTT (round-trip time, IEEE
+802.11mc/az) ranges that a device following a trajectory would measure to the access points of a plan, as a list of
+`SimulatedRange` ordered by measurement time and, within one instant, by the order of the access points in the plan.
+
+*Times.* Ranging requests happen at stem:[t_k = k\,T_r] (`rangingPeriodSeconds`) from stem:[t = 0] while
+stem:[t_k] is not past the duration of the trajectory, and every request ranges to all the access points at the same
+instant. A range has two timestamps, both in the time base of the IMU samples
+(`SensorStreamSimulator.START_TIMESTAMP_NS` plus the trajectory time, in nanoseconds): `timestampNs`, when the distance
+was measured, and `deliveryTimestampNs`, when the application receives it, later by a latency drawn per range, uniform in
+`[latencySeconds - latencyJitterSeconds, latencySeconds + latencyJitterSeconds]`. A filter must apply the range at the
+first one but cannot know it before the second.
+
+*True distance.* The truth position is converted with `MapFrame.enuToMap` and the distance is the Euclidean distance to
+`AccessPoint.positionMap` in the map frame (equal to the distance in ENU). An access point farther than
+`maxRangeMeters` gives no range at that instant.
+
+*Measurement.* The range to one access point is
+
+[stem]
+++++
+d = d_{true} + o + n + b_{nlos} + e_{outlier}
+++++
+
+* stem:[o]: *offset* of the access point, constant for the whole run. It models the calibration error of the responder
+  and of the phone chipset, which makes ranges too long by a meter or so. It is drawn once per access point, uniform in
+  `[offsetMinMeters, offsetMaxMeters]`, unless `offsets` fixes it for that identifier.
+* stem:[n \sim \mathcal{N}(0, \sigma_n^2)]: *white noise* (`noiseStdMeters`), independent for every range.
+* stem:[b_{nlos}]: *non-line-of-sight bias*. Each access point has a two-state continuous-time Markov chain (line of
+  sight or obstructed) with exponential holding times of mean `meanLineOfSightSeconds` and `meanNonLineOfSightSeconds`,
+  observed at the ranging instants. With stem:[\pi = \bar{T}_{nlos} / (\bar{T}_{los} + \bar{T}_{nlos})] (the share of
+  time obstructed, also the probability of the initial state) and
+  stem:[\lambda = 1/\bar{T}_{los} + 1/\bar{T}_{nlos}], the probability of being obstructed stem:[\Delta t] after a known
+  state stem:[s] (1 obstructed, 0 not) is stem:[\pi + (s - \pi)\,e^{-\lambda \Delta t}], the exact transition of the
+  chain. While obstructed the bias is stem:[\max(0, \mu_{nlos} + g)]: an obstructed path is longer than the straight
+  one, never shorter. stem:[g] is a first-order Gauss-Markov process (Groves, section 3.4.3) that runs all the time, so
+  it is stationary.
+* stem:[e_{outlier}]: with probability `outlierProbability` per range, a positive error uniform in
+  `[outlierMinMeters, outlierMaxMeters]` (a gross error, such as the detection of a late multipath component).
+
+The measured distance is not clipped, so a short true distance with a negative error can be negative, as on Android.
+A request to an access point in range also fails with probability `dropoutProbability`.
+
+*Gauss-Markov update.* The process is advanced over a step of any length stem:[\Delta t] with a standard normal
+innovation stem:[w]:
+
+[stem]
+++++
+g \leftarrow \phi\,g + \sigma \sqrt{1 - \phi^2}\; w, \qquad \phi = e^{-\Delta t / \tau}
+++++
+
+This is the exact discretisation of the continuous process: the variance stays at stem:[\sigma^2] and the
+autocovariance at a lag stem:[T] is stem:[\sigma^2 e^{-T/\tau}] whatever the step, so neither the bias nor the
+obstruction chain depends on the ranging period. stem:[\tau = 0] gives a white sequence.
+
+*Reported standard deviation.* Each range carries `reportedStdMeters` = `noiseStdMeters` x `reportedStdFactor`. It
+covers the white noise only (not the offset, the non-line-of-sight bias or the outliers, as on a device), and a factor
+other than 1 makes it wrong on purpose, to test an estimator against an optimistic or pessimistic report.
+`trueDistanceMeters`, `nonLineOfSight` and `outlier` are ground truth for the tests that a real device does not report.
+
+.`RttErrorModel`
+[cols="2,1,4",options="header"]
+|===
+|Parameter |Default |Meaning
+
+|`noiseStdMeters` |0.75 |Standard deviation of the white noise, meters.
+|`offsetMinMeters`, `offsetMaxMeters` |0.5, 2.0 |Limits of the offset drawn per access point, meters.
+|`offsets` |empty |Offsets fixed by the caller, by access point identifier.
+|`meanLineOfSightSeconds` |30 |Mean duration of a period with line of sight.
+|`meanNonLineOfSightSeconds` |0 |Mean duration of an obstructed period; 0 means always line of sight.
+|`nlosBiasMeanMeters` |2 |Mean stem:[\mu_{nlos}] of the obstructed bias before it is clipped at 0.
+|`nlosBiasStdMeters` |1 |Standard deviation stem:[\sigma] of the Gauss-Markov term.
+|`nlosCorrelationSeconds` |5 |Correlation time stem:[\tau] of the Gauss-Markov term; 0 makes it white.
+|`outlierProbability` |0 |Probability that a range is an outlier.
+|`outlierMinMeters`, `outlierMaxMeters` |5, 20 |Limits of the outlier error, meters.
+|`dropoutProbability` |0 |Probability that a request to an access point in range gives no result.
+|`maxRangeMeters` |40 |True distance beyond which an access point gives no range.
+|`rangingPeriodSeconds` |1.0 |Time between ranging requests, in `[0.2, 5]` s.
+|`latencySeconds` |0.1 |Mean time from the measurement to its delivery.
+|`latencyJitterSeconds` |0 |Half-width of the uniform variation of the latency, in `[0, latencySeconds]`.
+|`reportedStdFactor` |1.0 |Ratio between the reported and the true standard deviation of the white noise.
+|===
+
+Every parameter is a time, a probability or a length, never a per-sample factor. The defaults are orders of magnitude
+taken from published 802.11mc measurements, not values validated on a device. So by default only the white noise and
+the offsets are active: obstruction, outliers and dropouts have to be switched on.
+
+*Randomness.* Everything is seeded. Each access point has two `java.util.Random` generators of its own (one for the
+offset, dropout, noise, outlier and latency jitter; one for the obstruction chain and the Gauss-Markov term), whose seeds
+are derived from `seed` and the *identifier* of the access point, not its index in the plan, through a SplitMix64
+finalizer. Adding, removing or reordering access points therefore leaves the ranges of the others unchanged. Every draw
+is made whether it is used or not, so changing one parameter does not change the realisation of the other terms.
+
+*Not modelled*: multipath fading (the noise does not depend on the place nor on the signal strength), a bias or a noise
+that depends on the distance, the dependence of obstruction on the geometry (the chain ignores walls and where the
+device is), any correlation between access points, and the clock drift between the IMU and the Wi-Fi time base (both
+share one time base; only a latency separates them).
+
+`RttRangeSimulatorTest` checks each term against its configured value (noise, offsets, period, latency and jitter,
+dropout and outlier shares, maximum range, share of obstructed time, autocorrelation of the Gauss-Markov term at one
+correlation time), that a seed reproduces the list and that removing an access point does not change the others.
+
+[#position-fixes]
+== Position fixes
+
+`PositionFixSimulator` produces absolute position fixes (`SimulatedPositionFix`) in the map frame, `[x, y, height above
+the floor]` with a row-major 3x3 covariance in m^2^, in two ways. The two modes exist because one mechanism cannot give
+both things: a least-squares fix has the standard deviation its geometry gives, not a configurable one. In both, the
+truth of a fix (`truePositionMap`) is the true position of the device at the timestamp of the fix, and the timestamps
+use the time base of the IMU samples.
+
+=== Fixes from ranges
+
+`fromRanges(trajectory, ranges, floorPlan, periodSeconds, latencySeconds = 0, solve3D = false, deviceHeightMeters = 1.2,
+heightStdMeters = 0.1)`. The trajectory is only used to fill the truth of each fix, not to compute it. The measurement
+times are divided into consecutive windows of `periodSeconds`, stem:[[kT, (k+1)T)] from the start timestamp. In every
+window the *latest* range of each access point of the plan is kept, and the position stem:[p] is the minimum of the
+weighted sum of squares
+
+[stem]
+++++
+S(p) = \sum_i w_i\,\big(d_i - \lVert p - a_i \rVert\big)^2, \qquad w_i = \frac{1}{\sigma_i^2}
+++++
+
+with stem:[d_i] the measured distance, stem:[a_i] the access point and stem:[\sigma_i] the standard deviation reported
+with the range (at least 1 mm, so that a noise-free range has a finite weight). It is found by Gauss-Newton: with the
+residuals stem:[r_i = d_i - \lVert p - a_i \rVert] and the Jacobian of the predicted distances, whose row stem:[i] is the
+unit vector from the access point to the device, stem:[J_i = (p - a_i)^T / \lVert p - a_i \rVert], every iteration
+solves the normal equations and moves the estimate,
+
+[stem]
+++++
+(J^T W J)\,\Delta = J^T W r, \qquad p \leftarrow p + \Delta
+++++
+
+until stem:[\lVert \Delta \rVert] is below 1e-6 m. There is no fix when a window has too few access points, when that
+does not happen in 20 iterations, when stem:[J^T W J] is singular or when the result is not finite. The matrix is
+inverted with `com.irurueta.algebra.Utils.inverse`.
+
+* *2D* (default): the unknowns are x and y, at least 3 access points. The height of the device is the given
+  `deviceHeightMeters` above the floor and enters the predicted distances (the access points are well above the device,
+  so a horizontal distance cannot be used instead). The search starts at the horizontal centroid of the access points
+  used.
+* *3D*: the unknowns are x, y and the height, at least 4 access points. The search starts at the horizontal centroid and
+  at `deviceHeightMeters`, not at the height of the centroid: on the plane of access points installed at one height the
+  height column of the Jacobian is zero and the two mirror solutions are equally good, so starting below selects the
+  solution below the access points. With coplanar access points the height stays poorly observable.
+
+*Covariance.* The reported covariance is that of the linearised least squares at the solution,
+stem:[P = (J^T W J)^{-1}]. In 2D it fills the horizontal 2x2 block, the vertical variance is `heightStdMeters`^2^ (how
+well the assumed height is known) and the cross terms with the height are zero.
+
+*When it is optimistic.* stem:[(J^T W J)^{-1}] propagates only the white noise that the reported standard deviations
+describe. It ignores the constant offset of each access point, the non-line-of-sight bias and the outliers, which bias
+the fix without widening the covariance, and in 2D also an error of the assumed height. When any of them is present the
+real error is larger than reported and the NEES leaves its bounds (asserted in `PositionFixSimulatorTest`), as happens
+with a real Wi-Fi fix. Since the default `RttErrorModel` has offsets of 0.5 to 2 m, the covariance of the range fixes of
+the standard scenario is optimistic. It is also wrong by the square of `reportedStdFactor` when that is not 1, and it is
+a first-order approximation that degrades when the noise is not small compared with the distances.
+
+*Times.* The timestamp of a fix is the mean of the measurement timestamps of the ranges used. It is delivered
+`latencySeconds` after the last of those ranges is delivered, so a fix is never available before its ranges.
+`accessPointIds` lists the access points used. `fromRanges` draws nothing: it is a deterministic function of the ranges.
+
+=== Synthetic fixes
+
+`synthetic(trajectory, floorPlan, settings, seed)` does not use ranges: one fix every `periodSeconds` from
+stem:[t = 0], equal to the true position plus an error per axis of the map frame, with the constant covariance
+stem:[\mathrm{diag}(\sigma_h^2, \sigma_h^2, \sigma_v^2)], delivered `latencySeconds` later. The error of each axis is an
+independent first-order Gauss-Markov process (the update of <<rtt-ranges>>) with the standard deviation of the axis and
+the correlation time `correlationSeconds`; 0 makes it white.
+
+[cols="2,1,4",options="header"]
+|===
+|`SyntheticFixSettings` |Default |Meaning
+
+|`periodSeconds` |3.0 |Time between fixes.
+|`horizontalStdMeters` |4.0 |Standard deviation of the error of *each* horizontal axis, so the horizontal error has an
+RMS of stem:[\sqrt{2}\,\sigma_h] (5.66 m).
+|`verticalStdMeters` |2.0 |Standard deviation of the error of the height.
+|`correlationSeconds` |0 |Correlation time of the error; 0 makes it white.
+|`latencySeconds` |0.5 |Time from the instant the fix refers to until the application receives it.
+|===
+
+The reported covariance is the true one of each fix. With a correlation time the errors of consecutive fixes are
+correlated, which a covariance per fix cannot express. These are the "sigma = 4 m every 3 s" fixes of the acceptance
+criteria of #55. The generator is one `java.util.Random` seeded with `seed`.
+
 == Metrics
 
 [cols="2,5",options="header"]
@@ -164,9 +549,65 @@ least a hold time, or null if it never does.
 
 |`rmse`, `maxError`
 |Root mean square and maximum of an error series.
+
+|`horizontalError`
+|Euclidean norm of the difference of the first two components of two positions (east and north in ENU, x and y in the
+map frame), in meters; it ignores the height.
+
+|`verticalError`
+|Signed difference of the third components, `estimated - truth`, in meters; positive when the estimate is above the
+truth.
+
+|`percentile(errors, fraction)`
+|Percentile by linear interpolation between order statistics: the sorted values are read at the fractional rank
+stem:[h = fraction \cdot (n - 1)]. 0 gives the minimum, 1 the maximum, 0.5 the median; 0 for an empty series. Used for
+the 95th percentile (`fraction = 0.95`). The values are used signed: pass magnitudes.
+
+|`angleDifferenceRad`
+|`estimated - truth` of two plain angles (for example the walking heading), wrapped into stem:[(-\pi, \pi\]], so 179°
+and -179° differ by 2°.
+
+|`nees(error, covarianceRowMajor)`
+|Normalized estimation error squared stem:[e^T P^{-1} e] of an error of dimension 2 or 3 against the covariance reported
+for it. Throws `IllegalArgumentException` when the sizes do not match or stem:[P] is singular.
+
+|`averageNeesBounds(dimension, samples, confidence = 0.95)`
+|Two-sided bounds of the mean NEES of a consistent estimator, see below.
 |===
 
 `AttitudeRunResult` exposes them as `rmse()`, `max()`, `convergenceTime(threshold)` and `restNoise()`.
+
+[#nees]
+=== Covariance consistency (NEES)
+
+The size of an error does not tell whether the covariance reported with it can be trusted. If an error stem:[e] of
+dimension stem:[n] is Gaussian with zero mean and its covariance really is stem:[P], then
+stem:[\epsilon = e^T P^{-1} e] follows a chi-square distribution with stem:[n] degrees of freedom, so its mean is
+stem:[n]. The sum over stem:[N] independent errors has stem:[N n] degrees of freedom, and their mean
+stem:[\bar\epsilon] lies with probability stem:[c] in
+
+[stem]
+++++
+\frac{\chi^2_{Nn}{}^{-1}\!\big(\tfrac{1-c}{2}\big)}{N} \;\le\; \bar\epsilon \;\le\; \frac{\chi^2_{Nn}{}^{-1}\!\big(\tfrac{1+c}{2}\big)}{N}
+++++
+
+an interval around stem:[n] that narrows as stem:[N] grows (roughly stem:[n \pm 1.96 \sqrt{2n/N}] for 95%). A mean above
+the upper bound shows an over-confident covariance (too small) and a mean below the lower bound a pessimistic one. The
+quantiles are those of `com.irurueta.statistics.ChiSqDist`, the class `ConfidenceFactor` uses, and stem:[P^{-1}] comes
+from `com.irurueta.algebra.Utils.inverse`, which reports a singular matrix only when a pivot is exactly zero: a nearly
+singular covariance is not rejected and gives a very large NEES.
+
+Limits:
+
+* *Independence.* The bounds assume independent samples. The errors of a filter along one run are correlated in time, so
+  such a series has fewer effective samples than its length and its true interval is wider than the one returned. Thin
+  the series (keep samples further apart than the correlation time of the error, or one sample per independent run) or
+  read the result as indicative only.
+* *Upstream defect.* `averageNeesBounds` throws `IllegalStateException` when `samples` x `dimension` is between about 98
+  and 199, because `ChiSqDist.invcdf` of `irurueta-statistics` 1.4.1 does not converge for the lower quantile there (a
+  defect of its incomplete gamma series). It is recorded as the `@Ignore`d test
+  `averageNeesBounds_hundredDegreesOfFreedom_matchTabulatedChiSquareValues` of `MetricsTest`, which asserts the tabulated
+  values; until it is fixed upstream, use fewer or more samples.
 
 == Attitude runner
 
@@ -263,6 +704,16 @@ xref:distance-estimation.adoc#cost[Distance and path length, cost].
 |Acceptance scenarios of the Kalman filter at 50, 200 and 500 Hz with the same tuning: static face-up converges to identity, tilted static to the true roll and pitch, estimated gyroscope bias converges to the injected one (with and without magnetometer, with and without noise), heading converges from a 90° start with the magnetometer, and 10 minute runs at 50 and 500 Hz, with and without magnetometer, keep the covariance symmetric and positive semi-definite. A static high-dip scenario (70° dip, 20° initial heading offset, 60 s) compares the library's yaw-only magnetometer update with Suh's projected gain on the same inputs, at start-up and after a 2° heading step once converged.
 |`KalmanAbsoluteAttitudeProcessor`. Without magnetometer the error of the observable bias component (perpendicular to gravity) is below 1e-9 rad/s noise-free and, with noise, 1.8e-4, 1.9e-5 and 7.2e-5 rad/s after 120 s at 50, 200 and 500 Hz and 5.6e-5 rad/s after 600 s at 50 Hz (limit 1e-3 rad/s), with a final tilt error below 0.05°; this test was `@Ignore`d before the covariance of the relative mode was restricted and is now active. With the magnetometer every axis is within 2e-5 rad/s noise-free and 7e-5 rad/s with noise (limit 2e-3 rad/s). A 90° heading error is below 1° after 0.06 s, 0.015 s and 0.006 s at 50, 200 and 500 Hz. The smallest relative eigenvalue of the covariance is 1.5e-5 with the magnetometer and zero to rounding (-3e-19, limit -1e-9) without it, where the covariance is singular by construction. In the high-dip scenario the library form converges no slower than Suh's projected gain: both reach 1° on the first update, and the heading error at 1 s is 0.0122° against 0.0125° at 50 Hz, 0.0030° against 0.0031° at 200 Hz and 0.0012° against 0.0013° at 500 Hz After converging for 10 s, a 2° heading step is removed (error below 0.2°) in 7.92 s against 7.98 s at 50 Hz, 4.88 s against 4.98 s at 200 Hz and 3.55 s against 3.70 s at 500 Hz (see xref:kalman-attitude.adoc#deliberate-differences[Deliberate differences]). No test of this class is `@Ignore`d.
 
+|`WalkingWifiScenariosTest`
+|`WalkingWifiScenario.standard`: a walk of about 60 s inside `FloorPlans.office()` with inertial samples, Wi-Fi RTT
+ranges, fixes solved from the ranges and synthetic fixes; see <<walking-wifi>>.
+|Checks the fixture, not a fusion algorithm: the walk is the documented one, the sample count and period match the rate,
+the radio streams are identical at the three rates and change with the seed, the dominant frequency of the vertical
+specific force at cruise is the step frequency, range and fix statistics match the configured values within four
+standard deviations of the estimate for its sample count, every radio timestamp lies within the span of the samples,
+`LocalPoseProcessor` without the filter, with ideal sensors and the true attitude, reproduces the walk within a bound
+derived from the sample period, and the scenario round-trips through a recording. Eleven tests, none `@Ignore`d.
+
 |`KnownBugScenariosTest`
 |Complementary attitude from a yaw 90° start rotating about body y at 45°/s for 2 s at 200 Hz; relative gyroscope under
 hand-held tremor at 500 Hz.
@@ -292,6 +743,136 @@ replays of `DeviceRecordingReplayTest` one `DEVICE_POSE` line per recording, att
 
 Cases that are known to be wrong are documented in the test KDoc and not asserted as correct, or listed as an
 `@Ignore("fails until #N")` test asserting the correct behaviour.
+
+[#walking-wifi]
+=== Walking and Wi-Fi scenario
+
+`WalkingWifiScenario.standard(rateHz, seed = 1, imuErrors = ImuErrorModel.TYPICAL_PHONE)` is the common input of the
+issues that fuse Wi-Fi location with inertial navigation (#55, #57 to #62). It returns a `Data` with the `trajectory`
+(a `WalkingTrajectory`), the `floorPlan` and four streams: `samples`, `ranges`, `rangeFixes` and `syntheticFixes`. Only
+the samples depend on the sampling rate (and on `imuErrors`); the ranges and the fixes are the same lists at 50, 200
+and 500 Hz.
+
+*Walk.* It starts at east 2 m, north 2 m of `FloorPlans.office()` heading east. Every turn is an arc of 90° and radius
+2 m:
+
+[cols="1,3,2,2",options="header"]
+|===
+|# |Segment |Ends at (east, north), m |Heading after
+
+|1 |Straight 14 m |(16, 2) |East
+|2 |Left turn 90° |(18, 4) |North
+|3 |Straight 7 m |(18, 11) |North
+|4 |Left turn 90° |(16, 13) |West
+|5 |Straight 6 m |(10, 13) |West
+|6 |Stop 5 s |(10, 13) |West
+|7 |Straight 6 m |(4, 13) |West
+|8 |Left turn 90° |(2, 11) |South
+|9 |Straight 3 m |(2, 8) |South
+|10 |Left turn 90° |(4, 6) |East
+|11 |Straight 10 m |(14, 6) |East
+|12 |Right turn 90° |(16, 4) |South
+|13 |Right turn 90° |(14, 2) |West
+|14 |Straight 9 m |(5, 2) |West
+|===
+
+The path is stem:[55 + 6\pi \approx 73.850] m long and stays at least 2 m from every wall (apart from the 1 cm of
+along-track oscillation). The stop is on a straight, between about 24.77 and 29.77 s. The duration is
+stem:[(55 + 6\pi)/1.4 + 2 \cdot 1 + 5 \approx 59.750] s: two walking blocks, each with its two ramps, and the stop. The
+gait and the carry are the defaults of `WalkingParameters`: 1.4 m/s, 1.9 Hz (step length about 0.737 m, about 100
+steps), ramps of 1 s, stem:[A_v] = 0.02 m, stem:[A_f] = 0.01 m, boresight yaw 0, tilt 30° and carry height 1.2 m (the
+device is between 1.20 and 1.24 m above the floor).
+
+*Streams.*
+
+* *Samples*: `SensorStreamSimulator.simulate` at the requested rate with the given error model, the default magnetic
+  field and no timestamp jitter; stem:[\lfloor duration \cdot rate \rfloor + 1] samples (2988, 11950 and 29875).
+* *Ranges*: the default `RttErrorModel`: a request to the five access points every 1 s (60 requests, 300 ranges, the
+  last at 59 s), white noise of 0.75 m, a constant offset per access point drawn in `[0.5, 2]` m, always line of sight,
+  no outliers, no dropouts, latency 0.1 s without jitter and a reported standard deviation of 0.75 m.
+* *Range fixes*: `PositionFixSimulator.fromRanges` in 2D at the device height of 1.2 m, one fix per window of 3 s
+  (`RANGE_FIX_PERIOD_SECONDS`) from the latest range of each access point in the window, so the 20 windows end at 2, 5,
+  ..., 59 s, and a fix is delivered 0.5 s (`RANGE_FIX_LATENCY_SECONDS`) after its ranges, 0.6 s after its timestamp.
+  They carry the real error structure: the offsets bias them and their covariance does not include that bias.
+* *Synthetic fixes*: the default `SyntheticFixSettings`: a fix every 3 s (20 fixes at 0, 3, ..., 57 s) with a white
+  error of 4 m per horizontal axis and 2 m in height, a covariance that is the true one and a latency of 0.5 s.
+
+The duration is not a whole number of seconds on purpose: the last range is delivered at 59.1 s and the last fix at
+59.6 s, so every measurement and delivery timestamp lies inside the time span of the samples at the three rates.
+
+*Seeds.* One `seed` drives three independent random streams: the samples use it as it is, the ranges mix it with the
+identifier of each access point and the synthetic fixes use `seed xor SYNTHETIC_FIX_SEED_MASK`, because their generator
+is a plain `java.util.Random` like that of the sensor noise and the same seed would give both the same sequence.
+
+*Figures.* These are the `SCENARIO|walkingWifi|...` lines the test prints with seed 1; they reproduce exactly.
+
+.Streams of the standard scenario (seed 1, the same at every rate)
+[cols="2,1,4",options="header"]
+|===
+|Stream |Count |Figures
+
+|Ranges
+|300
+|Noise standard deviation 0.7403 m (configured 0.7500 m); offsets of `ap-1` to `ap-5`: 1.782, 1.406, 1.492, 1.599 and
+1.270 m.
+
+|Range fixes
+|19
+|Horizontal error: RMS 1.891 m, 95th percentile 2.619 m, maximum 2.690 m.
+
+|Synthetic fixes
+|20
+|Error standard deviation 4.123 m horizontal (per axis) and 1.909 m vertical; mean 3D NEES 3.036 (expected 3);
+horizontal error: RMS 5.831 m, 95th percentile 9.569 m, maximum 13.511 m.
+
+|Step frequency
+|
+|Dominant frequency of the vertical specific force at cruise 1.900 Hz (configured 1.900 Hz).
+|===
+
+[#walking-wifi-dead-reckoning]
+.`LocalPoseProcessor` without the filter on the standard walk, ideal sensors (`ImuErrorModel.NONE`) and the true attitude: position error against the truth, in meters
+[cols="1,1,1,1,1,1,1,1",options="header"]
+|===
+|Rate |Samples |Horizontal RMS |Horizontal 95th percentile |Horizontal maximum |Horizontal bound |Vertical maximum |Vertical bound
+
+|50 Hz |2988 |0.437927 |0.834395 |0.882482 |3.351536 |0.000213 |0.003388
+|200 Hz |11950 |0.095606 |0.178919 |0.188082 |0.826594 |0.000058 |0.002976
+|500 Hz |29875 |0.033532 |0.061481 |0.064779 |0.331327 |0.000048 |0.002953
+|===
+
+The bounds are derived from the sample period stem:[\Delta t] and the analytic trajectory, not from the output. With
+stem:[\Delta a = \dot\sigma_{max}^2 / R] the step of the centripetal acceleration at the end of an arc,
+stem:[\Delta J] the step of its derivative, stem:[S = \sum_j m_j (T - t_j)] the time left after each step (weighted by
+its multiplicity stem:[m_j]), stem:[M = \sum_j m_j], stem:[a_{max}] the largest horizontal acceleration and stem:[q] the
+rounding of the single-precision measurements:
+
+[stem]
+++++
+e_h \le \Delta t\,\frac{\Delta a\,S}{2} + \frac{\Delta t^2}{12}\,\big(4 a_{max} + \Delta J\,S + 4\,\Delta a\,M\big) + \frac{q\,T^2}{2},
+\qquad
+e_{up} \le \frac{\Delta t^2}{3}\,a_{up,max} + \frac{q\,T^2}{2}
+++++
+
+Known limits of the scenario:
+
+* *The dead-reckoning error grows with the sample period.* With ideal sensors and the true attitude the horizontal error
+  of `LocalPoseProcessor` reaches 0.882 m at 50 Hz, 0.188 m at 200 Hz and 0.065 m at 500 Hz, while the vertical error
+  stays below 0.3 mm. It is attributed to the trajectory model, not to the processor: the path has piecewise constant
+  curvature, so the centripetal acceleration steps (by about 1 m/s^2^) at the 10 arc ends of the walk, and trapezoidal
+  integration cannot place a step that falls between two samples. Each step leaves a velocity error of up to
+  stem:[\Delta a\,\Delta t / 2] that stays for the rest of the walk, which is the first-order term of the bound. The
+  error is roughly proportional to the period, unlike the second-order error of the smooth trajectories of
+  <<Position>>. A fusion result on this scenario must be read against these figures: at 50 Hz, 0.9 m of the error of an
+  inertial-only solution is in the fixture.
+* *One window gives no range fix.* With seed 1 there are 19 range fixes, not 20: the window that ends at 50 s
+  (`RANGE_FIX_MISSING_SECONDS`) gives none because the Gauss-Newton solve returns no solution for its ranges (the five
+  are 1.3 to 2.5 m too long). Why the solve fails there has not been isolated. Other seeds lose other windows, or none.
+* *The covariance of the range fixes is optimistic*, because of the offsets (see <<position-fixes>>); the synthetic
+  fixes are the ones with a consistent covariance.
+* The 20 synthetic fixes are few: their statistics have wide tolerances (the test uses bounds of the mean NEES at
+  99.9%), and 20 fixes of dimension 3 are 60 degrees of freedom, below the range where `averageNeesBounds` fails
+  (see <<nees>>).
 
 === Fixed known bugs of issue #14
 
@@ -520,7 +1101,8 @@ the combined accelerometer and gyroscope calibrator is within about 1 to 2 sigma
 == Recordings
 
 `RecordingReader` parses, and `RecordingWriter` writes, a UTF-8 CSV format. The sample app recorder
-(xref:ui/screens/SensorRecorderScreen.adoc[Sensor recorder screen]) writes the same format with `SensorRecordingWriter`.
+(xref:ui/screens/SensorRecorderScreen.adoc[Sensor recorder screen]) writes the sensor lines of the same format with
+`SensorRecordingWriter` (not the radio lines, see <<radio-lines>>).
 
 ----
 format=1,device=<model>,rateHz=<rate>
@@ -536,6 +1118,58 @@ SENSOR_TYPE,timestampNs,v0,v1,v2[,bias0,bias1,bias2]
 * Values are in Android units (m/s^2^, rad/s, µT) in the device frame. Timestamps are nanoseconds and must be strictly
   increasing per sensor type; otherwise the reader rejects the file.
 * Blank lines are ignored.
+
+[#radio-lines]
+=== Access points, ranges and position fixes
+
+A recording can also hold Wi-Fi measurements. Three line types, recognised by their first field, were added without
+changing the format version (`format=1`): each has its own column count, and a recording without them reads as before,
+with three empty lists (`Recording.accessPoints`, `ranges` and `fixes`).
+
+----
+ACCESS_POINT,id,x,y,z,positionStd
+RANGE,timestampNs,deliveryTimestampNs,accessPointId,distance,std
+POSITION_FIX,timestampNs,deliveryTimestampNs,floor,x,y,z,c00,c01,c02,c11,c12,c22
+----
+
+* `ACCESS_POINT` (`RecordedAccessPoint`, 6 columns): the position `[x, y, height above the floor]` of a responder in
+  the map frame of the floor plan and the standard deviation of each component, in meters. It is what makes the ranges
+  replayable.
+* `RANGE` (`RecordedRange`, 6 columns): the measured distance to an access point and its reported standard deviation,
+  in meters. The distance can be negative.
+* `POSITION_FIX` (`RecordedPositionFix`, 13 columns): the integer index of the floor, the position in the map frame in
+  meters and the upper triangle, by rows, of its symmetric 3x3 covariance in m^2^; the reader mirrors it into the lower
+  triangle, so a fix that was read is exactly symmetric.
+* All timestamps are integer nanoseconds in the time base of the sensor events. A range and a fix have two: when the
+  quantity was measured and when the application received it.
+* Only what a device reports is stored. The ground truth of a `SimulatedRange` or `SimulatedPositionFix` (true distance,
+  obstruction and outlier flags, true position, access points used) is not written, and neither is the map frame
+  (origin, yaw, floor height): ranges and fixes are replayed in map coordinates.
+
+A radio line is rejected with `IllegalArgumentException`, with its line number in the message, when:
+
+* its column count is not the one above;
+* a timestamp or the floor is not an integer, or a number is not finite;
+* a standard deviation (`positionStd`, `std`) is negative;
+* the delivery time is before the measurement time;
+* the measurement time of a range is not strictly greater than that of the previous range of the same access point
+  (ranges of different access points may interleave in any order);
+* the measurement time of a fix is not strictly greater than that of the previous fix;
+* an access point identifier is empty or repeats that of a previous `ACCESS_POINT` line.
+
+A range may name an access point that has no `ACCESS_POINT` line, because a device may measure a range to a responder
+whose position it does not know. The order of the line types is free.
+
+Because fix timestamps must increase, *one recording holds one series of fixes*: the range fixes and the synthetic fixes
+of `WalkingWifiScenario` cannot be written to the same file (the test writes the range fixes with their ranges and the
+synthetic ones on their own).
+
+`RecordingWriter` has `write(range)`, `write(fix)` and `write(accessPoint)`, and the helpers `writeFloorPlan(floorPlan)`
+(every access point of a plan), `writeRanges(ranges)` and `writeFixes(fixes)` for the simulated lists. An identifier with
+a comma throws. The writer does not order the lines nor check the rules between them; the reader does.
+
+NOTE: The sample app does not write these lines. Its `SensorRecordingWriter` records sensor events only; recording
+ranges and fixes on a device is left to #63, so today the radio lines exist only in simulated recordings.
 
 `RecordingReplay.toFrames` produces one `SensorFrame` per gyroscope event, combining it with the latest accelerometer,
 magnetometer and (if recorded) gravity and rotation vector events seen so far, without interpolation, and only once an accelerometer and a
@@ -605,3 +1239,33 @@ Later issues (#17 onwards) should state acceptance criteria in terms of the fixt
 convergence time, position error) and the threshold, and require the `@Ignore` of the related known-bug scenario to be
 removed and passing. #16 added position and velocity thresholds to `PoseScenariosTest`; #17 added drift bounds with
 zero-velocity updates in `PoseDriftScenariosTest`.
+
+=== Wi-Fi fusion issues (#57 to #62)
+
+The issues that fuse Wi-Fi location with inertial navigation should state their acceptance criteria on the standard
+scenario of #56, so that their figures are comparable:
+
+* *Scenario*: cite it by name, `WalkingWifiScenario.standard(rateHz)` at 50, 200 and 500 Hz with the default seed and
+  `ImuErrorModel.TYPICAL_PHONE`, and say which radio stream is fused: `ranges`, `rangeFixes` (real error structure,
+  optimistic covariance) or `syntheticFixes` (4 m per axis every 3 s, consistent covariance). State any change of the
+  defaults (for example an `RttErrorModel` with obstruction or outliers) with its values.
+* *Timing*: a measurement must be applied at its `timestampNs` and not used before its `deliveryTimestampNs`.
+* *Frames*: fixes and access points are in the map frame; convert with the `MapFrame` of the plan, not by assuming it
+  equals ENU (it does in `FloorPlans.office()`, so a test should also use a rotated or `yDown` frame).
+* *Accuracy metrics*: `Metrics.horizontalError` and `Metrics.verticalError` against the truth of each sample, reported
+  as RMS (`rmse`), 95th percentile (`percentile(errors, 0.95)`) and maximum (`maxError`); the walking heading with
+  `Metrics.angleDifferenceRad` against `walkingHeadingRadAt`.
+* *Consistency*: the mean `Metrics.nees` of the position error against the reported covariance, inside
+  `Metrics.averageNeesBounds`. Thin the series or use one sample per seed, because the errors of one run are correlated
+  (see <<nees>>), and keep `samples` x `dimension` outside 98 to 199.
+* *Baselines*: compare against the figures of <<walking-wifi>>: the fixes alone (range fixes 1.89 m RMS, synthetic fixes
+  5.83 m RMS horizontal) and the fixture error of inertial-only integration with ideal sensors (0.88, 0.19 and 0.065 m
+  at 50, 200 and 500 Hz), below which a horizontal threshold cannot be met at that rate.
+* Record a behaviour that is wrong as an `@Ignore`d test that asserts the correct one, as elsewhere in the fixture.
+
+== References
+
+* P. D. Groves, _Principles of GNSS, Inertial, and Multisensor Integrated Navigation Systems_, 2nd ed., Artech House,
+  2013: section 3.4.3 (first-order Gauss-Markov process, used for the non-line-of-sight bias and the correlated fix
+  error), and sections 16.2.4 and 17.3, the further references of the plan of issue #56.
+* https://en.wikipedia.org/wiki/Normalized_estimation_error_squared[Normalized estimation error squared (NEES)].
