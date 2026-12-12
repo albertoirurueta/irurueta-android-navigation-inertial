@@ -212,7 +212,9 @@ simulate a known trajectory and compare against ground truth.
 **Testing.** A ground-truth fixture lives in `lib/src/test/.../simulation`: analytic trajectories,
 `SensorStreamSimulator` + `ImuErrorModel`, recording replay, `AttitudeRunner` and `Metrics`, with
 scenarios at 50/200/500 Hz under `simulation/scenarios` (record a known bug as an `@Ignore`d
-test that asserts the correct behaviour). Use it for new algorithm tests; see
+test that asserts the correct behaviour). For Wi-Fi fusion it also has a walking trajectory
+(`WalkingTrajectory`) and Wi-Fi RTT range and position-fix simulators (`RttRangeSimulator`,
+`PositionFixSimulator`), combined in `WalkingWifiScenario.standard`. Use it for new algorithm tests; see
 `docs/modules/ROOT/pages/simulation-tests.adoc`.
 
 ## Documentation
