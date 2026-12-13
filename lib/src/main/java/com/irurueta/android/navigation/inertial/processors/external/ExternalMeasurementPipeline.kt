@@ -27,12 +27,12 @@ import kotlin.math.sqrt
  */
 internal fun interface PositionCovarianceSource {
     /**
-     * Stores the 3x3 position covariance (row-major, m²) in the local NED frame.
+     * Stores the 3x3 position covariance (m²) in the local NED frame.
      *
-     * @param result array of 9 entries that receives the covariance.
+     * @param result 3x3 matrix that receives the covariance.
      * @return `true` if the covariance was stored, `false` when there is no filter.
      */
-    fun fillPositionCovariance(result: DoubleArray): Boolean
+    fun fillPositionCovariance(result: Matrix): Boolean
 }
 
 /**
@@ -182,14 +182,15 @@ internal class ExternalMeasurementPipeline(val settings: ExternalMeasurementSett
     private val measurementCovariance = Matrix(COMPONENTS, COMPONENTS)
 
     /**
-     * Scratch 3x3 position covariance (row-major, m²) of the filter state, in NED.
+     * Scratch 3x3 position covariance (m²) of the filter state, in NED.
      */
-    private val stateCovariance = DoubleArray(COV_SIZE)
+    private val stateCovariance = Matrix(COMPONENTS, COMPONENTS)
 
     /**
-     * Scratch 3x3 innovation covariance (row-major) `S = H P Hᵀ + R`.
+     * Scratch 3x3 innovation covariance `S = H P Hᵀ + R`; only its leading block of the size of
+     * the innovation is used.
      */
-    private val innovationCovariance = DoubleArray(COV_SIZE)
+    private val innovationCovariance = Matrix(COMPONENTS, COMPONENTS)
 
     /**
      * Nominal position and velocity before an update, in NED.
@@ -532,7 +533,7 @@ internal class ExternalMeasurementPipeline(val settings: ExternalMeasurementSett
             for (i in 0 until COMPONENTS) {
                 for (j in 0 until COMPONENTS) {
                     s += direction[i] * direction[j] *
-                            (stateCovariance[i * COMPONENTS + j] +
+                            (stateCovariance.getElementAt(i, j) +
                                     measurementCovariance.getElementAt(i, j))
                 }
             }
@@ -541,34 +542,47 @@ internal class ExternalMeasurementPipeline(val settings: ExternalMeasurementSett
         }
         for (i in 0 until size) {
             for (j in 0 until size) {
-                innovationCovariance[i * size + j] =
-                    stateCovariance[i * COMPONENTS + j] + measurementCovariance.getElementAt(i, j)
+                innovationCovariance.setElementAt(
+                    i, j, stateCovariance.getElementAt(i, j) + measurementCovariance.getElementAt(i, j)
+                )
             }
         }
         val s = innovationCovariance
         val v = result.innovation
+        val s00 = s.getElementAt(0, 0)
         val value = when (size) {
-            1 -> if (s[0] > 0.0) v[0] * v[0] / s[0] else Double.NaN
+            1 -> if (s00 > 0.0) v[0] * v[0] / s00 else Double.NaN
             2 -> {
-                val det = s[0] * s[3] - s[1] * s[2]
+                val s01 = s.getElementAt(0, 1)
+                val s10 = s.getElementAt(1, 0)
+                val s11 = s.getElementAt(1, 1)
+                val det = s00 * s11 - s01 * s10
                 if (abs(det) > 0.0) {
-                    (s[3] * v[0] * v[0] - (s[1] + s[2]) * v[0] * v[1] + s[0] * v[1] * v[1]) / det
+                    (s11 * v[0] * v[0] - (s01 + s10) * v[0] * v[1] + s00 * v[1] * v[1]) / det
                 } else {
                     Double.NaN
                 }
             }
             else -> {
-                val c00 = s[4] * s[8] - s[5] * s[7]
-                val c01 = s[5] * s[6] - s[3] * s[8]
-                val c02 = s[3] * s[7] - s[4] * s[6]
-                val det = s[0] * c00 + s[1] * c01 + s[2] * c02
+                val s01 = s.getElementAt(0, 1)
+                val s02 = s.getElementAt(0, 2)
+                val s10 = s.getElementAt(1, 0)
+                val s11 = s.getElementAt(1, 1)
+                val s12 = s.getElementAt(1, 2)
+                val s20 = s.getElementAt(2, 0)
+                val s21 = s.getElementAt(2, 1)
+                val s22 = s.getElementAt(2, 2)
+                val c00 = s11 * s22 - s12 * s21
+                val c01 = s12 * s20 - s10 * s22
+                val c02 = s10 * s21 - s11 * s20
+                val det = s00 * c00 + s01 * c01 + s02 * c02
                 if (abs(det) > 0.0) {
-                    val c10 = s[2] * s[7] - s[1] * s[8]
-                    val c11 = s[0] * s[8] - s[2] * s[6]
-                    val c12 = s[1] * s[6] - s[0] * s[7]
-                    val c20 = s[1] * s[5] - s[2] * s[4]
-                    val c21 = s[2] * s[3] - s[0] * s[5]
-                    val c22 = s[0] * s[4] - s[1] * s[3]
+                    val c10 = s02 * s21 - s01 * s22
+                    val c11 = s00 * s22 - s02 * s20
+                    val c12 = s01 * s20 - s00 * s21
+                    val c20 = s01 * s12 - s02 * s11
+                    val c21 = s02 * s10 - s00 * s12
+                    val c22 = s00 * s11 - s01 * s10
                     // adjugate is the transpose of the cofactors
                     val q = v[0] * (c00 * v[0] + c10 * v[1] + c20 * v[2]) +
                             v[1] * (c01 * v[0] + c11 * v[1] + c21 * v[2]) +
@@ -622,11 +636,6 @@ internal class ExternalMeasurementPipeline(val settings: ExternalMeasurementSett
          * Index of the down component of a NED vector.
          */
         private const val DOWN = 2
-
-        /**
-         * Number of entries of a 3x3 row-major matrix.
-         */
-        private const val COV_SIZE = 9
 
         /**
          * Number of entries of the nominal state read from the processor: position and velocity.

@@ -15,6 +15,7 @@
  */
 package com.irurueta.android.navigation.inertial.simulation.scenarios
 
+import com.irurueta.android.navigation.inertial.processors.external.covarianceMatrix
 import com.irurueta.android.navigation.inertial.ENUtoNEDConverter
 import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorMeasurement
 import com.irurueta.android.navigation.inertial.processors.external.ExternalMeasurementKind
@@ -315,7 +316,7 @@ class ExternalMeasurementLatencyScenariosTest {
             val fix = PositionFixMeasurement()
             fix.set(
                 takenNs, FIX_SOURCE_ID, truthMap[0], truthMap[1], truthMap[2],
-                diagonalCovariance(LOW_NOISE_FIX_STD_METERS)
+                covarianceMatrix(*diagonalCovariance(LOW_NOISE_FIX_STD_METERS))
             )
             // beyond maxFutureSeconds is invalid, within it is held
             val tooFar = PositionFixMeasurement()
@@ -323,7 +324,7 @@ class ExternalMeasurementLatencyScenariosTest {
                 samples[index].timestampNs +
                         ((ExternalMeasurementSettings.DEFAULT_MAX_FUTURE_SECONDS + 0.5) * 1.0e9).toLong(),
                 FIX_SOURCE_ID, truthMap[0], truthMap[1], truthMap[2],
-                diagonalCovariance(LOW_NOISE_FIX_STD_METERS)
+                covarianceMatrix(*diagonalCovariance(LOW_NOISE_FIX_STD_METERS))
             )
             assertFalse(processor.enqueue(tooFar))
             assertEquals(1L, processor.externalInvalidCount)
@@ -388,7 +389,7 @@ class ExternalMeasurementLatencyScenariosTest {
             val measurement = PositionFixMeasurement()
             measurement.set(
                 fix.timestampNs, FIX_SOURCE_ID, fix.positionMap[0], fix.positionMap[1],
-                fix.positionMap[2], fix.covariance
+                fix.positionMap[2], covarianceMatrix(*fix.covariance)
             )
             pending.add(Pending(fix.deliveryTimestampNs, measurement, null))
         }

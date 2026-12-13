@@ -88,29 +88,6 @@ class PositionFixMeasurement : ExternalMeasurement {
     }
 
     /**
-     * Sets all the values of the fix, with the covariance given as an array.
-     *
-     * @param timestampNs time of the fix, in nanoseconds.
-     * @param sourceId identifier of the source.
-     * @param x first map-axis coordinate, in meters.
-     * @param y second map-axis coordinate, in meters.
-     * @param height height in meters, `NaN` for a 2D fix.
-     * @param covariance row-major 3x3 covariance with 9 entries, copied into [covariance].
-     * @throws IllegalArgumentException if [covariance] does not have 9 entries.
-     */
-    fun set(
-        timestampNs: Long,
-        sourceId: Int,
-        x: Double,
-        y: Double,
-        height: Double,
-        covariance: DoubleArray
-    ) {
-        CovarianceChecks.copy(covariance, this.covariance)
-        setValues(timestampNs, sourceId, x, y, height)
-    }
-
-    /**
      * Copies all the values of another fix into this one.
      *
      * @param other fix to copy from.

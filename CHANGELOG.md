@@ -15,7 +15,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   `getMapPosition`, `getMapVelocity`, `getMapHeading`, counters, and `PositionFrame.MAP`. New package
   `processors.external` (`MapFrame`, `MapAlignment`, `MapGeoReference`, measurements, `MeasurementQueue`, `StateHistory`).
   Covariances of the measurements are `Matrix` instances of `irurueta-algebra` (3x3, or the 2x2 horizontal matrix of a
-  two-dimensional estimator), copied into preallocated storage.
+  two-dimensional estimator), copied into preallocated storage; no array form is offered.
   Each measurement is compared with the state interpolated at its own timestamp: with a latency of 0.5 s the mean fix
   innovation is -0.004 to -0.021 m against -0.616 to -0.633 m for the current state, in simulation. The Kalman updates
   are not included (#59, #60, #61). Known limit: below 500 Hz the history window is bounded by the ring capacity, not by

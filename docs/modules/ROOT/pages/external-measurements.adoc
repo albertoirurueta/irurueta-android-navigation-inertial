@@ -62,7 +62,7 @@ The adapter is code of the caller: the library does not depend on any Wi-Fi libr
 
 `MapFrame` converts without allocation, writing into a caller array, positions, direction vectors and velocities (rotation
 only) between the map and the local NED frame, and the heading of the device. It also rotates 3x3 covariances
-(stem:[R \Sigma R^T]), given as `Matrix` instances of `irurueta-algebra` or as row-major arrays. The conversions combine
+(stem:[R \Sigma R^T]), given as `Matrix` instances of `irurueta-algebra`. The conversions combine
 the frame with the alignment below, and they are exact round trips.
 
 .Types used for covariances and for the frame transform
@@ -70,15 +70,18 @@ the frame with the alignment below, and they are exact round trips.
   `RangeMeasurement.pointCovariance`, the arguments of `submitPositionFix` and `submitRange`). It is the type in which the
   estimators and the located access points of the irurueta libraries give a covariance, so it is passed on without a
   conversion, and a 2x2 horizontal covariance is accepted as it is (the rest of the 3x3 matrix is set to zero). Each
-  measurement owns one preallocated 3x3 matrix and copies into it, so nothing is allocated per measurement. The
-  measurement objects also accept a row-major array of 9 entries.
+  measurement owns one preallocated 3x3 matrix and copies into it, so nothing is allocated per measurement.
 * *The transform given to an updater (`ExternalFrameTransform`) holds a `Matrix` and not a `Rotation3D` or a
   `CoordinateTransformation`*, because with an image map (`yDown`) the map axes are left-handed: the matrix is
   orthonormal with determinant -1, which those types reject, and `CoordinateTransformation` needs frame types that do
   not include a map.
-* *The scratch covariances inside the pipeline and the filter stay as row-major arrays*, like the covariance of
-  `PoseErrorStateKalmanFilter` they are read from: they are internal, they are used every sample, and the closed-form
-  inverses index them directly.
+* *Every covariance of this feature is a `Matrix`*, also the scratch ones inside the pipeline (the position covariance
+  read from the filter, the rotated measurement covariance and the innovation covariance): `getElementAt` and
+  `setElementAt` are plain reads and writes of the internal buffer, so there is no performance reason for arrays. Only
+  `PoseErrorStateKalmanFilter` and `PositionCovariance`, which are older than this feature, keep their row-major
+  arrays; the position block of the filter is copied element by element into a matrix.
+* *The validity check of a covariance* (finite, symmetric, positive semi-definite, positive diagonal) is local
+  (`CovarianceChecks`) until `irurueta-algebra` offers it.
 
 [#alignment]
 == The alignment

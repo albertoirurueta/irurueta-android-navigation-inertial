@@ -150,7 +150,7 @@ class ExternalMeasurementPipelineTest {
         val fix = PositionFixMeasurement()
         fix.set(
             timestamp(14), 1, 0.14, 0.0, 0.0,
-            doubleArrayOf(0.01, 0.0, 0.0, 0.0, 0.01, 0.0, 0.0, 0.0, 0.01)
+            covarianceMatrix(0.01, 0.0, 0.0, 0.0, 0.01, 0.0, 0.0, 0.0, 0.01)
         )
 
         assertTrue(pipeline.enqueue(fix))
@@ -220,7 +220,7 @@ class ExternalMeasurementPipelineTest {
         val measurement = PositionFixMeasurement()
         measurement.set(
             timestampNs, 1, 0.0, 0.0, 0.0,
-            doubleArrayOf(0.01, 0.0, 0.0, 0.0, 0.01, 0.0, 0.0, 0.0, 0.01)
+            covarianceMatrix(0.01, 0.0, 0.0, 0.0, 0.01, 0.0, 0.0, 0.0, 0.01)
         )
         return measurement
     }

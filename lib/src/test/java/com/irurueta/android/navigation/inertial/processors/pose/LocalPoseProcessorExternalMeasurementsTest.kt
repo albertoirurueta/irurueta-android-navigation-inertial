@@ -16,6 +16,7 @@
 
 package com.irurueta.android.navigation.inertial.processors.pose
 
+import com.irurueta.android.navigation.inertial.processors.external.covarianceMatrix
 import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorType
 import com.irurueta.android.navigation.inertial.collectors.measurements.SensorCoordinateSystem
@@ -441,7 +442,7 @@ class LocalPoseProcessorExternalMeasurementsTest {
                 .OnExternalMeasurementProcessedListener { count++ }
         val fixMeasurement = PositionFixMeasurement()
         val rangeMeasurement = RangeMeasurement()
-        val covariance = doubleArrayOf(0.01, 0.0, 0.0, 0.0, 0.01, 0.0, 0.0, 0.0, 0.01)
+        val covariance = covarianceMatrix(0.01, 0.0, 0.0, 0.0, 0.01, 0.0, 0.0, 0.0, 0.01)
         val attitude = Quaternion(1.0, 0.0, 0.0, 0.0)
         val accelerometer = measurement()
         val bean = ManagementFactory.getThreadMXBean() as com.sun.management.ThreadMXBean
@@ -519,7 +520,7 @@ class LocalPoseProcessorExternalMeasurementsTest {
         val measurement = PositionFixMeasurement()
         measurement.set(
             timestampNs, 7, x, y, height,
-            doubleArrayOf(0.01, 0.0, 0.0, 0.0, 0.01, 0.0, 0.0, 0.0, 0.01)
+            covarianceMatrix(0.01, 0.0, 0.0, 0.0, 0.01, 0.0, 0.0, 0.0, 0.01)
         )
         return measurement
     }
@@ -534,7 +535,7 @@ class LocalPoseProcessorExternalMeasurementsTest {
         val measurement = RangeMeasurement()
         measurement.set(
             timestampNs, 3, rangeMeters, standardDeviation, x, 0.0, 0.0,
-            doubleArrayOf(pointVariance, 0.0, 0.0, 0.0, pointVariance, 0.0, 0.0, 0.0, pointVariance)
+            covarianceMatrix(pointVariance, 0.0, 0.0, 0.0, pointVariance, 0.0, 0.0, 0.0, pointVariance)
         )
         return measurement
     }

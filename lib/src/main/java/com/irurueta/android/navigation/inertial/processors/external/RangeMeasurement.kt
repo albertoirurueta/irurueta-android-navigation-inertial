@@ -111,38 +111,6 @@ class RangeMeasurement : ExternalMeasurement {
     }
 
     /**
-     * Sets all the values of the range, with the covariance of the located point given as an
-     * array.
-     *
-     * @param timestampNs time of the range, in nanoseconds.
-     * @param sourceId identifier of the located point.
-     * @param rangeMeters measured distance, in meters.
-     * @param rangeStandardDeviation standard deviation of the distance, in meters.
-     * @param x first map-axis coordinate of the located point, in meters.
-     * @param y second map-axis coordinate of the located point, in meters.
-     * @param height height of the located point in meters, `NaN` for 2D.
-     * @param pointCovariance row-major 3x3 covariance with 9 entries, copied into
-     * [pointCovariance].
-     * @throws IllegalArgumentException if [pointCovariance] does not have 9 entries.
-     */
-    fun set(
-        timestampNs: Long,
-        sourceId: Int,
-        rangeMeters: Double,
-        rangeStandardDeviation: Double,
-        x: Double,
-        y: Double,
-        height: Double,
-        pointCovariance: DoubleArray
-    ) {
-        require(pointCovariance.size == CovarianceChecks.SIZE) {
-            "pointCovariance must have ${CovarianceChecks.SIZE} entries"
-        }
-        set(timestampNs, sourceId, rangeMeters, rangeStandardDeviation, x, y, height)
-        CovarianceChecks.copy(pointCovariance, this.pointCovariance)
-    }
-
-    /**
      * Copies all the values of another range into this one.
      *
      * @param other range to copy from.

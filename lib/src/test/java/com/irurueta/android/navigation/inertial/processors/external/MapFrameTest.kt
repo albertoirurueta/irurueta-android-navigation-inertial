@@ -157,22 +157,27 @@ class MapFrameTest {
 
     @Test
     fun covariance_roundTripKeepsTraceAndSymmetry() {
-        val cov = doubleArrayOf(4.0, 0.5, 0.2, 0.5, 2.0, -0.3, 0.2, -0.3, 1.0)
+        val values = doubleArrayOf(4.0, 0.5, 0.2, 0.5, 2.0, -0.3, 0.2, -0.3, 1.0)
+        val cov = covarianceMatrix(*values)
         for (yDown in listOf(false, true)) {
             val frame = MapFrame(yDown)
             for (yaw in YAWS) {
                 val alignment = MapAlignment().set(0.0, 0.0, 0.0, yaw)
-                val ned = DoubleArray(9)
-                val back = DoubleArray(9)
+                val ned = Matrix(3, 3)
+                val back = Matrix(3, 3)
                 frame.rotateCovarianceMapToNed(cov, alignment, ned)
-                assertEquals(7.0, ned[0] + ned[4] + ned[8], 1e-9)
+                assertEquals(
+                    7.0,
+                    ned.getElementAt(0, 0) + ned.getElementAt(1, 1) + ned.getElementAt(2, 2),
+                    1e-9
+                )
                 for (i in 0 until 3) {
                     for (j in 0 until 3) {
-                        assertEquals(ned[3 * i + j], ned[3 * j + i], 1e-12)
+                        assertEquals(ned.getElementAt(i, j), ned.getElementAt(j, i), 1e-12)
                     }
                 }
                 frame.rotateCovarianceNedToMap(ned, alignment, back)
-                assertArray(cov, back)
+                assertArray(values, rowMajor(back))
             }
         }
     }
@@ -186,11 +191,8 @@ class MapFrameTest {
             val frame = MapFrame(yDown)
             for (yaw in YAWS) {
                 val alignment = MapAlignment().set(0.0, 0.0, 0.0, yaw)
-                val expected = DoubleArray(9)
-                frame.rotateCovarianceMapToNed(values, alignment, expected)
                 val ned = Matrix(3, 3)
                 frame.rotateCovarianceMapToNed(cov, alignment, ned)
-                assertArray(expected, ned.toArray(false))
 
                 // R Σ Rᵀ with R built from the images of the map axes
                 val rotation = Matrix(3, 3)
@@ -237,26 +239,26 @@ class MapFrameTest {
     @Test
     fun covariance_matchesPropagatedSamples() {
         // covariance of a vector equals R Σ Rᵀ: check with the variance of a direction
-        val cov = doubleArrayOf(4.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 2.0)
+        val cov = covarianceMatrix(4.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 2.0)
         val frame = MapFrame()
         val alignment = MapAlignment().set(0.0, 0.0, 0.0, PI / 2.0)
-        val result = DoubleArray(9)
+        val result = Matrix(3, 3)
         // yaw 90: north = +y; map x = east? x' = e sin(90) = e, y' = n; map y = n
         frame.rotateCovarianceNedToMap(cov, alignment, result)
-        assertEquals(1.0, result[0], 1e-12)
-        assertEquals(4.0, result[4], 1e-12)
-        assertEquals(2.0, result[8], 1e-12)
+        assertEquals(1.0, result.getElementAt(0, 0), 1e-12)
+        assertEquals(4.0, result.getElementAt(1, 1), 1e-12)
+        assertEquals(2.0, result.getElementAt(2, 2), 1e-12)
     }
 
     @Test
     fun covariance_inPlace() {
-        val cov = doubleArrayOf(4.0, 0.5, 0.2, 0.5, 2.0, -0.3, 0.2, -0.3, 1.0)
-        val expected = DoubleArray(9)
+        val cov = covarianceMatrix(4.0, 0.5, 0.2, 0.5, 2.0, -0.3, 0.2, -0.3, 1.0)
+        val expected = Matrix(3, 3)
         val frame = MapFrame(true)
         val alignment = MapAlignment().set(0.0, 0.0, 0.0, 0.7)
         frame.rotateCovarianceNedToMap(cov, alignment, expected)
         frame.rotateCovarianceNedToMap(cov, alignment, cov)
-        assertArray(expected, cov)
+        assertArray(rowMajor(expected), rowMajor(cov))
     }
 
     @Test
@@ -268,12 +270,6 @@ class MapFrameTest {
         }
         assertThrows(IllegalArgumentException::class.java) {
             frame.localNedToMap(0.0, 0.0, 0.0, alignment, DoubleArray(2))
-        }
-        assertThrows(IllegalArgumentException::class.java) {
-            frame.rotateCovarianceMapToNed(DoubleArray(8), alignment, DoubleArray(9))
-        }
-        assertThrows(IllegalArgumentException::class.java) {
-            frame.rotateCovarianceNedToMap(DoubleArray(9), alignment, DoubleArray(8))
         }
     }
 

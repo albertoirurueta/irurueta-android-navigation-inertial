@@ -258,7 +258,7 @@ class MeasurementQueueTest {
     }
 
     private companion object {
-        val COVARIANCE = doubleArrayOf(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
+        val COVARIANCE = covarianceMatrix(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
 
         const val SUBMITTERS = 4
         const val PER_SUBMITTER = 2_000

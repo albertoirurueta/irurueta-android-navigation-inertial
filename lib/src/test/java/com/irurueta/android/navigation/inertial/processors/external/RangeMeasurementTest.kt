@@ -53,16 +53,9 @@ class RangeMeasurementTest {
     @Test
     fun set_withoutCovarianceResetsToZeros() {
         val m = RangeMeasurement()
-        m.set(1L, 1, 1.0, 0.1, 0.0, 0.0, 0.0, doubleArrayOf(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0))
+        m.set(1L, 1, 1.0, 0.1, 0.0, 0.0, 0.0, covarianceMatrix(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0))
         m.set(2L, 1, 1.0, 0.1, 0.0, 0.0)
         assertArrayEquals(DoubleArray(9), m.pointCovariance.toArray(false), 0.0)
-    }
-
-    @Test
-    fun set_withWrongCovarianceSize_throws() {
-        assertThrows(IllegalArgumentException::class.java) {
-            RangeMeasurement().set(1L, 1, 1.0, 0.1, 0.0, 0.0, Double.NaN, DoubleArray(3))
-        }
     }
 
     @Test
@@ -91,7 +84,7 @@ class RangeMeasurementTest {
     @Test
     fun copyFrom_copiesEverything() {
         val a = RangeMeasurement()
-        a.set(5L, 4, 3.5, 0.2, 1.0, 2.0, 3.0, doubleArrayOf(1.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 3.0))
+        a.set(5L, 4, 3.5, 0.2, 1.0, 2.0, 3.0, covarianceMatrix(1.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 3.0))
         val b = RangeMeasurement()
         b.copyFrom(a)
         assertEquals(5L, b.timestampNs)
@@ -141,7 +134,7 @@ class RangeMeasurementTest {
         cov: DoubleArray = DoubleArray(9)
     ): RangeMeasurement {
         val m = RangeMeasurement()
-        m.set(1L, 1, r, sd, x, 0.0, h, cov)
+        m.set(1L, 1, r, sd, x, 0.0, h, covarianceMatrix(*cov))
         return m
     }
 }

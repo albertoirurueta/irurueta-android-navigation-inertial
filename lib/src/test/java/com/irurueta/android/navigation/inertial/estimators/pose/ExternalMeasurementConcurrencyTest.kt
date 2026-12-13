@@ -17,6 +17,7 @@
 
 package com.irurueta.android.navigation.inertial.estimators.pose
 
+import com.irurueta.android.navigation.inertial.processors.external.covarianceMatrix
 import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorType
 import com.irurueta.android.navigation.inertial.collectors.measurements.SensorCoordinateSystem
@@ -172,7 +173,7 @@ class ExternalMeasurementConcurrencyTest {
                     }
                     val random = Random(seed * 31 + id)
                     val covariance =
-                        doubleArrayOf(0.01, 0.0, 0.0, 0.0, 0.01, 0.0, 0.0, 0.0, 0.01)
+                        covarianceMatrix(0.01, 0.0, 0.0, 0.0, 0.01, 0.0, 0.0, 0.0, 0.01)
                     val fix = PositionFixMeasurement()
                     val range = RangeMeasurement()
                     for (k in 0 until PER_SUBMITTER) {

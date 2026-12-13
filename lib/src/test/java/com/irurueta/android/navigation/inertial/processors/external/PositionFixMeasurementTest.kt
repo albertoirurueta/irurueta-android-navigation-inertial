@@ -42,7 +42,7 @@ class PositionFixMeasurementTest {
     @Test
     fun set_storesValuesAndCopiesCovariance() {
         val m = PositionFixMeasurement()
-        m.set(10L, 3, 1.0, 2.0, 3.0, identity(4.0))
+        m.set(10L, 3, 1.0, 2.0, 3.0, covarianceMatrix(*identity(4.0)))
         assertEquals(10L, m.timestampNs)
         assertEquals(3, m.sourceId)
         assertEquals(1.0, m.x, 0.0)
@@ -74,7 +74,7 @@ class PositionFixMeasurementTest {
         val horizontal = Matrix(2, 2)
         horizontal.fromArray(doubleArrayOf(4.0, 0.5, 0.5, 2.0), false)
         val m = PositionFixMeasurement()
-        m.set(1L, 1, 0.0, 0.0, 0.0, identity(9.0))
+        m.set(1L, 1, 0.0, 0.0, 0.0, covarianceMatrix(*identity(9.0)))
         m.set(2L, 1, 1.0, 2.0, covariance = horizontal)
 
         assertArrayEquals(
@@ -99,7 +99,7 @@ class PositionFixMeasurementTest {
     @Test
     fun set_onAReusedInstance_replacesTheCovarianceOfThePreviousFix() {
         val m = PositionFixMeasurement()
-        m.set(1L, 1, 0.0, 0.0, 0.0, identity(2.0))
+        m.set(1L, 1, 0.0, 0.0, 0.0, covarianceMatrix(*identity(2.0)))
         val next = Matrix(3, 3)
         next.fromArray(identity(5.0), false)
         m.set(2L, 1, 5.0, 6.0, covariance = next)
@@ -109,16 +109,9 @@ class PositionFixMeasurementTest {
     }
 
     @Test
-    fun set_withWrongCovarianceSize_throws() {
-        assertThrows(IllegalArgumentException::class.java) {
-            PositionFixMeasurement().set(1L, 1, 0.0, 0.0, Double.NaN, DoubleArray(4))
-        }
-    }
-
-    @Test
     fun copyFrom_copiesEverything() {
         val a = PositionFixMeasurement()
-        a.set(7L, 2, 1.0, 2.0, 3.0, identity(9.0))
+        a.set(7L, 2, 1.0, 2.0, 3.0, covarianceMatrix(*identity(9.0)))
         val b = PositionFixMeasurement()
         b.copyFrom(a)
         assertEquals(7L, b.timestampNs)
@@ -192,7 +185,7 @@ class PositionFixMeasurementTest {
         cov: DoubleArray = identity(1.0)
     ): PositionFixMeasurement {
         val m = PositionFixMeasurement()
-        m.set(1L, 1, x, y, height, cov)
+        m.set(1L, 1, x, y, height, covarianceMatrix(*cov))
         return m
     }
 

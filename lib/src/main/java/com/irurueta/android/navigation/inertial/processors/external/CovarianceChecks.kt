@@ -26,11 +26,6 @@ import kotlin.math.abs
 internal object CovarianceChecks {
 
     /**
-     * Number of entries of a 3x3 matrix.
-     */
-    const val SIZE = 9
-
-    /**
      * Number of rows and columns of a covariance matrix.
      */
     const val ROWS = 3
@@ -45,7 +40,7 @@ internal object CovarianceChecks {
      * positive semi-definite, and that its diagonal is strictly positive when [strictlyPositive]
      * is true (not negative otherwise).
      *
-     * @param m row-major 3x3 matrix with 9 entries.
+     * @param m 3x3 matrix.
      * @param n dimension of the leading block, 2 or 3.
      * @param strictlyPositive true to require a diagonal greater than zero.
      * @return true if the block is a valid covariance.
@@ -123,22 +118,6 @@ internal object CovarianceChecks {
         for (i in 0 until n) {
             for (j in 0 until n) {
                 destination.setElementAt(i, j, source.getElementAt(i, j))
-            }
-        }
-    }
-
-    /**
-     * Copies a row-major array of 9 entries into a 3x3 matrix, without allocating.
-     *
-     * @param source row-major 3x3 covariance.
-     * @param destination 3x3 matrix that receives the covariance.
-     * @throws IllegalArgumentException if [source] does not have 9 entries.
-     */
-    fun copy(source: DoubleArray, destination: Matrix) {
-        require(source.size == SIZE) { "covariance must have $SIZE entries" }
-        for (i in 0 until ROWS) {
-            for (j in 0 until ROWS) {
-                destination.setElementAt(i, j, source[i * ROWS + j])
             }
         }
     }

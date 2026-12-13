@@ -590,6 +590,11 @@ class LocalPoseProcessor(
     }
 
     /**
+     * Scratch 3x3 covariance used to give the position covariance in the map frame.
+     */
+    private val mapCovariance = Matrix(COMPONENTS, COMPONENTS)
+
+    /**
      * Provides the position covariance block to the external measurements pipeline.
      */
     private val externalCovarianceSource = PositionCovarianceSource { readPositionBlock(it) }
@@ -1022,12 +1027,9 @@ class LocalPoseProcessor(
         }
 
         if (frame == PositionFrame.MAP) {
-            mapFrame.rotateCovarianceNedToMap(
-                nedPositionCovariance,
-                mapAlignment,
-                propagatedCovariance
-            )
-            result.set(propagatedCovariance, frame)
+            readPositionBlock(mapCovariance)
+            mapFrame.rotateCovarianceNedToMap(mapCovariance, mapAlignment, mapCovariance)
+            result.set(mapCovariance, frame)
         } else if (jacobian == null) {
             result.set(nedPositionCovariance, frame)
         } else {
@@ -2352,16 +2354,17 @@ class LocalPoseProcessor(
     /**
      * Stores the position block of the filter covariance, in NED.
      *
-     * @param result array of 9 entries.
+     * @param result 3x3 matrix that receives the block.
      * @return `false` when there is no filter.
      */
-    private fun readPositionBlock(result: DoubleArray): Boolean {
+    private fun readPositionBlock(result: Matrix): Boolean {
         val filter = driftFilter?.filter ?: return false
         val offset = PoseErrorStateKalmanFilter.POSITION_INDEX
         for (i in 0 until COMPONENTS) {
             for (j in 0 until COMPONENTS) {
                 val value = filter.getCovarianceAt(offset + i, offset + j)
-                result[i * COMPONENTS + j] = if (i == j) value.coerceAtLeast(0.0) else value
+                // rounding can leave a tiny negative variance on a state known exactly
+                result.setElementAt(i, j, if (i == j) value.coerceAtLeast(0.0) else value)
             }
         }
         return true
