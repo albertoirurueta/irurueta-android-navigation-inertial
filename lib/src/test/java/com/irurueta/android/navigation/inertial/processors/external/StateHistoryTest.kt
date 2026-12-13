@@ -16,6 +16,7 @@
 
 package com.irurueta.android.navigation.inertial.processors.external
 
+import com.irurueta.geometry.Quaternion
 import kotlin.math.PI
 import kotlin.math.sqrt
 import org.junit.Assert.assertEquals
@@ -273,10 +274,32 @@ class StateHistoryTest {
             offset += iterations
         }
 
-        run()
-        run()
+        // The interpolation writes the attitude through the four setters of the irurueta
+        // Quaternion. Those setters allocate nothing, but other tests of this module record calls
+        // that return a Quaternion on MockK spies, which makes MockK instrument the Quaternion
+        // class for the rest of the virtual machine: from then on every call to one of its
+        // methods allocates inside the mocking agent. So the reference is what the same number of
+        // setter calls allocates here (zero in a virtual machine without that instrumentation),
+        // and the history must not allocate anything on top of it.
+        val quaternion = Quaternion()
 
-        assertEquals(0L, minAllocatedBytes { run() })
+        fun setters() {
+            // two interpolations per iteration
+            for (i in 0 until 2 * iterations) {
+                quaternion.a = 1.0
+                quaternion.b = 0.0
+                quaternion.c = 0.0
+                quaternion.d = 0.0
+            }
+        }
+
+        run()
+        run()
+        setters()
+        setters()
+
+        val reference = minAllocatedBytes { setters() }
+        assertEquals(reference, minAllocatedBytes { run() })
     }
 
     @Test
