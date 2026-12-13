@@ -30,6 +30,7 @@ import com.irurueta.android.navigation.inertial.processors.external.ExternalMeas
 import com.irurueta.android.navigation.inertial.processors.external.ExternalMeasurementUpdater
 import com.irurueta.android.navigation.inertial.processors.external.MapAlignment
 import com.irurueta.android.navigation.inertial.processors.external.MapFrame
+import com.irurueta.android.navigation.inertial.processors.external.NominalStateSource
 import com.irurueta.android.navigation.inertial.processors.external.OnExternalMeasurementProcessedListener
 import com.irurueta.android.navigation.inertial.processors.external.PositionCovarianceSource
 import com.irurueta.android.navigation.inertial.processors.external.PositionFixMeasurement
@@ -571,8 +572,22 @@ class LocalPoseProcessor(
     /**
      * Queue, history and alignment of the external measurements, or `null` when there are none.
      */
-    private val externalPipeline: ExternalMeasurementPipeline? =
+    @Volatile
+    private var externalPipeline: ExternalMeasurementPipeline? =
         externalSettings?.let { ExternalMeasurementPipeline(it) }
+
+    /**
+     * Source of the current nominal position and velocity given to the external pipeline, so that
+     * it can shift its history by what an updater changed.
+     */
+    private val externalStateSource = NominalStateSource {
+        it[0] = dn
+        it[1] = de
+        it[2] = dd
+        it[3] = vn
+        it[4] = ve
+        it[5] = vd
+    }
 
     /**
      * Provides the position covariance block to the external measurements pipeline.
@@ -1111,7 +1126,8 @@ class LocalPoseProcessor(
             mapAlignment,
             if (driftFilter != null) externalCovarianceSource else null,
             externalMeasurementUpdater,
-            externalMeasurementListener
+            externalMeasurementListener,
+            externalStateSource
         )
     }
 
@@ -1562,6 +1578,25 @@ class LocalPoseProcessor(
         previousAd = 0.0
 
         updatePose()
+    }
+
+    /**
+     * Makes this processor use the queue, the counters and the history buffer of the external
+     * measurements of another processor, which this one replaces. Measurements already queued are
+     * kept and whoever submits to either processor reaches the same queue; the history is
+     * emptied, because the states of this processor start again. It does nothing when either
+     * processor was built without [externalSettings]. It must be called before this processor
+     * receives samples and while the other one receives none.
+     *
+     * @param other processor being replaced.
+     */
+    internal fun adoptExternalMeasurements(other: LocalPoseProcessor) {
+        if (externalPipeline == null) {
+            return
+        }
+        val pipeline = other.externalPipeline ?: return
+        pipeline.restartHistory()
+        externalPipeline = pipeline
     }
 
     /**
@@ -2240,6 +2275,12 @@ class LocalPoseProcessor(
         dn -= errors[position]
         de -= errors[position + 1]
         dd -= errors[position + 2]
+
+        // the stored states carry the same error: keep the history consistent with the correction
+        externalPipeline?.shiftHistory(
+            -errors[position], -errors[position + 1], -errors[position + 2],
+            -errors[velocity], -errors[velocity + 1], -errors[velocity + 2]
+        )
 
         val accelerometer = PoseErrorStateKalmanFilter.ACCELEROMETER_BIAS_INDEX
         val gyroscope = PoseErrorStateKalmanFilter.GYROSCOPE_BIAS_INDEX

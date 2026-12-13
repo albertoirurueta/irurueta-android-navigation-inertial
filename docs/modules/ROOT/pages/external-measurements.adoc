@@ -157,7 +157,9 @@ than at 200 and 500 Hz (the cause was not investigated).
 * The updater and the listener are invoked on the sensor thread, with the estimator lock held. They must be short and
   must not call back into the estimator from another thread.
 * The getters of `LocalPoseEstimator` take the estimator lock, as the other getters do.
-* Replacing the pose processor (applying a calibration) discards the queued measurements and the history.
+* Replacing the pose processor (applying a calibration) keeps the queue and the counters, which the new processor
+  adopts, and empties the history, because its states start again. A queued measurement taken before the change is
+  then rejected as stale; one that is newer than the last sample is processed normally.
 
 [#queue]
 == The bounded queue and the counters
@@ -283,13 +285,14 @@ All values must be finite and positive. They are unvalidated orders of magnitude
 
 * *No correction yet.* The updater hook is the contract for #59 and #60; nothing here changes the filter state.
 * *The alignment is an input* until #58, and the heading of the map is not observable from the inertial data.
-* *The history window is bounded by the ring capacity, not by the timestamp, below 500 Hz.* The ring has
-  `window / minInterval + 2` entries, and at 50 to 200 Hz only one state per sample is stored (a sample is stored only if
-  `historyMinIntervalSeconds` passed, and the period is longer), so the same ring covers about 5 s at 200 Hz and 20 s at
-  50 Hz instead of 2 s. A measurement older than the window but still inside the ring is therefore interpolated instead of
-  rejected as stale at those rates, and the approximation of the covariance weakens. The stale rejection is only exact at
-  500 Hz. The ignored test `fixes_latencyLargerThanTheDefaultWindow_areRejectedAsStaleAtEverySamplingRate` in
-  `ExternalMeasurementLatencyScenariosTest` records it with the correct behaviour.
+* *The ring holds more than the window below 500 Hz* (`window / minInterval + 2` entries: about 5 s at 200 Hz and 20 s
+  at 50 Hz for the default 2 s), but a measurement is stale by its age: one older than `historyWindowSeconds` with
+  respect to the last sample is rejected whatever the ring still holds.
+* *Corrections shift the history by a constant.* When a correction is fed back to the nominal state (a zero update, or
+  what an updater changes), the same position and velocity correction is added to every stored state, so that the next
+  delayed measurement is not compared with uncorrected states and the same error is not corrected twice (for example
+  the ranges of one epoch). This assumes that the error changed little over the window. The position covariance is read
+  again after an applied update.
 * *The current covariance* is used with a past innovation (see <<history>>).
 * *Simulation only.* The figures above come from simulated streams with the true attitude; with an estimated attitude the
   position error that the inertial integration accumulates is larger (see xref:pose-estimators.adoc[Pose estimators]).

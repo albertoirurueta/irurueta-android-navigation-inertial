@@ -1492,6 +1492,8 @@ class LocalPoseEstimator(
             detectorSettings
         )
         processor.measurementCorrector = corrector
+        // same queue and counters: measurements submitted during the change are not lost
+        processor.adoptExternalMeasurements(current)
         poseProcessor = processor
         complementaryProcessor?.measurementCorrector = corrector
         kalmanProcessor?.measurementCorrector = corrector

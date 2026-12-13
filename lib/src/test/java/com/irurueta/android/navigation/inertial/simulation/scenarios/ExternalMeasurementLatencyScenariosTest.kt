@@ -40,7 +40,6 @@ import com.irurueta.navigation.frames.NEDVelocity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
-import org.junit.Ignore
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -267,13 +266,9 @@ class ExternalMeasurementLatencyScenariosTest {
     }
 
     /**
-     * With the default settings the window is `historyWindowSeconds` (2 s), but the history holds
-     * `historyWindowSeconds / historyMinIntervalSeconds + 2` entries, so at a sampling rate
-     * below 500 Hz it covers more than the window (20 s at 50 Hz, 5 s at 200 Hz) and a
-     * measurement of 2.5 s ago is accepted instead of rejected as stale. Known behaviour that
-     * contradicts the documented window.
+     * The ring of the history holds more than the window at sampling rates below 500 Hz (20 s at
+     * 50 Hz, 5 s at 200 Hz), but a measurement is stale by its age, not by what the ring holds.
      */
-    @Ignore("History capacity is counted in entries, so the window grows at sampling rates below 500 Hz")
     @Test
     fun fixes_latencyLargerThanTheDefaultWindow_areRejectedAsStaleAtEverySamplingRate() {
         for (rate in ScenarioSupport.RATES_HZ) {

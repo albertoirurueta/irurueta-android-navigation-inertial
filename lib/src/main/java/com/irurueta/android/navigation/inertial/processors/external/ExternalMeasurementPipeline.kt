@@ -35,6 +35,20 @@ internal fun interface PositionCovarianceSource {
 }
 
 /**
+ * Provider of the current nominal position and velocity, in the local NED frame. Implemented by
+ * the processor that owns the state, so that the pipeline can tell how much an updater moved it.
+ */
+internal fun interface NominalStateSource {
+    /**
+     * Stores the current north, east and down displacement (m) followed by the north, east and
+     * down velocity (m/s).
+     *
+     * @param result array of 6 entries that receives the state.
+     */
+    fun fillNominalState(result: DoubleArray)
+}
+
+/**
  * Hand-off and time alignment of the measurements that do not come from the sensors of the
  * device (position fixes and ranges to a located point, expressed in a map frame).
  *
@@ -68,6 +82,17 @@ internal fun interface PositionCovarianceSource {
  * in [staleCount]), [MeasurementStatus.REJECTED_INVALID] (degenerate geometry or non finite
  * innovation, counted in [invalidCount]) or [MeasurementStatus.REJECTED_NOT_READY] (empty
  * history, counted in [invalidCount]), and accepts the rest ([processedCount]).
+ *
+ * **Stale measurements.** A measurement is stale when it is older than `historyWindowSeconds`
+ * with respect to the last sample, whatever the number of states the history still holds (the
+ * ring keeps more than the window at sampling rates below `1 / historyMinIntervalSeconds`).
+ *
+ * **Corrections.** When a correction is fed back to the nominal state, the stored history is
+ * shifted by it ([shiftHistory]): the processor does it for its own feedback, and [process] does
+ * it for whatever an updater changed besides that (the difference of the nominal state before
+ * and after the update). The next measurement is then compared with corrected states, so the
+ * same error is not corrected twice, and the position covariance is read again after an applied
+ * update.
  *
  * **Threading.** [enqueue] and the counters can be used from any thread. [record], [process] and
  * [reset] belong to the thread that processes the samples. Nothing is allocated after
@@ -165,6 +190,26 @@ internal class ExternalMeasurementPipeline(val settings: ExternalMeasurementSett
     private val innovationCovariance = DoubleArray(COV_SIZE)
 
     /**
+     * Nominal position and velocity before an update, in NED.
+     */
+    private val stateBefore = DoubleArray(STATE_SIZE)
+
+    /**
+     * Nominal position and velocity after an update, in NED.
+     */
+    private val stateAfter = DoubleArray(STATE_SIZE)
+
+    /**
+     * Shift already applied to the history through [shiftHistory] during the current update.
+     */
+    private val shiftDuringUpdate = DoubleArray(STATE_SIZE)
+
+    /**
+     * Length of the history window, in nanoseconds.
+     */
+    private val windowNs = (settings.historyWindowSeconds * NANOS_PER_SECOND).toLong()
+
+    /**
      * Number of measurements rejected as not valid, not ready or with degenerate geometry.
      */
     private val invalid = AtomicLong()
@@ -252,6 +297,8 @@ internal class ExternalMeasurementPipeline(val settings: ExternalMeasurementSett
      * filter.
      * @param updater optional updater that applies the correction.
      * @param listener optional listener notified for every processed measurement.
+     * @param stateSource provider of the current nominal state, used to shift the history by what
+     * an updater changed, or `null` to not do it.
      */
     fun process(
         timestampNs: Long,
@@ -259,14 +306,20 @@ internal class ExternalMeasurementPipeline(val settings: ExternalMeasurementSett
         alignment: MapAlignment,
         covariance: PositionCovarianceSource?,
         updater: ExternalMeasurementUpdater?,
-        listener: OnExternalMeasurementProcessedListener?
+        listener: OnExternalMeasurementProcessedListener?,
+        stateSource: NominalStateSource? = null
     ) {
         var haveCovariance = false
         var covarianceRead = false
         while (queue.pollUpTo(timestampNs, slot)) {
             val measurement = slot.measurement
             val latency = (timestampNs - measurement.timestampNs) * SECONDS_PER_NANO
-            var historic = history.interpolate(measurement.timestampNs, state)
+            var historic = if (timestampNs - measurement.timestampNs > windowNs) {
+                // older than the window, even if the ring still holds a state of that time
+                StateHistory.Status.TOO_OLD
+            } else {
+                history.interpolate(measurement.timestampNs, state)
+            }
             if (historic == StateHistory.Status.IN_FUTURE) {
                 // the sample was decimated out of the history: use the newest stored state
                 historic = history.interpolate(history.newestTimestampNs, state)
@@ -289,11 +342,47 @@ internal class ExternalMeasurementPipeline(val settings: ExternalMeasurementSett
                     alignment,
                     haveCovariance,
                     latency,
-                    updater
+                    updater,
+                    stateSource
                 )
+                if (result.updateApplied) {
+                    // the update changed the covariance: read it again for the next measurement
+                    covarianceRead = false
+                }
             }
             listener?.onProcessed(result)
         }
+    }
+
+    /**
+     * Adds a correction of the nominal state to every state of the history, so that later
+     * measurements are compared with corrected states. Sensor thread only.
+     *
+     * @param dn correction of the north displacement in meters.
+     * @param de correction of the east displacement in meters.
+     * @param dd correction of the down displacement in meters.
+     * @param dvn correction of the north velocity in m/s.
+     * @param dve correction of the east velocity in m/s.
+     * @param dvd correction of the down velocity in m/s.
+     */
+    fun shiftHistory(dn: Double, de: Double, dd: Double, dvn: Double, dve: Double, dvd: Double) {
+        history.shift(dn, de, dd, dvn, dve, dvd)
+        shiftDuringUpdate[0] += dn
+        shiftDuringUpdate[1] += de
+        shiftDuringUpdate[2] += dd
+        shiftDuringUpdate[3] += dvn
+        shiftDuringUpdate[4] += dve
+        shiftDuringUpdate[5] += dvd
+    }
+
+    /**
+     * Discards the history and keeps the queue and the counters. Used when the processor that
+     * feeds this pipeline is replaced by a new one, whose states start again: measurements already
+     * queued are kept and are processed, or rejected as stale, against the new history. Sensor
+     * thread only (or with the samples stopped).
+     */
+    fun restartHistory() {
+        history.clear()
     }
 
     /**
@@ -341,6 +430,7 @@ internal class ExternalMeasurementPipeline(val settings: ExternalMeasurementSett
      * is required to compute the normalised innovation squared.
      * @param latency age of the measurement with respect to the last sample, in seconds.
      * @param updater updater that receives the innovation, or `null` to only compute it.
+     * @param stateSource provider of the current nominal state, or `null`.
      */
     private fun applyMeasurement(
         measurement: ExternalMeasurement,
@@ -348,7 +438,8 @@ internal class ExternalMeasurementPipeline(val settings: ExternalMeasurementSett
         alignment: MapAlignment,
         haveCovariance: Boolean,
         latency: Double,
-        updater: ExternalMeasurementUpdater?
+        updater: ExternalMeasurementUpdater?,
+        stateSource: NominalStateSource?
     ) {
         updateTransform(mapFrame, alignment)
         val size: Int
@@ -399,7 +490,23 @@ internal class ExternalMeasurementPipeline(val settings: ExternalMeasurementSett
             }
         }
 
-        val applied = updater?.update(result.innovation, measurement, state, transform) ?: false
+        var applied = false
+        if (updater != null) {
+            stateSource?.fillNominalState(stateBefore)
+            shiftDuringUpdate.fill(0.0)
+            applied = updater.update(result.innovation, measurement, state, transform)
+            if (applied && stateSource != null) {
+                // shift the history by what the update changed and did not report itself
+                stateSource.fillNominalState(stateAfter)
+                for (i in 0 until STATE_SIZE) {
+                    stateAfter[i] -= stateBefore[i] + shiftDuringUpdate[i]
+                }
+                history.shift(
+                    stateAfter[0], stateAfter[1], stateAfter[2],
+                    stateAfter[3], stateAfter[4], stateAfter[5]
+                )
+            }
+        }
         processed.incrementAndGet()
         result.set(
             slot.kind, measurement.sourceId, measurement.timestampNs,
@@ -511,6 +618,11 @@ internal class ExternalMeasurementPipeline(val settings: ExternalMeasurementSett
          * Number of entries of a 3x3 row-major matrix.
          */
         private const val COV_SIZE = 9
+
+        /**
+         * Number of entries of the nominal state read from the processor: position and velocity.
+         */
+        private const val STATE_SIZE = 6
 
         /**
          * Nanoseconds in one second, used to convert seconds into timestamps.

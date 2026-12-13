@@ -169,6 +169,34 @@ class StateHistory(val windowNs: Long, val minIntervalNs: Long) {
     }
 
     /**
+     * Adds a correction to the position and the velocity of every stored entry. Does not allocate.
+     *
+     * It is used when a correction is fed back to the nominal state (a zero update or an external
+     * measurement update): the stored states carry the error that was just removed, so without the
+     * shift the next delayed measurement would be compared with uncorrected states and the same
+     * error would be corrected twice. The same correction is applied to every entry, which assumes
+     * that the error changed little over the window (the approximation of the time alignment).
+     *
+     * @param dn correction of the north displacement in meters.
+     * @param de correction of the east displacement in meters.
+     * @param dd correction of the down displacement in meters.
+     * @param dvn correction of the north velocity in m/s.
+     * @param dve correction of the east velocity in m/s.
+     * @param dvd correction of the down velocity in m/s.
+     */
+    fun shift(dn: Double, de: Double, dd: Double, dvn: Double, dve: Double, dvd: Double) {
+        for (logical in 0 until size) {
+            val p = physical(logical) * 3
+            positions[p] += dn
+            positions[p + 1] += de
+            positions[p + 2] += dd
+            velocities[p] += dvn
+            velocities[p + 1] += dve
+            velocities[p + 2] += dvd
+        }
+    }
+
+    /**
      * Removes all the stored entries.
      */
     fun clear() {

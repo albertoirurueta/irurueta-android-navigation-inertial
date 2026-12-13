@@ -220,6 +220,28 @@ class StateHistoryTest {
         assertEquals(0L, after - before)
     }
 
+    @Test
+    fun shift_addsTheCorrectionToEveryStoredPositionAndVelocity() {
+        // capacity 4: the ring wraps, so the shift must follow the logical order
+        val history = StateHistory(20L, 10L)
+        for (i in 0 until 6) {
+            history.record(i * 10L, i.toDouble(), 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0)
+        }
+        val state = ExternalHistoricState()
+
+        history.shift(0.5, -1.0, 2.0, 0.1, 0.2, -0.3)
+
+        assertEquals(StateHistory.Status.OK, history.interpolate(35L, state))
+        assertEquals(3.5 + 0.5, state.position[0], 1e-12)
+        assertEquals(-1.0, state.position[1], 1e-12)
+        assertEquals(2.0, state.position[2], 1e-12)
+        assertEquals(1.1, state.velocity[0], 1e-12)
+        assertEquals(0.2, state.velocity[1], 1e-12)
+        assertEquals(-0.3, state.velocity[2], 1e-12)
+        assertEquals(StateHistory.Status.OK, history.interpolate(history.newestTimestampNs, state))
+        assertEquals(5.5, state.position[0], 1e-12)
+    }
+
     private fun recordIdentity(history: StateHistory, timestampNs: Long, value: Double) =
         history.record(
             timestampNs, value, 0.0, 0.0, 0.0, 2.0 * value, 0.0, 0.0, 0.0, 0.0, 1.0

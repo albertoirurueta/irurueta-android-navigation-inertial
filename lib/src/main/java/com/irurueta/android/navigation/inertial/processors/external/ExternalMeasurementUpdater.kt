@@ -32,7 +32,10 @@ fun interface ExternalMeasurementUpdater {
      * @param measurement the measurement, a [PositionFixMeasurement] or a [RangeMeasurement].
      * @param state state snapshot at the measurement time.
      * @param transform transform from the NED frame to the map frame.
-     * @return true if the updater corrected the state, false otherwise.
+     * @return true if the updater corrected the state, false otherwise. When it is true the
+     * processor adds the change of its nominal position and velocity to every state of the
+     * history, so that the next measurement (for example another range of the same epoch) is
+     * compared with corrected states and the same error is not corrected twice.
      */
     fun update(
         innovation: DoubleArray,

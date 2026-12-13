@@ -319,6 +319,32 @@ class LocalPoseEstimatorExternalMeasurementsTest {
         assertEquals(1, notified)
     }
 
+    @Test
+    fun calibrationChange_keepsQueuedMeasurementsAndCounters() {
+        val estimator = LocalPoseEstimator(context, externalSettings = ExternalMeasurementSettings())
+        var notified = 0
+        estimator.externalMeasurementListener = OnExternalMeasurementProcessedListener { notified++ }
+        feed(estimator, 0, 10)
+        assertTrue(estimator.submitPositionFix(timestamp(5), 0.0, 0.0, COVARIANCE))
+        feed(estimator, 10, 11)
+        // newer than the last sample: held in the queue
+        assertTrue(estimator.submitPositionFix(timestamp(13), 0.0, 0.0, COVARIANCE))
+        assertEquals(1L, estimator.externalProcessedCount)
+
+        val method = LocalPoseEstimator::class.java.getDeclaredMethod(
+            "applyCalibration",
+            com.irurueta.android.navigation.inertial.calibration.CalibrationResult::class.java
+        )
+        method.isAccessible = true
+        method.invoke(estimator, null)
+
+        // the new processor starts again and then reaches the held measurement
+        feed(estimator, 11, 15)
+        assertEquals(2, notified)
+        assertEquals(2L, estimator.externalProcessedCount)
+        assertEquals(0L, estimator.externalStaleCount)
+    }
+
     private fun fixObject(timestampNs: Long): PositionFixMeasurement {
         val fix = PositionFixMeasurement()
         fix.set(timestampNs, 1, 0.0, 0.0, 0.0, COVARIANCE)
