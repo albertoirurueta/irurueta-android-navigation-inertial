@@ -23,7 +23,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.lang.management.ManagementFactory
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
@@ -261,26 +260,23 @@ class StateHistoryTest {
         val history = StateHistory(100 * MS, MS)
         val result = ExternalHistoricState()
         val q = DoubleArray(4)
-        val bean = ManagementFactory.getThreadMXBean() as com.sun.management.ThreadMXBean
-        val threadId = Thread.currentThread().id
         val iterations = 5_000
+        var offset = 0
 
-        fun run(offset: Int) {
+        fun run() {
             for (i in 0 until iterations) {
                 val t = (offset + i) * MS
                 history.record(t, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 0.0, 0.0, 0.0, 1.0)
                 history.interpolate(t - MS / 2, result, q)
                 history.interpolate(t, result)
             }
+            offset += iterations
         }
 
-        run(0)
-        run(iterations)
-        val before = bean.getThreadAllocatedBytes(threadId)
-        run(2 * iterations)
-        val after = bean.getThreadAllocatedBytes(threadId)
+        run()
+        run()
 
-        assertEquals(0L, after - before)
+        assertEquals(0L, minAllocatedBytes { run() })
     }
 
     @Test

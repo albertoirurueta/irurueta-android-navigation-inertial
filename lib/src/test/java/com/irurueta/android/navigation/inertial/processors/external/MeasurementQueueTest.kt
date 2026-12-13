@@ -21,7 +21,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.lang.management.ManagementFactory
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -222,7 +221,6 @@ class MeasurementQueueTest {
 
     @Test
     fun submitAndPoll_afterWarmUp_doNotAllocate() {
-        val bean = ManagementFactory.getThreadMXBean() as com.sun.management.ThreadMXBean
         val queue = MeasurementQueue(8)
         val fix = fix(1, 1)
         val range = range(2, 2)
@@ -238,11 +236,7 @@ class MeasurementQueueTest {
         }
         repeat(20_000) { cycle(it) }
 
-        val id = Thread.currentThread().id
-        val before = bean.getThreadAllocatedBytes(id)
-        repeat(5_000) { cycle(it) }
-        val after = bean.getThreadAllocatedBytes(id)
-        assertEquals(0L, after - before)
+        assertEquals(0L, minAllocatedBytes { repeat(5_000) { cycle(it) } })
     }
 
     private fun fix(timestamp: Long, id: Int): PositionFixMeasurement {
