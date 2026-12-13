@@ -131,6 +131,15 @@ xref:kalman-attitude.adoc#deliberate-differences[Kalman attitude filter, Deliber
 The Android gravity sensor follows the same convention as the accelerometer (it is the low-frequency part of the
 specific force), so `GravitySensorMeasurement` can replace the accelerometer for leveling.
 
+[#map-frame]
+== Map frame
+
+Measurements that come from another source (Wi-Fi fixes and ranges) are expressed in a map frame of the caller: `x` and `y`
+horizontal in meters, and the third coordinate the height above the floor reference, up positive. With `yDown = false` it is
+right-handed; with `yDown = true` (the image convention) `y` is 90° clockwise from `x` and `(x, y, height)` is left-handed.
+The start frame of the filter (local NED) is placed in it by a `MapAlignment` (position and yaw counter-clockwise from the
+map x axis). See xref:external-measurements.adoc#map-frame[External measurements].
+
 == Units
 
 [cols="2,2,4",options="header"]

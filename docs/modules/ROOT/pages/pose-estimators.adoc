@@ -20,7 +20,9 @@ The library has one 6DoF pipeline:
 This page is how to use the estimator. The algorithms are on their own pages:
 xref:pose-mechanisation.adoc[Pose mechanisation] (the integration),
 xref:pose-error-state-filter.adoc[Pose error-state Kalman filter] and
-xref:stationarity-zero-updates.adoc[Stationarity detection and zero updates] (the drift bounding). All the measured
+xref:stationarity-zero-updates.adoc[Stationarity detection and zero updates] (the drift bounding). Position fixes and ranges
+in a map frame, received late from another source, are handled as described in
+xref:external-measurements.adoc[External measurements]. All the measured
 figures and the known limits are gathered in xref:performance-and-limits.adoc#pose[Measured performance and limits].
 The pose estimators and processors of earlier versions, and their replacements, are listed in
 xref:migration.adoc[Migration].
@@ -456,7 +458,9 @@ Not measured on a device. Procedure, on the pose screen of the sample app:
 The absolute NED and ECEF frames exist so that the inertial result can be combined with a position source that is
 accurate in the long term but slow or noisy (Wi-Fi or Bluetooth indoor positioning, GNSS, a known landmark). The IMU
 gives a smooth, high-rate displacement that is accurate for a few seconds; the external source bounds the drift. The
-library does not implement that fusion filter; it provides the inertial side in a frame the other source can use:
+library does not implement that fusion filter yet; it provides the inertial side in a frame the other source can use,
+and, for measurements in a map frame, the queue, the time alignment and the innovation described in
+xref:external-measurements.adoc[External measurements] (the updates are planned in #59 and #60):
 
 . Create the estimator with the first external fix as `initialLocation`.
 . Between fixes, read `getEcefFrame` (or `getNedFrame`) within `onPoseAvailable`: it is the fix propagated by the

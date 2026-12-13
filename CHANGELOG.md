@@ -7,6 +7,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- External measurements in the 6DoF pipeline (issue #57): `LocalPoseEstimator` and `LocalPoseProcessor` get an optional
+  `externalSettings: ExternalMeasurementSettings?` (off by default), `submitPositionFix` and `submitRange` (any thread,
+  without the estimator lock), `mapFrame`, `mapAlignment`, `externalMeasurementListener`, `externalMeasurementUpdater`,
+  `getMapPosition`, `getMapVelocity`, `getMapHeading`, counters, and `PositionFrame.MAP`. New package
+  `processors.external` (`MapFrame`, `MapAlignment`, `MapGeoReference`, measurements, `MeasurementQueue`, `StateHistory`).
+  Each measurement is compared with the state interpolated at its own timestamp: with a latency of 0.5 s the mean fix
+  innovation is -0.004 to -0.021 m against -0.616 to -0.633 m for the current state, in simulation. The Kalman updates
+  are not included (#59, #60, #61). Known limit: below 500 Hz the history window is bounded by the ring capacity, not by
+  the timestamp. The "External measurements" page explains it.
+
 ## [1.1.0] - 2026-12-10
 
 First published version, so this section accumulates every change since the start of the project, in the

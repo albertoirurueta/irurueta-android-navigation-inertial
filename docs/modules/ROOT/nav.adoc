@@ -17,6 +17,7 @@
 *** xref:pose-error-state-filter.adoc[Pose error-state Kalman filter]
 *** xref:stationarity-zero-updates.adoc[Stationarity and zero updates]
 *** xref:distance-estimation.adoc[Distance and path length]
+*** xref:external-measurements.adoc[External measurements (map frame, latency)]
 ** Calibration
 *** xref:calibration.adoc[Calibration]
 *** xref:calibrators.adoc[Calibrators]

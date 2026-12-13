@@ -1,0 +1,363 @@
+= External measurements in the 6DoF pipeline
+:stem: latexmath
+
+NOTE: This documentation was generated with the assistance of AI. Please report any inaccuracies.
+
+WARNING: This page describes the plumbing only: the measurements are handed over, aligned in time and compared with the
+state the device had when they were taken, but they do *not* correct the filter yet. The Kalman updates are the
+follow-up issues #59 (position fix), #60 (range) and #61 (floor); the estimation of the alignment between the map and
+the start frame is #58. Every figure on this page comes from simulated sensor streams; nothing has been measured on a
+device.
+
+`LocalPoseEstimator` (and `LocalPoseProcessor`) can receive measurements that do not come from their own sensors:
+
+* a *position fix*: a position in a map frame defined by the caller, with its covariance (for example the result of a
+  Wi-Fi positioning algorithm);
+* a *range*: the distance to a point whose position in the map frame is known (for example a Wi-Fi RTT range to an access
+  point).
+
+They can be submitted from any thread, and they are applied on the sensor thread *at the timestamp of the measurement*,
+because they arrive late (an RTT result arrives hundreds of milliseconds after it was taken).
+
+The feature is optional and off by default: it is enabled by giving an `ExternalMeasurementSettings` to the estimator,
+with the same status as `distanceSettings` (a constructor argument with a default, so the queue and the history are
+allocated once and nothing is reconfigured while samples are processed). Without settings it costs one null check per
+sample. The classes are in the package `processors.external`.
+
+== Data flow
+
+[mermaid]
+....
+flowchart LR
+    W["Wi-Fi library\nreadings, position fixes"] --> A["Caller adapter\nmap frame, timestamp"]
+    A -- "submitRange / submitPositionFix\n(any thread, no estimator lock)" --> Q["MeasurementQueue\nbounded, ordered by time"]
+    S["Inertial sample t_k"] --> P["Sensor thread\nLocalPoseProcessor"]
+    P -- "record state at t_k" --> H["StateHistory\nring buffer"]
+    Q -- "pop every m with t_m <= t_k" --> P
+    H -- "interpolate state at t_m" --> I["Innovation and NIS"]
+    P --> I
+    I --> U["ExternalMeasurementUpdater\n(#59, #60)"]
+    I --> L["OnExternalMeasurementProcessedListener\nExternalMeasurementResult"]
+....
+
+The adapter is code of the caller: the library does not depend on any Wi-Fi library (see <<adapter>>).
+
+[#map-frame]
+== The map frame
+
+`MapFrame(yDown, floorHeightMeters, geoReference)` describes the frame in which the measurements are expressed:
+
+* `x` and `y` are horizontal coordinates in meters;
+* the third coordinate is the *height above the floor reference*, up positive;
+* with `yDown = false` (default) the frame is right-handed: `y` is 90° counter-clockwise from `x` seen from above;
+* with `yDown = true` the frame follows the convention of images: `y` is 90° clockwise from `x` seen from above, so
+  `(x, y, height)` is *left-handed*. This is the case of a floor plan taken from an image: use `yDown = true`, metres
+  (scale the pixel coordinates by the meters per pixel of the plan) and the origin of the plan as the origin of the map;
+* `floorHeightMeters` is the height of the floor reference (the zero of the third coordinate) above the datum of the
+  geo-reference, or above the start of the filter when there is none;
+* `geoReference` (`MapGeoReference`) is optional and holds where the map origin is on Earth (latitude, longitude, height)
+  and the bearing `northAngleRad` of the map x axis from true north (clockwise seen from above; `π/2` when x points
+  east). It is data only: nothing in the conversions depends on it, and producing NED or ECEF frames from it is part of
+  #58. It does provide `trueNorthYawRad`, the yaw that an alignment has when the start frame is aligned with true north.
+
+`MapFrame` converts without allocation, writing into a caller array, positions, direction vectors, velocities (rotation
+only) and 3x3 covariances (stem:[R \Sigma R^T]) between the map and the local NED frame, and the heading of the device.
+The conversions combine the frame with the alignment below, and they are exact round trips.
+
+[#alignment]
+== The alignment
+
+The filter works in the local NED frame fixed at the position where it started (`dn`, `de`, `dd` are NED displacements
+from the start). `MapAlignment` is the pose of that start frame in the map: `x`, `y` and `height` of the start
+position, and `yawRad`, the angle from the map x axis to the local north axis, counter-clockwise seen from above. For a
+map point stem:[p_m] and the start frame rotation stem:[R(\psi)] (a rotation by the yaw about the vertical, with the
+reflection and the height reversal that `yDown` and the down axis of NED require), the position in NED is
+
+[stem]
+++++
+p_{ned} = R_{map \to ned}\,(p_m - t) ,\qquad t = (x, y, h)
+++++
+
+and the inverse for the output. The default is the identity: the filter started at the map origin, floor level, with
+north along the map x axis.
+
+*Here the alignment is an input*, set by the caller (or by the tests) through `LocalPoseEstimator.mapAlignment`; changing it is
+applied under the estimator lock, so it never interleaves with a sample. What #58 will do is estimate it from the
+measurements themselves: the position of the start frame follows from the fixes, but the yaw (the heading of the start
+frame in the map) is not observable from inertial data and zero-velocity updates (see
+xref:pose-error-state-filter.adoc#heading[Heading is not corrected]), and has to come from the motion seen by the
+external source. The result will be written into an instance of this class.
+
+[#time-base]
+== Time base and latency
+
+Timestamps are in nanoseconds in the base of `SystemClock.elapsedRealtimeNanos`, which is also the base of the inertial
+samples and of the Wi-Fi RTT ranging results. A source with another base (for example `rangingTimestampMillis`, or the
+time at which a callback is delivered) must be converted by the caller: measure the offset between both clocks and add
+it. The timestamp must be the time at which the measurement *describes the device*, not the time at which it was
+delivered.
+
+Why the innovation must be computed against the past. A measurement taken at stem:[t_m] and delivered at
+stem:[t_k = t_m + \tau] describes where the device was at stem:[t_m]. If it is compared with the current position
+stem:[\hat p(t_k)], the innovation is biased by the distance travelled meanwhile:
+
+[stem]
+++++
+\delta z_{naive} = z(t_m) - \hat p(t_k) \approx \big(p(t_m) - p(t_k)\big) = -v\,\tau ,\qquad
+\delta z = z(t_m) - \hat p(t_m) \approx 0
+++++
+
+The library keeps a history of the nominal states and interpolates it at stem:[t_m] (see <<history>>). Measured in
+simulation (walking at about 1.2 m/s, `ImuErrorModel.TYPICAL_PHONE`, true attitude, `WalkingWifiScenario.standard`,
+every measurement delivered 0.5 s after it was taken, `ExternalMeasurementLatencyScenariosTest`; the naive innovation is
+expected to be about stem:[v\tau = 0.6] m):
+
+[cols="2,1,1,1",options="header"]
+|===
+|Mean innovation along the direction of walking
+|50 Hz
+|200 Hz
+|500 Hz
+
+|Position fixes, with the history (m)
+|-0.021
+|-0.009
+|-0.004
+
+|Position fixes, naive current state (m)
+|-0.633
+|-0.621
+|-0.616
+
+|Ranges, with the history, mean absolute value (m)
+|0.199
+|0.047
+|0.023
+
+|Ranges, naive current state, mean absolute value (m)
+|0.472
+|0.412
+|0.406
+|===
+
+The history leaves 0.004 to 0.021 m of the 0.62 to 0.63 m bias of the fixes. The range figures are means of absolute
+values, so they also include the noise and the offsets of the simulated ranges, and the remainder at 50 Hz is larger
+than at 200 and 500 Hz (the cause was not investigated).
+
+[#threading]
+== Threading
+
+* `submitPositionFix` and `submitRange` can be called from any thread (a Wi-Fi callback, an executor, the main thread).
+  They copy the measurement into a preallocated slot of the queue under a short dedicated lock, *without taking the
+  estimator lock*, so a submitter never waits for the processing of a sample, and they allocate nothing (the primitive
+  forms reuse a thread-local scratch measurement).
+* The queue is drained on the sensor thread *after* each sample is processed, not before the next one. The history then
+  already contains the state at that sample, so every measurement with stem:[t_m \le t_k] is interpolated instead of
+  extrapolated. For the filter this is equivalent to draining before the next sample.
+* The updater and the listener are invoked on the sensor thread, with the estimator lock held. They must be short and
+  must not call back into the estimator from another thread.
+* The getters of `LocalPoseEstimator` take the estimator lock, as the other getters do.
+* Replacing the pose processor (applying a calibration) discards the queued measurements and the history.
+
+[#queue]
+== The bounded queue and the counters
+
+The queue has `queueCapacity` preallocated slots (an object pool), ordered by measurement timestamp (ties by arrival), so
+two measurements submitted in the wrong order are processed in the right one. When it is full, the oldest (smallest
+timestamp) is dropped and counted in `externalDroppedCount`, and the new one is queued. A measurement newer than the last
+sample is *held* in the queue until a sample reaches its time. Rejections:
+
+[cols="2,3,2",options="header"]
+|===
+|Case
+|Result
+|Counter
+
+|Feature off, or no sample processed yet, or the measurement is not valid (not finite, covariance not positive, negative range)
+|`submit` returns `false`
+|`externalInvalidCount` (when the feature is on)
+
+|More than `maxFutureSeconds` ahead of the last sample
+|`submit` returns `false`
+|`externalInvalidCount`
+
+|Queue full
+|the oldest is dropped
+|`externalDroppedCount`
+
+|Older than the history window when processed
+|`REJECTED_STALE`
+|`externalStaleCount`
+
+|Degenerate geometry (a range to a point closer than 5 cm) or non-finite innovation
+|`REJECTED_INVALID`
+|`externalInvalidCount`
+
+|Accepted
+|`ACCEPTED`
+|`externalProcessedCount`
+|===
+
+The counters are thread-safe reads and `reset()` clears them with the queue and the history.
+
+[#history]
+== The history and its approximation
+
+`StateHistory` is a ring buffer of nominal states (NED displacement from the start, velocity and attitude quaternion)
+preallocated for `ceil(historyWindowSeconds / historyMinIntervalSeconds) + 2` entries: 1002 entries with the defaults. A
+sample is stored only if at least `historyMinIntervalSeconds` passed since the stored one. Position and velocity are
+interpolated linearly, the attitude by normalised linear interpolation along the shortest arc. Interpolation is exact at
+the stored timestamps and, for a constant acceleration, its error is bounded by stem:[a\,\Delta t^2/8]; with
+stem:[\Delta t = 2] ms and walking accelerations this is far below a millimeter.
+
+The innovation of each measurement is, in the local NED frame:
+
+* *position fix*: stem:[\delta z = R_{map \to ned} p_{fix} + t' - \hat p(t_m)], three components, or only north and east
+  for a 2D fix; the measurement covariance stem:[R] is the fix covariance rotated through the `MapFrame`;
+* *range*: stem:[\delta z = r - \lVert \hat p(t_m) - a \rVert], where stem:[a] is the located point converted to NED (a 2D
+  point is taken at floor level); the unit vector stem:[u = (\hat p - a)/\lVert \hat p - a \rVert] is the Jacobian row
+  stem:[H = u^T] that the update of #60 will use, and the variance is stem:[\sigma_r^2 + u^T C_a u].
+
+and its *normalised innovation squared* is
+
+[stem]
+++++
+\mathrm{NIS} = \delta z^T S^{-1} \delta z ,\qquad S = H P_k H^T + R
+++++
+
+with stem:[P_k] the current position covariance of the filter (`NaN` when the estimator has no filter). Using the current
+covariance with the innovation of the past is an *approximation*: the correction computed at stem:[t_m] is applied to the
+state at stem:[t_k]. It is valid when the latency is much shorter than the correlation time of the errors that make the
+position drift (about a second for the attitude and bias errors), and the window bounds it. References: Groves 3.3.4
+(Kalman filter measurement update), 14.1.2 (error-state formulation) and 17.3 (measurement latency and time
+synchronisation).
+
+[#outputs]
+== Outputs and the listener
+
+* `getMapPosition(result)`, `getMapVelocity(result)` and `getMapHeading()` give the current position `(x, y, height)`,
+  velocity and heading of the device in the map frame. The heading is the angle from the map x axis towards the map y
+  axis of the device heading (the twist of the attitude about the down axis, clockwise from north), converted through the
+  `MapFrame`: it is the pose heading plus the start heading, expressed in the map.
+* `getPositionCovariance` and `getPositionErrorMargins` accept `PositionFrame.MAP` (see
+  xref:uncertainty.adoc[Uncertainty of attitude and position]).
+* The start-frame pose used for rendering (`poseTransformation`) is *not changed* by this feature, with or without
+  settings.
+* `externalMeasurementListener` (`OnExternalMeasurementProcessedListener`) is notified for every processed measurement,
+  accepted or rejected, with a reused `ExternalMeasurementResult`: `kind`, `sourceId`, `timestampNs`, `status`
+  (`ACCEPTED`, `REJECTED_STALE`, `REJECTED_INVALID`, `REJECTED_NOT_READY`), `latencySeconds`, the `innovation` (NED, only
+  the first `innovationSize` entries are valid), `normalisedInnovationSquared` and `updateApplied`. Copy it with
+  `copyFrom` to keep it.
+* `externalMeasurementUpdater` (`ExternalMeasurementUpdater`, a `fun interface`) is called for every accepted measurement
+  with the aligned innovation, the measurement, the historic state and the transform; it returns whether it corrected the
+  state. It is `null` by default: #59 and #60 will implement it and apply the correction in the filter.
+
+== Settings
+
+[cols="2,1,3",options="header"]
+|===
+|`ExternalMeasurementSettings`
+|Default
+|Reason
+
+|`queueCapacity`
+|32
+|A burst of RTT results (one per access point of a round) between two consumed samples.
+
+|`historyWindowSeconds`
+|2.0 s
+|Wi-Fi RTT latency can reach about 1 s, so 2 s leaves margin. A longer window weakens the approximation above.
+
+|`historyMinIntervalSeconds`
+|0.002 s
+|The period at 500 Hz: the history keeps at most one state per sample.
+
+|`maxFutureSeconds`
+|1.0 s
+|The clocks of the sources are not perfectly aligned; a measurement farther ahead is considered invalid.
+|===
+
+All values must be finite and positive. They are unvalidated orders of magnitude.
+
+== Limits
+
+* *No correction yet.* The updater hook is the contract for #59 and #60; nothing here changes the filter state.
+* *The alignment is an input* until #58, and the heading of the map is not observable from the inertial data.
+* *The history window is bounded by the ring capacity, not by the timestamp, below 500 Hz.* The ring has
+  `window / minInterval + 2` entries, and at 50 to 200 Hz only one state per sample is stored (a sample is stored only if
+  `historyMinIntervalSeconds` passed, and the period is longer), so the same ring covers about 5 s at 200 Hz and 20 s at
+  50 Hz instead of 2 s. A measurement older than the window but still inside the ring is therefore interpolated instead of
+  rejected as stale at those rates, and the approximation of the covariance weakens. The stale rejection is only exact at
+  500 Hz. The ignored test `fixes_latencyLargerThanTheDefaultWindow_areRejectedAsStaleAtEverySamplingRate` in
+  `ExternalMeasurementLatencyScenariosTest` records it with the correct behaviour.
+* *The current covariance* is used with a past innovation (see <<history>>).
+* *Simulation only.* The figures above come from simulated streams with the true attitude; with an estimated attitude the
+  position error that the inertial integration accumulates is larger (see xref:pose-estimators.adoc[Pose estimators]).
+* *Clock offsets.* A wrong conversion of the timestamp of the source is a bias of `v` times the error, exactly as the
+  latency was.
+
+[#adapter]
+== Example: adapter from a Wi-Fi library
+
+The library does not depend on a Wi-Fi library. The types of `irurueta-navigation-indoor` (`RangingReadingLocated2D` with a
+`WifiAccessPointLocated2D` source, `RangingReadingLocated3D` with a `WifiAccessPointLocated3D`) carry the distance, its
+standard deviation and the position (and covariance) of the access point, but *no timestamp*: the caller must supply
+it, with the base explained in <<time-base>>. The access point is identified by an integer of the caller's choice.
+
+[source,kotlin]
+----
+val estimator = LocalPoseEstimator(
+    context,
+    externalSettings = ExternalMeasurementSettings()
+)
+// Map of the building: floor plan taken from an image, y down, metres.
+estimator.mapFrame = MapFrame(yDown = true)
+
+// timestampNs: SystemClock.elapsedRealtimeNanos() at the time the round was taken
+// (for RTT, the result's own ranging time converted to that base; readings carry none).
+fun submit(
+    reading: RangingReadingLocated2D<WifiAccessPointLocated2D>,
+    timestampNs: Long,
+    apId: Int
+): Boolean {
+    val p = reading.position
+    val cov = reading.positionCovariance // 2x2 Matrix or null
+    val apCovariance = cov?.let {
+        doubleArrayOf(
+            it.getElementAt(0, 0), it.getElementAt(0, 1), 0.0,
+            it.getElementAt(1, 0), it.getElementAt(1, 1), 0.0,
+            0.0, 0.0, 0.0
+        )
+    }
+    return estimator.submitRange(
+        timestampNs = timestampNs,
+        rangeMeters = reading.distance,
+        rangeStandardDeviation = reading.distanceStandardDeviation ?: DEFAULT_RANGE_STD,
+        x = p.inhomX,
+        y = p.inhomY,
+        locatedPointCovariance = apCovariance,
+        sourceId = apId
+    )
+}
+
+// A position fix computed by the caller (for example from several ranges).
+fun submitFix(x: Double, y: Double, covariance: DoubleArray, timestampNs: Long): Boolean =
+    estimator.submitPositionFix(timestampNs, x, y, covariance)
+
+estimator.externalMeasurementListener = OnExternalMeasurementProcessedListener { r ->
+    // Sensor thread. r is reused: copy what is needed.
+    Log.d(TAG, "${r.status} latency=${r.latencySeconds} nis=${r.normalisedInnovationSquared}")
+}
+----
+
+`DEFAULT_RANGE_STD` is a value of the caller (for example the one reported by the RTT API). The 2D access point has no
+height, so it is submitted with `height = NaN` (the default) and is taken at floor level.
+
+== References
+
+* P. D. Groves, _Principles of GNSS, Inertial, and Multisensor Integrated Navigation Systems_, 2nd ed.: section 3.3.4
+  (Kalman filter measurement update), section 14.1.2 (error-state integration architecture) and section 17.3
+  (measurement latency and time synchronisation).
+* xref:pose-estimators.adoc[Pose estimators], xref:pose-error-state-filter.adoc[Pose error-state Kalman filter],
+  xref:uncertainty.adoc[Uncertainty of attitude and position], xref:conventions.adoc#map-frame[Conventions],
+  xref:simulation-tests.adoc#external-latency[Simulation tests].

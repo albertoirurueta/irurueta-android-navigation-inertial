@@ -41,6 +41,13 @@ import com.irurueta.android.navigation.inertial.processors.attitude.Complementar
 import com.irurueta.android.navigation.inertial.processors.attitude.KalmanAbsoluteAttitudeProcessor
 import com.irurueta.android.navigation.inertial.processors.distance.DistanceEstimate
 import com.irurueta.android.navigation.inertial.processors.distance.DistanceSettings
+import com.irurueta.android.navigation.inertial.processors.external.ExternalMeasurementSettings
+import com.irurueta.android.navigation.inertial.processors.external.ExternalMeasurementUpdater
+import com.irurueta.android.navigation.inertial.processors.external.MapAlignment
+import com.irurueta.android.navigation.inertial.processors.external.MapFrame
+import com.irurueta.android.navigation.inertial.processors.external.OnExternalMeasurementProcessedListener
+import com.irurueta.android.navigation.inertial.processors.external.PositionFixMeasurement
+import com.irurueta.android.navigation.inertial.processors.external.RangeMeasurement
 import com.irurueta.android.navigation.inertial.processors.pose.LocalPoseProcessor
 import com.irurueta.android.navigation.inertial.processors.pose.PoseFilterSettings
 import com.irurueta.android.navigation.inertial.processors.pose.TiltCorrectionPause
@@ -316,6 +323,11 @@ private val DEFAULT_STATIONARITY_DETECTOR_SETTINGS = StationarityDetectorSetting
  * path length between two marks (see [markDistanceStart], [markDistanceEnd] and [getDistance]),
  * or `null` (default) to not estimate them, with no cost per sample. It is passed to the pose
  * processor, which needs the drift filter ([poseFilterSettings]) for the variances.
+ * @property externalSettings settings of the queue and the history for measurements that do not come
+ * from the sensors (position fixes and ranges in a map frame, see [submitPositionFix] and
+ * [submitRange]), or `null` (default) for none, with no cost per sample. They are passed to the pose
+ * processor. A measurement is applied on the sensor thread at its own timestamp; see
+ * `external-measurements.adoc` of the documentation site.
  * @property poseAvailableListener listener notified when a new pose is available.
  * @property accuracyChangedListener listener notified when the accuracy of a sensor changes.
  * @throws IllegalArgumentException if [attitudeSource] is [AttitudeSource.COMPLEMENTARY] and
@@ -354,7 +366,8 @@ class LocalPoseEstimator(
         DEFAULT_STATIONARITY_DETECTOR_SETTINGS,
     @Volatile var poseAvailableListener: OnPoseAvailableListener? = null,
     @Volatile var accuracyChangedListener: OnAccuracyChangedListener? = null,
-    val distanceSettings: DistanceSettings? = null
+    val distanceSettings: DistanceSettings? = null,
+    val externalSettings: ExternalMeasurementSettings? = null
 ) {
     /**
      * Velocity of the device when the estimator starts, in the local navigation frame (NED) and
@@ -624,6 +637,62 @@ class LocalPoseEstimator(
     /** Stationarity detector settings given at construction. */
     private val configuredDetectorSettings: StationarityDetectorSettings =
         stationarityDetectorSettings
+
+    /**
+     * Map frame of the external measurements and of the map outputs ([getMapPosition],
+     * [getMapVelocity], [getMapHeading], [PositionFrame.MAP]). It is applied under the lock that
+     * guards the samples, so a change never interleaves with one.
+     */
+    @Volatile
+    var mapFrame: MapFrame = MapFrame()
+        set(value) {
+            synchronized(lock) {
+                field = value
+                poseProcessor.mapFrame = value
+            }
+        }
+
+    /**
+     * Pose of the start frame of the estimator in the map (see [MapAlignment]). Reading returns a
+     * copy; writing copies the given instance under the lock that guards the samples.
+     */
+    var mapAlignment: MapAlignment
+        get() = synchronized(lock) { MapAlignment().copyFrom(alignment) }
+        set(value) {
+            synchronized(lock) { alignment.copyFrom(value) }
+        }
+
+    /**
+     * Listener notified of every processed external measurement, accepted or rejected. It is
+     * called on the sensor thread, with a reused result, while samples are being processed.
+     */
+    @Volatile
+    var externalMeasurementListener: OnExternalMeasurementProcessedListener? = null
+
+    /**
+     * Updater offered every accepted external measurement with its aligned innovation. It is
+     * called on the sensor thread.
+     */
+    @Volatile
+    var externalMeasurementUpdater: ExternalMeasurementUpdater? = null
+
+    /** Alignment shared with the pose processor, guarded by [lock]. */
+    private val alignment = MapAlignment()
+
+    /** Forwards to [externalMeasurementListener], so that it can change after construction. */
+    private val externalListenerForwarder =
+        OnExternalMeasurementProcessedListener { externalMeasurementListener?.onProcessed(it) }
+
+    /** Forwards to [externalMeasurementUpdater], so that it can change after construction. */
+    private val externalUpdaterForwarder = ExternalMeasurementUpdater { innovation, m, state, t ->
+        externalMeasurementUpdater?.update(innovation, m, state, t) ?: false
+    }
+
+    /** Measurement reused by [submitPositionFix] on each submitting thread. */
+    private val fixScratch = ThreadLocal.withInitial { PositionFixMeasurement() }
+
+    /** Measurement reused by [submitRange] on each submitting thread. */
+    private val rangeScratch = ThreadLocal.withInitial { RangeMeasurement() }
 
     /**
      * Processor integrating the accelerometer with the attitude of the selected source and, when
@@ -940,6 +1009,157 @@ class LocalPoseEstimator(
     }
 
     /**
+     * Submits a position fix expressed in the map frame ([mapFrame], [mapAlignment]). It can be
+     * called from any thread: the fix is copied into a queue without taking the lock of the
+     * estimator, so it never waits for sample processing, and it is applied on the sensor thread
+     * right after the first sample not older than [timestampNs], compared with the state the
+     * device had at [timestampNs] (a result that arrives late does not bias the innovation).
+     *
+     * [timestampNs] must be in the clock of the samples, `SystemClock.elapsedRealtimeNanos` (also
+     * the base of Wi-Fi RTT ranging results: use their `rangingTimestampMillis` only after
+     * converting it to that base, for example by adding the offset between
+     * `SystemClock.elapsedRealtime()` and the timestamp base of the library that produced it, times
+     * 1,000,000). Replacing the pose processor (see [calibration]) discards queued measurements.
+     *
+     * @param timestampNs time of the fix in nanoseconds.
+     * @param x map x coordinate in meters.
+     * @param y map y coordinate in meters.
+     * @param covariance 3x3 row-major covariance in the map axes (m²), with positive diagonal; a 2D
+     * fix uses the upper-left 2x2 block.
+     * @param height height above the floor in meters, or `NaN` (default) for a 2D fix.
+     * @param sourceId caller defined identifier of the source of the fix.
+     * @return `true` if queued, `false` when there is no [externalSettings], no sample has been
+     * processed, the fix is not valid or its timestamp is too far in the future.
+     * @throws IllegalArgumentException if [covariance] has not 9 entries.
+     */
+    @JvmOverloads
+    fun submitPositionFix(
+        timestampNs: Long,
+        x: Double,
+        y: Double,
+        covariance: DoubleArray,
+        height: Double = Double.NaN,
+        sourceId: Int = 0
+    ): Boolean {
+        if (externalSettings == null) {
+            return false
+        }
+        val fix = fixScratch.get() ?: return false
+        fix.set(timestampNs, sourceId, x, y, height, covariance)
+        return poseProcessor.enqueue(fix)
+    }
+
+    /**
+     * Submits a position fix object. See the primitive overload.
+     *
+     * @param measurement fix to copy.
+     * @return `true` if queued.
+     */
+    fun submitPositionFix(measurement: PositionFixMeasurement): Boolean =
+        poseProcessor.enqueue(measurement)
+
+    /**
+     * Submits a range to a located point expressed in the map frame. Thread safety, clock and
+     * handling are those of [submitPositionFix].
+     *
+     * @param timestampNs time of the range in nanoseconds.
+     * @param rangeMeters measured distance in meters.
+     * @param rangeStandardDeviation standard deviation of the range in meters.
+     * @param x map x coordinate of the located point in meters.
+     * @param y map y coordinate of the located point in meters.
+     * @param height height above the floor of the located point, or `NaN` when unknown.
+     * @param locatedPointCovariance optional 3x3 row-major covariance of the located point in the
+     * map axes (m²); zeros (exact point) when `null`.
+     * @param sourceId caller defined identifier of the located point.
+     * @return `true` if queued.
+     * @throws IllegalArgumentException if [locatedPointCovariance] is not `null` and has not 9
+     * entries.
+     */
+    @JvmOverloads
+    fun submitRange(
+        timestampNs: Long,
+        rangeMeters: Double,
+        rangeStandardDeviation: Double,
+        x: Double,
+        y: Double,
+        height: Double = Double.NaN,
+        locatedPointCovariance: DoubleArray? = null,
+        sourceId: Int = 0
+    ): Boolean {
+        if (externalSettings == null) {
+            return false
+        }
+        val range = rangeScratch.get() ?: return false
+        range.set(
+            timestampNs, sourceId, rangeMeters, rangeStandardDeviation, x, y, height,
+            locatedPointCovariance
+        )
+        return poseProcessor.enqueue(range)
+    }
+
+    /**
+     * Submits a range object. See the primitive overload.
+     *
+     * @param measurement range to copy.
+     * @return `true` if queued.
+     */
+    fun submitRange(measurement: RangeMeasurement): Boolean = poseProcessor.enqueue(measurement)
+
+    /**
+     * Gets the current position of the device in the map frame `(x, y, height above the floor)`.
+     *
+     * @param result array of length 3.
+     * @throws IllegalArgumentException if the provided array does not have length 3.
+     */
+    @Throws(IllegalArgumentException::class)
+    fun getMapPosition(result: DoubleArray) {
+        synchronized(lock) { poseProcessor.getMapPosition(result) }
+    }
+
+    /**
+     * Gets the current velocity of the device in the map frame, in m/s.
+     *
+     * @param result array of length 3.
+     * @throws IllegalArgumentException if the provided array does not have length 3.
+     */
+    @Throws(IllegalArgumentException::class)
+    fun getMapVelocity(result: DoubleArray) {
+        synchronized(lock) { poseProcessor.getMapVelocity(result) }
+    }
+
+    /**
+     * Gets the heading of the device in the map frame, in radians.
+     *
+     * @return heading from the map x axis towards the map y axis.
+     * @see LocalPoseProcessor.getMapHeading
+     */
+    fun getMapHeading(): Double = synchronized(lock) { poseProcessor.getMapHeading() }
+
+    /**
+     * Number of external measurements dropped because the queue was full.
+     */
+    val externalDroppedCount: Long
+        get() = synchronized(lock) { poseProcessor.externalDroppedCount }
+
+    /**
+     * Number of external measurements older than the history window.
+     */
+    val externalStaleCount: Long
+        get() = synchronized(lock) { poseProcessor.externalStaleCount }
+
+    /**
+     * Number of external measurements rejected as not valid or not ready.
+     */
+    val externalInvalidCount: Long
+        get() = synchronized(lock) { poseProcessor.externalInvalidCount }
+
+    /**
+     * Number of external measurements accepted and offered to the updater.
+     */
+    val externalProcessedCount: Long
+        get() = synchronized(lock) { poseProcessor.externalProcessedCount }
+
+    /**
      * Stops this estimator. The last estimated pose remains available until the next [start].
      */
     fun stop() {
@@ -1221,8 +1441,14 @@ class LocalPoseEstimator(
             velocity,
             filterSettings = filterSettings,
             stationarityDetectorSettings = settings,
-            distanceSettings = distanceSettings
-        )
+            distanceSettings = distanceSettings,
+            externalSettings = externalSettings
+        ).also {
+            it.mapFrame = mapFrame
+            it.mapAlignment = alignment
+            it.externalMeasurementListener = externalListenerForwarder
+            it.externalMeasurementUpdater = externalUpdaterForwarder
+        }
     }
 
     /**

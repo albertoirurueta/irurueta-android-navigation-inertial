@@ -874,6 +874,18 @@ Known limits of the scenario:
 * The 20 synthetic fixes are few: their statistics have wide tolerances (the test uses bounds of the mean NEES at
   99.9%).
 
+[#external-latency]
+=== External measurements with latency
+
+`ExternalMeasurementLatencyScenariosTest` (package `simulation.scenarios`) feeds a `LocalPoseProcessor` with
+`WalkingWifiScenario.standard` at 50, 200 and 500 Hz, the true attitude and `ImuErrorModel.TYPICAL_PHONE`, and submits
+the fixes and the ranges at their delivery time (0.5 s late). It compares the innovation computed with the history of states
+with the naive one against the current state (fixes: -0.004 to -0.021 m against -0.616 to -0.633 m; ranges: 0.023 to
+0.199 m against 0.406 to 0.472 m), and covers a latency larger than the window and a measurement ahead of the clock. One
+test is `@Ignore`d because it records a known limit: below 500 Hz the window is bounded by the ring capacity and not by the
+timestamp. `ExternalMeasurementConcurrencyTest` checks the submission from several threads. See
+xref:external-measurements.adoc#time-base[External measurements].
+
 === Fixed known bugs of issue #14
 
 Two bugs were reproduced before being fixed, and their tests are now active:
