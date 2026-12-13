@@ -16,6 +16,7 @@
 
 package com.irurueta.android.navigation.inertial.processors.external
 
+import com.irurueta.algebra.Matrix
 import com.irurueta.android.navigation.inertial.simulation.MapFrame as FixtureMapFrame
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -173,6 +174,63 @@ class MapFrameTest {
                 frame.rotateCovarianceNedToMap(ned, alignment, back)
                 assertArray(cov, back)
             }
+        }
+    }
+
+    @Test
+    fun covariance_asMatrix_matchesTheArrayResultAndRotationMatrix() {
+        val values = doubleArrayOf(4.0, 0.5, 0.2, 0.5, 2.0, -0.3, 0.2, -0.3, 1.0)
+        val cov = Matrix(3, 3)
+        cov.fromArray(values, false)
+        for (yDown in listOf(false, true)) {
+            val frame = MapFrame(yDown)
+            for (yaw in YAWS) {
+                val alignment = MapAlignment().set(0.0, 0.0, 0.0, yaw)
+                val expected = DoubleArray(9)
+                frame.rotateCovarianceMapToNed(values, alignment, expected)
+                val ned = Matrix(3, 3)
+                frame.rotateCovarianceMapToNed(cov, alignment, ned)
+                assertArray(expected, ned.toArray(false))
+
+                // R Σ Rᵀ with R built from the images of the map axes
+                val rotation = Matrix(3, 3)
+                val column = DoubleArray(3)
+                for (j in 0 until 3) {
+                    frame.mapToLocalNedVector(
+                        if (j == 0) 1.0 else 0.0,
+                        if (j == 1) 1.0 else 0.0,
+                        if (j == 2) 1.0 else 0.0,
+                        alignment,
+                        column
+                    )
+                    for (i in 0 until 3) {
+                        rotation.setElementAt(i, j, column[i])
+                    }
+                }
+                val reference = rotation.multiplyAndReturnNew(cov)
+                    .multiplyAndReturnNew(rotation.transposeAndReturnNew())
+                assertArray(reference.toArray(false), ned.toArray(false))
+
+                val back = Matrix(3, 3)
+                frame.rotateCovarianceNedToMap(ned, alignment, back)
+                assertArray(values, back.toArray(false))
+
+                // in place
+                frame.rotateCovarianceNedToMap(ned, alignment, ned)
+                assertArray(values, ned.toArray(false))
+            }
+        }
+    }
+
+    @Test
+    fun covariance_asMatrixOfWrongSize_throws() {
+        val frame = MapFrame()
+        val alignment = MapAlignment()
+        assertThrows(IllegalArgumentException::class.java) {
+            frame.rotateCovarianceMapToNed(Matrix(2, 2), alignment, Matrix(3, 3))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            frame.rotateCovarianceNedToMap(Matrix(3, 3), alignment, Matrix(3, 4))
         }
     }
 

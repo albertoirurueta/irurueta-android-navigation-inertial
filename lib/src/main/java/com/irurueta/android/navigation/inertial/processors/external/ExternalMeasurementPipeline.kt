@@ -16,6 +16,7 @@
 
 package com.irurueta.android.navigation.inertial.processors.external
 
+import com.irurueta.algebra.Matrix
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 import kotlin.math.sqrt
@@ -175,9 +176,9 @@ internal class ExternalMeasurementPipeline(val settings: ExternalMeasurementSett
     private val point = DoubleArray(COMPONENTS)
 
     /**
-     * Scratch 3x3 covariance (row-major, m²) of the measurement, in NED.
+     * Scratch 3x3 covariance (m²) of the measurement, in NED.
      */
-    private val measurementCovariance = DoubleArray(COV_SIZE)
+    private val measurementCovariance = Matrix(COMPONENTS, COMPONENTS)
 
     /**
      * Scratch 3x3 position covariance (row-major, m²) of the filter state, in NED.
@@ -529,7 +530,7 @@ internal class ExternalMeasurementPipeline(val settings: ExternalMeasurementSett
                 for (j in 0 until COMPONENTS) {
                     s += direction[i] * direction[j] *
                             (stateCovariance[i * COMPONENTS + j] +
-                                    measurementCovariance[i * COMPONENTS + j])
+                                    measurementCovariance.getElementAt(i, j))
                 }
             }
             val innovation = result.innovation[0]
@@ -538,7 +539,7 @@ internal class ExternalMeasurementPipeline(val settings: ExternalMeasurementSett
         for (i in 0 until size) {
             for (j in 0 until size) {
                 innovationCovariance[i * size + j] =
-                    stateCovariance[i * COMPONENTS + j] + measurementCovariance[i * COMPONENTS + j]
+                    stateCovariance[i * COMPONENTS + j] + measurementCovariance.getElementAt(i, j)
             }
         }
         val s = innovationCovariance
@@ -597,7 +598,7 @@ internal class ExternalMeasurementPipeline(val settings: ExternalMeasurementSett
                 point
             )
             for (row in 0 until COMPONENTS) {
-                transform.rotation[row * COMPONENTS + column] = point[row]
+                transform.rotation.setElementAt(row, column, point[row])
             }
         }
     }

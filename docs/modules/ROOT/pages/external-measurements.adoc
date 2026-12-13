@@ -60,9 +60,25 @@ The adapter is code of the caller: the library does not depend on any Wi-Fi libr
   east). It is data only: nothing in the conversions depends on it, and producing NED or ECEF frames from it is part of
   #58. It does provide `trueNorthYawRad`, the yaw that an alignment has when the start frame is aligned with true north.
 
-`MapFrame` converts without allocation, writing into a caller array, positions, direction vectors, velocities (rotation
-only) and 3x3 covariances (stem:[R \Sigma R^T]) between the map and the local NED frame, and the heading of the device.
-The conversions combine the frame with the alignment below, and they are exact round trips.
+`MapFrame` converts without allocation, writing into a caller array, positions, direction vectors and velocities (rotation
+only) between the map and the local NED frame, and the heading of the device. It also rotates 3x3 covariances
+(stem:[R \Sigma R^T]), given as `Matrix` instances of `irurueta-algebra` or as row-major arrays. The conversions combine
+the frame with the alignment below, and they are exact round trips.
+
+.Types used for covariances and for the frame transform
+* *Covariances of the measurements are `Matrix` instances* (`PositionFixMeasurement.covariance`,
+  `RangeMeasurement.pointCovariance`, the arguments of `submitPositionFix` and `submitRange`). It is the type in which the
+  estimators and the located access points of the irurueta libraries give a covariance, so it is passed on without a
+  conversion, and a 2x2 horizontal covariance is accepted as it is (the rest of the 3x3 matrix is set to zero). Each
+  measurement owns one preallocated 3x3 matrix and copies into it, so nothing is allocated per measurement. The
+  measurement objects also accept a row-major array of 9 entries.
+* *The transform given to an updater (`ExternalFrameTransform`) holds a `Matrix` and not a `Rotation3D` or a
+  `CoordinateTransformation`*, because with an image map (`yDown`) the map axes are left-handed: the matrix is
+  orthonormal with determinant -1, which those types reject, and `CoordinateTransformation` needs frame types that do
+  not include a map.
+* *The scratch covariances inside the pipeline and the filter stay as row-major arrays*, like the covariance of
+  `PoseErrorStateKalmanFilter` they are read from: they are internal, they are used every sample, and the closed-form
+  inverses index them directly.
 
 [#alignment]
 == The alignment
@@ -324,27 +340,21 @@ fun submit(
     apId: Int
 ): Boolean {
     val p = reading.position
-    val cov = reading.positionCovariance // 2x2 Matrix or null
-    val apCovariance = cov?.let {
-        doubleArrayOf(
-            it.getElementAt(0, 0), it.getElementAt(0, 1), 0.0,
-            it.getElementAt(1, 0), it.getElementAt(1, 1), 0.0,
-            0.0, 0.0, 0.0
-        )
-    }
     return estimator.submitRange(
         timestampNs = timestampNs,
         rangeMeters = reading.distance,
         rangeStandardDeviation = reading.distanceStandardDeviation ?: DEFAULT_RANGE_STD,
         x = p.inhomX,
         y = p.inhomY,
-        locatedPointCovariance = apCovariance,
+        // 2x2 Matrix or null: taken as it is, the rest of the 3x3 covariance is zero
+        locatedPointCovariance = reading.positionCovariance,
         sourceId = apId
     )
 }
 
 // A position fix computed by the caller (for example from several ranges).
-fun submitFix(x: Double, y: Double, covariance: DoubleArray, timestampNs: Long): Boolean =
+// covariance: the 2x2 or 3x3 Matrix that the position estimator gives.
+fun submitFix(x: Double, y: Double, covariance: Matrix, timestampNs: Long): Boolean =
     estimator.submitPositionFix(timestampNs, x, y, covariance)
 
 estimator.externalMeasurementListener = OnExternalMeasurementProcessedListener { r ->

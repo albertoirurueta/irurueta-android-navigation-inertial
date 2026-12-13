@@ -16,26 +16,45 @@
 
 package com.irurueta.android.navigation.inertial.processors.external
 
+import com.irurueta.algebra.Matrix
+
 /**
- * Minimal reusable rigid transform from the local NED frame to the map frame:
- * `p_map = rotation · p_ned + translation`.
+ * Reusable transform from the map frame to the local NED frame of the filter:
+ * `p_ned = rotation · p_map + translation`, with `p_map = (x, y, height)`. A covariance is taken
+ * from the map to NED with `rotation · Σ · rotationᵀ`.
  *
- * @property rotation row-major 3x3 rotation matrix, 9 entries. Identity by default.
- * @property translation translation, 3 entries, in meters. Zero by default.
+ * [rotation] is a 3x3 [Matrix] of irurueta-algebra and not a `Rotation3D` of irurueta-geometry
+ * or a `CoordinateTransformation` of irurueta-navigation, because it is not always a rotation:
+ * with the image convention of the map ([MapFrame.yDown]) the map axes are left-handed and the
+ * matrix is orthonormal with determinant -1 (a rotation followed by a reflection), which both
+ * types reject (`Rotation3D.isValidRotationMatrix`); `CoordinateTransformation` also needs a
+ * source and a destination `FrameType`, and there is none for a map. With a right-handed map the
+ * matrix is a proper rotation and can be given to those types.
+ *
+ * @property rotation 3x3 orthonormal matrix whose columns are the map axes expressed in NED.
+ * Identity by default. Do not resize it.
+ * @property translation position of the map origin in NED, 3 entries, in meters. Zero by default.
  */
 class ExternalFrameTransform {
 
-    val rotation: DoubleArray = doubleArrayOf(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
+    val rotation: Matrix = Matrix.identity(ROWS, ROWS)
 
-    val translation: DoubleArray = DoubleArray(3)
+    val translation: DoubleArray = DoubleArray(ROWS)
 
     /**
-     * Copies all the values of another transform into this one.
+     * Copies another transform into this one, without allocating.
      *
-     * @param other transform to copy from.
+     * @param other transform to copy.
      */
     fun copyFrom(other: ExternalFrameTransform) {
-        other.rotation.copyInto(rotation)
+        rotation.copyFrom(other.rotation)
         other.translation.copyInto(translation)
+    }
+
+    private companion object {
+        /**
+         * Number of rows and columns of the matrix, and of components of the translation.
+         */
+        const val ROWS = 3
     }
 }

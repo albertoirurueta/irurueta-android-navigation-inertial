@@ -16,23 +16,26 @@
 
 package com.irurueta.android.navigation.inertial.processors.external
 
+import com.irurueta.algebra.Matrix
+
 /**
  * Position fix of the device in the map frame, with its uncertainty, obtained from an external
  * source (for example a Wi-Fi RTT multilateration).
  *
  * The position is expressed by [x] and [y] (map axes) in meters and, for a 3D fix, by
  * [height] in meters. A 2D fix has [height] equal to `NaN` and uses only the upper-left 2x2
- * block of [covariance]. The covariance is stored row-major in a preallocated array of 9
- * entries, in m². The class is mutable and reusable: nothing is allocated by [set] or
- * [copyFrom].
+ * block of [covariance]. The covariance is a preallocated 3x3 [Matrix] of irurueta-algebra, in
+ * m², which is the type the position estimators of the irurueta libraries give, so it can be
+ * passed on without conversion. The class is mutable and reusable: nothing is allocated by [set]
+ * or [copyFrom].
  *
  * @property timestampNs time of the fix, in nanoseconds, on the clock of the inertial sensors.
  * @property sourceId identifier of the source that produced the fix.
  * @property x first map-axis coordinate, in meters.
  * @property y second map-axis coordinate, in meters.
  * @property height height in meters, `NaN` for a 2D fix.
- * @property covariance row-major 3x3 covariance, in m². Do not replace its entries with a
- * differently sized array; use [set] or write to its entries.
+ * @property covariance 3x3 covariance in the map axes `(x, y, height)`, in m². Use [set] or
+ * write to its elements; do not resize it.
  */
 class PositionFixMeasurement : ExternalMeasurement {
 
@@ -51,7 +54,7 @@ class PositionFixMeasurement : ExternalMeasurement {
     var height: Double = Double.NaN
         private set
 
-    val covariance: DoubleArray = DoubleArray(CovarianceChecks.SIZE)
+    val covariance: Matrix = Matrix(CovarianceChecks.ROWS, CovarianceChecks.ROWS)
 
     /**
      * True when the fix has no height, that is, when [height] is `NaN`.
@@ -67,9 +70,9 @@ class PositionFixMeasurement : ExternalMeasurement {
      * @param x first map-axis coordinate, in meters.
      * @param y second map-axis coordinate, in meters.
      * @param height height in meters, `NaN` for a 2D fix.
-     * @param covariance row-major 3x3 covariance with 9 entries, copied into [covariance]; null
-     * leaves the current covariance unchanged.
-     * @throws IllegalArgumentException if [covariance] is not null and does not have 9 entries.
+     * @param covariance 3x3 covariance, or 2x2 horizontal covariance (the rest is then set to
+     * zero), copied into [covariance]; null leaves the current covariance unchanged.
+     * @throws IllegalArgumentException if [covariance] is not null and is neither 2x2 nor 3x3.
      */
     fun set(
         timestampNs: Long,
@@ -77,19 +80,39 @@ class PositionFixMeasurement : ExternalMeasurement {
         x: Double,
         y: Double,
         height: Double = Double.NaN,
-        covariance: DoubleArray? = null
+        covariance: Matrix? = null
     ) {
         if (covariance != null) {
-            require(covariance.size == CovarianceChecks.SIZE) {
-                "covariance must have ${CovarianceChecks.SIZE} entries"
-            }
-            covariance.copyInto(this.covariance)
+            CovarianceChecks.copy(covariance, this.covariance)
         }
         this.timestampNs = timestampNs
         this.sourceId = sourceId
         this.x = x
         this.y = y
         this.height = height
+    }
+
+    /**
+     * Sets all the values of the fix, with the covariance given as an array.
+     *
+     * @param timestampNs time of the fix, in nanoseconds.
+     * @param sourceId identifier of the source.
+     * @param x first map-axis coordinate, in meters.
+     * @param y second map-axis coordinate, in meters.
+     * @param height height in meters, `NaN` for a 2D fix.
+     * @param covariance row-major 3x3 covariance with 9 entries, copied into [covariance].
+     * @throws IllegalArgumentException if [covariance] does not have 9 entries.
+     */
+    fun set(
+        timestampNs: Long,
+        sourceId: Int,
+        x: Double,
+        y: Double,
+        height: Double,
+        covariance: DoubleArray
+    ) {
+        CovarianceChecks.copy(covariance, this.covariance)
+        set(timestampNs, sourceId, x, y, height)
     }
 
     /**
@@ -103,7 +126,7 @@ class PositionFixMeasurement : ExternalMeasurement {
         x = other.x
         y = other.y
         height = other.height
-        other.covariance.copyInto(covariance)
+        covariance.copyFrom(other.covariance)
     }
 
     /**

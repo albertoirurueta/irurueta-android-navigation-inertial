@@ -16,6 +16,7 @@
 
 package com.irurueta.android.navigation.inertial.processors.external
 
+import com.irurueta.algebra.Matrix
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -31,7 +32,7 @@ class RangeMeasurementTest {
         assertEquals(0L, m.timestampNs)
         assertEquals(0, m.sourceId)
         assertTrue(m.is2D)
-        assertArrayEquals(DoubleArray(9), m.pointCovariance, 0.0)
+        assertArrayEquals(DoubleArray(9), m.pointCovariance.toArray(false), 0.0)
         assertFalse(m.isValid())
     }
 
@@ -54,13 +55,36 @@ class RangeMeasurementTest {
         val m = RangeMeasurement()
         m.set(1L, 1, 1.0, 0.1, 0.0, 0.0, 0.0, doubleArrayOf(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0))
         m.set(2L, 1, 1.0, 0.1, 0.0, 0.0)
-        assertArrayEquals(DoubleArray(9), m.pointCovariance, 0.0)
+        assertArrayEquals(DoubleArray(9), m.pointCovariance.toArray(false), 0.0)
     }
 
     @Test
     fun set_withWrongCovarianceSize_throws() {
         assertThrows(IllegalArgumentException::class.java) {
-            RangeMeasurement().set(1L, 1, 1.0, 0.1, 0.0, 0.0, pointCovariance = DoubleArray(3))
+            RangeMeasurement().set(1L, 1, 1.0, 0.1, 0.0, 0.0, Double.NaN, DoubleArray(3))
+        }
+    }
+
+    @Test
+    fun set_withMatrixCovariance_copiesIt() {
+        val covariance = Matrix(3, 3)
+        covariance.fromArray(doubleArrayOf(1.0, 0.1, 0.0, 0.1, 2.0, 0.0, 0.0, 0.0, 3.0), false)
+        val horizontal = Matrix(2, 2)
+        horizontal.fromArray(doubleArrayOf(1.0, 0.1, 0.1, 2.0), false)
+        val m = RangeMeasurement()
+
+        m.set(1L, 1, 1.0, 0.1, 0.0, 0.0, 0.0, covariance)
+        assertEquals(covariance, m.pointCovariance)
+        assertTrue(m.isValid())
+
+        m.set(1L, 1, 1.0, 0.1, 0.0, 0.0, pointCovariance = horizontal)
+        assertArrayEquals(
+            doubleArrayOf(1.0, 0.1, 0.0, 0.1, 2.0, 0.0, 0.0, 0.0, 0.0),
+            m.pointCovariance.toArray(false),
+            0.0
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            m.set(1L, 1, 1.0, 0.1, 0.0, 0.0, pointCovariance = Matrix(4, 4))
         }
     }
 
@@ -75,7 +99,9 @@ class RangeMeasurementTest {
         assertEquals(3.5, b.rangeMeters, 0.0)
         assertEquals(0.2, b.rangeStandardDeviation, 0.0)
         assertEquals(3.0, b.height, 0.0)
-        assertArrayEquals(a.pointCovariance, b.pointCovariance, 0.0)
+        assertArrayEquals(
+            a.pointCovariance.toArray(false), b.pointCovariance.toArray(false), 0.0
+        )
     }
 
     @Test

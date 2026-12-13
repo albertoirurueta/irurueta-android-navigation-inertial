@@ -104,10 +104,18 @@ class ExternalMeasurementResultTest {
         assertArrayEquals(s.velocity, c.velocity, 0.0)
 
         val t = ExternalFrameTransform()
-        assertArrayEquals(doubleArrayOf(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0), t.rotation, 0.0)
+        assertArrayEquals(
+            doubleArrayOf(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0),
+            t.rotation.toArray(false),
+            0.0
+        )
         t.translation[0] = 5.0
+        t.rotation.setElementAt(0, 1, 0.5)
         val u = ExternalFrameTransform()
+        val storage = u.rotation
         u.copyFrom(t)
         assertArrayEquals(t.translation, u.translation, 0.0)
+        assertSame(storage, u.rotation)
+        assertEquals(t.rotation, u.rotation)
     }
 }

@@ -16,6 +16,9 @@
 
 package com.irurueta.android.navigation.inertial.processors.external
 
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertSame
+import com.irurueta.algebra.Matrix
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -31,7 +34,8 @@ class PositionFixMeasurementTest {
         assertEquals(0L, m.timestampNs)
         assertEquals(0, m.sourceId)
         assertTrue(m.is2D)
-        assertEquals(9, m.covariance.size)
+        assertEquals(3, m.covariance.rows)
+        assertEquals(3, m.covariance.columns)
         assertFalse(m.isValid())
     }
 
@@ -45,16 +49,59 @@ class PositionFixMeasurementTest {
         assertEquals(2.0, m.y, 0.0)
         assertEquals(3.0, m.height, 0.0)
         assertFalse(m.is2D)
-        assertArrayEquals(identity(4.0), m.covariance, 0.0)
+        assertArrayEquals(identity(4.0), m.covariance.toArray(false), 0.0)
         assertTrue(m.isValid())
+    }
+
+    @Test
+    fun set_withMatrixCovariance_copiesItWithoutKeepingTheInstance() {
+        val covariance = Matrix(3, 3)
+        covariance.fromArray(doubleArrayOf(4.0, 0.5, 0.2, 0.5, 2.0, -0.3, 0.2, -0.3, 1.0), false)
+        val m = PositionFixMeasurement()
+        val storage = m.covariance
+        m.set(10L, 3, 1.0, 2.0, 3.0, covariance)
+
+        assertSame(storage, m.covariance)
+        assertNotSame(covariance, m.covariance)
+        assertEquals(0.5, m.covariance.getElementAt(0, 1), 0.0)
+        assertEquals(-0.3, m.covariance.getElementAt(1, 2), 0.0)
+        assertEquals(covariance, m.covariance)
+        assertTrue(m.isValid())
+    }
+
+    @Test
+    fun set_withHorizontalMatrixCovariance_fillsTheUpperLeftBlock() {
+        val horizontal = Matrix(2, 2)
+        horizontal.fromArray(doubleArrayOf(4.0, 0.5, 0.5, 2.0), false)
+        val m = PositionFixMeasurement()
+        m.set(1L, 1, 0.0, 0.0, 0.0, identity(9.0))
+        m.set(2L, 1, 1.0, 2.0, covariance = horizontal)
+
+        assertArrayEquals(
+            doubleArrayOf(4.0, 0.5, 0.0, 0.5, 2.0, 0.0, 0.0, 0.0, 0.0),
+            m.covariance.toArray(false),
+            0.0
+        )
+        assertTrue(m.is2D)
+        assertTrue(m.isValid())
+    }
+
+    @Test
+    fun set_withMatrixOfWrongSize_throws() {
+        assertThrows(IllegalArgumentException::class.java) {
+            PositionFixMeasurement().set(1L, 1, 0.0, 0.0, covariance = Matrix(4, 4))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            PositionFixMeasurement().set(1L, 1, 0.0, 0.0, covariance = Matrix(3, 2))
+        }
     }
 
     @Test
     fun set_withoutCovarianceKeepsPrevious() {
         val m = PositionFixMeasurement()
-        m.set(1L, 1, 0.0, 0.0, covariance = identity(2.0))
+        m.set(1L, 1, 0.0, 0.0, Double.NaN, identity(2.0))
         m.set(2L, 1, 5.0, 6.0)
-        assertArrayEquals(identity(2.0), m.covariance, 0.0)
+        assertArrayEquals(identity(2.0), m.covariance.toArray(false), 0.0)
         assertTrue(m.is2D)
         assertTrue(m.isValid())
     }
@@ -62,7 +109,7 @@ class PositionFixMeasurementTest {
     @Test
     fun set_withWrongCovarianceSize_throws() {
         assertThrows(IllegalArgumentException::class.java) {
-            PositionFixMeasurement().set(1L, 1, 0.0, 0.0, covariance = DoubleArray(4))
+            PositionFixMeasurement().set(1L, 1, 0.0, 0.0, Double.NaN, DoubleArray(4))
         }
     }
 
@@ -77,7 +124,7 @@ class PositionFixMeasurementTest {
         assertEquals(1.0, b.x, 0.0)
         assertEquals(2.0, b.y, 0.0)
         assertEquals(3.0, b.height, 0.0)
-        assertArrayEquals(a.covariance, b.covariance, 0.0)
+        assertArrayEquals(a.covariance.toArray(false), b.covariance.toArray(false), 0.0)
     }
 
     @Test

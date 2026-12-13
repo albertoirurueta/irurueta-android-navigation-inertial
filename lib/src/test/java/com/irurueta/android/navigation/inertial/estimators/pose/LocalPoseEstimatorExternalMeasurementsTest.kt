@@ -16,6 +16,7 @@
 
 package com.irurueta.android.navigation.inertial.estimators.pose
 
+import com.irurueta.algebra.Matrix
 import android.content.Context
 import com.irurueta.android.navigation.inertial.collectors.AttitudeAccelerometerAndGyroscopeSyncedSensorCollector
 import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorMeasurement
@@ -396,6 +397,6 @@ class LocalPoseEstimatorExternalMeasurementsTest {
 
         const val INTERVAL_NANOS = 20_000_000L
 
-        val COVARIANCE = doubleArrayOf(0.01, 0.0, 0.0, 0.0, 0.01, 0.0, 0.0, 0.0, 0.01)
+        val COVARIANCE: Matrix = Matrix.identity(3, 3).apply { multiplyByScalar(0.01) }
     }
 }

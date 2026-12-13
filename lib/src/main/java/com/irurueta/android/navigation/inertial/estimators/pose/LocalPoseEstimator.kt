@@ -19,6 +19,7 @@ package com.irurueta.android.navigation.inertial.estimators.pose
 import android.content.Context
 import android.location.Location
 import android.os.SystemClock
+import com.irurueta.algebra.Matrix
 import com.irurueta.android.navigation.inertial.calibration.CalibrationResult
 import com.irurueta.android.navigation.inertial.calibration.noise.SensorNoiseProfile
 import com.irurueta.android.navigation.inertial.collectors.AccelerometerAndGyroscopeSyncedSensorCollector
@@ -1019,25 +1020,26 @@ class LocalPoseEstimator(
      * the base of Wi-Fi RTT ranging results: use their `rangingTimestampMillis` only after
      * converting it to that base, for example by adding the offset between
      * `SystemClock.elapsedRealtime()` and the timestamp base of the library that produced it, times
-     * 1,000,000). Replacing the pose processor (see [calibration]) discards queued measurements.
+     * 1,000,000). Replacing the pose processor (see [calibration]) keeps queued measurements.
      *
      * @param timestampNs time of the fix in nanoseconds.
      * @param x map x coordinate in meters.
      * @param y map y coordinate in meters.
-     * @param covariance 3x3 row-major covariance in the map axes (m²), with positive diagonal; a 2D
-     * fix uses the upper-left 2x2 block.
+     * @param covariance covariance in the map axes (m²) with positive diagonal, as a 3x3 matrix or
+     * as the 2x2 horizontal matrix that a two-dimensional position estimator gives; a 2D fix uses
+     * the upper-left 2x2 block. It is copied.
      * @param height height above the floor in meters, or `NaN` (default) for a 2D fix.
      * @param sourceId caller defined identifier of the source of the fix.
      * @return `true` if queued, `false` when there is no [externalSettings], no sample has been
      * processed, the fix is not valid or its timestamp is too far in the future.
-     * @throws IllegalArgumentException if [covariance] has not 9 entries.
+     * @throws IllegalArgumentException if [covariance] is neither 2x2 nor 3x3.
      */
     @JvmOverloads
     fun submitPositionFix(
         timestampNs: Long,
         x: Double,
         y: Double,
-        covariance: DoubleArray,
+        covariance: Matrix,
         height: Double = Double.NaN,
         sourceId: Int = 0
     ): Boolean {
@@ -1068,12 +1070,12 @@ class LocalPoseEstimator(
      * @param x map x coordinate of the located point in meters.
      * @param y map y coordinate of the located point in meters.
      * @param height height above the floor of the located point, or `NaN` when unknown.
-     * @param locatedPointCovariance optional 3x3 row-major covariance of the located point in the
-     * map axes (m²); zeros (exact point) when `null`.
+     * @param locatedPointCovariance optional covariance of the located point in the map axes (m²),
+     * as a 3x3 or a 2x2 (horizontal) matrix; zeros (exact point) when `null`. It is copied.
      * @param sourceId caller defined identifier of the located point.
      * @return `true` if queued.
-     * @throws IllegalArgumentException if [locatedPointCovariance] is not `null` and has not 9
-     * entries.
+     * @throws IllegalArgumentException if [locatedPointCovariance] is not `null` and is neither
+     * 2x2 nor 3x3.
      */
     @JvmOverloads
     fun submitRange(
@@ -1083,7 +1085,7 @@ class LocalPoseEstimator(
         x: Double,
         y: Double,
         height: Double = Double.NaN,
-        locatedPointCovariance: DoubleArray? = null,
+        locatedPointCovariance: Matrix? = null,
         sourceId: Int = 0
     ): Boolean {
         if (externalSettings == null) {

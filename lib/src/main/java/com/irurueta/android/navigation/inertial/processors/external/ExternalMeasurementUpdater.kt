@@ -31,7 +31,7 @@ fun interface ExternalMeasurementUpdater {
      * entries that apply to the measurement kind are valid. Do not keep the reference.
      * @param measurement the measurement, a [PositionFixMeasurement] or a [RangeMeasurement].
      * @param state state snapshot at the measurement time.
-     * @param transform transform from the NED frame to the map frame.
+     * @param transform transform from the map frame to the NED frame.
      * @return true if the updater corrected the state, false otherwise. When it is true the
      * processor adds the change of its nominal position and velocity to every state of the
      * history, so that the next measurement (for example another range of the same epoch) is

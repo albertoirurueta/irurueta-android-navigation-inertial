@@ -16,15 +16,17 @@
 
 package com.irurueta.android.navigation.inertial.processors.external
 
+import com.irurueta.algebra.Matrix
+
 /**
  * Distance from the device to a located point (for example a Wi-Fi RTT access point) whose
  * position in the map frame is known.
  *
  * The located point is given by [x] and [y] (map axes) and optionally [height], in meters;
  * [height] equal to `NaN` means that the point is considered in 2D. The position of the point
- * may itself be uncertain, described by [pointCovariance] (row-major 3x3, in m², zeros when the
- * position is exact, the upper-left 2x2 block is used in 2D). The class is mutable and
- * reusable: nothing is allocated by [set] or [copyFrom].
+ * may itself be uncertain, described by [pointCovariance] (a 3x3 [Matrix] of irurueta-algebra in
+ * the map axes, in m², zeros when the position is exact; the upper-left 2x2 block is used in
+ * 2D). The class is mutable and reusable: nothing is allocated by [set] or [copyFrom].
  *
  * @property timestampNs time of the range, in nanoseconds, on the clock of the inertial
  * sensors.
@@ -34,7 +36,8 @@ package com.irurueta.android.navigation.inertial.processors.external
  * @property x first map-axis coordinate of the located point, in meters.
  * @property y second map-axis coordinate of the located point, in meters.
  * @property height height of the located point in meters, `NaN` for 2D.
- * @property pointCovariance row-major 3x3 covariance of the located point position, in m².
+ * @property pointCovariance 3x3 covariance of the located point position in the map axes
+ * `(x, y, height)`, in m². Use [set] or write to its elements; do not resize it.
  */
 class RangeMeasurement : ExternalMeasurement {
 
@@ -59,7 +62,7 @@ class RangeMeasurement : ExternalMeasurement {
     var height: Double = Double.NaN
         private set
 
-    val pointCovariance: DoubleArray = DoubleArray(CovarianceChecks.SIZE)
+    val pointCovariance: Matrix = Matrix(CovarianceChecks.ROWS, CovarianceChecks.ROWS)
 
     /**
      * True when the located point has no height, that is, when [height] is `NaN`.
@@ -77,10 +80,11 @@ class RangeMeasurement : ExternalMeasurement {
      * @param x first map-axis coordinate of the located point, in meters.
      * @param y second map-axis coordinate of the located point, in meters.
      * @param height height of the located point in meters, `NaN` for 2D.
-     * @param pointCovariance row-major 3x3 covariance with 9 entries copied into
-     * [pointCovariance]; null means that the position of the point is exact (zeros).
-     * @throws IllegalArgumentException if [pointCovariance] is not null and does not have 9
-     * entries.
+     * @param pointCovariance 3x3 covariance, or 2x2 horizontal covariance (the rest is then set
+     * to zero), copied into [pointCovariance]; null means that the position of the point is exact
+     * (zeros).
+     * @throws IllegalArgumentException if [pointCovariance] is not null and is neither 2x2 nor
+     * 3x3.
      */
     fun set(
         timestampNs: Long,
@@ -90,15 +94,12 @@ class RangeMeasurement : ExternalMeasurement {
         x: Double,
         y: Double,
         height: Double = Double.NaN,
-        pointCovariance: DoubleArray? = null
+        pointCovariance: Matrix? = null
     ) {
         if (pointCovariance != null) {
-            require(pointCovariance.size == CovarianceChecks.SIZE) {
-                "pointCovariance must have ${CovarianceChecks.SIZE} entries"
-            }
-            pointCovariance.copyInto(this.pointCovariance)
+            CovarianceChecks.copy(pointCovariance, this.pointCovariance)
         } else {
-            this.pointCovariance.fill(0.0)
+            this.pointCovariance.initialize(0.0)
         }
         this.timestampNs = timestampNs
         this.sourceId = sourceId
@@ -107,6 +108,38 @@ class RangeMeasurement : ExternalMeasurement {
         this.x = x
         this.y = y
         this.height = height
+    }
+
+    /**
+     * Sets all the values of the range, with the covariance of the located point given as an
+     * array.
+     *
+     * @param timestampNs time of the range, in nanoseconds.
+     * @param sourceId identifier of the located point.
+     * @param rangeMeters measured distance, in meters.
+     * @param rangeStandardDeviation standard deviation of the distance, in meters.
+     * @param x first map-axis coordinate of the located point, in meters.
+     * @param y second map-axis coordinate of the located point, in meters.
+     * @param height height of the located point in meters, `NaN` for 2D.
+     * @param pointCovariance row-major 3x3 covariance with 9 entries, copied into
+     * [pointCovariance].
+     * @throws IllegalArgumentException if [pointCovariance] does not have 9 entries.
+     */
+    fun set(
+        timestampNs: Long,
+        sourceId: Int,
+        rangeMeters: Double,
+        rangeStandardDeviation: Double,
+        x: Double,
+        y: Double,
+        height: Double,
+        pointCovariance: DoubleArray
+    ) {
+        require(pointCovariance.size == CovarianceChecks.SIZE) {
+            "pointCovariance must have ${CovarianceChecks.SIZE} entries"
+        }
+        set(timestampNs, sourceId, rangeMeters, rangeStandardDeviation, x, y, height)
+        CovarianceChecks.copy(pointCovariance, this.pointCovariance)
     }
 
     /**
@@ -122,7 +155,7 @@ class RangeMeasurement : ExternalMeasurement {
         x = other.x
         y = other.y
         height = other.height
-        other.pointCovariance.copyInto(pointCovariance)
+        pointCovariance.copyFrom(other.pointCovariance)
     }
 
     /**

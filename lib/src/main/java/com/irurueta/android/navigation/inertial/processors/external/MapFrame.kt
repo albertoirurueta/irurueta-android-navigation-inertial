@@ -16,6 +16,7 @@
 
 package com.irurueta.android.navigation.inertial.processors.external
 
+import com.irurueta.algebra.Matrix
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
@@ -235,7 +236,41 @@ class MapFrame(
     ) = localNedToMapVector(vn, ve, vd, alignment, result)
 
     /**
-     * Rotates a 3x3 covariance from the map frame to the local NED frame: `R Σ Rᵀ`.
+     * Rotates a 3x3 covariance from the map frame to the local NED frame: `R Σ Rᵀ`. Does not
+     * allocate.
+     *
+     * @param covariance 3x3 covariance in `(x, y, height)`.
+     * @param alignment pose of the start frame in the map; only its yaw is used.
+     * @param result 3x3 matrix that receives the covariance in `(n, e, d)`. It may be the same
+     * instance as [covariance].
+     * @throws IllegalArgumentException if [covariance] or [result] is not 3x3.
+     */
+    fun rotateCovarianceMapToNed(covariance: Matrix, alignment: MapAlignment, result: Matrix) {
+        val c = cos(alignment.yawRad)
+        val sn = sin(alignment.yawRad)
+        rotateCovariance(covariance, result, c, ySign * sn, sn, -ySign * c)
+    }
+
+    /**
+     * Rotates a 3x3 covariance from the local NED frame to the map frame: `Rᵀ Σ R`. Does not
+     * allocate.
+     *
+     * @param covariance 3x3 covariance in `(n, e, d)`.
+     * @param alignment pose of the start frame in the map; only its yaw is used.
+     * @param result 3x3 matrix that receives the covariance in `(x, y, height)`. It may be the
+     * same instance as [covariance].
+     * @throws IllegalArgumentException if [covariance] or [result] is not 3x3.
+     */
+    fun rotateCovarianceNedToMap(covariance: Matrix, alignment: MapAlignment, result: Matrix) {
+        val c = cos(alignment.yawRad)
+        val sn = sin(alignment.yawRad)
+        rotateCovariance(covariance, result, c, sn, ySign * sn, -ySign * c)
+    }
+
+    /**
+     * Rotates a 3x3 covariance, given as a row-major array, from the map frame to the local NED
+     * frame: `R Σ Rᵀ`. Array counterpart of the [Matrix] overload, for callers that keep their
+     * covariances in arrays.
      *
      * @param covariance covariance in `(x, y, height)`, 9 components, row-major.
      * @param alignment pose of the start frame in the map; only its yaw is used.
@@ -254,7 +289,7 @@ class MapFrame(
     }
 
     /**
-     * Rotates a 3x3 covariance from the local NED frame to the map frame: `R Σ Rᵀ`.
+     * Rotates a 3x3 covariance, given as a row-major array, from the local NED frame to the map frame
      *
      * @param covariance covariance in `(n, e, d)`, 9 components, row-major.
      * @param alignment pose of the start frame in the map; only its yaw is used.
@@ -308,7 +343,57 @@ class MapFrame(
     }
 
     /**
-     * Computes `R Σ Rᵀ` where `R = [[a00, a01, 0], [a10, a11, 0], [0, 0, -1]]`.
+     * Computes `R Σ Rᵀ` where `R = [[a00, a01, 0], [a10, a11, 0], [0, 0, -1]]`, for matrices.
+     *
+     * @param cov 3x3 covariance to rotate.
+     * @param result 3x3 matrix that receives the rotated covariance. It may be [cov].
+     * @param a00 entry (0, 0) of the 2x2 rotation block.
+     * @param a01 entry (0, 1) of the 2x2 rotation block.
+     * @param a10 entry (1, 0) of the 2x2 rotation block.
+     * @param a11 entry (1, 1) of the 2x2 rotation block.
+     * @throws IllegalArgumentException if [cov] or [result] is not 3x3.
+     */
+    private fun rotateCovariance(
+        cov: Matrix,
+        result: Matrix,
+        a00: Double,
+        a01: Double,
+        a10: Double,
+        a11: Double
+    ) {
+        require(
+            cov.rows == COMPONENTS && cov.columns == COMPONENTS &&
+                    result.rows == COMPONENTS && result.columns == COMPONENTS
+        ) { "covariance and result must be 3x3 matrices" }
+        val s00 = cov.getElementAt(0, 0)
+        val s01 = cov.getElementAt(0, 1)
+        val s02 = cov.getElementAt(0, 2)
+        val s10 = cov.getElementAt(1, 0)
+        val s11 = cov.getElementAt(1, 1)
+        val s12 = cov.getElementAt(1, 2)
+        val s20 = cov.getElementAt(2, 0)
+        val s21 = cov.getElementAt(2, 1)
+        val s22 = cov.getElementAt(2, 2)
+
+        // M = A * S11 (2x2)
+        val m00 = a00 * s00 + a01 * s10
+        val m01 = a00 * s01 + a01 * s11
+        val m10 = a10 * s00 + a11 * s10
+        val m11 = a10 * s01 + a11 * s11
+
+        result.setElementAt(0, 0, m00 * a00 + m01 * a01)
+        result.setElementAt(0, 1, m00 * a10 + m01 * a11)
+        result.setElementAt(0, 2, -(a00 * s02 + a01 * s12))
+        result.setElementAt(1, 0, m10 * a00 + m11 * a01)
+        result.setElementAt(1, 1, m10 * a10 + m11 * a11)
+        result.setElementAt(1, 2, -(a10 * s02 + a11 * s12))
+        result.setElementAt(2, 0, -(s20 * a00 + s21 * a01))
+        result.setElementAt(2, 1, -(s20 * a10 + s21 * a11))
+        result.setElementAt(2, 2, s22)
+    }
+
+    /**
+     * Computes `R Σ Rᵀ` where `R = [[a00, a01, 0], [a10, a11, 0], [0, 0, -1]]`, for arrays.
      *
      * @param cov covariance to rotate, 9 components, row-major.
      * @param result array that receives the rotated covariance, 9 components, row-major. It may be
