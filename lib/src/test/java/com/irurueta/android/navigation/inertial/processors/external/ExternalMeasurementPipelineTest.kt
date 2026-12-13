@@ -112,6 +112,55 @@ class ExternalMeasurementPipelineTest {
     }
 
     @Test
+    fun process_rangeToAPointWithoutHeight_usesTheHorizontalDistance() {
+        val pipeline = ExternalMeasurementPipeline(ExternalMeasurementSettings())
+        // device 3 m north of the start and 1.3 m above it (down is negative)
+        for (i in 0 until 11) {
+            pipeline.record(timestamp(i), 3.0, 0.0, -1.3, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0)
+        }
+        val innovations = ArrayList<Double>()
+        val listener = OnExternalMeasurementProcessedListener { innovations.add(it.innovation[0]) }
+        val flat = RangeMeasurement()
+        flat.set(timestamp(5), 1, 2.5, 0.1, 1.0, 0.0)
+        val withHeight = RangeMeasurement()
+        withHeight.set(timestamp(5), 2, 2.5, 0.1, 1.0, 0.0, 0.0)
+
+        assertTrue(pipeline.enqueue(flat))
+        assertTrue(pipeline.enqueue(withHeight))
+        pipeline.process(timestamp(10), MapFrame(), MapAlignment(), null, null, listener)
+
+        // 2 m horizontally from the point: the height of the device does not enter
+        assertEquals(2.5 - 2.0, innovations[0], TOLERANCE)
+        // with a height the distance is the 3D one
+        assertEquals(2.5 - Math.hypot(2.0, 1.3), innovations[1], TOLERANCE)
+    }
+
+    @Test
+    fun process_measurementAfterTheLastKeptState_isInterpolatedUpToTheLastSample() {
+        // 100 ms between kept states and a sample every 10 ms: most samples are decimated
+        val settings = ExternalMeasurementSettings(historyMinIntervalSeconds = 0.1)
+        val pipeline = ExternalMeasurementPipeline(settings)
+        // 1 m/s north
+        for (i in 0..15) {
+            pipeline.record(timestamp(i), 0.01 * i, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0)
+        }
+        val innovations = ArrayList<Double>()
+        val listener = OnExternalMeasurementProcessedListener { innovations.add(it.innovation[0]) }
+        // taken at sample 14, at the true position (north 0.14)
+        val fix = PositionFixMeasurement()
+        fix.set(
+            timestamp(14), 1, 0.14, 0.0, 0.0,
+            doubleArrayOf(0.01, 0.0, 0.0, 0.0, 0.01, 0.0, 0.0, 0.0, 0.01)
+        )
+
+        assertTrue(pipeline.enqueue(fix))
+        pipeline.process(timestamp(15), MapFrame(), MapAlignment(), null, null, listener)
+
+        // compared with the state at its own time, not with the last kept one (north 0.10)
+        assertEquals(0.0, innovations.single(), 1e-9)
+    }
+
+    @Test
     fun restartHistory_keepsQueuedMeasurementsAndCounters() {
         val pipeline = ExternalMeasurementPipeline(ExternalMeasurementSettings())
         val current = nominalWithNorthError()

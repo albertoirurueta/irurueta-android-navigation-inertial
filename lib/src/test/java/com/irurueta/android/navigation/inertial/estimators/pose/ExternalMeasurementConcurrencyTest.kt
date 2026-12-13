@@ -217,8 +217,15 @@ class ExternalMeasurementConcurrencyTest {
         val dropped = processor.externalDroppedCount
         val held = 0L
         assertEquals(total, processed + rejected + dropped + held)
-        // every queued measurement that was not dropped was reported exactly once
-        assertEquals(total - rejectedAtSubmission.get() - dropped, delivered.get().toLong())
+        // every measurement taken from the queue was reported exactly once: the rejections that
+        // were not reported are those made at submission
+        val reportedRejections = delivered.get().toLong() - accepted.get().toLong()
+        val notReported = rejected - reportedRejections
+        assertTrue(notReported >= 0L)
+        // a submission returns false when it is rejected, or when the queue is full and the
+        // measurement is older than everything stored (it is then one of the dropped ones)
+        assertTrue(rejectedAtSubmission.get() >= notReported)
+        assertTrue(rejectedAtSubmission.get() <= notReported + dropped)
         assertEquals(processed, accepted.get().toLong())
         assertEquals(0, wrongThread.get())
         assertEquals(0, outOfOrder.get())

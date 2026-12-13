@@ -16,6 +16,8 @@
 
 package com.irurueta.android.navigation.inertial.processors.external
 
+import com.irurueta.geometry.Quaternion
+
 /**
  * Minimal reusable snapshot of the local pose at a past time, as stored in the history used to
  * align delayed measurements. Local NED frame, meters and m/s.
@@ -23,6 +25,8 @@ package com.irurueta.android.navigation.inertial.processors.external
  * @property timestampNs time of the snapshot, in nanoseconds.
  * @property position local NED displacement from the start, 3 entries (north, east, down).
  * @property velocity local NED velocity, 3 entries.
+ * @property attitude attitude of the device at that time, as the body-to-navigation (NED)
+ * quaternion of the processor, interpolated and normalised. Identity by default.
  */
 class ExternalHistoricState {
 
@@ -31,6 +35,8 @@ class ExternalHistoricState {
     val position: DoubleArray = DoubleArray(3)
 
     val velocity: DoubleArray = DoubleArray(3)
+
+    val attitude: Quaternion = Quaternion()
 
     /**
      * Copies all the values of another snapshot into this one.
@@ -41,5 +47,9 @@ class ExternalHistoricState {
         timestampNs = other.timestampNs
         other.position.copyInto(position)
         other.velocity.copyInto(velocity)
+        attitude.a = other.attitude.a
+        attitude.b = other.attitude.b
+        attitude.c = other.attitude.c
+        attitude.d = other.attitude.d
     }
 }

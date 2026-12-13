@@ -97,11 +97,13 @@ class PositionFixMeasurementTest {
     }
 
     @Test
-    fun set_withoutCovarianceKeepsPrevious() {
+    fun set_onAReusedInstance_replacesTheCovarianceOfThePreviousFix() {
         val m = PositionFixMeasurement()
-        m.set(1L, 1, 0.0, 0.0, Double.NaN, identity(2.0))
-        m.set(2L, 1, 5.0, 6.0)
-        assertArrayEquals(identity(2.0), m.covariance.toArray(false), 0.0)
+        m.set(1L, 1, 0.0, 0.0, 0.0, identity(2.0))
+        val next = Matrix(3, 3)
+        next.fromArray(identity(5.0), false)
+        m.set(2L, 1, 5.0, 6.0, covariance = next)
+        assertArrayEquals(identity(5.0), m.covariance.toArray(false), 0.0)
         assertTrue(m.is2D)
         assertTrue(m.isValid())
     }

@@ -36,14 +36,29 @@ package com.irurueta.android.navigation.inertial.processors.external
  * [droppedCount] and [clear] take the same lock and can be called from any thread.
  *
  * **Behaviour when full.** If the queue already holds [capacity] measurements, [submit] discards
- * the oldest one (the smallest timestamp), increments [droppedCount] and stores the new one, so
- * [submit] still returns true. Measurements newer than the limit given to [pollUpTo] stay in the
+ * the oldest one and increments [droppedCount]: normally a stored measurement (the smallest
+ * timestamp), and [submit] stores the new one and returns true; but when the new one is older
+ * than everything stored it is the new one that is discarded, and [submit] returns false, so a
+ * newer measurement is never evicted to keep an older one. Measurements newer than the limit given to [pollUpTo] stay in the
  * queue (they are held) until the consumer's clock reaches them.
  *
  * @property capacity maximum number of measurements stored at once; must be positive.
  * @throws IllegalArgumentException if [capacity] is not positive.
  */
 class MeasurementQueue(val capacity: Int) {
+
+    /**
+     * Number of measurements currently stored.
+     */
+    val size: Int
+        get() = synchronized(lock) { count }
+
+    /**
+     * Number of measurements discarded because the queue was full, since construction or the last
+     * [clear]. Safe to read from any thread.
+     */
+    val droppedCount: Long
+        get() = synchronized(lock) { dropped }
 
     /**
      * Lock that guards every access to the queue. It is held only for short operations.
@@ -85,27 +100,16 @@ class MeasurementQueue(val capacity: Int) {
     }
 
     /**
-     * Number of measurements currently stored.
-     */
-    val size: Int
-        get() = synchronized(lock) { count }
-
-    /**
-     * Number of measurements discarded because the queue was full, since construction or the last
-     * [clear]. Safe to read from any thread.
-     */
-    val droppedCount: Long
-        get() = synchronized(lock) { dropped }
-
-    /**
      * Copies a measurement into the queue, keeping the queue ordered by timestamp (ties by
-     * arrival). When the queue is full the oldest stored measurement is dropped and counted in
-     * [droppedCount]. Can be called from any thread; the lock is held only for the copy.
+     * arrival). When the queue is full the oldest measurement, counting the new one, is dropped
+     * and counted in [droppedCount]. Can be called from any thread; the lock is held only for the
+     * copy.
      *
      * @param measurement measurement to copy; must be a [PositionFixMeasurement] or a
      * [RangeMeasurement].
-     * @return true if the measurement was stored, false if its type is not supported (nothing is
-     * stored or counted).
+     * @return true if the measurement was stored; false if the queue is full and the measurement
+     * is older than everything stored (it is counted in [droppedCount]), or if its type is not
+     * supported (nothing is stored or counted).
      */
     fun submit(measurement: ExternalMeasurement): Boolean {
         if (measurement !is PositionFixMeasurement && measurement !is RangeMeasurement) {
@@ -113,8 +117,12 @@ class MeasurementQueue(val capacity: Int) {
         }
         synchronized(lock) {
             if (count == capacity) {
-                removeOldest()
                 dropped++
+                if (measurement.timestampNs < timestamps[order[0]]) {
+                    // the new one is older than everything stored: it is the one dropped
+                    return false
+                }
+                removeOldest()
             }
             val idx = order[count]
             val slot = slots[idx]

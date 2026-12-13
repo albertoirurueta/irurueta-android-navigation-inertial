@@ -182,7 +182,9 @@ than at 200 and 500 Hz (the cause was not investigated).
 
 The queue has `queueCapacity` preallocated slots (an object pool), ordered by measurement timestamp (ties by arrival), so
 two measurements submitted in the wrong order are processed in the right one. When it is full, the oldest (smallest
-timestamp) is dropped and counted in `externalDroppedCount`, and the new one is queued. A measurement newer than the last
+timestamp) is dropped and counted in `externalDroppedCount`, and the new one is queued; if the new one is older than
+everything queued, it is the one dropped (`submit` returns `false`), so a newer measurement is never evicted to keep an
+older one. A measurement newer than the last
 sample is *held* in the queue until a sample reaches its time. Rejections:
 
 [cols="2,3,2",options="header"]
@@ -200,7 +202,7 @@ sample is *held* in the queue until a sample reaches its time. Rejections:
 |`externalInvalidCount`
 
 |Queue full
-|the oldest is dropped
+|the oldest is dropped (the new one, with `submit` returning `false`, when it is older than everything queued)
 |`externalDroppedCount`
 
 |Older than the history window when processed
@@ -223,8 +225,11 @@ The counters are thread-safe reads and `reset()` clears them with the queue and 
 
 `StateHistory` is a ring buffer of nominal states (NED displacement from the start, velocity and attitude quaternion)
 preallocated for `ceil(historyWindowSeconds / historyMinIntervalSeconds) + 2` entries: 1002 entries with the defaults. A
-sample is stored only if at least `historyMinIntervalSeconds` passed since the stored one. Position and velocity are
-interpolated linearly, the attitude by normalised linear interpolation along the shortest arc. Interpolation is exact at
+sample is kept only if at least `historyMinIntervalSeconds` passed since the last kept one; a sample that arrives sooner
+is still stored as a provisional newest entry that the next sample replaces, so the history always reaches the time of
+the last sample. Position and velocity are interpolated linearly, the attitude by normalised linear interpolation along
+the shortest arc; the three are given to the updater in `ExternalHistoricState` (the attitude as the body-to-NED
+`Quaternion` of the processor). Interpolation is exact at
 the stored timestamps and, for a constant acceleration, its error is bounded by stem:[a\,\Delta t^2/8]; with
 stem:[\Delta t = 2] ms and walking accelerations this is far below a millimeter.
 
@@ -232,8 +237,9 @@ The innovation of each measurement is, in the local NED frame:
 
 * *position fix*: stem:[\delta z = R_{map \to ned} p_{fix} + t' - \hat p(t_m)], three components, or only north and east
   for a 2D fix; the measurement covariance stem:[R] is the fix covariance rotated through the `MapFrame`;
-* *range*: stem:[\delta z = r - \lVert \hat p(t_m) - a \rVert], where stem:[a] is the located point converted to NED (a 2D
-  point is taken at floor level); the unit vector stem:[u = (\hat p - a)/\lVert \hat p - a \rVert] is the Jacobian row
+* *range*: stem:[\delta z = r - \lVert \hat p(t_m) - a \rVert], where stem:[a] is the located point converted to NED. A
+  located point without height (2D) gives a *horizontal* range: the down component is left out of the distance and of
+  stem:[u], so the height of the device does not enter the innovation. The unit vector stem:[u = (\hat p - a)/\lVert \hat p - a \rVert] is the Jacobian row
   stem:[H = u^T] that the update of #60 will use, and the variance is stem:[\sigma_r^2 + u^T C_a u].
 
 and its *normalised innovation squared* is
@@ -364,7 +370,8 @@ estimator.externalMeasurementListener = OnExternalMeasurementProcessedListener {
 ----
 
 `DEFAULT_RANGE_STD` is a value of the caller (for example the one reported by the RTT API). The 2D access point has no
-height, so it is submitted with `height = NaN` (the default) and is taken at floor level.
+height, so it is submitted with `height = NaN` (the default) and its range is compared with the horizontal distance. A
+range measured to an access point at another height is a slant range: give the height of the access point then.
 
 == References
 

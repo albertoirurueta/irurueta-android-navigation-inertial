@@ -71,9 +71,10 @@ internal fun interface NominalStateSource {
  * **Position fix.** `δz = R p_map + t - p̂(t_m)` in NED, with 3 components or only north and east
  * for a 2D fix; `H = I` (or its horizontal rows); `R` is the fix covariance rotated to NED.
  *
- * **Range.** `δz = r - ‖p̂(t_m) - a‖` with `a` the located point converted to NED (a 2D point is
- * taken at floor level); `H = uᵀ` with `u = (p̂ - a) / ‖p̂ - a‖`, and the variance is
- * `σ_r² + uᵀ C_a u`. When the distance to the point is below [MIN_RANGE_DISTANCE] the direction
+ * **Range.** `δz = r - ‖p̂(t_m) - a‖` with `a` the located point converted to NED; `H = uᵀ` with
+ * `u = (p̂ - a) / ‖p̂ - a‖`, and the variance is `σ_r² + uᵀ C_a u`. For a located point without
+ * height (2D) the range is a horizontal distance: the down component of `p̂ - a` is left out of
+ * the distance and of `u`, so the height of the device does not enter the innovation. When the distance to the point is below [MIN_RANGE_DISTANCE] the direction
  * is undefined and the measurement is rejected as invalid.
  *
  * **Counters and statuses.** A measurement is rejected at [enqueue] (returning `false` and
@@ -264,10 +265,10 @@ internal class ExternalMeasurementPipeline(val settings: ExternalMeasurementSett
      * @param vn north velocity in m/s.
      * @param ve east velocity in m/s.
      * @param vd down velocity in m/s.
-     * @param qa first component of the attitude quaternion.
-     * @param qb second component of the attitude quaternion.
-     * @param qc third component of the attitude quaternion.
-     * @param qd fourth component of the attitude quaternion.
+     * @param qa scalar component of the attitude quaternion.
+     * @param qb first component of the vector part of the attitude quaternion.
+     * @param qc second component of the vector part of the attitude quaternion.
+     * @param qd third component of the vector part of the attitude quaternion.
      */
     fun record(
         timestampNs: Long,
@@ -322,7 +323,8 @@ internal class ExternalMeasurementPipeline(val settings: ExternalMeasurementSett
                 history.interpolate(measurement.timestampNs, state)
             }
             if (historic == StateHistory.Status.IN_FUTURE) {
-                // the sample was decimated out of the history: use the newest stored state
+                // cannot happen while record() precedes process(): the history reaches the last
+                // sample. Kept as a guard: use the newest stored state
                 historic = history.interpolate(history.newestTimestampNs, state)
             }
             val status = when (historic) {
@@ -466,7 +468,8 @@ internal class ExternalMeasurementPipeline(val settings: ExternalMeasurementSett
             )
             var sumSquares = 0.0
             for (i in 0 until COMPONENTS) {
-                unit[i] = state.position[i] - point[i]
+                // a point without height gives a horizontal range: no down component
+                unit[i] = if (range.is2D && i == DOWN) 0.0 else state.position[i] - point[i]
                 sumSquares += unit[i] * unit[i]
             }
             val distance = sqrt(sumSquares)
@@ -614,6 +617,11 @@ internal class ExternalMeasurementPipeline(val settings: ExternalMeasurementSett
          * Number of spatial components of a position: north, east and down.
          */
         private const val COMPONENTS = 3
+
+        /**
+         * Index of the down component of a NED vector.
+         */
+        private const val DOWN = 2
 
         /**
          * Number of entries of a 3x3 row-major matrix.

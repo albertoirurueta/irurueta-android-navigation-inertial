@@ -90,12 +90,17 @@ class MeasurementQueueTest {
         assertTrue(queue.submit(fix(30, 3)))
         assertEquals(1L, queue.droppedCount)
         assertEquals(2, queue.size)
-        assertTrue(queue.submit(fix(15, 4)))
+        // older than everything stored: the new one is dropped, not a newer one
+        assertFalse(queue.submit(fix(15, 4)))
         assertEquals(2L, queue.droppedCount)
+        assertEquals(2, queue.size)
+        // not older than the oldest stored one (a tie): the stored one is dropped
+        assertTrue(queue.submit(fix(20, 5)))
+        assertEquals(3L, queue.droppedCount)
 
         val slot = MeasurementQueue.Slot()
         assertTrue(queue.pollUpTo(100, slot))
-        assertEquals(4, slot.measurement.sourceId)
+        assertEquals(5, slot.measurement.sourceId)
         assertTrue(queue.pollUpTo(100, slot))
         assertEquals(3, slot.measurement.sourceId)
         assertFalse(queue.pollUpTo(100, slot))
@@ -147,7 +152,7 @@ class MeasurementQueueTest {
         val queue = MeasurementQueue(2)
         val m = fix(10, 1)
         queue.submit(m)
-        m.set(99, 9, 9.0, 9.0)
+        m.set(99, 9, 9.0, 9.0, Double.NaN, COVARIANCE)
         val slot = MeasurementQueue.Slot()
         assertTrue(queue.pollUpTo(100, slot))
         assertEquals(10L, slot.positionFix.timestampNs)
@@ -184,7 +189,7 @@ class MeasurementQueueTest {
                     start.await()
                     for (i in 0 until PER_SUBMITTER) {
                         val id = t * PER_SUBMITTER + i
-                        m.set((id % 97).toLong(), id, 0.0, 0.0)
+                        m.set((id % 97).toLong(), id, 0.0, 0.0, Double.NaN, COVARIANCE)
                         queue.submit(m)
                     }
                     done.countDown()
@@ -242,7 +247,7 @@ class MeasurementQueueTest {
 
     private fun fix(timestamp: Long, id: Int): PositionFixMeasurement {
         val m = PositionFixMeasurement()
-        m.set(timestamp, id, id.toDouble(), 0.0)
+        m.set(timestamp, id, id.toDouble(), 0.0, Double.NaN, COVARIANCE)
         return m
     }
 
@@ -253,6 +258,8 @@ class MeasurementQueueTest {
     }
 
     private companion object {
+        val COVARIANCE = doubleArrayOf(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
+
         const val SUBMITTERS = 4
         const val PER_SUBMITTER = 2_000
         const val REPETITIONS = 10

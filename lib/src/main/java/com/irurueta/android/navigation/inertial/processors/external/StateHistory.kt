@@ -25,10 +25,13 @@ import kotlin.math.sqrt
  * the measurement was taken instead of with the current one (otherwise the innovation is biased by
  * `v * latency`).
  *
- * Samples are stored only when at least [minIntervalNs] has passed since the last stored one, so the
+ * Samples are kept only when at least [minIntervalNs] has passed since the last kept one, so the
  * buffer covers [windowNs] with `ceil(windowNs / minIntervalNs) + 2` entries, all preallocated at
- * construction. When full, the oldest entry is overwritten. [record] and [interpolate] never
- * allocate.
+ * construction. When full, the oldest entry is overwritten. A sample that arrives sooner than
+ * [minIntervalNs] is still stored as a *provisional* newest entry, which the next sample replaces,
+ * so that the history always reaches the time of the last sample and a measurement taken just
+ * before it is interpolated up to it instead of being compared with an older state. [record] and
+ * [interpolate] never allocate.
  *
  * [interpolate] evaluates the pose at any time between the oldest and the newest stored entry:
  * position and velocity linearly, `x(t) = x0 + (x1 - x0) * (t - t0) / (t1 - t0)`, and the attitude
@@ -41,8 +44,9 @@ import kotlin.math.sqrt
  * sensor spacing.
  *
  * Frames and units: position and velocity are in the local NED frame (meters, m/s, same fields as
- * `LocalPoseProcessor.dn/de/dd`); the quaternion is stored as `(a, b, c, d)` with `d` the scalar
- * part (irurueta convention) and is not interpreted. Timestamps are nanoseconds and must be
+ * `LocalPoseProcessor.dn/de/dd`); the quaternion is stored as `(a, b, c, d)` with `a` the scalar
+ * part and `(b, c, d)` the vector part (the convention of the irurueta `Quaternion`) and is
+ * not interpreted. Timestamps are nanoseconds and must be
  * strictly increasing.
  *
  * This class is not thread safe: it must be used from the thread that processes the sensor samples.
@@ -101,6 +105,22 @@ class StateHistory(val windowNs: Long, val minIntervalNs: Long) {
      */
     private var head = 0
 
+    /**
+     * Scratch quaternion `(a, b, c, d)` of the interpolation.
+     */
+    private val attitudeScratch = DoubleArray(4)
+
+    /**
+     * Whether the newest entry is provisional: it arrived sooner than [minIntervalNs] after the
+     * last kept one, so the next sample replaces it.
+     */
+    private var provisional = false
+
+    /**
+     * Timestamp of the newest entry that is not provisional, in nanoseconds.
+     */
+    private var keptNewestNs = 0L
+
     init {
         require(windowNs > 0L) { "windowNs must be positive" }
         require(minIntervalNs > 0L) { "minIntervalNs must be positive" }
@@ -122,11 +142,13 @@ class StateHistory(val windowNs: Long, val minIntervalNs: Long) {
      * @param vn north velocity in m/s.
      * @param ve east velocity in m/s.
      * @param vd down velocity in m/s.
-     * @param qa first component of the attitude quaternion.
-     * @param qb second component of the attitude quaternion.
-     * @param qc third component of the attitude quaternion.
-     * @param qd scalar component of the attitude quaternion.
-     * @return true if the sample was stored, false if it was decimated.
+     * @param qa scalar component of the attitude quaternion.
+     * @param qb first component of the vector part of the attitude quaternion.
+     * @param qc second component of the vector part of the attitude quaternion.
+     * @param qd third component of the vector part of the attitude quaternion.
+     * @return true if the sample was kept, false if it was decimated: it is then only the
+     * provisional newest entry until the next sample, or it was ignored because its timestamp is
+     * not after the newest one.
      */
     fun record(
         timestampNs: Long,
@@ -141,16 +163,24 @@ class StateHistory(val windowNs: Long, val minIntervalNs: Long) {
         qc: Double,
         qd: Double
     ): Boolean {
-        if (size > 0 && timestampNs - newestTimestampNs < minIntervalNs) {
+        if (size > 0 && timestampNs <= newestTimestampNs) {
             return false
         }
+        val keep = size == 0 || timestampNs - keptNewestNs >= minIntervalNs
         val index: Int
-        if (size < capacity) {
+        if (provisional) {
+            // the newest entry was only provisional: this sample takes its place
+            index = physical(size - 1)
+        } else if (size < capacity) {
             index = physical(size)
             size++
         } else {
             index = head
             head = (head + 1) % capacity
+        }
+        provisional = !keep
+        if (keep) {
+            keptNewestNs = timestampNs
         }
         timestamps[index] = timestampNs
         val p = index * 3
@@ -165,7 +195,7 @@ class StateHistory(val windowNs: Long, val minIntervalNs: Long) {
         attitudes[q + 1] = qb
         attitudes[q + 2] = qc
         attitudes[q + 3] = qd
-        return true
+        return keep
     }
 
     /**
@@ -202,16 +232,18 @@ class StateHistory(val windowNs: Long, val minIntervalNs: Long) {
     fun clear() {
         size = 0
         head = 0
+        provisional = false
+        keptNewestNs = 0L
     }
 
     /**
      * Interpolates the stored pose at the given time. Does not allocate.
      *
      * @param timestampNs time to evaluate in nanoseconds.
-     * @param result snapshot where timestamp, position and velocity are written when the status is
-     * [Status.OK]; untouched otherwise.
+     * @param result snapshot where timestamp, position, velocity and the normalised attitude
+     * quaternion are written when the status is [Status.OK]; untouched otherwise.
      * @param attitude optional array of 4 entries where the normalised attitude quaternion
-     * `(a, b, c, d)` is written when the status is [Status.OK].
+     * `(a, b, c, d)` is also written when the status is [Status.OK].
      * @return [Status.OK], [Status.TOO_OLD] if [timestampNs] is before the oldest stored entry,
      * [Status.IN_FUTURE] if it is after the newest one, or [Status.EMPTY] if nothing is stored.
      * @throws IllegalArgumentException if [attitude] is not null and does not have 4 entries.
@@ -256,9 +288,12 @@ class StateHistory(val windowNs: Long, val minIntervalNs: Long) {
             val v0 = velocities[i0 * 3 + k]
             result.velocity[k] = v0 + (velocities[i1 * 3 + k] - v0) * f
         }
-        if (attitude != null) {
-            nlerp(i0 * 4, i1 * 4, f, attitude)
-        }
+        nlerp(i0 * 4, i1 * 4, f, attitudeScratch)
+        result.attitude.a = attitudeScratch[0]
+        result.attitude.b = attitudeScratch[1]
+        result.attitude.c = attitudeScratch[2]
+        result.attitude.d = attitudeScratch[3]
+        attitude?.let { attitudeScratch.copyInto(it) }
         return Status.OK
     }
 

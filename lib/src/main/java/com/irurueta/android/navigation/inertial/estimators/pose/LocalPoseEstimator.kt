@@ -664,6 +664,30 @@ class LocalPoseEstimator(
         }
 
     /**
+     * Number of external measurements dropped because the queue was full.
+     */
+    val externalDroppedCount: Long
+        get() = synchronized(lock) { poseProcessor.externalDroppedCount }
+
+    /**
+     * Number of external measurements older than the history window.
+     */
+    val externalStaleCount: Long
+        get() = synchronized(lock) { poseProcessor.externalStaleCount }
+
+    /**
+     * Number of external measurements rejected as not valid or not ready.
+     */
+    val externalInvalidCount: Long
+        get() = synchronized(lock) { poseProcessor.externalInvalidCount }
+
+    /**
+     * Number of external measurements accepted and offered to the updater.
+     */
+    val externalProcessedCount: Long
+        get() = synchronized(lock) { poseProcessor.externalProcessedCount }
+
+    /**
      * Listener notified of every processed external measurement, accepted or rejected. It is
      * called on the sensor thread, with a reused result, while samples are being processed.
      */
@@ -1136,30 +1160,6 @@ class LocalPoseEstimator(
      * @see LocalPoseProcessor.getMapHeading
      */
     fun getMapHeading(): Double = synchronized(lock) { poseProcessor.getMapHeading() }
-
-    /**
-     * Number of external measurements dropped because the queue was full.
-     */
-    val externalDroppedCount: Long
-        get() = synchronized(lock) { poseProcessor.externalDroppedCount }
-
-    /**
-     * Number of external measurements older than the history window.
-     */
-    val externalStaleCount: Long
-        get() = synchronized(lock) { poseProcessor.externalStaleCount }
-
-    /**
-     * Number of external measurements rejected as not valid or not ready.
-     */
-    val externalInvalidCount: Long
-        get() = synchronized(lock) { poseProcessor.externalInvalidCount }
-
-    /**
-     * Number of external measurements accepted and offered to the updater.
-     */
-    val externalProcessedCount: Long
-        get() = synchronized(lock) { poseProcessor.externalProcessedCount }
 
     /**
      * Stops this estimator. The last estimated pose remains available until the next [start].

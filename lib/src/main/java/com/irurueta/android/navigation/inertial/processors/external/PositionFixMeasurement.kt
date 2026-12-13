@@ -71,8 +71,9 @@ class PositionFixMeasurement : ExternalMeasurement {
      * @param y second map-axis coordinate, in meters.
      * @param height height in meters, `NaN` for a 2D fix.
      * @param covariance 3x3 covariance, or 2x2 horizontal covariance (the rest is then set to
-     * zero), copied into [covariance]; null leaves the current covariance unchanged.
-     * @throws IllegalArgumentException if [covariance] is not null and is neither 2x2 nor 3x3.
+     * zero), copied into [covariance]. It is required: a fix has no meaning without it, and a
+     * reused instance must not keep the covariance of the previous fix.
+     * @throws IllegalArgumentException if [covariance] is neither 2x2 nor 3x3.
      */
     fun set(
         timestampNs: Long,
@@ -80,16 +81,10 @@ class PositionFixMeasurement : ExternalMeasurement {
         x: Double,
         y: Double,
         height: Double = Double.NaN,
-        covariance: Matrix? = null
+        covariance: Matrix
     ) {
-        if (covariance != null) {
-            CovarianceChecks.copy(covariance, this.covariance)
-        }
-        this.timestampNs = timestampNs
-        this.sourceId = sourceId
-        this.x = x
-        this.y = y
-        this.height = height
+        CovarianceChecks.copy(covariance, this.covariance)
+        setValues(timestampNs, sourceId, x, y, height)
     }
 
     /**
@@ -112,7 +107,7 @@ class PositionFixMeasurement : ExternalMeasurement {
         covariance: DoubleArray
     ) {
         CovarianceChecks.copy(covariance, this.covariance)
-        set(timestampNs, sourceId, x, y, height)
+        setValues(timestampNs, sourceId, x, y, height)
     }
 
     /**
@@ -144,5 +139,22 @@ class PositionFixMeasurement : ExternalMeasurement {
             return false
         }
         return CovarianceChecks.isValid(covariance, if (is2D) 2 else 3, true)
+    }
+
+    /**
+     * Stores the values of the fix other than its covariance.
+     *
+     * @param timestampNs time of the fix, in nanoseconds.
+     * @param sourceId identifier of the source.
+     * @param x first map-axis coordinate, in meters.
+     * @param y second map-axis coordinate, in meters.
+     * @param height height in meters, `NaN` for a 2D fix.
+     */
+    private fun setValues(timestampNs: Long, sourceId: Int, x: Double, y: Double, height: Double) {
+        this.timestampNs = timestampNs
+        this.sourceId = sourceId
+        this.x = x
+        this.y = y
+        this.height = height
     }
 }

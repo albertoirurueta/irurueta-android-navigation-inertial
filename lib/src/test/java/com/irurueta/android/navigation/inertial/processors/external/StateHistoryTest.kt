@@ -16,6 +16,8 @@
 
 package com.irurueta.android.navigation.inertial.processors.external
 
+import kotlin.math.PI
+import kotlin.math.sqrt
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
@@ -92,6 +94,67 @@ class StateHistoryTest {
         val result = ExternalHistoricState()
         assertEquals(StateHistory.Status.OK, history.interpolate(10 * MS, result))
         assertEquals(3.0, result.position[0], 0.0)
+    }
+
+    @Test
+    fun record_decimatedSample_isTheProvisionalNewestEntryUntilTheNextOne() {
+        val history = StateHistory(100 * MS, 10 * MS)
+        val result = ExternalHistoricState()
+
+        assertTrue(recordIdentity(history, 0L, 0.0))
+        assertFalse(recordIdentity(history, 5 * MS, 1.0))
+        // the history reaches the last sample although it was decimated
+        assertEquals(2, history.size)
+        assertEquals(5 * MS, history.newestTimestampNs)
+        assertEquals(StateHistory.Status.OK, history.interpolate(5 * MS, result))
+        assertEquals(1.0, result.position[0], 0.0)
+        assertEquals(StateHistory.Status.OK, history.interpolate(4 * MS, result))
+        assertEquals(0.8, result.position[0], 1e-12)
+
+        // the next decimated sample takes its place
+        assertFalse(recordIdentity(history, 9 * MS, 2.0))
+        assertEquals(2, history.size)
+        assertEquals(9 * MS, history.newestTimestampNs)
+
+        // and so does the next kept one
+        assertTrue(recordIdentity(history, 10 * MS, 3.0))
+        assertEquals(2, history.size)
+        assertEquals(StateHistory.Status.OK, history.interpolate(5 * MS, result))
+        assertEquals(1.5, result.position[0], 1e-12)
+
+        // a timestamp that does not advance is ignored
+        assertFalse(recordIdentity(history, 10 * MS, 9.0))
+        assertEquals(2, history.size)
+
+        history.clear()
+        assertTrue(recordIdentity(history, 3 * MS, 0.0))
+        assertEquals(1, history.size)
+    }
+
+    @Test
+    fun interpolate_fillsTheAttitudeOfTheResult() {
+        val history = StateHistory(100 * MS, 10 * MS)
+        val half = sqrt(0.5)
+        // identity, then a quarter turn about the down axis: (a, b, c, d) with a the scalar part
+        history.record(0L, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0)
+        history.record(10 * MS, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, half, 0.0, 0.0, half)
+        val result = ExternalHistoricState()
+        val array = DoubleArray(4)
+
+        assertEquals(StateHistory.Status.OK, history.interpolate(5 * MS, result, array))
+
+        // an eighth of a turn
+        assertEquals(cos(PI / 8.0), result.attitude.a, 1e-12)
+        assertEquals(0.0, result.attitude.b, 1e-12)
+        assertEquals(0.0, result.attitude.c, 1e-12)
+        assertEquals(sin(PI / 8.0), result.attitude.d, 1e-12)
+        assertEquals(result.attitude.a, array[0], 0.0)
+        assertEquals(result.attitude.d, array[3], 0.0)
+
+        val copy = ExternalHistoricState()
+        copy.copyFrom(result)
+        assertEquals(result.attitude.a, copy.attitude.a, 0.0)
+        assertEquals(result.attitude.d, copy.attitude.d, 0.0)
     }
 
     @Test
