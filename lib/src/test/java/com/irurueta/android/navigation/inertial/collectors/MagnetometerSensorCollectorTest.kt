@@ -28,6 +28,7 @@ import com.irurueta.android.navigation.inertial.collectors.measurements.Magnetom
 import com.irurueta.android.navigation.inertial.collectors.measurements.MagnetometerSensorType
 import com.irurueta.android.navigation.inertial.collectors.measurements.SensorAccuracy
 import com.irurueta.android.navigation.inertial.collectors.measurements.SensorCoordinateSystem
+import com.irurueta.android.navigation.inertial.releaseMocks
 import com.irurueta.android.testutils.getPrivateProperty
 import com.irurueta.android.testutils.setPrivateProperty
 import com.irurueta.statistics.UniformRandomizer
@@ -39,6 +40,7 @@ import io.mockk.justRun
 import io.mockk.mockkStatic
 import io.mockk.slot
 import io.mockk.verify
+import org.junit.AfterClass
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Rule
@@ -656,6 +658,14 @@ class MagnetometerSensorCollectorTest {
                 collector,
                 SensorAccuracy.HIGH
             )
+        }
+    }
+
+    companion object {
+        @JvmStatic
+        @AfterClass
+        fun releaseClassMocks() {
+            releaseMocks()
         }
     }
 }

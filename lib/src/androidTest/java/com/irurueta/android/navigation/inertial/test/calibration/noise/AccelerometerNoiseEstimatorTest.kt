@@ -25,6 +25,7 @@ import com.irurueta.android.navigation.inertial.LocationService
 import com.irurueta.android.navigation.inertial.ThreadSyncHelper
 import com.irurueta.android.navigation.inertial.calibration.noise.AccelerometerNoiseEstimator
 import com.irurueta.android.navigation.inertial.test.LocationActivity
+import com.irurueta.android.navigation.inertial.test.releaseMocks
 import com.irurueta.android.navigation.inertial.toNEDPosition
 import com.irurueta.android.testutils.ConditionalIgnoreRule
 import com.irurueta.android.testutils.RequiresRealDevice
@@ -38,6 +39,7 @@ import com.irurueta.units.AccelerationUnit
 import com.irurueta.units.Time
 import com.irurueta.units.TimeUnit
 import io.mockk.spyk
+import org.junit.AfterClass
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -258,5 +260,13 @@ class AccelerometerNoiseEstimatorTest {
                     + "standardDeviationNorm: $standardDeviationNorm m/s^2, "
                     + "averageStandardDeviation: $averageStandardDeviation m/s^2"
         )
+    }
+
+    companion object {
+        @JvmStatic
+        @AfterClass
+        fun releaseClassMocks() {
+            releaseMocks()
+        }
     }
 }

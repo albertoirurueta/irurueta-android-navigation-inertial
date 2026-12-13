@@ -22,10 +22,12 @@ import android.hardware.SensorManager
 import com.irurueta.android.navigation.inertial.collectors.measurements.GravitySensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.SensorAccuracy
 import com.irurueta.android.navigation.inertial.collectors.measurements.SensorCoordinateSystem
+import com.irurueta.android.navigation.inertial.releaseMocks
 import com.irurueta.statistics.UniformRandomizer
 import io.mockk.every
 import io.mockk.impl.annotations.MockK
 import io.mockk.junit4.MockKRule
+import org.junit.AfterClass
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -143,5 +145,13 @@ class GravitySensorEventMeasurementConverterTest {
             SensorCoordinateSystem.ENU,
             measurement.sensorCoordinateSystem
         )
+    }
+
+    companion object {
+        @JvmStatic
+        @AfterClass
+        fun releaseClassMocks() {
+            releaseMocks()
+        }
     }
 }

@@ -15,10 +15,12 @@
  */
 package com.irurueta.android.navigation.inertial.calibration
 
+import com.irurueta.android.navigation.inertial.releaseMocks
 import com.irurueta.android.navigation.inertial.simulation.CalibrationSimulationRunner
 import com.irurueta.android.navigation.inertial.simulation.CalibrationSimulationRunner.CalibrationRunResult
 import com.irurueta.android.navigation.inertial.simulation.ImuErrorModel
 import com.irurueta.android.navigation.inertial.simulation.StaticIntervalSimulator
+import org.junit.AfterClass
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Ignore
@@ -185,5 +187,11 @@ class StaticIntervalAccelerometerCalibratorSimulationTest {
          * `sx, mxy, mxz, myx, sy, myz, mzx, mzy, sz`.
          */
         val COVARIANCE_INDEX_OF_M = intArrayOf(3, 6, 7, 8, 4, 9, 10, 11, 5)
+
+        @JvmStatic
+        @AfterClass
+        fun releaseClassMocks() {
+            releaseMocks()
+        }
     }
 }

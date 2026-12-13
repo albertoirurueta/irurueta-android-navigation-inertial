@@ -27,6 +27,7 @@ import com.irurueta.android.navigation.inertial.collectors.SensorDelay
 import com.irurueta.android.navigation.inertial.collectors.measurements.GyroscopeSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.GyroscopeSensorType
 import com.irurueta.android.navigation.inertial.collectors.measurements.SensorAccuracy
+import com.irurueta.android.navigation.inertial.releaseMocks
 import com.irurueta.android.testutils.getPrivateProperty
 import com.irurueta.android.testutils.setPrivateProperty
 import com.irurueta.statistics.UniformRandomizer
@@ -42,6 +43,7 @@ import io.mockk.justRun
 import io.mockk.mockkStatic
 import io.mockk.slot
 import io.mockk.verify
+import org.junit.AfterClass
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -1813,5 +1815,11 @@ class GyroscopeNormEstimatorTest {
         const val MAX_SAMPLES = 100
 
         const val MAX_DURATION_MILLIS = 1000L
+
+        @JvmStatic
+        @AfterClass
+        fun releaseClassMocks() {
+            releaseMocks()
+        }
     }
 }

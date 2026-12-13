@@ -22,6 +22,7 @@ import com.irurueta.android.navigation.inertial.collectors.measurements.Accelero
 import com.irurueta.android.navigation.inertial.collectors.measurements.SensorAccuracy
 import com.irurueta.android.navigation.inertial.processors.filters.LowPassAveragingFilter
 import com.irurueta.android.navigation.inertial.processors.filters.MeanAveragingFilter
+import com.irurueta.android.navigation.inertial.releaseMocks
 import com.irurueta.android.navigation.inertial.toNEDPosition
 import com.irurueta.navigation.frames.NEDPosition
 import com.irurueta.navigation.inertial.calibration.AccelerationTriad
@@ -36,6 +37,7 @@ import io.mockk.junit4.MockKRule
 import io.mockk.slot
 import io.mockk.spyk
 import io.mockk.verify
+import org.junit.AfterClass
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -935,6 +937,12 @@ class AccelerometerGravityProcessorTest {
 
         const val MIN_HEIGHT = -100.0
         const val MAX_HEIGHT = 4000.0
+
+        @JvmStatic
+        @AfterClass
+        fun releaseClassMocks() {
+            releaseMocks()
+        }
     }
 
     @Test

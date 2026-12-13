@@ -34,6 +34,7 @@ import io.mockk.justRun
 import io.mockk.mockkStatic
 import io.mockk.slot
 import io.mockk.verify
+import org.junit.AfterClass
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -1341,5 +1342,13 @@ class LocationPermissionServiceTest {
         assertFalse(result.finePermissionRequested)
         assertFalse(result.coarsePermissionRequested)
         assertFalse(result.backgroundPermissionRequested)
+    }
+
+    companion object {
+        @JvmStatic
+        @AfterClass
+        fun releaseClassMocks() {
+            releaseMocks()
+        }
     }
 }

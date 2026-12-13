@@ -17,6 +17,7 @@ package com.irurueta.android.navigation.inertial.calibration
 
 import android.location.Location
 import com.irurueta.android.navigation.inertial.processors.correction.MeasurementCorrector
+import com.irurueta.android.navigation.inertial.releaseMocks
 import com.irurueta.android.navigation.inertial.simulation.CalibrationSimulationRunner
 import com.irurueta.android.navigation.inertial.simulation.CalibrationSimulationRunner.CalibrationRunResult
 import com.irurueta.android.navigation.inertial.simulation.CalibrationSimulationRunner.SensorTruth
@@ -28,6 +29,7 @@ import com.irurueta.navigation.inertial.calibration.MagneticFluxDensityTriad
 import com.irurueta.units.AccelerationUnit
 import com.irurueta.units.AngularSpeedUnit
 import com.irurueta.units.MagneticFluxDensityUnit
+import org.junit.AfterClass
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -244,5 +246,11 @@ class CalibrationResultCalibratorsTest {
 
     private companion object {
         val RATES = intArrayOf(50, 200, 500)
+
+        @JvmStatic
+        @AfterClass
+        fun releaseClassMocks() {
+            releaseMocks()
+        }
     }
 }

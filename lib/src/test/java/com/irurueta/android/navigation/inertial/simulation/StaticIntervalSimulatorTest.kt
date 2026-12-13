@@ -15,7 +15,9 @@
  */
 package com.irurueta.android.navigation.inertial.simulation
 
+import com.irurueta.android.navigation.inertial.releaseMocks
 import com.irurueta.geometry.Quaternion
+import org.junit.AfterClass
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -278,5 +280,13 @@ class StaticIntervalSimulatorTest {
             5e-4
         )
         assertEquals(0.0, ideal.samples[10].gyroscope[0], 0.0)
+    }
+
+    companion object {
+        @JvmStatic
+        @AfterClass
+        fun releaseClassMocks() {
+            releaseMocks()
+        }
     }
 }

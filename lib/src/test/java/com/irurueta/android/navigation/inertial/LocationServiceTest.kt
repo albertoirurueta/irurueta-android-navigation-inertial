@@ -46,6 +46,7 @@ import io.mockk.mockkStatic
 import io.mockk.slot
 import io.mockk.spyk
 import io.mockk.verify
+import org.junit.AfterClass
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -1181,6 +1182,14 @@ class LocationServiceTest {
 
             verify(exactly = 1) { Looper.myLooper() }
             verify(exactly = 0) { Looper.getMainLooper() }
+        }
+    }
+
+    companion object {
+        @JvmStatic
+        @AfterClass
+        fun releaseClassMocks() {
+            releaseMocks()
         }
     }
 }

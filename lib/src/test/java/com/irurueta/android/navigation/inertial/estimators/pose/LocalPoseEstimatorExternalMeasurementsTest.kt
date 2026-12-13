@@ -38,10 +38,12 @@ import com.irurueta.android.navigation.inertial.processors.external.RangeMeasure
 import com.irurueta.android.navigation.inertial.processors.pose.LocalPoseProcessor
 import com.irurueta.android.navigation.inertial.processors.uncertainty.PositionCovariance
 import com.irurueta.android.navigation.inertial.processors.uncertainty.PositionFrame
+import com.irurueta.android.navigation.inertial.releaseMocks
 import com.irurueta.android.testutils.getPrivateProperty
 import com.irurueta.geometry.Quaternion
 import io.mockk.impl.annotations.MockK
 import io.mockk.junit4.MockKRule
+import org.junit.AfterClass
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -398,5 +400,11 @@ class LocalPoseEstimatorExternalMeasurementsTest {
         const val INTERVAL_NANOS = 20_000_000L
 
         val COVARIANCE: Matrix = Matrix.identity(3, 3).apply { multiplyByScalar(0.01) }
+
+        @JvmStatic
+        @AfterClass
+        fun releaseClassMocks() {
+            releaseMocks()
+        }
     }
 }

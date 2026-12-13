@@ -25,6 +25,7 @@ import io.mockk.every
 import io.mockk.impl.annotations.SpyK
 import io.mockk.junit4.MockKRule
 import io.mockk.verify
+import org.junit.AfterClass
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Rule
@@ -123,5 +124,11 @@ class SensorAvailabilityServiceTest {
 
     companion object {
         const val TYPE_ACCELEROMETER_UNCALIBRATED = 35
+
+        @JvmStatic
+        @AfterClass
+        fun releaseClassMocks() {
+            releaseMocks()
+        }
     }
 }

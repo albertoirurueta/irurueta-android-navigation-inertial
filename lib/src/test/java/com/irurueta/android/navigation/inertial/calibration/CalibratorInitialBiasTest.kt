@@ -37,6 +37,7 @@ import com.irurueta.android.navigation.inertial.collectors.measurements.Magnetom
 import com.irurueta.android.navigation.inertial.collectors.measurements.MagnetometerSensorType
 import com.irurueta.android.navigation.inertial.collectors.measurements.SensorAccuracy
 import com.irurueta.android.navigation.inertial.collectors.measurements.SensorMeasurement
+import com.irurueta.android.navigation.inertial.releaseMocks
 import com.irurueta.android.testutils.callPrivateFuncWithResult
 import com.irurueta.android.testutils.getPrivateProperty
 import com.irurueta.navigation.inertial.calibration.BodyKinematicsSequence
@@ -46,6 +47,7 @@ import com.irurueta.navigation.inertial.calibration.gyroscope.KnownBiasEasyGyros
 import com.irurueta.units.MagneticFluxDensityConverter
 import io.mockk.every
 import io.mockk.mockk
+import org.junit.AfterClass
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
@@ -690,5 +692,11 @@ class CalibratorInitialBiasTest {
         const val TIMESTAMP = 1_000_000L
 
         const val ABSOLUTE_ERROR = 1e-15
+
+        @JvmStatic
+        @AfterClass
+        fun releaseClassMocks() {
+            releaseMocks()
+        }
     }
 }

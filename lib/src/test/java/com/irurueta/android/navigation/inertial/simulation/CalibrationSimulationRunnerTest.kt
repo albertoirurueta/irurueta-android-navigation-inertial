@@ -22,8 +22,10 @@ import com.irurueta.android.navigation.inertial.calibration.StaticIntervalAccele
 import com.irurueta.android.navigation.inertial.calibration.StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator
 import com.irurueta.android.navigation.inertial.calibration.StaticIntervalGyroscopeCalibrator
 import com.irurueta.android.navigation.inertial.calibration.StaticIntervalMagnetometerCalibrator
+import com.irurueta.android.navigation.inertial.releaseMocks
 import com.irurueta.android.navigation.inertial.simulation.CalibrationSimulationRunner.CalibrationTruth
 import com.irurueta.android.navigation.inertial.simulation.CalibrationSimulationRunner.RunOptions
+import org.junit.AfterClass
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -214,5 +216,11 @@ class CalibrationSimulationRunnerTest {
             magnetometerScaleFactor = doubleArrayOf(0.02, -0.015, 0.01),
             magnetometerNoiseStd = 0.15
         )
+
+        @JvmStatic
+        @AfterClass
+        fun releaseClassMocks() {
+            releaseMocks()
+        }
     }
 }

@@ -18,12 +18,14 @@ package com.irurueta.android.navigation.inertial.processors.pose
 
 import com.irurueta.android.navigation.inertial.calibration.noise.AccelerometerNoiseEstimator
 import com.irurueta.android.navigation.inertial.calibration.noise.GyroscopeNoiseEstimator
+import com.irurueta.android.navigation.inertial.releaseMocks
 import io.mockk.clearAllMocks
 import io.mockk.every
 import io.mockk.impl.annotations.MockK
 import io.mockk.junit4.MockKRule
 import io.mockk.unmockkAll
 import org.junit.After
+import org.junit.AfterClass
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
@@ -715,5 +717,11 @@ class PoseFilterSettingsTest {
             Double.POSITIVE_INFINITY,
             Double.NEGATIVE_INFINITY
         )
+
+        @JvmStatic
+        @AfterClass
+        fun releaseClassMocks() {
+            releaseMocks()
+        }
     }
 }

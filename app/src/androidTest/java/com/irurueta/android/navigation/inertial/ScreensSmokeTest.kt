@@ -94,6 +94,31 @@ class ScreensSmokeTest {
     }
 
     /**
+     * Closes any system window that holds the window focus before a screen is launched.
+     *
+     * Espresso waits up to 10 seconds for the activity window to have the window focus, and fails
+     * with `RootViewWithoutFocusException` if another window keeps it. On a loaded CI emulator
+     * that happened to the three tests that use Espresso in the same run: the system shows an
+     * "isn't responding" dialog (for the launcher or the system UI) when the emulator is slow,
+     * and that dialog takes the focus. The device is woken up and unlocked, the system dialogs are
+     * asked to close and, if an "isn't responding" dialog is still there, its "Wait" button is
+     * pressed, as a user would do.
+     */
+    @Before
+    fun dismissSystemDialogs() {
+        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        device.wakeUp()
+        device.executeShellCommand("wm dismiss-keyguard")
+        device.executeShellCommand("am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS")
+        val waitButton = device.wait(
+            Until.findObject(By.res(ANR_WAIT_BUTTON_PATTERN)),
+            SYSTEM_DIALOG_TIMEOUT_MILLIS
+        )
+        waitButton?.click()
+        device.waitForIdle()
+    }
+
+    /**
      * The launcher screen shows the buttons that open the other four screens, and the first one
      * is completely displayed below the status bar.
      *
@@ -299,6 +324,18 @@ class ScreensSmokeTest {
          */
         val PERMISSION_DENY_BUTTON_PATTERN: Pattern =
             Pattern.compile(".*:id/permission_deny_button")
+
+        /**
+         * Resource name of the "Wait" button of the system dialog shown when an application is
+         * not responding.
+         */
+        val ANR_WAIT_BUTTON_PATTERN: Pattern = Pattern.compile("android:id/aerr_wait")
+
+        /**
+         * Time given to a system dialog to show up before a screen is launched, in milliseconds.
+         * It is spent by every test when there is no dialog, so it is short.
+         */
+        const val SYSTEM_DIALOG_TIMEOUT_MILLIS = 500L
 
         /**
          * Title of the sensor recorder screen, which is not a string resource.

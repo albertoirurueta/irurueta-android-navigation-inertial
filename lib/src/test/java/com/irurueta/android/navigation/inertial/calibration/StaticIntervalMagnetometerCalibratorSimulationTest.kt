@@ -15,6 +15,7 @@
  */
 package com.irurueta.android.navigation.inertial.calibration
 
+import com.irurueta.android.navigation.inertial.releaseMocks
 import com.irurueta.android.navigation.inertial.simulation.CalibrationSimulationRunner
 import com.irurueta.android.navigation.inertial.simulation.CalibrationSimulationRunner.CalibrationRunResult
 import com.irurueta.android.navigation.inertial.simulation.CalibrationSimulationRunner.SensorEstimate
@@ -22,6 +23,7 @@ import com.irurueta.android.navigation.inertial.simulation.ImuErrorModel
 import com.irurueta.android.navigation.inertial.simulation.SensorStreamSimulator
 import com.irurueta.android.navigation.inertial.simulation.StaticIntervalSimulator
 import com.irurueta.navigation.inertial.wmm.WMMEarthMagneticFluxDensityEstimator
+import org.junit.AfterClass
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -221,6 +223,12 @@ class StaticIntervalMagnetometerCalibratorSimulationTest {
             val base = SensorStreamSimulator.defaultField()
             val baseNorm = sqrt(base.sumOf { it * it })
             return DoubleArray(3) { base[it] / baseNorm * norm }
+        }
+
+        @JvmStatic
+        @AfterClass
+        fun releaseClassMocks() {
+            releaseMocks()
         }
     }
 }

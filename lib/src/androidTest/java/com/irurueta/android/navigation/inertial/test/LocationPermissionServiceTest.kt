@@ -27,6 +27,7 @@ import com.irurueta.android.navigation.inertial.LocationPermissionService
 import io.mockk.Called
 import io.mockk.mockk
 import io.mockk.verify
+import org.junit.AfterClass
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -209,5 +210,13 @@ class LocationPermissionServiceTest {
             }
         }
         assertNotNull(scenario)
+    }
+
+    companion object {
+        @JvmStatic
+        @AfterClass
+        fun releaseClassMocks() {
+            releaseMocks()
+        }
     }
 }

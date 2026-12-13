@@ -62,7 +62,13 @@ jobs:
           api-level: 35
           target: google_apis
           arch: x86_64
-          script: ./gradlew clean test connectedAndroidTest lint lib:dokkaGenerate
+          # Two invocations, so that the instrumented tests do not run at the same time as the unit
+          # tests: with the configuration cache Gradle runs the tasks of both modules in parallel,
+          # and the unit tests (a JVM with a 2 GB heap that uses every core) starved the emulator,
+          # whose activity windows then did not get the focus in time (ScreensSmokeTest).
+          script: |
+            ./gradlew clean connectedAndroidTest
+            ./gradlew test lint lib:dokkaGenerate
 
       - name: Publish test results
         uses: EnricoMi/publish-unit-test-result-action@v2

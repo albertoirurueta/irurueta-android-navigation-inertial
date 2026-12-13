@@ -17,7 +17,9 @@ package com.irurueta.android.navigation.inertial.simulation
 
 import com.irurueta.android.navigation.inertial.calibration.StaticIntervalAccelerometerAndGyroscopeCalibrator
 import com.irurueta.android.navigation.inertial.calibration.StaticIntervalGyroscopeCalibrator
+import com.irurueta.android.navigation.inertial.releaseMocks
 import com.irurueta.android.navigation.inertial.simulation.CalibrationSimulationRunner.CalibrationRunResult
+import org.junit.AfterClass
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -124,5 +126,11 @@ class GyroscopePairingSimulationTest {
 
     private companion object {
         val RATES_HZ = intArrayOf(50, 500)
+
+        @JvmStatic
+        @AfterClass
+        fun releaseClassMocks() {
+            releaseMocks()
+        }
     }
 }

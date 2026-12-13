@@ -26,8 +26,10 @@ import com.irurueta.android.navigation.inertial.calibration.StaticIntervalAccele
 import com.irurueta.android.navigation.inertial.calibration.StaticIntervalGyroscopeCalibrator
 import com.irurueta.android.navigation.inertial.calibration.StaticIntervalMagnetometerCalibrator
 import com.irurueta.android.navigation.inertial.calibration.StaticIntervalWithMeasurementGeneratorCalibrator
+import com.irurueta.android.navigation.inertial.releaseMocks
 import com.irurueta.android.navigation.inertial.simulation.CalibrationSimulationRunner.CalibrationRunResult
 import com.irurueta.android.navigation.inertial.simulation.CalibrationSimulationRunner.RunOptions
+import org.junit.AfterClass
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -223,5 +225,11 @@ class CalibrationInitializationMotionSimulationTest {
 
         /** The detection parameters are set by [tune], not scaled by the runner. */
         val NO_AUTO_TUNE = RunOptions(autoTune = false)
+
+        @JvmStatic
+        @AfterClass
+        fun releaseClassMocks() {
+            releaseMocks()
+        }
     }
 }

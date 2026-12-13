@@ -20,8 +20,10 @@ import android.location.Location
 import com.irurueta.android.navigation.inertial.calibration.noise.AccelerometerNoiseEstimator
 import com.irurueta.android.navigation.inertial.calibration.noise.GravityNormEstimator
 import com.irurueta.android.navigation.inertial.calibration.noise.GyroscopeNoiseEstimator
+import com.irurueta.android.navigation.inertial.releaseMocks
 import io.mockk.every
 import io.mockk.mockk
+import org.junit.AfterClass
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -201,5 +203,13 @@ class StationarityDetectorSettingsTest {
         assertEquals(
             StationarityDetectorSettings(), StationarityDetectorSettings.fromEstimators(null, null)
         )
+    }
+
+    companion object {
+        @JvmStatic
+        @AfterClass
+        fun releaseClassMocks() {
+            releaseMocks()
+        }
     }
 }

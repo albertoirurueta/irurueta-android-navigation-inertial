@@ -16,11 +16,13 @@
 package com.irurueta.android.navigation.inertial.calibration
 
 import android.location.Location
+import com.irurueta.android.navigation.inertial.releaseMocks
 import com.irurueta.android.navigation.inertial.simulation.CalibrationSimulationRunner
 import com.irurueta.android.navigation.inertial.simulation.CalibrationSimulationRunner.CalibrationRunResult
 import com.irurueta.android.navigation.inertial.simulation.CalibrationSimulationRunner.RunOptions
 import com.irurueta.android.navigation.inertial.simulation.ImuErrorModel
 import com.irurueta.android.navigation.inertial.simulation.StaticIntervalSimulator
+import org.junit.AfterClass
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -160,5 +162,11 @@ class StaticIntervalAccelerometerAndGyroscopeCalibratorSimulationTest {
 
     private companion object {
         val RATES = listOf(50, 200, 500)
+
+        @JvmStatic
+        @AfterClass
+        fun releaseClassMocks() {
+            releaseMocks()
+        }
     }
 }
