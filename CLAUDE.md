@@ -190,15 +190,16 @@ before changing an area.
     still apply no heading gain. In simulation (`WalkingWifiScenario.standard`, fixes of 4 m every 3 s, any start yaw) the
     yaw information bound is 9.77 degrees at 30 s and 7.50 at 60 s, and the yaw error with the true attitude is 19.4 to
     19.8 degrees rms at 30 s and 15.5 to 15.9 at 60 s (covered by the reported sigma); the issue's 5 degrees at 30 s is
-    not met. Known limits (11 `@Ignore`d tests): Kalman attitude 27.5 to 36.0 and 19.5 to 28.1 degrees, biased and not
+    not met. Known limits (6 `@Ignore`d tests): Kalman attitude 27.5 to 36.0 and 19.5 to 28.1 degrees, biased and not
     covered; complementary does not converge; ideal sensors give the same error, so the limit is how the filter uses the
     fixes for heading, unexplained; the coarse initialisation fails its decision rule (below 45 degrees at alignment in
     0.925 of the runs, 0.95 required) and a test-only bank of 12 yaw hypotheses is worse or no better (no production
     bank); `estimateHeadingDrift` does not help (default `false`); the heading correction moves up to 2.45e-4 rad in a
-    stop (second-order twist of tilt corrections); no gating of the fixes. With a geo-referenced map `getNedFrame` /
-    `getEcefFrame` work without magnetometer once aligned, tested only with the map x axis along true north:
-    `MapGeoReference.trueNorthYawRad` returns `-northAngleRad` where `+northAngleRad` appears correct (open defect of
-    #57, an `@Ignore`d test of `LocalPoseProcessorHeadingAidingTest`). Fix seeds of consecutive fixture seeds are
+    stop (second-order twist of tilt corrections); no gating of the fixes; the fixes move the current position and not
+    the distance marks, so a distance in progress takes their error (8.7 cm in 44.7 m with 0.5 m fixes and ideal
+    sensors; sharing the alignment uncertainty with the clones to first order was tried and is worse). With a geo-referenced map `getNedFrame` /
+    `getEcefFrame` work without magnetometer once aligned (`MapGeoReference.trueNorthYawRad` is `+northAngleRad`; a map
+    x axis off true north is covered by one unit test only). Fix seeds of consecutive fixture seeds are
     correlated: use `HeadingAidingFixture.INDEPENDENT_FIX_SEEDS`. Not measured on a device.
 
   The filter is to be replaced by the upstream one (#35). The device figures of #17 are still

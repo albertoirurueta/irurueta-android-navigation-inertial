@@ -343,8 +343,9 @@ Limits of the call:
 
 * It is linear in stem:[\varepsilon] (see <<large-heading>>).
 * The cross covariances of the augmented states are left as they are: a position clone marked *before* the alignment
-  does not see it, so the covariance of a distance that starts at such a mark is not consistent. Mark after the
-  alignment.
+  does not see it. Adding the same terms to the clones was tried and rejected (a first-order rotation of a long chord
+  lengthens it by more than its reported standard deviation; figures in
+  xref:pose-estimators.adoc[Pose estimators], "Distance marks").
 * A second call adds a second, independent, yaw error: it must be called once per alignment.
 
 [#large-heading]
@@ -617,8 +618,10 @@ xref:distance-estimation.adoc[Distance and path length].
   twice the information bound of the fixes (15.5 to 15.9° rms after 60 s of walking with fixes of 4 m every 3 s), the
   5° of issue #58 is not met, and with the Kalman attitude the reported standard deviation does not cover the error
   (see <<large-heading>>). The position update has no gating: one wrong fix is applied as it is (#59).
-* *A filter fault forgets the alignment uncertainty.* `reset()` restores the diagonal initial covariance, which no
-  longer carries the rank-one term of `addAlignmentUncertainty`.
+* *A filter fault forgets what the fixes learnt.* `reset()` restores the diagonal initial covariance, which does not
+  carry the rank-one term of `addAlignmentUncertainty`; `LocalPoseProcessor` calls it again after a fault with the
+  values the alignment had when it was written, so the yaw standard deviation is not over-confident, but the
+  information of the fixes applied since then is lost.
 * *Horizontal accelerometer bias and tilt are not separable at constant attitude.* A zero-velocity update only fixes
   the combination stem:[C_b^n b_a - (C_b^n f_b) \times \delta\psi] (the velocity error rate of the model), which is what drives the position. The
   filter corrects that sum and splits it between tilt and bias according to their variances; the individual values are

@@ -56,21 +56,22 @@ class MapGeoReference(
         get() = Math.toDegrees(longitudeRadians)
 
     /**
-     * Angle of true north measured from the map x axis, counter-clockwise seen from above, in
-     * radians. It is `-northAngleRad`, and it is the yaw that a [MapAlignment] has when the local
-     * NED frame of the filter is aligned with true north.
+     * Yaw that a [MapAlignment] has when the local NED frame of the filter is aligned with true
+     * north, in radians. It is `+northAngleRad`, the bearing of the map x axis.
      *
-     * **Known open defect.** With the equations of [MapFrame] (the yaw of an alignment is the
-     * angle from the map x axis to the local north, counter-clockwise) the yaw of true north
-     * appears to be `+northAngleRad`, the bearing of the x axis, not `-northAngleRad`. Both agree
-     * only for `northAngleRad = 0`, the only case in which what depends on this value (the
-     * geo-referenced NED and ECEF frames of `LocalPoseProcessor` and
-     * `HeadingAidingSettings.useMagneticHeading`) has been tested; with the x axis pointing east
-     * the frame comes out mirrored. Recorded by an `@Ignore`d test of
-     * `LocalPoseProcessorHeadingAidingTest`.
+     * Derivation: with [MapFrame.mapToLocalNed], a map offset `(dx, dy)` from the origin of the
+     * alignment has the local components `n = dx cos α + dy sin α` and `e = dx sin α − dy cos α`,
+     * with `α` the yaw of the alignment. A point one meter along the map x axis (`dx = 1`,
+     * `dy = 0`) is therefore at `n = cos α`, `e = sin α`. When the local frame is true north, a
+     * point on an axis of bearing `β` (clockwise from true north) is at `n = cos β`, `e = sin β`,
+     * hence `α = β`. The x axis does not depend on the sense of the y axis, so this holds for
+     * maps with y up and with y down ([MapFrame.yDown]).
+     *
+     * The geo-referenced NED and ECEF frames of `LocalPoseProcessor` and
+     * `HeadingAidingSettings.useMagneticHeading` depend on this value.
      */
     val trueNorthYawRad: Double
-        get() = -northAngleRad
+        get() = northAngleRad
 
     init {
         require(latitudeRadians.isFinite() && abs(latitudeRadians) <= HALF_PI) {

@@ -30,7 +30,7 @@ class MapGeoReferenceTest {
         assertEquals(-0.1, geo.longitudeRadians, 0.0)
         assertEquals(12.0, geo.heightMeters, 0.0)
         assertEquals(0.3, geo.northAngleRad, 0.0)
-        assertEquals(-0.3, geo.trueNorthYawRad, 0.0)
+        assertEquals(0.3, geo.trueNorthYawRad, 0.0)
         assertEquals(Math.toDegrees(0.7), geo.latitudeDegrees, 1e-12)
         assertEquals(Math.toDegrees(-0.1), geo.longitudeDegrees, 1e-12)
     }

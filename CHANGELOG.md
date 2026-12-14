@@ -26,15 +26,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   and 7.50° at 60 s; with the true attitude the yaw error is 19.4 to 19.8° rms at 30 s and 15.5 to 15.9° at 60 s,
   covered by the reported standard deviation, for any start yaw; with the Kalman attitude 27.5 to 36.0° and 19.5 to
   28.1°, not covered; with the complementary attitude it does not converge. The "within 5° after 30 s" of the issue is
-  not met. Known limits, recorded as 11 `@Ignore`d tests: the coarse initialisation fails its decision rule (below 45°
+  not met. Known limits, recorded in the docs and, where the library should behave otherwise, as 6 `@Ignore`d tests: the coarse initialisation fails its decision rule (below 45°
   at alignment in 0.925 of the runs, 0.95 required), a test-only bank of 12 yaw hypotheses is worse or no better (no
   production bank was added), `estimateHeadingDrift` does not help (default `false`), the heading correction moves by
-  up to 2.45e-4 rad during a stop (second-order twist of the tilt corrections), and the position update has no gating
-  (#59). Known open defect: `MapGeoReference.trueNorthYawRad` (issue #57) returns `-northAngleRad`, while with the
-  equations of `MapFrame` the yaw of true north appears to be `+northAngleRad`, so the geo-referenced frames and
-  `HeadingAidingSettings.useMagneticHeading` are right only for a map whose x axis is along true north
-  (`northAngleRad = 0`), the only case tested; with the x axis pointing east the frame is mirrored (`@Ignore`d test
-  `LocalPoseProcessorHeadingAidingTest.geoReferencedFrame_withTheMapXAxisPointingEast_putsADeviceOnTheXAxisToTheEast`).
+  up to 2.45e-4 rad during a stop (second-order twist of the tilt corrections), the position update has no gating
+  (#59), and the fixes change a distance in progress between marks (8.7 cm in 44.7 m with fixes of 0.5 m and ideal
+  sensors). After a filter fault the uncertainty of the alignment is added again to the restored covariance. The
+  geo-referenced frames with a map whose x axis is not along true north are covered by one unit test only.
   The "Pose estimators" page explains it.
 - External measurements in the 6DoF pipeline (issue #57): `LocalPoseEstimator` and `LocalPoseProcessor` get an optional
   `externalSettings: ExternalMeasurementSettings?` (off by default), `submitPositionFix` and `submitRange` (any thread,
@@ -52,6 +50,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Build tooling: Gradle wrapper 9.9.4 (from 9.9.3) and dokka 2.3.1 (from 2.3.0), which clears the two remaining
   Android Lint version notices.
+
+### Fixed
+
+- `MapGeoReference.trueNorthYawRad` (issue #57) returned `-northAngleRad`; the yaw of true north with the equations of
+  `MapFrame` is `+northAngleRad`, the bearing of the map x axis. With a map whose x axis is not along true north the
+  geo-referenced NED and ECEF frames and `HeadingAidingSettings.useMagneticHeading` were mirrored. Both values agree for
+  `northAngleRad = 0`.
 
 ## [1.1.0] - 2026-12-10
 

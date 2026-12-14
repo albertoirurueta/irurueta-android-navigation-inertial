@@ -35,7 +35,6 @@ import com.irurueta.geometry.Quaternion
 import com.irurueta.navigation.frames.NEDVelocity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
-import org.junit.Ignore
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -108,8 +107,10 @@ import kotlin.math.sqrt
  * [startYaw_onlyItsOffsetFromTheGridOfHypothesesMatters]).
  *
  * Every figure is printed with the prefix `HEADING|` for the documentation. Nothing is tuned to
- * make a figure pass: what does not hold is an `@Ignore`d test that asserts the expected
- * behaviour.
+ * make a figure pass. What was expected of the bank and did not hold (a selection within 30° of
+ * the truth in 95% of the runs, a smaller error than the simple initialisation, 5° at 30 s) is
+ * in the outcome below and in the documentation, not in `@Ignore`d tests: the bank is a rejected
+ * design with no production code, so there is no behaviour of the library to restore.
  *
  * ## Outcome (simulation only, December 2026)
  *
@@ -274,33 +275,6 @@ class HeadingHypothesisBankScenariosTest {
         assertNone(failures)
     }
 
-    @Ignore(
-        "Expected of Task 10 (#58) and not met: the hypothesis with the smallest accumulated " +
-                "normalised innovation is within 30 degrees of the truth in 0.475 (true yaw on " +
-                "the grid) and 0.375 (halfway) of 120 runs after 15 s and in 0.650 and 0.458 after " +
-                "30 s with the true attitude, and in 0.30 to 0.48 with the Kalman attitude (0.95 " +
-                "expected). After 15 s there are 4 fixes of 4 m and after 30 s 9; a hypothesis " +
-                "90 degrees off adds about one unit per fix to a sum whose noise is larger, " +
-                "because the innovation covariance holds the fix noise and the 4 m of the " +
-                "translation, and the filter moves its position and velocity to the fixes."
-    )
-    @Test
-    fun selection_after15sAnd30s_isWithin30DegreesOfTheTruthInAtLeast95PercentOfTheRuns() {
-        val failures = ArrayList<String>()
-        for (case in CASES) {
-            for (rate in ScenarioSupport.RATES_HZ) {
-                val runs = results(rate, case)
-                for (at in intArrayOf(AT_15, AT_30)) {
-                    val share = shareWithin30(runs, at, Rule.INNOVATION)
-                    if (share < SELECTION_SHARE) {
-                        failures.add("${case.label}, $rate Hz, selected at ${CHECKPOINT_LABELS[at]}: $share")
-                    }
-                }
-            }
-        }
-        assertNone(failures)
-    }
-
     /**
      * Measures the yaw error of the selected hypothesis, of the simple initialisation on the
      * same runs and of the oracles, at 30 s and 60 s. What holds is asserted: the bank contains
@@ -365,58 +339,6 @@ class HeadingHypothesisBankScenariosTest {
                                     "${deg(comparison.standardError)} deg"
                         )
                     }
-                }
-            }
-        }
-        assertNone(failures)
-    }
-
-    @Ignore(
-        "Expected of Task 10 (#58) and not met: selecting a hypothesis is not better than the " +
-                "simple initialisation. Selected at 15 s or 30 s its absolute yaw error is 7.4 to " +
-                "31.2 degrees larger per seed with the true attitude (3.5 to 5.4 standard errors) " +
-                "and 10.6 to 23.3 degrees larger with the Kalman one; selected again with every " +
-                "fix it is 0.9 to 1.8 degrees smaller at 60 s with the true attitude (0.9 to 1.4 " +
-                "standard errors, not a difference) and 5.4 to 6.7 degrees larger with the " +
-                "Kalman one over the three rates (better only at 200 Hz, by 6.8 to 8.6 degrees; " +
-                "worse by 24 to 28 degrees at 50 Hz)."
-    )
-    @Test
-    fun comparison_selectedHypothesisIsBetterThanTheSimpleInitialisationBeyondTheSeedSpread() {
-        val failures = ArrayList<String>()
-        for (case in CASES.filter { it.seeds == FULL_SEEDS }) {
-            for (estimator in SELECTIONS) {
-                for (at in intArrayOf(AT_30, AT_60)) {
-                    val comparison = comparison(case, estimator, at, ScenarioSupport.RATES_HZ)
-                    if (!(comparison.gain > SIGNIFICANT_ERRORS * comparison.standardError)) {
-                        failures.add(
-                            "${case.label}, ${estimator.label}, ${CHECKPOINT_LABELS[at]}: gain " +
-                                    "${deg(comparison.gain)} deg, standard error " +
-                                    "${deg(comparison.standardError)} deg"
-                        )
-                    }
-                }
-            }
-        }
-        assertNone(failures)
-    }
-
-    @Ignore(
-        "Known limit (#58): the issue's \"within 5 degrees after 30 s\" is not met by the " +
-                "hypothesis selected at 30 s either: 0.10 and 0.06 of 120 runs with the true " +
-                "attitude and 0.05 and 0.07 with the Kalman one (0.19 and 0.06 for the simple " +
-                "initialisation). The information bound of the fixes is 9.8 degrees at 30 s."
-    )
-    @Test
-    fun yawError_ofTheHypothesisSelectedAt30s_isWithin5DegreesAt30sInEveryRun() {
-        val failures = ArrayList<String>()
-        for (case in CASES) {
-            for (rate in ScenarioSupport.RATES_HZ) {
-                val tracks = results(rate, case).map { it.selected(AT_30, Rule.INNOVATION) }
-                val share = tracks.count { abs(it.points[AT_30].yawError) <= FIVE_DEGREES_RAD }
-                    .toDouble() / tracks.size
-                if (share < 1.0) {
-                    failures.add("${case.label}, $rate Hz: $share within 5 deg at 30 s")
                 }
             }
         }
@@ -1048,9 +970,6 @@ class HeadingHypothesisBankScenariosTest {
 
         /** A hypothesis at least this far from the truth is a gross error, in radians (90°). */
         const val GROSS_ERROR_RAD = PI / 2.0
-
-        /** Smallest share of the runs with a selection within 30° that was expected. */
-        const val SELECTION_SHARE = 0.95
 
         /** Accuracy the issue asks for after 30 s, in radians (5°). */
         const val FIVE_DEGREES_RAD = 5.0 * PI / 180.0

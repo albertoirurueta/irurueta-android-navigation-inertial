@@ -925,13 +925,13 @@ at or after its delivery time. The yaw error is `getMapHeading()` minus the true
 |Test class
 |What it covers
 
-|`HeadingAidingScenariosTest` (20 tests, 7 `@Ignore`d; about 85 s on 4 threads)
+|`HeadingAidingScenariosTest` (18 tests, 5 `@Ignore`d; about 85 s on 4 threads)
 |Convergence at 30 s and 60 s for the start yaws 0°, 90°, 179° and −135°, three attitude sources and three rates
 (10 seeds), against the bound and the reported standard deviation; independence of the start yaw; a drifting source
 with and without `estimateHeadingDrift`; the heading correction during the stop; loss of aiding and recovery; the
 decision rule of the initialisation (40 seeds); ideal sensors; a geo-referenced map.
 
-|`HeadingHypothesisBankScenariosTest` (9 tests, 3 `@Ignore`d; about 150 s on 6 threads)
+|`HeadingHypothesisBankScenariosTest` (6 tests, none `@Ignore`d; about 150 s on 6 threads)
 |A test-only bank of 12 processors with `alignmentKnown` and yaws every 30°, selected by the accumulated normalised
 innovation after 15 s, 30 s and with every fix, against the simple initialisation on the same runs and against two
 oracles. No production code.
@@ -941,13 +941,14 @@ oracles. No production code.
 500 Hz, 7 attitude sources).
 |===
 
-Every figure is printed with the prefix `HEADING|`. Nothing is tuned to make a figure pass: the ten expectations that do
-not hold are `@Ignore`d tests that assert the expected behaviour (the per-seed bound of 3 times the information bound,
-the consistency with the Kalman and the complementary attitude, the drifting source within the bound, the exact
-constancy of the heading correction during the stop, the decision rule with the true and the Kalman attitude, and the
-three of the bank: selection within 30° in 95% of the runs, better than the simple initialisation, and within 5° at
-30 s). An eleventh one, in `LocalPoseProcessorHeadingAidingTest`, records the open sign defect of
-`MapGeoReference.trueNorthYawRad`.
+Every figure is printed with the prefix `HEADING|`. Nothing is tuned to make a figure pass: the five expectations of the library
+that do not hold are `@Ignore`d tests that assert the expected behaviour (the per-seed bound of 3 times the information
+bound, the consistency with the Kalman and the complementary attitude, and the decision rule with the true and the
+Kalman attitude). What was expected of the bank and did not hold (selection within 30° in 95% of the runs, better than
+the simple initialisation, within 5° at 30 s) is reported in its figures only: it is a rejected design with no
+production code. The geo-referenced scenario uses a map whose x axis is along true north; an x axis
+off true north (`MapGeoReference.trueNorthYawRad` other than zero) is covered by a unit test of
+`LocalPoseProcessorHeadingAidingTest` only.
 
 Limits of these scenarios: one walk and one fix quality; white fix errors; a drift of the source only as a constant yaw
 rate added to the true attitude; the bank evaluated for the start yaws 0° and −135° over 40 seeds and for 90° and 179°

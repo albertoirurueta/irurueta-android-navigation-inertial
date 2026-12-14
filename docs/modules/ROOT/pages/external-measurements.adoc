@@ -61,12 +61,10 @@ The adapter is code of the caller: the library does not depend on any Wi-Fi libr
   and the bearing `northAngleRad` of the map x axis from true north (clockwise seen from above; `π/2` when x points
   east). It is data only: nothing in the conversions of `MapFrame` depends on it. With the heading aiding,
   `LocalPoseProcessor` produces the geodetic NED and ECEF frames from it once the alignment is known (see
-  xref:pose-estimators.adoc#geo-referenced[Geo-referenced NED and ECEF frames]). It provides `trueNorthYawRad`, meant
-  as the yaw that an alignment has when the start frame is aligned with true north, and `trueNorthAlignment(result)`,
-  the alignment of the true-north NED frame at the map origin. *Known open defect:* `trueNorthYawRad` returns
-  `-northAngleRad`, while with the equations of `MapFrame` the yaw of true north appears to be `+northAngleRad`; both
-  agree only for `northAngleRad = 0`, the only case tested (an `@Ignore`d test of
-  `LocalPoseProcessorHeadingAidingTest` records it).
+  xref:pose-estimators.adoc#geo-referenced[Geo-referenced NED and ECEF frames]). It provides `trueNorthYawRad`, the
+  yaw that an alignment has when the start frame is aligned with true north (`+northAngleRad`: a point on the map x
+  axis is at `n = cos α`, `e = sin α`), and `trueNorthAlignment(result)`, the alignment of the true-north NED frame at
+  the map origin. The getter returned `-northAngleRad` in #57; that sign was wrong and is fixed.
 
 `MapFrame` converts without allocation, writing into a caller array, positions, direction vectors and velocities (rotation
 only) between the map and the local NED frame, and the heading of the device. It also rotates 3x3 covariances
@@ -361,8 +359,7 @@ All values must be finite and positive. They are unvalidated orders of magnitude
   the heading aiding applies position fixes only, without gating; ranges change nothing.
 * *The alignment is an input* unless the heading aiding estimates it, and then it is only as good as that estimation
   (see xref:pose-estimators.adoc#heading-limits[its limits]).
-* *Geo-reference:* `MapGeoReference.trueNorthYawRad` has an open sign defect for a map whose x axis is not along true
-  north (see <<map-frame>>).
+* *Geo-reference:* a map whose x axis is not along true north is covered by one unit test only (see <<map-frame>>).
 * *The ring holds more than the window below 500 Hz* (`window / minInterval + 2` entries: about 5 s at 200 Hz and 20 s
   at 50 Hz for the default 2 s), but a measurement is stale by its age: one older than `historyWindowSeconds` with
   respect to the last sample is rejected whatever the ring still holds.

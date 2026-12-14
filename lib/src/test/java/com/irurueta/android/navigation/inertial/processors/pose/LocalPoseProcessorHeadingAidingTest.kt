@@ -55,7 +55,6 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Assume
-import org.junit.Ignore
 import org.junit.Test
 import java.lang.management.ManagementFactory
 import java.util.Random
@@ -952,14 +951,6 @@ class LocalPoseProcessorHeadingAidingTest {
         }
     }
 
-    @Ignore(
-        "Known bug of MapGeoReference.trueNorthYawRad (#57): it is -northAngleRad, but with the " +
-                "equations of MapFrame (yaw = angle from the map x axis to north, counter-clockwise) " +
-                "the yaw of true north is +northAngleRad, the bearing of the x axis. With a map whose " +
-                "x axis points east the geo-referenced frame is therefore mirrored (west and a heading " +
-                "of 180 degrees). The frame code is written in terms of trueNorthYawRad, so correcting " +
-                "that getter fixes this; it needs the expectation of MapGeoReferenceTest changed."
-    )
     @Test
     fun geoReferencedFrame_withTheMapXAxisPointingEast_putsADeviceOnTheXAxisToTheEast() {
         // x points east (bearing 90 degrees) and y north; the local frame of the filter is true

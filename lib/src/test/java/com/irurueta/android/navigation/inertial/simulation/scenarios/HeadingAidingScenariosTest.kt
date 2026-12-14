@@ -349,27 +349,6 @@ class HeadingAidingScenariosTest {
         }
     }
 
-    @Ignore(
-        "Known limit (#58, Task 9.3): with aiding the yaw error of a drifting source is not below " +
-                "3 times the information bound in every seed, for the reason of " +
-                "convergence_trueAttitude_yawErrorOfEverySeedIsBelowThreeTimesTheInformationBound; the drift " +
-                "itself adds nothing (see driftingSource_withAiding_headingErrorDoesNotGrowWithTheDrift)."
-    )
-    @Test
-    fun driftingSource_withAiding_staysWithinThreeTimesTheInformationBound() {
-        val bound30 = bound(CHECKPOINT_SECONDS)
-        val bound60 = bound(Double.POSITIVE_INFINITY)
-        for (drift in DRIFTS_DEG_PER_MIN) {
-            for (rate in ScenarioSupport.RATES_HZ) {
-                val runs = results(rate, Config(Source.TRUE, DRIFT_START_YAW_DEG, drift))
-                val max30 = runs.maxOf { abs(it.at30.yawError) }
-                val max60 = runs.maxOf { abs(it.end.yawError) }
-                assertTrue("drift $drift, $rate Hz: ${deg(max30)} deg at 30 s", max30 < BOUND_FACTOR * bound30)
-                assertTrue("drift $drift, $rate Hz: ${deg(max60)} deg at 60 s", max60 < BOUND_FACTOR * bound60)
-            }
-        }
-    }
-
     /**
      * The default of [HeadingAidingSettings.estimateHeadingDrift] follows the measurement: it is
      * `true` only if removing the estimated drift gives a smaller yaw error at 60 s by more than
@@ -530,30 +509,6 @@ class HeadingAidingScenariosTest {
         }
     }
 
-    @Ignore(
-        "Known limit (#58, Task 9.4): the heading correction is not bit-exactly constant during a " +
-                "stop nor while LOST. Zero updates have a zero heading gain row and the removal of " +
-                "the attitude drift applies nothing about down, but successive tilt corrections " +
-                "about different axes do not commute and leave a twist about down of second order " +
-                "(the product of both angles) in the accumulated attitude correction. Measured in " +
-                "stop_withFixesWithheld_zeroUpdatesLeaveTheHeadingCorrectionWithinASecondOrderTwist " +
-                "and fixesStoppedAt30s_isLostAfterTheTimeoutWithAGrowingSigmaAndAlignedAgainWhenTheyResume."
-    )
-    @Test
-    fun headingCorrection_duringTheStopAndWhileLost_isExactlyConstant() {
-        for (rate in ScenarioSupport.RATES_HZ) {
-            val config = Config(Source.TRUE, STOP_START_YAW_DEG, fixes = FixPolicy.WITHHELD_IN_STOP)
-            for (run in results(rate, config)) {
-                assertEquals(run.stopFirstCorrection, run.stopLastCorrection, 0.0)
-            }
-            for (case in LOSS_CASES) {
-                for (run in results(rate, case.config)) {
-                    assertEquals(0.0, run.lostCorrectionChange, 0.0)
-                }
-            }
-        }
-    }
-
     /**
      * Measures the coarse initialisation over 40 seeds (Task 9.5 of the plan of #58): time of
      * the alignment and yaw error at that moment, for every source, start yaw and rate, and
@@ -623,11 +578,10 @@ class HeadingAidingScenariosTest {
     }
 
     /**
-     * The geo-reference places the map x axis along true north (bearing 0), the only case in
-     * which the geo-referenced output is not affected by the sign of
-     * [MapGeoReference.trueNorthYawRad] (known bug of #57, recorded in
-     * `LocalPoseProcessorHeadingAidingTest`). The map of the scenario is then read as x north and
-     * y west, so the true-north heading of a direction is minus its map heading, and the heading
+     * The geo-reference places the map x axis along true north (bearing 0, so that
+     * [MapGeoReference.trueNorthYawRad] is zero; a map x axis off true north is covered by a unit
+     * test of `LocalPoseProcessorHeadingAidingTest`, not here). The map of the scenario is then
+     * read as x north and y west, so the true-north heading of a direction is minus its map heading, and the heading
      * error of the frame is minus the map yaw error.
      */
     @Test

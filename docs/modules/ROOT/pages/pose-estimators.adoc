@@ -353,8 +353,7 @@ before `start()`, and `knownYawStandardDeviationRad` and `knownPositionStandardD
 covariance at the first sample. With `useMagneticHeading = true` and a geo-referenced map, the yaw is that of true north
 (`MapGeoReference.trueNorthYawRad`) with `magneticHeadingStandardDeviationRad`, and the translation is the one that
 puts the position at the time of the first fix on that fix; without a geo-reference the coarse initialisation is used.
-`alignmentKnown` takes precedence. Both paths are covered by unit tests only, not by a scenario; the second one is
-affected by the open defect of <<geo-referenced>>.
+`alignmentKnown` takes precedence. Both paths are covered by unit tests only, not by a scenario.
 
 Writing `LocalPoseEstimator.mapAlignment` while `UNALIGNED` restarts the initialisation without the stored fixes, and
 the written values are later replaced by the estimated ones. An alignment known beforehand is trusted only with
@@ -579,14 +578,14 @@ magnitude with the opposite rotation sense (the sum stays below 3.7·10^-6^ rad)
 9.1° at 60 s for that seed. The frame is as good as the alignment, no better. Its values jump when the alignment
 becomes available, because the two forms do not share origin or north.
 
-*Known open defect.* These frames were tested only with a map whose x axis points to true north
-(`northAngleRad = 0`). `MapGeoReference.trueNorthYawRad`, which exists since #57, returns `-northAngleRad`, while with
-the equations of `MapFrame` (yaw = angle from the map x axis to north, counter-clockwise) the yaw of true north appears
-to be `+northAngleRad`. With a map whose x axis points east the geo-referenced frame comes out mirrored (west, heading
-of 180°). It is recorded by the `@Ignore`d test
-`LocalPoseProcessorHeadingAidingTest.geoReferencedFrame_withTheMapXAxisPointingEast_putsADeviceOnTheXAxisToTheEast`
-and is not fixed here, because the fix changes an expectation of `MapGeoReferenceTest`. Until then *use the
-geo-referenced frames, and `useMagneticHeading`, only with `northAngleRad = 0`*.
+*Yaw of true north.* `MapGeoReference.trueNorthYawRad` is `+northAngleRad`, the bearing of the map x axis. With the
+equations of `MapFrame`, a point one meter along the map x axis has the local components stem:[n = \cos\alpha],
+stem:[e = \sin\alpha]; when the local frame is true north, a point on an axis of bearing stem:[\beta] is at
+stem:[n = \cos\beta], stem:[e = \sin\beta], hence stem:[\alpha_T = \beta], for maps with y up and with y down. The
+getter returned `-northAngleRad` in #57, which mirrored these frames for a map whose x axis is not along true north; it
+is fixed. That case is covered by one unit test only
+(`LocalPoseProcessorHeadingAidingTest.geoReferencedFrame_withTheMapXAxisPointingEast_putsADeviceOnTheXAxisToTheEast`,
+x axis pointing east); the scenario tests use `northAngleRad = 0`.
 
 === The published pose rotates with a heading correction
 
@@ -607,17 +606,23 @@ rendered scene turns visibly at each fix. Smoothing it is not done.
 * *The initialisation fails its own rule* (error above 45° at alignment in 7.5% of the runs with the true attitude and
   in up to 45% with the Kalman one), and a bank of hypotheses does not improve it.
 * *Linear filter* handed an error of tens of degrees. It did not diverge in the convergence runs (no filter fault);
-  nothing more is claimed. A filter fault (`filterFaultCount`) restores the initial covariance, which no longer
-  carries the uncertainty of the alignment.
+  nothing more is claimed. A filter fault (`filterFaultCount`) restores the initial covariance and adds again the
+  uncertainty the alignment had when it was written (or given): the reported yaw standard deviation stays honest, but
+  what the fixes had learnt since then is lost.
 * *No gating or outlier rejection* of the fixes (#59), no range update (#60), no floor constraint (#61).
 * *One scenario.* One walk, one fix quality (4 m, 3 s, latency 0.5 s), white fix errors. Other paths, fix rates and
   correlated fix errors were not run.
-* *Distance marks.* A distance start marked before the alignment does not see it; mark after it (see
-  xref:distance-estimation.adoc[Distance and path length]).
-* *Geo-reference* only with `northAngleRad = 0` (open defect above).
-* The limits are recorded as 11 `@Ignore`d tests that assert the expected behaviour: 7 in
-  `HeadingAidingScenariosTest`, 3 in `HeadingHypothesisBankScenariosTest` and 1 in
-  `LocalPoseProcessorHeadingAidingTest`.
+* *Distance marks.* The fixes correct the current position and not the position clones of the distance marks, so a
+  distance in progress takes the error of the fixes, within its reported standard deviation. With ideal sensors and
+  a filter told that they are exact, a 44.7 m walk with the start mark before the alignment is off by 1.8 cm with
+  fixes of 0.05 m, 8.7 cm with 0.5 m and 0.52 m with 2 m (one seed each; `@Ignore`d test of
+  `LocalPoseProcessorHeadingAidingRobustnessTest`). Sharing the uncertainty of the alignment with the clones to
+  first order was tried and rejected: 2.8 mm, 0.27 m and 3.4 m for the same fixes, outside its reported standard
+  deviation, because a first-order rotation of a long chord lengthens it. Measure distances without heading aiding,
+  or between fixes (see xref:distance-estimation.adoc[Distance and path length]).
+* *Geo-reference* with a map x axis off true north is covered by one unit test only, not by a scenario.
+* The limits are recorded as 6 `@Ignore`d tests that assert the expected behaviour: 5 in
+  `HeadingAidingScenariosTest` and 1 in `LocalPoseProcessorHeadingAidingRobustnessTest`.
 * *Not measured on a device.*
 
 == Parameters and their effect

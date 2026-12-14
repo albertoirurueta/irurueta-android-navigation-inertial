@@ -291,11 +291,15 @@ import kotlin.math.sqrt
  * within a few tens of degrees (see [PoseErrorStateKalmanFilter]). The published pose keeps the
  * start heading of the first sample, so a heading correction rotates the published attitude by
  * the same small angle, and it reaches [poseTransformation] with the next sample. A filter
- * fault ([filterFaultCount]) restores the initial covariance, which no longer carries the
- * uncertainty of the alignment. A position clone of the distance estimation marked before the
- * alignment does not see it. The position update has no gating: a wrong fix is applied as it is.
- * The geo-referenced frames are right only for a map whose x axis is along true north (open
- * defect of [MapGeoReference.trueNorthYawRad]).
+ * fault ([filterFaultCount]) restores the initial covariance and adds again the uncertainty the
+ * alignment had when it was written, so what the fixes had learnt since then is lost. A
+ * position clone of the distance estimation marked before the alignment does not see it, and
+ * in any case the fixes move the current position and not the marks, so they change a distance
+ * in progress (see "Heading aiding and the map alignment" in the documentation). The position
+ * update has no gating: a wrong fix is applied as it is.
+ * The geo-referenced frames with a map whose x axis is not along true north
+ * ([MapGeoReference.trueNorthYawRad] other than zero) are covered by unit tests only, not by the
+ * scenario tests.
  *
  * **Measured, in simulation only** (`HeadingAidingScenariosTest`: a simulated walk of 60 s,
  * consumer-grade sensor errors, position fixes of 4 m per axis every 3 s, 50 to 500 Hz, any
@@ -2539,8 +2543,7 @@ class LocalPoseProcessor(
             // the covariance is no longer positive definite and the update was not applied:
             // start the covariance again and keep the nominal state, so that a filter fault
             // never reaches the thread that delivers the sensor samples
-            filter.reset()
-            filterFaultCount++
+            recoverFromFilterFault(filter)
         }
 
         computeAcceleration()
@@ -2714,14 +2717,54 @@ class LocalPoseProcessor(
         lastAcceptedFixNs = timestamp
         val settings = aiding.settings
         if (settings.alignmentKnown) {
-            driftFilter?.filter?.addAlignmentUncertainty(
+            aiding.setAlignmentUncertainty(
                 settings.knownYawStandardDeviationRad,
+                settings.knownPositionStandardDeviationMeters,
                 0.0,
-                0.0,
-                vn,
-                ve,
-                settings.knownPositionStandardDeviationMeters
+                0.0
             )
+            driftFilter?.filter?.let { addAlignmentUncertainty(aiding, it) }
+        }
+    }
+
+    /**
+     * Adds to the covariance of the filter the uncertainty the alignment had when it was written
+     * (or given, with [HeadingAidingSettings.alignmentKnown]), with the lever arm from its pivot
+     * to the current position. It is called when the alignment is written and again after a
+     * filter fault: [PoseErrorStateKalmanFilter.reset] starts the covariance again with the
+     * initial attitude standard deviation, which says nothing about the yaw of the alignment, so
+     * without this the reported [mapYawStandardDeviation] would be over-confident and the later
+     * fixes would hardly correct the heading. After a fault the values of the alignment time are
+     * used again: what the fixes had learnt since then is lost with the covariance, which is the
+     * conservative choice.
+     *
+     * @param aiding heading aiding of this processor.
+     * @param filter filter whose covariance is changed.
+     */
+    private fun addAlignmentUncertainty(aiding: HeadingAiding, filter: PoseErrorStateKalmanFilter) {
+        filter.addAlignmentUncertainty(
+            aiding.yawStandardDeviation,
+            dn - aiding.pivotNorth,
+            de - aiding.pivotEast,
+            vn,
+            ve,
+            aiding.translationStandardDeviation
+        )
+    }
+
+    /**
+     * Starts the covariance of the filter again after a fault, keeping the nominal state. With
+     * heading aiding and an alignment in use, the uncertainty of the alignment is added back
+     * (see [addAlignmentUncertainty]).
+     *
+     * @param filter filter that reported the fault.
+     */
+    private fun recoverFromFilterFault(filter: PoseErrorStateKalmanFilter) {
+        filter.reset()
+        filterFaultCount++
+        val aiding = headingAiding
+        if (aiding != null && headingAidingState != HeadingAidingState.UNALIGNED) {
+            addAlignmentUncertainty(aiding, filter)
         }
     }
 
@@ -2847,14 +2890,13 @@ class LocalPoseProcessor(
         }
         aiding.alignmentEstimated = true
 
-        filter.addAlignmentUncertainty(
+        aiding.setAlignmentUncertainty(
             yawStandardDeviation,
-            dn - pivotNorth,
-            de - pivotEast,
-            vn,
-            ve,
-            translationStandardDeviation
+            translationStandardDeviation,
+            pivotNorth,
+            pivotEast
         )
+        addAlignmentUncertainty(aiding, filter)
         headingAidingState = HeadingAidingState.ALIGNED
         lastAcceptedFixNs = fix.timestampNs
     }
@@ -2908,8 +2950,7 @@ class LocalPoseProcessor(
             }
         } catch (_: IllegalStateException) {
             // same policy as the zero updates: start the covariance again, keep the nominal state
-            filter.reset()
-            filterFaultCount++
+            recoverFromFilterFault(filter)
             return false
         }
 
@@ -3091,6 +3132,55 @@ class LocalPoseProcessor(
          * time the caller assigned it or [reset] was called.
          */
         var alignmentEstimated = false
+
+        /**
+         * Standard deviation of the yaw of the alignment when it was written or given, in
+         * radians.
+         */
+        var yawStandardDeviation = 0.0
+            private set
+
+        /**
+         * Standard deviation of each horizontal component of the translation of the alignment
+         * when it was written or given, in metres.
+         */
+        var translationStandardDeviation = 0.0
+            private set
+
+        /**
+         * North coordinate in the start frame of the point about which the yaw error of the
+         * alignment rotates, in metres.
+         */
+        var pivotNorth = 0.0
+            private set
+
+        /**
+         * East coordinate in the start frame of the pivot of the yaw error, in metres.
+         */
+        var pivotEast = 0.0
+            private set
+
+        /**
+         * Stores the uncertainty of the alignment in use, to add it to the covariance of the
+         * filter when the alignment is written and again after a filter fault.
+         *
+         * @param yawStandardDeviation standard deviation of the yaw, in radians.
+         * @param translationStandardDeviation standard deviation of each horizontal component
+         * of the translation, in metres.
+         * @param pivotNorth north coordinate of the pivot of the yaw error, in metres.
+         * @param pivotEast east coordinate of the pivot of the yaw error, in metres.
+         */
+        fun setAlignmentUncertainty(
+            yawStandardDeviation: Double,
+            translationStandardDeviation: Double,
+            pivotNorth: Double,
+            pivotEast: Double
+        ) {
+            this.yawStandardDeviation = yawStandardDeviation
+            this.translationStandardDeviation = translationStandardDeviation
+            this.pivotNorth = pivotNorth
+            this.pivotEast = pivotEast
+        }
     }
 
     /**
