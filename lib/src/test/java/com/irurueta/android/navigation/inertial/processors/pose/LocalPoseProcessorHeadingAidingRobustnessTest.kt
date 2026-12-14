@@ -23,9 +23,11 @@ import com.irurueta.android.navigation.inertial.collectors.measurements.SensorCo
 import com.irurueta.android.navigation.inertial.processors.distance.DistanceEstimate
 import com.irurueta.android.navigation.inertial.processors.distance.DistanceSettings
 import com.irurueta.android.navigation.inertial.processors.external.ExternalMeasurementSettings
+import com.irurueta.android.navigation.inertial.processors.external.ExternalMeasurementUpdater
 import com.irurueta.android.navigation.inertial.processors.external.HeadingAidingSettings
 import com.irurueta.android.navigation.inertial.processors.external.HeadingAidingState
 import com.irurueta.android.navigation.inertial.processors.external.MapAlignment
+import com.irurueta.android.navigation.inertial.processors.external.OnExternalMeasurementProcessedListener
 import com.irurueta.android.navigation.inertial.processors.external.PositionFixMeasurement
 import com.irurueta.android.navigation.inertial.processors.external.covarianceMatrix
 import com.irurueta.geometry.Quaternion
@@ -84,6 +86,67 @@ class LocalPoseProcessorHeadingAidingRobustnessTest {
         assertTrue(processor.getPositionStandardDeviations(deviations))
         assertEquals(settings.knownPositionStandardDeviationMeters, deviations[0], 1e-9)
         assertEquals(settings.knownPositionStandardDeviationMeters, deviations[1], 1e-9)
+    }
+
+    @Test
+    fun lateOlderFix_doesNotBringTheTimeoutOfTheAidingForward() {
+        val processor = knownAlignmentProcessor(0.0)
+        // a fix of t = 3 s, then a fix of t = 1.5 s that arrives after it
+        val schedule = mapOf(seconds(3.1) to 3.0, seconds(3.2) to 1.5)
+
+        walk(processor, schedule, until = seconds(4.8))
+
+        // 1.8 s after the newest fix: the older one did not move the timeout back to 1.5 s
+        assertEquals(HeadingAidingState.ALIGNED, processor.headingAidingState)
+
+        walk(processor, emptyMap(), from = seconds(4.8), until = seconds(5.2))
+
+        assertEquals(HeadingAidingState.LOST, processor.headingAidingState)
+    }
+
+    @Test
+    fun fixesAppliedByTheUpdaterOfTheCaller_keepTheAidingAlive() {
+        val processor = knownAlignmentProcessor(0.0)
+        var calls = 0
+        processor.externalMeasurementUpdater = ExternalMeasurementUpdater { _, _, _, _ ->
+            calls++
+            true
+        }
+        val schedule = (1..5).associate { seconds(it + 0.1) to it.toDouble() }
+
+        walk(processor, schedule, until = seconds(5.5))
+
+        // the built-in updater saw none of them, and the last one is 0.5 s old
+        assertEquals(schedule.size, calls)
+        assertEquals(HeadingAidingState.ALIGNED, processor.headingAidingState)
+
+        walk(processor, emptyMap(), from = seconds(5.5), until = seconds(7.5))
+
+        assertEquals(HeadingAidingState.LOST, processor.headingAidingState)
+    }
+
+    @Test
+    fun fixWhoseCovarianceIsNotValidOnceRotated_isNotAppliedAndDoesNotThrow() {
+        // accepted as a fix (its determinant is inside the tolerance), but rotated by 45 degrees
+        // its diagonal is (1 + rho, 1 - rho), with a negative element
+        val rho = 1.0 + 4e-10
+        val covariance = covarianceMatrix(1.0, rho, 0.0, rho, 1.0, 0.0, 0.0, 0.0, 1e-4)
+        val processor = knownAlignmentProcessor(Math.PI / 4.0)
+        val results = ArrayList<Boolean>()
+        processor.externalMeasurementListener = OnExternalMeasurementProcessedListener {
+            results.add(it.updateApplied)
+        }
+        val fix = PositionFixMeasurement()
+        fix.set(timestamp(seconds(1.0)), FIX_SOURCE, 0.0, 0.0, Double.NaN, covariance)
+        assertTrue(fix.isValid())
+
+        walk(processor, emptyMap(), until = seconds(1.1))
+        assertTrue(processor.enqueue(fix))
+        walk(processor, emptyMap(), from = seconds(1.1), until = seconds(1.3))
+
+        assertEquals(listOf(false), results)
+        assertEquals(0, processor.filterFaultCount)
+        assertEquals(HeadingAidingState.ALIGNED, processor.headingAidingState)
     }
 
     @Test
@@ -174,6 +237,73 @@ class LocalPoseProcessorHeadingAidingRobustnessTest {
         )
     }
 
+    /**
+     * Creates a processor that walks north at [SPEED] with an alignment given as known (the
+     * identity but for its yaw) and an aiding timeout of [TIMEOUT_SECONDS].
+     *
+     * @param yawRad yaw of the alignment, in radians.
+     */
+    private fun knownAlignmentProcessor(yawRad: Double): LocalPoseProcessor {
+        val processor = LocalPoseProcessor(
+            initialVelocity = NEDVelocity(SPEED, 0.0, 0.0),
+            filterSettings = PoseFilterSettings(),
+            externalSettings = ExternalMeasurementSettings(),
+            headingAidingSettings = HeadingAidingSettings(
+                alignmentKnown = true, aidingTimeoutSeconds = TIMEOUT_SECONDS
+            )
+        )
+        processor.mapAlignment = MapAlignment().set(0.0, 0.0, 0.0, yawRad)
+        return processor
+    }
+
+    /**
+     * Feeds the samples `from` (inclusive) to `until` (exclusive) of a walk north at a constant
+     * speed with ideal sensors, submitting exact position fixes before the samples of a schedule.
+     *
+     * @param processor processor that receives the samples and the fixes.
+     * @param schedule time of each fix, in seconds, by the index of the sample before which it
+     * is submitted.
+     * @param from index of the first sample.
+     * @param until index after the last sample.
+     */
+    private fun walk(
+        processor: LocalPoseProcessor,
+        schedule: Map<Int, Double>,
+        from: Int = 0,
+        until: Int
+    ) {
+        val attitude = Quaternion(1.0, 0.0, 0.0, 0.0)
+        val variance = FIX_SIGMA * FIX_SIGMA
+        val covariance = covarianceMatrix(variance, 0.0, 0.0, 0.0, variance, 0.0, 0.0, 0.0, 1e-4)
+        val position = DoubleArray(3)
+        val fix = PositionFixMeasurement()
+        for (index in from until until) {
+            val fixSeconds = schedule[index]
+            if (fixSeconds != null) {
+                processor.mapFrame.localNedToMap(
+                    SPEED * fixSeconds, 0.0, 0.0, processor.mapAlignment, position
+                )
+                fix.set(
+                    timestamp(seconds(fixSeconds)),
+                    FIX_SOURCE,
+                    position[0],
+                    position[1],
+                    Double.NaN,
+                    covariance
+                )
+                assertTrue(processor.enqueue(fix))
+            }
+            processor.process(attitude, accelerometer(0.0f, 0.0f), timestamp(index))
+        }
+    }
+
+    /**
+     * Index of the sample at a time of the walk.
+     *
+     * @param time time since the first sample, in seconds.
+     */
+    private fun seconds(time: Double) = Math.round(time / INTERVAL_SECONDS).toInt()
+
     /** Specific force of a level device (NED body axes) with a horizontal acceleration. */
     private fun accelerometer(north: Float, east: Float) = AccelerometerSensorMeasurement(
         ax = north,
@@ -196,6 +326,9 @@ class LocalPoseProcessorHeadingAidingRobustnessTest {
     private fun timestamp(index: Int) = START + index * INTERVAL
 
     private companion object {
+        /** Timeout of the aiding in the tests of its timeout, in seconds. */
+        const val TIMEOUT_SECONDS = 2.0
+
         /**
          * A filter told that the inertial solution is exact, as it is in these tests: the only
          * uncertainty left is the one of the alignment.

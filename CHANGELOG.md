@@ -32,6 +32,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   up to 2.45e-4 rad during a stop (second-order twist of the tilt corrections), the position update has no gating
   (#59), and the fixes change a distance in progress between marks (8.7 cm in 44.7 m with fixes of 0.5 m and ideal
   sensors). After a filter fault the uncertainty of the alignment is added again to the restored covariance. The
+  timeout of the aiding counts from the newest fix applied, by the built-in updater or by the one of the caller, and a
+  fix whose covariance is not valid once rotated is not applied. The
   geo-referenced frames with a map whose x axis is not along true north are covered by one unit test only.
   The "Pose estimators" page explains it.
 - External measurements in the 6DoF pipeline (issue #57): `LocalPoseEstimator` and `LocalPoseProcessor` get an optional

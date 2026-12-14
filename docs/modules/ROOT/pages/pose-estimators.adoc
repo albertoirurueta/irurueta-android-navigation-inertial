@@ -281,7 +281,11 @@ flowchart LR
 
 The position fixes accepted by the pipeline of external measurements are offered first to the
 `externalMeasurementUpdater` of the caller; those it does not apply (or all of them when it is `null`) go to a built-in
-updater. Ranges are ignored by it.
+updater. Ranges are ignored by it. A fix applied by the updater of the caller does not feed the initialisation of the
+alignment, so with an updater that applies every fix the alignment must be given (`alignmentKnown`); once there is an
+alignment, such a fix counts for the timeout like one applied by the built-in updater. The timeout counts from the
+newest fix applied: a fix delivered late with an older timestamp does not bring it forward. A fix whose covariance is
+no longer valid once rotated to the start frame is not applied.
 
 [cols="1,5",options="header"]
 |===

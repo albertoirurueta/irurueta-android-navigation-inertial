@@ -25,6 +25,7 @@ import com.irurueta.android.navigation.inertial.processors.correction.Measuremen
 import com.irurueta.android.navigation.inertial.processors.distance.DistanceEstimate
 import com.irurueta.android.navigation.inertial.processors.distance.DistanceMath
 import com.irurueta.android.navigation.inertial.processors.distance.DistanceSettings
+import com.irurueta.android.navigation.inertial.processors.external.CovarianceChecks
 import com.irurueta.android.navigation.inertial.processors.external.ExternalMeasurementPipeline
 import com.irurueta.android.navigation.inertial.processors.external.ExternalMeasurementSettings
 import com.irurueta.android.navigation.inertial.processors.external.ExternalHistoricState
@@ -484,7 +485,11 @@ class LocalPoseProcessor(
      *
      * With [headingAidingSettings] it is still offered every measurement first; a position fix
      * for which it is `null` or returns `false` is then handled by the built-in updater of the
-     * heading aiding (see the class documentation), and one for which it returns `true` is not.
+     * heading aiding (see the class documentation), and one for which it returns `true` is not:
+     * such a fix does not feed the initialisation of the alignment, so with an updater that
+     * applies every fix the alignment must be given ([HeadingAidingSettings.alignmentKnown]).
+     * Once there is an alignment, a fix applied here counts for the timeout of the aiding like
+     * one applied by the built-in updater.
      */
     var externalMeasurementUpdater: ExternalMeasurementUpdater? = null
 
@@ -1113,12 +1118,24 @@ class LocalPoseProcessor(
     /**
      * Updater given to the pipeline of external measurements with heading aiding, or `null`
      * without it: it offers the measurement to [externalMeasurementUpdater] and, when that one
-     * does not apply it, to the built-in updater ([applyHeadingAiding]).
+     * does not apply it, to the built-in updater ([applyHeadingAiding]). A position fix applied
+     * by the updater of the caller is not seen by the built-in one, so it does not feed the
+     * initialisation of the alignment, but once there is an alignment it counts as a fix for
+     * the timeout of the aiding ([acceptFix]).
      */
     private val headingUpdater: ExternalMeasurementUpdater? = headingAiding?.let { aiding ->
         ExternalMeasurementUpdater { innovation, measurement, state, transform ->
-            externalMeasurementUpdater?.update(innovation, measurement, state, transform) == true ||
-                    applyHeadingAiding(aiding, innovation, measurement, state)
+            val caller = externalMeasurementUpdater
+            if (caller != null && caller.update(innovation, measurement, state, transform)) {
+                if (measurement is PositionFixMeasurement &&
+                    headingAidingState != HeadingAidingState.UNALIGNED
+                ) {
+                    acceptFix(measurement.timestampNs)
+                }
+                true
+            } else {
+                applyHeadingAiding(aiding, innovation, measurement, state)
+            }
         }
     }
 
@@ -2817,6 +2834,20 @@ class LocalPoseProcessor(
     }
 
     /**
+     * Records that a position fix was applied (or that the alignment was written from it): the
+     * aiding is [HeadingAidingState.ALIGNED] and its timeout counts from the time of the fix. A
+     * fix older than the last one, delivered late, does not move that time backwards.
+     *
+     * @param timestampNs time of the fix, in nanoseconds.
+     */
+    private fun acceptFix(timestampNs: Long) {
+        headingAidingState = HeadingAidingState.ALIGNED
+        if (timestampNs > lastAcceptedFixNs) {
+            lastAcceptedFixNs = timestampNs
+        }
+    }
+
+    /**
      * Uses a position fix received while [HeadingAidingState.UNALIGNED] to find the alignment.
      *
      * With [HeadingAidingSettings.useMagneticHeading] and a geo-referenced [mapFrame] the yaw is
@@ -2897,8 +2928,7 @@ class LocalPoseProcessor(
             pivotEast
         )
         addAlignmentUncertainty(aiding, filter)
-        headingAidingState = HeadingAidingState.ALIGNED
-        lastAcceptedFixNs = fix.timestampNs
+        acceptFix(fix.timestampNs)
     }
 
     /**
@@ -2933,6 +2963,11 @@ class LocalPoseProcessor(
             }
         }
         mapFrame.rotateCovarianceMapToNed(fix.covariance, mapAlignment, aiding.fixCovariance)
+        if (!CovarianceChecks.isValid(aiding.fixCovariance, size, false)) {
+            // a covariance at the limit of what a fix accepts can leave it once rotated: the
+            // filter would reject it with an exception on the thread that delivers the samples
+            return false
+        }
 
         try {
             val errors = filter.updatePosition(
@@ -2959,8 +2994,7 @@ class LocalPoseProcessor(
         previousAe = ae
         previousAd = ad
 
-        headingAidingState = HeadingAidingState.ALIGNED
-        lastAcceptedFixNs = fix.timestampNs
+        acceptFix(fix.timestampNs)
         return true
     }
 
