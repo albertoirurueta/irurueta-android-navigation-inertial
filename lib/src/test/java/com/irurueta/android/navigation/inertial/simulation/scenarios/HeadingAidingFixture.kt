@@ -43,8 +43,13 @@ import kotlin.math.hypot
  */
 internal object HeadingAidingFixture {
 
+    /** Factor that converts a time in nanoseconds to seconds. */
     const val NANOS_TO_SECONDS = 1e-9
 
+    /**
+     * Nanoseconds in a second: multiplies a time in seconds to get nanoseconds, and divides a
+     * time in nanoseconds where the result in seconds has to be exact.
+     */
     const val NANOS_PER_SECOND = 1e9
 
     /**
@@ -67,11 +72,13 @@ internal object HeadingAidingFixture {
     /** Truth speed below which the walker is at rest, in m/s. */
     const val REST_SPEED = 1e-9
 
-    /** The stop of the scenario is between these times, in seconds. */
+    /** Start of the interval in which the stop of the scenario is looked for, in seconds. */
     const val STOP_SEARCH_FROM_SECONDS = 20.0
 
+    /** End of the interval in which the stop of the scenario is looked for, in seconds. */
     const val STOP_SEARCH_TO_SECONDS = 35.0
 
+    /** Source identifier set in the measurement of every position fix. */
     const val FIX_SOURCE_ID = 100
 
     /** Seed of the generator of [INDEPENDENT_FIX_SEEDS]. */
@@ -99,10 +106,17 @@ internal object HeadingAidingFixture {
         untilSeconds
     )
 
-    /** Attitude source whose output, turned by the yaw offset, is injected in the processor. */
+    /**
+     * Attitude source whose output, turned by the yaw offset, is injected in the processor.
+     *
+     * @property label name of the source in the printed tables.
+     */
     enum class Source(val label: String) {
+        /** The true attitude of each sample. */
         TRUE("true"),
+        /** Output of a [KalmanAbsoluteAttitudeProcessor] that uses the magnetometer. */
         KALMAN("kalman"),
+        /** Output of the complementary attitude filter that uses the accelerometer. */
         COMPLEMENTARY("complementary")
     }
 
@@ -115,6 +129,8 @@ internal object HeadingAidingFixture {
      * That fix is one end of the short track of the coarse initialisation, so the runs of
      * consecutive seeds are not independent realisations of it. [INDEPENDENT] keeps everything
      * of the scenario but draws the seed of the fixes of each run from one master generator.
+     *
+     * @property label name of the set of seeds in the printed tables.
      */
     enum class FixNoise(val label: String) {
         /** [WalkingWifiScenario.Data.syntheticFixes] as they are. */
@@ -124,7 +140,13 @@ internal object HeadingAidingFixture {
         INDEPENDENT("independent seeds")
     }
 
-    /** A fix of the scenario as the measurement that is enqueued, with its delivery time. */
+    /**
+     * A fix of the scenario as the measurement that is enqueued, with its delivery time.
+     *
+     * @property deliveryNs delivery timestamp in the clock of the samples, in nanoseconds.
+     * @property deliverySeconds delivery time from the start of the scenario, in seconds.
+     * @property measurement the fix in the map, with the timestamp at which it was taken.
+     */
     class Fix(
         val deliveryNs: Long,
         val deliverySeconds: Double,
@@ -134,8 +156,12 @@ internal object HeadingAidingFixture {
     /**
      * What every run of a rate and seed shares: the measurements of each sample, the truth and
      * the attitude of each source (body to NED, computed the first time it is asked for).
+     *
+     * @param scenario realisation of the scenario.
+     * @param untilSeconds time after which the samples are left out, in seconds.
      */
     class Streams(scenario: WalkingWifiScenario.Data, untilSeconds: Double) {
+        /** Samples of the scenario with a timestamp up to `untilSeconds` after its start. */
         private val samples = if (untilSeconds.isInfinite()) {
             scenario.samples
         } else {
@@ -144,6 +170,7 @@ internal object HeadingAidingFixture {
             scenario.samples.filter { it.timestampNs <= limit }
         }
 
+        /** Timestamp of each sample, in nanoseconds. */
         val timestamps = LongArray(samples.size) { samples[it].timestampNs }
 
         /** Time of each sample from the start of the scenario, in seconds. */
@@ -151,30 +178,49 @@ internal object HeadingAidingFixture {
             (samples[it].timestampNs - SensorStreamSimulator.START_TIMESTAMP_NS) * NANOS_TO_SECONDS
         }
 
+        /** Accelerometer measurement of each sample, as a processor takes it. */
         val accelerometer: List<AccelerometerSensorMeasurement>
 
+        /** Gyroscope measurement of each sample, as a processor takes it. */
         val gyroscope: List<GyroscopeSensorMeasurement>
 
         /** True heading of the device: twist of its body-to-NED attitude about down. */
         val trueHeading = DoubleArray(samples.size)
 
+        /** True x coordinate of the device in the map at each sample, in meters. */
         val trueMapX = DoubleArray(samples.size)
 
+        /** True y coordinate of the device in the map at each sample, in meters. */
         val trueMapY = DoubleArray(samples.size)
 
+        /** True velocity at the first sample as north, east and down components, in m/s. */
         val startVelocityNed: DoubleArray
 
         /** Height of the device above the floor at the first sample, in meters. */
         val startHeight: Double
 
+        /**
+         * Time of the first sample at which the walker is at the stop, in seconds from the start
+         * of the scenario; `NaN` if the samples have no stop.
+         */
         val stopStartSeconds: Double
 
+        /**
+         * Time of the last sample at which the walker is at the stop, in seconds from the start
+         * of the scenario; `NaN` if the samples have no stop.
+         */
         val stopEndSeconds: Double
 
+        /** Fixes of the scenario for each set of seeds of their error, ordered by time. */
         private val fixes: Map<FixNoise, List<Fix>>
 
+        /**
+         * Whether the walker is at the stop at each sample: its true horizontal speed is below
+         * [REST_SPEED] between [STOP_SEARCH_FROM_SECONDS] and [STOP_SEARCH_TO_SECONDS].
+         */
         private val stop = BooleanArray(samples.size)
 
+        /** Attitudes of the sources that were asked for, kept by [attitudes]. */
         private val sources = HashMap<Source, List<Quaternion?>>()
 
         init {
@@ -244,6 +290,10 @@ internal object HeadingAidingFixture {
             }
         }
 
+        /**
+         * Converts simulated fixes into the measurements that are enqueued, with the source
+         * identifier [FIX_SOURCE_ID] and their delivery times.
+         */
         private fun measurements(simulated: List<SimulatedPositionFix>): List<Fix> =
             simulated.map {
                 val measurement = PositionFixMeasurement()

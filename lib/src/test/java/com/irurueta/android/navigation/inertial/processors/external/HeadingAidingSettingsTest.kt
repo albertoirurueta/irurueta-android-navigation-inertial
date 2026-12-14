@@ -23,6 +23,10 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+/**
+ * Tests of [HeadingAidingSettings] (default values, validation of each value and `copy`) and of the
+ * values of [HeadingAidingState].
+ */
 class HeadingAidingSettingsTest {
 
     @Test
@@ -204,6 +208,10 @@ class HeadingAidingSettingsTest {
     }
 
     private companion object {
+        /**
+         * Values rejected by the settings that must be positive and finite: zero, a negative value,
+         * `NaN` and both infinities.
+         */
         val invalidPositive = listOf(
             0.0,
             -1.0,

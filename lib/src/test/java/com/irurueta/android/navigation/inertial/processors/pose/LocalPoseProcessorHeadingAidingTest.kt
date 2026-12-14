@@ -979,6 +979,15 @@ class LocalPoseProcessorHeadingAidingTest {
         assertEquals(0.0, heading(ned), GEODETIC_HEADING_TOLERANCE)
     }
 
+    /**
+     * Asserts that a processor with the given heading aiding settings allocates nothing per sample
+     * and ends in the expected state, with fixes applied only when that state is aligned.
+     *
+     * One pass is [ALLOCATION_SAMPLES] samples at 500 Hz of a device that moves north at 1 m/s,
+     * with a fix every [ALLOCATION_SAMPLES_PER_FIX] samples taken 3 samples (6 ms) before its
+     * delivery. After a warm-up pass, the smallest number of bytes the thread allocates in three
+     * passes must be zero. The test is skipped when the coverage agent is present.
+     */
     private fun assertNoAllocation(settings: HeadingAidingSettings, expected: HeadingAidingState) {
         // the coverage agent instruments the code and allocates on its own
         Assume.assumeTrue(
@@ -1051,6 +1060,11 @@ class LocalPoseProcessorHeadingAidingTest {
         assertEquals(expected == HeadingAidingState.ALIGNED, applied > 0)
     }
 
+    /**
+     * Asserts that the processor has not aligned: the state is unaligned, there is no yaw standard
+     * deviation and no heading correction, fixes were processed but none was applied, and the map
+     * alignment was not written.
+     */
     private fun assertUnaligned(
         processor: LocalPoseProcessor,
         results: List<ExternalMeasurementResult>
@@ -1066,6 +1080,10 @@ class LocalPoseProcessorHeadingAidingTest {
         assertEquals(0.0, processor.mapAlignment.yawRad, 0.0)
     }
 
+    /**
+     * Processor with the error-state filter, external measurements and the given heading aiding
+     * settings, which starts moving north at [SPEED].
+     */
     private fun aidedProcessor(
         settings: HeadingAidingSettings = HeadingAidingSettings()
     ) = LocalPoseProcessor(
@@ -1075,6 +1093,10 @@ class LocalPoseProcessorHeadingAidingTest {
         headingAidingSettings = settings
     )
 
+    /**
+     * Processor of [aidedProcessor] with the given map alignment assigned by the caller. The
+     * default settings declare the alignment as known, so the processor is aligned from the start.
+     */
     private fun knownAlignmentProcessor(
         alignment: MapAlignment,
         settings: HeadingAidingSettings = HeadingAidingSettings(alignmentKnown = true)
@@ -1151,6 +1173,10 @@ class LocalPoseProcessorHeadingAidingTest {
         return result
     }
 
+    /**
+     * Sets a listener on the processor that stores a copy of the result of every external
+     * measurement it processes, and returns the list that receives the copies.
+     */
     private fun collect(processor: LocalPoseProcessor): ArrayList<ExternalMeasurementResult> {
         val results = ArrayList<ExternalMeasurementResult>()
         processor.externalMeasurementListener = OnExternalMeasurementProcessedListener {
@@ -1197,6 +1223,7 @@ class LocalPoseProcessorHeadingAidingTest {
         return values
     }
 
+    /** Norm of the velocity of the processor, in m/s. */
     private fun speed(processor: LocalPoseProcessor): Double {
         val velocity = DoubleArray(3)
         processor.getVelocity(velocity)
@@ -1229,8 +1256,10 @@ class LocalPoseProcessorHeadingAidingTest {
         return atan2(matrix.getElementAt(1, 0), matrix.getElementAt(0, 0))
     }
 
+    /** Timestamp of the sample with the given index, in nanoseconds. */
     private fun timestamp(index: Int) = START + index * INTERVAL
 
+    /** Wraps an angle to [-π, π], in radians. */
     private fun wrap(angle: Double) = atan2(sin(angle), cos(angle))
 
     /**
@@ -1240,14 +1269,19 @@ class LocalPoseProcessorHeadingAidingTest {
      * trapezoidal rule, so they are what a processor without corrections computes.
      */
     private class Walk {
+        /** Number of samples of the walk. */
         val size = WALK_SAMPLES
 
+        /** North acceleration given to the processor at each sample, in m/s². */
         val accelerationNorth = FloatArray(size)
 
+        /** East acceleration given to the processor at each sample, in m/s². */
         val accelerationEast = FloatArray(size)
 
+        /** True north position at each sample, in meters from the start. */
         val north = DoubleArray(size)
 
+        /** True east position at each sample, in meters from the start. */
         val east = DoubleArray(size)
 
         init {
@@ -1273,6 +1307,10 @@ class LocalPoseProcessorHeadingAidingTest {
 
     /**
      * A position fix with the indices of the samples at which it was taken and delivered.
+     *
+     * @property takenIndex index of the sample at whose time the fix was taken.
+     * @property deliveryIndex index of the sample right before which the fix is submitted.
+     * @property measurement the fix, in map coordinates, with the timestamp of [takenIndex].
      */
     private class Fix(
         val takenIndex: Int,
@@ -1281,13 +1319,16 @@ class LocalPoseProcessorHeadingAidingTest {
     )
 
     private companion object {
+        /** Gravity of the accelerometer samples, in m/s²: the standard gravity of the processor. */
         const val G = LocalPoseProcessor.STANDARD_GRAVITY
 
+        /** Timestamp of the first sample, in nanoseconds. */
         const val START = 1_000_000_000L
 
         /** Sampling interval of the walk: 50 Hz. */
         const val INTERVAL = 20_000_000L
 
+        /** Sampling interval of the walk ([INTERVAL]), in seconds. */
         const val INTERVAL_SECONDS = 0.02
 
         /** Speed of the walk, in m/s. */
@@ -1296,8 +1337,10 @@ class LocalPoseProcessorHeadingAidingTest {
         /** 25 s of walk. */
         const val WALK_SAMPLES = 1251
 
+        /** First sample of the turn: 12 s. */
         const val TURN_START = 600
 
+        /** Sample at which the turn ends (exclusive): 13 s. */
         const val TURN_END = 650
 
         /** One fix every second. */
@@ -1306,6 +1349,7 @@ class LocalPoseProcessorHeadingAidingTest {
         /** A fix is delivered 0.1 s after its time. */
         const val FIX_LATENCY = 5
 
+        /** Source identifier given to every position fix. */
         const val FIX_SOURCE = 7
 
         /** Standard deviation of a fix per horizontal axis, in meters. */
@@ -1326,18 +1370,27 @@ class LocalPoseProcessorHeadingAidingTest {
          */
         const val FIT_YAW_SIGMA = 0.06299407883487121
 
+        /**
+         * Initial standard deviation of each component of the attitude error with the default
+         * filter settings, in radians (0.05). It is the heading uncertainty of the filter before
+         * any fix, to which the yaw uncertainty of the alignment adds in quadrature.
+         */
         const val INITIAL_ATTITUDE_SIGMA =
             PoseFilterSettings.DEFAULT_INITIAL_ATTITUDE_STANDARD_DEVIATION
 
+        /** Map x coordinate of the start position in the true alignment, in meters. */
         const val TRUE_X = 12.0
 
+        /** Map y coordinate of the start position in the true alignment, in meters. */
         const val TRUE_Y = -7.0
 
+        /** Height of the start position above the map floor in the true alignment, in meters. */
         const val DEVICE_HEIGHT = 1.2
 
         /** Error of the yaw of an alignment given as known, in radians. */
         const val KNOWN_YAW_ERROR = 0.03
 
+        /** Bearing of the map x axis of the rotated geo-referenced maps, in degrees. */
         const val NORTH_ANGLE_DEGREES = 40.0
 
         /** Height of the floor of the geo-referenced maps above their geo-reference, meters. */
@@ -1385,10 +1438,13 @@ class LocalPoseProcessorHeadingAidingTest {
          */
         const val HEADING_REST_TOLERANCE = 1e-6
 
+        /** Sampling interval of the allocation test, in nanoseconds: 500 Hz. */
         const val ALLOCATION_INTERVAL = 2_000_000L
 
+        /** Samples of one pass of the allocation test: 10 s at 500 Hz. */
         const val ALLOCATION_SAMPLES = 5_000
 
+        /** Samples between two fixes of the allocation test: one fix every 10 ms. */
         const val ALLOCATION_SAMPLES_PER_FIX = 5
     }
 }

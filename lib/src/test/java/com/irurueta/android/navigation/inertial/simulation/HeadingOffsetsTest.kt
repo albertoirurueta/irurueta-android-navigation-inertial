@@ -25,6 +25,10 @@ import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.sqrt
 
+/**
+ * Tests of [HeadingOffsets]: the rotation of an attitude about the down axis, the drifting yaw and
+ * the yaw information bound of a set of position fixes.
+ */
 class HeadingOffsetsTest {
 
     @Test

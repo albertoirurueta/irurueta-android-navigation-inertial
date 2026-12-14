@@ -28,6 +28,12 @@ import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
 
+/**
+ * Tests of [MapYawInitializer]: its ring buffer of points, the fit of the alignment against a known
+ * truth, the reported standard deviations against Gaussian fix noise, the degenerate cases in which
+ * there is no fit and the absence of allocations in [MapYawInitializer.add] and
+ * [MapYawInitializer.fit].
+ */
 class MapYawInitializerTest {
 
     @Test

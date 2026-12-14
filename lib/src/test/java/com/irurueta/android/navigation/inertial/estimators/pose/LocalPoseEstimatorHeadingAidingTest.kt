@@ -72,9 +72,11 @@ import kotlin.math.sin
 @RunWith(RobolectricTestRunner::class)
 class LocalPoseEstimatorHeadingAidingTest {
 
+    /** Rule that creates the mocks annotated in this class before each test. */
     @get:Rule
     val mockkRule = MockKRule(this)
 
+    /** Mocked Android context given to the estimators. */
     @MockK
     private lateinit var context: Context
 
@@ -425,6 +427,10 @@ class LocalPoseEstimatorHeadingAidingTest {
         assertEquals(geoReference.longitudeRadians, ned.longitude, 1e-9)
     }
 
+    /**
+     * Estimator with external measurements and the given heading aiding settings, which starts
+     * moving north at [SPEED]. `useMagnetometer` is passed to the estimator as it is.
+     */
     private fun aidedEstimator(
         settings: HeadingAidingSettings = HeadingAidingSettings(),
         useMagnetometer: Boolean = true
@@ -463,6 +469,10 @@ class LocalPoseEstimatorHeadingAidingTest {
         }
     }
 
+    /**
+     * Delivers the samples `from` (inclusive) to `to` (exclusive) to the estimator through the
+     * listener of its attitude collector, with the given ENU attitude (the identity by default).
+     */
     private fun feed(
         estimator: LocalPoseEstimator,
         from: Int,
@@ -490,6 +500,10 @@ class LocalPoseEstimatorHeadingAidingTest {
             timestamp
         )
 
+    /**
+     * Asserts that an alignment holds the values the tests assign as the caller: 1 m, 2 m, a height
+     * of 0.5 m and a yaw of 0.1 rad.
+     */
     private fun assertCallerAlignment(alignment: MapAlignment) {
         assertEquals(1.0, alignment.x, 0.0)
         assertEquals(2.0, alignment.y, 0.0)
@@ -503,16 +517,20 @@ class LocalPoseEstimatorHeadingAidingTest {
         return atan2(matrix.getElementAt(1, 0), matrix.getElementAt(0, 0))
     }
 
+    /** Location at [LATITUDE_DEGREES], [LONGITUDE_DEGREES] and [HEIGHT]. */
     private fun createLocation() = Location("test").apply {
         latitude = LATITUDE_DEGREES
         longitude = LONGITUDE_DEGREES
         altitude = HEIGHT
     }
 
+    /** Timestamp of the sample with the given index, in nanoseconds. */
     private fun timestamp(index: Int) = START_TIMESTAMP + index * INTERVAL_NANOS
 
+    /** Wraps an angle to [-π, π], in radians. */
     private fun wrap(angle: Double) = atan2(sin(angle), cos(angle))
 
+    /** Pose processor the estimator currently holds, read from its private property. */
     private fun LocalPoseEstimator.poseProcessor(): LocalPoseProcessor =
         requireNotNull(getPrivateProperty("poseProcessor"))
 
@@ -533,13 +551,16 @@ class LocalPoseEstimatorHeadingAidingTest {
     }
 
     private companion object {
+        /** Accelerometer reading on the z axis of the level device, in m/s²: standard gravity. */
         const val G = 9.80665f
 
+        /** Timestamp of the first sample, in nanoseconds. */
         const val START_TIMESTAMP = 1_000_000_000L
 
         /** Sampling interval of the walk: 50 Hz. */
         const val INTERVAL_NANOS = 20_000_000L
 
+        /** Sampling interval of the walk ([INTERVAL_NANOS]), in seconds. */
         const val INTERVAL_SECONDS = 0.02
 
         /** Speed of the walk, m/s. */
@@ -563,16 +584,22 @@ class LocalPoseEstimatorHeadingAidingTest {
         /** Samples of the whole walk: 20 s. */
         const val WALK_SAMPLES = 1000
 
+        /** Map x coordinate of the start position in the true alignment, in meters. */
         const val TRUE_X = 12.0
 
+        /** Map y coordinate of the start position in the true alignment, in meters. */
         const val TRUE_Y = -7.0
 
+        /** Bearing of the map x axis of the rotated geo-referenced map, in degrees. */
         const val NORTH_ANGLE_DEGREES = 40.0
 
+        /** Latitude of the location of [createLocation], in degrees. */
         const val LATITUDE_DEGREES = 37.0
 
+        /** Longitude of the location of [createLocation], in degrees. */
         const val LONGITUDE_DEGREES = -122.0
 
+        /** Altitude of the location of [createLocation], in meters. */
         const val HEIGHT = 50.0
 
         /** Tolerance of the estimated translation with noise-free fixes, meters. */
@@ -587,6 +614,7 @@ class LocalPoseEstimatorHeadingAidingTest {
         /** Angle of latitude or longitude that some tens of meters cover, radians. */
         const val NEAR_ANGLE = 2e-5
 
+        /** Covariance given with every position fix: 0.25 m² per axis (0.5 m), uncorrelated. */
         val COVARIANCE: Matrix = Matrix.identity(3, 3).apply { multiplyByScalar(0.25) }
 
         @JvmStatic

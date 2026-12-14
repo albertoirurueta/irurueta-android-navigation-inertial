@@ -687,6 +687,7 @@ class HeadingAidingScenariosTest {
         return verdict
     }
 
+    /** Fails with the messages, one per line, unless there is none. */
     private fun assertNone(failures: List<String>) {
         assertTrue(failures.joinToString("\n", "\n"), failures.isEmpty())
     }
@@ -710,6 +711,11 @@ class HeadingAidingScenariosTest {
     private fun belowDecisionYaw(runs: List<RunResult>) =
         runs.count { abs(it.alignYawError) < DECISION_YAW_RAD }
 
+    /**
+     * One line of the initialisation table of a combination at a rate: when the runs align, the
+     * yaw error, the reported sigma and the inertial track error at alignment, and whether the
+     * decision rule passes.
+     */
     private fun initialisationLine(config: Config, rate: Int, runs: List<RunResult>): String {
         val aligned = runs.filter { !it.alignTime.isNaN() }
         val errors = aligned.map { abs(it.alignYawError) }
@@ -1128,15 +1134,19 @@ class HeadingAidingScenariosTest {
         )
     }
 
+    /** Converts radians to degrees. */
     private fun deg(radians: Double) = Math.toDegrees(radians)
 
+    /** Root mean square of the values. */
     private fun rms(values: List<Double>) = sqrt(values.sumOf { it * it } / values.size)
 
+    /** Sample standard deviation of the values (divided by their number minus one). */
     private fun std(values: List<Double>): Double {
         val mean = values.average()
         return sqrt(values.sumOf { (it - mean) * (it - mean) } / (values.size - 1))
     }
 
+    /** Median of the values; the mean of the two middle ones when their number is even. */
     private fun median(values: List<Double>): Double {
         val sorted = values.sorted()
         val middle = sorted.size / 2
@@ -1157,6 +1167,14 @@ class HeadingAidingScenariosTest {
         /** No fix delivered after 30 s and before 50 s. */
         STOPPED_30_TO_50;
 
+        /**
+         * Whether a fix is delivered to the processor.
+         *
+         * @param deliverySeconds delivery time of the fix from the start of the scenario, in
+         * seconds.
+         * @param streams streams of the run, for the times of the stop.
+         * @return `true` if the fix is delivered.
+         */
         fun delivers(deliverySeconds: Double, streams: Streams): Boolean = when (this) {
             ALL -> true
             WITHHELD_IN_STOP ->
@@ -1196,64 +1214,159 @@ class HeadingAidingScenariosTest {
         val fixNoise: FixNoise = FixNoise.INDEPENDENT
     )
 
+    /**
+     * Key of the runs of a campaign.
+     *
+     * @property rate sampling rate, in Hz.
+     * @property config combination.
+     */
     private data class Key(val rate: Int, val config: Config)
 
     /** Metrics at one time of a run. Angles in radians, distances in meters. */
     private class Point {
+        /** Time of the sample from the start of the scenario, in seconds. */
         var time = Double.NaN
+        /** State of the heading aiding. */
         var state = HeadingAidingState.UNALIGNED
+        /**
+         * Map heading of the processor minus the true heading of the device in the map; `NaN`
+         * while an aided processor is not aligned.
+         */
         var yawError = Double.NaN
+        /** Standard deviation of the map yaw the processor reports. */
         var sigma = Double.NaN
+        /** Horizontal distance between the map position of the processor and the truth. */
         var positionError = Double.NaN
+        /**
+         * Yaw of the map alignment minus the heading correction, against 90° plus the yaw offset
+         * of the injected attitude: the yaw error with the true attitude.
+         */
         var formulaError = Double.NaN
+        /**
+         * Heading of the NED frame of the processor minus the true one at the last sample that
+         * was not unaligned; `NaN` without a geo-referenced map.
+         */
         var nedHeadingError = Double.NaN
+        /**
+         * Whether the processor gave a NED frame at the last sample that was not unaligned;
+         * `false` without a geo-referenced map.
+         */
         var nedFrameValid = false
     }
 
     /** Metrics of one run. Times in seconds from the start, angles in radians. */
     private class RunResult {
+        /** Metrics at the first sample at or after 30 s. */
         val at30 = Point()
+        /** Metrics at the last sample. */
         val end = Point()
+        /** Time of the sample where the state first becomes aligned; `NaN` if it never does. */
         var alignTime = Double.NaN
+        /** Yaw error at that sample. */
         var alignYawError = Double.NaN
+        /** Reported standard deviation of the map yaw at that sample. */
         var alignSigma = Double.NaN
+        /**
+         * Horizontal error at that sample of the displacement of the processor since the first
+         * sample, with the yaw offset removed, against the true one, in meters.
+         */
         var alignTrackError = Double.NaN
+        /** Filter faults the processor counts at the end of the run. */
         var filterFaults = 0
 
+        /** Number of samples at the stop of the scenario. */
         var stopSamples = 0
+        /** Number of samples at the stop in which the processor reports that it is stationary. */
         var stopStationarySamples = 0
+        /** State of the heading aiding at the first sample of the stop. */
         var stopState = HeadingAidingState.UNALIGNED
+        /** Heading correction of the processor at the first sample of the stop. */
         var stopFirstCorrection = Double.NaN
+        /** Heading correction of the processor at the last sample of the stop. */
         var stopLastCorrection = Double.NaN
+        /** Largest absolute difference of the heading correction from [stopFirstCorrection]. */
         var stopMaxDeviation = 0.0
+        /**
+         * Largest tilt during the stop of the accumulated attitude correction: the angle of its
+         * rotation about the horizontal axes.
+         */
         var stopMaxTilt = 0.0
+        /**
+         * Tilt applied during the stop: the sum of the changes of the tilt part of the attitude
+         * correction between consecutive samples.
+         */
         var stopTiltPath = 0.0
 
+        /** Number of samples of the first interval in which the state is lost. */
         var lostSamples = 0
+        /** Time of the first sample in which the state is lost. */
         var lostTime = Double.NaN
+        /** Reported standard deviation of the map yaw at that sample. */
         var lostSigma = Double.NaN
+        /** Time of the last sample of that interval. */
         var lostLastTime = Double.NaN
+        /** Reported standard deviation of the map yaw at the last sample of that interval. */
         var lostLastSigma = Double.NaN
+        /** Yaw error at the last sample of that interval. */
         var lostLastYawError = Double.NaN
+        /**
+         * Largest decrease of the reported standard deviation between two consecutive samples of
+         * that interval; negative when it grows in every sample.
+         */
         var lostSigmaDecrease = Double.NEGATIVE_INFINITY
+        /**
+         * Largest absolute difference of the heading correction during that interval from its
+         * value at [lostTime].
+         */
         var lostCorrectionChange = 0.0
+        /** Largest tilt of the accumulated attitude correction during that interval. */
         var lostMaxTilt = 0.0
+        /** Tilt applied during that interval, as [stopTiltPath] is for the stop. */
         var lostTiltPath = 0.0
+        /** Time of the first sample after that interval, in which the state is no longer lost. */
         var realignedTime = Double.NaN
 
+        /**
+         * Whether the processor gave a NED frame in a sample in which it was not aligned yet.
+         * This and the members below are only filled with a geo-referenced map.
+         */
         var nedFrameWhileUnaligned = false
+        /** Whether the processor gave a NED frame in every sample that was not unaligned. */
         var nedFrameAlwaysValid = true
+        /** Whether the processor gave a NED frame at the last sample that was not unaligned. */
         var lastNedFrameValid = false
+        /**
+         * Heading of the NED frame (its twist about down) minus the true heading from true north
+         * at the last sample that was not unaligned.
+         */
         var lastNedHeadingError = Double.NaN
+        /**
+         * Largest absolute sum of the heading error of the NED frame and the map yaw error, which
+         * have opposite signs.
+         */
         var nedHeadingMismatch = 0.0
     }
 
     /** What does not hold of the convergence criteria, one message per combination. */
     private class Verdict {
+        /** Combinations with a run that is not aligned before 30 s and at the first checkpoint. */
         val notAligned = ArrayList<String>()
+        /**
+         * Combinations whose largest yaw error over the seeds, at 30 s or at 60 s, is not below
+         * [BOUND_FACTOR] times the information bound.
+         */
         val aboveBound = ArrayList<String>()
+        /**
+         * Combinations whose yaw error over the seeds (rms), at 30 s or at 60 s, is not below
+         * [BOUND_FACTOR] times the information bound.
+         */
         val rmsAboveBound = ArrayList<String>()
+        /**
+         * Combinations with less than [MIN_CONSISTENT_SHARE] of the yaw errors of a checkpoint
+         * within [CONSISTENCY_SIGMAS] reported sigmas.
+         */
         val inconsistent = ArrayList<String>()
+        /** Combinations whose rms yaw error over the seeds is not smaller at 60 s than at 30 s. */
         val notImproving = ArrayList<String>()
     }
 
@@ -1267,10 +1380,17 @@ class HeadingAidingScenariosTest {
      */
     private class LossCase(val config: Config, val lostSeconds: Double, val resumeSeconds: Double)
 
-    /** Selects one of the two times at which the metrics are taken. */
+    /**
+     * Selects one of the two times at which the metrics are taken.
+     *
+     * @property label name of the time in the printed tables.
+     * @property of returns the metrics of a run at that time.
+     */
     private class Checkpoint(val label: String, val of: (RunResult) -> Point)
 
+    /** Constants of the runs and the results of the campaigns, shared by the tests. */
     private companion object {
+        /** First line every test prints: the scenario of the figures that follow. */
         const val HEADER = "HEADING|=== heading aiding: WalkingWifiScenario.standard, " +
                 "TYPICAL_PHONE, synthetic fixes sigma 4 m every 3 s (latency 0.5 s) ==="
 
@@ -1292,6 +1412,7 @@ class HeadingAidingScenariosTest {
         /** Drift rates of the yaw offset, in degrees per minute. */
         val DRIFTS_DEG_PER_MIN = doubleArrayOf(0.0, 3.0, 10.0)
 
+        /** The two times at which the metrics are taken: 30 s and the last sample ("60 s"). */
         val CHECKPOINTS = listOf(
             Checkpoint("30 s") { it.at30 },
             Checkpoint("60 s") { it.end }
@@ -1303,6 +1424,7 @@ class HeadingAidingScenariosTest {
         /** Results of [alignmentCampaign], computed by the first test that needs them. */
         var alignmentCampaign: Map<Key, List<RunResult>>? = null
 
+        /** Seconds in a minute, to convert a drift in degrees per minute to a rate per second. */
         const val SECONDS_PER_MINUTE = 60.0
 
         /** Time of the first checkpoint, in seconds. */
@@ -1326,6 +1448,10 @@ class HeadingAidingScenariosTest {
         /** Smallest share of the seeds below [DECISION_YAW_RAD] for the rule to pass. */
         const val DECISION_SHARE = 0.95
 
+        /**
+         * Fraction of the percentile of the absolute yaw error at alignment printed in the
+         * initialisation table.
+         */
         const val P95 = 0.95
 
         /**
@@ -1362,14 +1488,22 @@ class HeadingAidingScenariosTest {
         /** Sample periods allowed between an event and the sample that shows it. */
         const val SAMPLE_SLACK = 1.5
 
+        /** Scenario seed of the run with a geo-referenced map. */
         const val GEO_SEED = 1L
 
+        /** Start yaw of the run with a geo-referenced map, in degrees. */
         const val GEO_START_YAW_DEG = 90.0
 
+        /** Latitude of the map origin in the run with a geo-referenced map, in degrees. */
         const val GEO_LATITUDE_DEG = 41.4
 
+        /** Longitude of the map origin in the run with a geo-referenced map, in degrees. */
         const val GEO_LONGITUDE_DEG = 2.2
 
+        /**
+         * Height of the map origin above the ellipsoid in the run with a geo-referenced map, in
+         * meters.
+         */
         const val GEO_HEIGHT = 30.0
 
         /**

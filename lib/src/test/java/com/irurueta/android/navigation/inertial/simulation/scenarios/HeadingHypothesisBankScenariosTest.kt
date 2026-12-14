@@ -395,6 +395,7 @@ class HeadingHypothesisBankScenariosTest {
         }
     }
 
+    /** Fails with the messages, one per line, unless there is none. */
     private fun assertNone(failures: List<String>) {
         assertTrue(failures.joinToString("\n", "\n"), failures.isEmpty())
     }
@@ -403,6 +404,12 @@ class HeadingHypothesisBankScenariosTest {
     private fun shareWithin30(runs: List<BankRun>, at: Int, rule: Rule): Double =
         runs.count { abs(it.selected(at, rule).initialYawError) <= WITHIN_RAD }.toDouble() / runs.size
 
+    /**
+     * One line of the selection table of some runs and a rule: for each checkpoint, how often
+     * the selected hypothesis is the nearest to the truth, within 30° of it or 90° or more away,
+     * its distance to the truth at the start, the rank of the nearest one and the mean sum per
+     * fix of both.
+     */
     private fun selectionLine(case: String, rate: String, rule: Rule, runs: List<BankRun>): String {
         val builder = StringBuilder(
             "HEADING|bank|selection|%s|%s|n=%d|%s|".format(case, rate, runs.size, rule.label)
@@ -430,6 +437,10 @@ class HeadingHypothesisBankScenariosTest {
         return builder.toString()
     }
 
+    /**
+     * One line of the yaw error table: the statistics at 30 s and at 60 s of the processors
+     * an estimator picks in some runs.
+     */
     private fun errorLine(case: String, rate: String, estimator: Estimator, runs: List<BankRun>) =
         "HEADING|bank|yaw error|%s|%s|n=%d|%s|%s|%s".format(
             case, rate, runs.size, estimator.label,
@@ -453,6 +464,18 @@ class HeadingHypothesisBankScenariosTest {
         )
     }
 
+    /**
+     * One line of the table that compares an estimator of the bank with the simple
+     * initialisation at a checkpoint, with whether their difference is beyond
+     * [SIGNIFICANT_ERRORS] standard errors.
+     *
+     * @param case combination.
+     * @param estimator estimator of the bank.
+     * @param at index of the checkpoint.
+     * @param rates rates whose runs of each seed are averaged, in Hz.
+     * @param rateLabel name of those rates in the line.
+     * @return the line.
+     */
     private fun comparisonLine(
         case: Case,
         estimator: Estimator,
@@ -724,10 +747,13 @@ class HeadingHypothesisBankScenariosTest {
                 2.0 * (c01 * v[0] * v[1] + c02 * v[0] * v[2] + c12 * v[1] * v[2])) / determinant
     }
 
+    /** Converts radians to degrees. */
     private fun deg(radians: Double) = Math.toDegrees(radians)
 
+    /** Root mean square of the values. */
     private fun rms(values: List<Double>) = sqrt(values.sumOf { it * it } / values.size)
 
+    /** Sample standard deviation of the values (divided by their number minus one). */
     private fun std(values: List<Double>): Double {
         val mean = values.average()
         return sqrt(values.sumOf { (it - mean) * (it - mean) } / (values.size - 1))
@@ -747,16 +773,30 @@ class HeadingHypothesisBankScenariosTest {
         val startYawDeg: Double,
         val seeds: Int
     ) {
+        /** Name of the combination in the printed tables. */
         val label = "%s|%s|start yaw=%.0f deg".format(fixNoise.label, source.label, startYawDeg)
     }
 
+    /**
+     * Key of the runs of the campaign.
+     *
+     * @property rate sampling rate, in Hz.
+     * @property case combination.
+     */
     private data class Key(val rate: Int, val case: Case)
 
     /** Metrics of a processor at one time. Angles in radians, distances in meters. */
     private class Point {
+        /** State of the heading aiding. */
         var state = HeadingAidingState.UNALIGNED
+        /**
+         * Map heading of the processor minus the true heading of the device in the map; `NaN`
+         * while the processor is not aligned.
+         */
         var yawError = Double.NaN
+        /** Standard deviation of the map yaw the processor reports. */
         var sigma = Double.NaN
+        /** Horizontal distance between the map position of the processor and the truth. */
         var positionError = Double.NaN
     }
 
@@ -782,6 +822,10 @@ class HeadingHypothesisBankScenariosTest {
         /** Time at which the simple initialisation becomes aligned, in seconds. */
         var alignTime = Double.NaN
 
+        /**
+         * Position fixes that were applied without a finite normalised innovation of
+         * [COMPONENTS] components, which are left out of the sums.
+         */
         var fixesWithoutInnovation = 0
 
         /**
@@ -790,6 +834,7 @@ class HeadingHypothesisBankScenariosTest {
          */
         var innovationMismatch = 0.0
 
+        /** Filter faults the processor counts at the end of the run. */
         var filterFaults = 0
 
         /** Time between the first fix and the first sample, in seconds. */
@@ -818,6 +863,7 @@ class HeadingHypothesisBankScenariosTest {
             return best
         }
 
+        /** The hypothesis with the smallest sum of a rule at a checkpoint. */
         fun selected(at: Int, rule: Rule): Track = hypotheses[selectedIndex(at, rule)]
 
         /** Oracle: the hypothesis nearest to the truth at the first sample. */
@@ -835,6 +881,8 @@ class HeadingHypothesisBankScenariosTest {
 
     /**
      * What is accumulated over the applied fixes of a hypothesis; the smallest sum is selected.
+     *
+     * @property label name of the rule in the printed tables.
      */
     private enum class Rule(val label: String) {
         /** `δzᵀ S⁻¹ δz` as the pipeline reports it: the rule of the plan. */
@@ -884,7 +932,9 @@ class HeadingHypothesisBankScenariosTest {
         val better: Int
     )
 
+    /** Constants of the bank and of the runs, and the results of the campaign the tests share. */
     private companion object {
+        /** First line every test prints: the scenario and the bank of the figures that follow. */
         const val HEADER = "HEADING|=== heading hypothesis bank: WalkingWifiScenario.standard, " +
                 "TYPICAL_PHONE, synthetic fixes sigma 4 m every 3 s (latency 0.5 s), 12 hypotheses " +
                 "of the alignment yaw every 30 deg (sigma 15 deg) ==="
@@ -913,19 +963,25 @@ class HeadingHypothesisBankScenariosTest {
         /** Times of the selection and of the metrics, in seconds; the last one is the end. */
         val SELECTION_SECONDS = doubleArrayOf(15.0, 30.0, Double.POSITIVE_INFINITY)
 
+        /** Names of the checkpoints of [SELECTION_SECONDS] in the printed tables. */
         val CHECKPOINT_LABELS = arrayOf("15 s", "30 s", "60 s")
 
+        /** Index of the checkpoint at 15 s. */
         const val AT_15 = 0
 
+        /** Index of the checkpoint at 30 s. */
         const val AT_30 = 1
 
+        /** Index of the checkpoint at the last sample, called 60 s. */
         const val AT_60 = 2
 
-        /** Fixes a hypothesis applies by each checkpoint: those taken at 3 to 12, 27 and 57 s. */
+        /** Fixes a hypothesis applies by 15 s: those taken every 3 s from 3 to 12 s. */
         const val FIXES_BY_15 = 4
 
+        /** Fixes a hypothesis applies by 30 s: those taken every 3 s from 3 to 27 s. */
         const val FIXES_BY_30 = 9
 
+        /** Fixes a hypothesis applies by the last sample: those taken every 3 s from 3 to 57 s. */
         const val FIXES_BY_60 = 19
 
         /** Seeds of the decision rule of Task 9.5, run by the combinations in full. */
@@ -949,6 +1005,7 @@ class HeadingHypothesisBankScenariosTest {
         /** Start yaw whose true alignment yaw is halfway between two hypotheses, in degrees. */
         const val START_YAW_BETWEEN_DEG = -135.0
 
+        /** Attitude sources that are run. */
         val SOURCES = listOf(Source.TRUE, Source.KALMAN)
 
         /** Combinations that are run. */
@@ -1007,6 +1064,10 @@ class HeadingHypothesisBankScenariosTest {
             )
         }
 
+        /**
+         * Estimators of the yaw error tables: the simple initialisation, [SELECTIONS] and the two
+         * oracles that know the truth.
+         */
         val ESTIMATORS = listOf(Estimator("simple initialisation") { run, _ -> run.simple }) +
                 SELECTIONS + listOf(
             Estimator("oracle: hypothesis nearest to the truth at the start") { run, _ -> run.nearest() },

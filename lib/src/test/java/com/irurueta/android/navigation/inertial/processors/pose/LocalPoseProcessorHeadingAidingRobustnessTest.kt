@@ -192,6 +192,7 @@ class LocalPoseProcessorHeadingAidingRobustnessTest {
         sensorCoordinateSystem = SensorCoordinateSystem.NED
     )
 
+    /** Timestamp of the sample with the given index, in nanoseconds. */
     private fun timestamp(index: Int) = START + index * INTERVAL
 
     private companion object {
@@ -211,25 +212,64 @@ class LocalPoseProcessorHeadingAidingRobustnessTest {
             initialGyroscopeBiasStandardDeviation = 0.0
         )
 
+        /** Gravity of the accelerometer samples, in m/s²: the standard gravity of the processor. */
         const val G = LocalPoseProcessor.STANDARD_GRAVITY
+
+        /** Timestamp of the first sample, in nanoseconds. */
         const val START = 1_000_000_000L
+
+        /** Sampling interval, in nanoseconds: 50 Hz. */
         const val INTERVAL = 20_000_000L
+
+        /** Sampling interval ([INTERVAL]), in seconds. */
         const val INTERVAL_SECONDS = 0.02
+
+        /** Samples of the rest of the filter fault test: 3 s. */
         const val REST_SAMPLES = 150
+
+        /** Speed of the walk north, in m/s. */
         const val SPEED = 1.5
+
+        /** Samples of the walk: 30 s. */
         const val WALK_SAMPLES = 1501
+
+        /** Sample after which the start of the distance is marked: 0.2 s, before any fix. */
         const val MARK_INDEX = 10
+
+        /** Samples between two position fixes: one every second. */
         const val FIX_PERIOD = 50
+
+        /** Samples between the time of a fix and its delivery: 0.1 s. */
         const val FIX_LATENCY = 5
+
+        /** Source identifier given to every position fix. */
         const val FIX_SOURCE = 7
+
+        /** Standard deviation of the error of a fix per horizontal axis, in meters. */
         const val FIX_SIGMA = 0.5
+
+        /** Seed of the generator of the errors of the fixes. */
         const val FIX_SEED = 11L
+
+        /** Map x coordinate of the start position in the true alignment, in meters. */
         const val TRUE_X = 12.0
+
+        /** Map y coordinate of the start position in the true alignment, in meters. */
         const val TRUE_Y = -7.0
+
+        /** Angle from the map x axis to the local north axis in the true alignment, in radians. */
         const val TRUE_YAW = 0.7
+
+        /** Index of the error of the horizontal distance, in meters, in the result of [walk]. */
         const val ERROR = 0
+
+        /** Index of the reported standard deviation of the distance, in meters, in that result. */
         const val SIGMA = 1
+
+        /** Index of the flag that is 1 when the processor ended aligned, in that result. */
         const val ALIGNED = 2
+
+        /** Tolerance of the error of the horizontal distance between marks, in meters: 1 cm. */
         const val DISTANCE_TOLERANCE = 0.01
     }
 }
