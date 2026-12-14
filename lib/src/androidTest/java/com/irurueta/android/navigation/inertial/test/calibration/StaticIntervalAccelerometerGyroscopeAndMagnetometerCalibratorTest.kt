@@ -29,10 +29,12 @@ import com.irurueta.android.navigation.inertial.collectors.measurements.Accelero
 import com.irurueta.android.navigation.inertial.collectors.measurements.GyroscopeSensorType
 import com.irurueta.android.navigation.inertial.collectors.measurements.MagnetometerSensorType
 import com.irurueta.android.navigation.inertial.test.LocationActivity
+import com.irurueta.android.navigation.inertial.test.releaseMocks
 import com.irurueta.android.testutils.ConditionalIgnoreRule
 import com.irurueta.android.testutils.RequiresRealDevice
 import com.irurueta.numerical.robust.RobustEstimatorMethod
 import io.mockk.spyk
+import org.junit.AfterClass
 import org.junit.Assert
 import org.junit.Before
 import org.junit.Rule
@@ -901,5 +903,11 @@ class StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibratorTest {
         const val INSTANTANEOUS_NOISE_LEVEL_FACTOR = 3.0
 
         const val THRESHOLD_FACTOR = 3.0
+
+        @JvmStatic
+        @AfterClass
+        fun releaseClassMocks() {
+            releaseMocks()
+        }
     }
 }

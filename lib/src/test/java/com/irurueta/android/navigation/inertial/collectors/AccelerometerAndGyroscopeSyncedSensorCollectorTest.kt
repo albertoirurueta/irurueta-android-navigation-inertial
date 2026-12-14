@@ -32,6 +32,7 @@ import com.irurueta.android.navigation.inertial.collectors.measurements.SensorAc
 import com.irurueta.android.navigation.inertial.collectors.measurements.SensorCoordinateSystem
 import com.irurueta.android.navigation.inertial.collectors.measurements.SensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.SensorType
+import com.irurueta.android.navigation.inertial.releaseMocks
 import com.irurueta.android.testutils.callPrivateFunc
 import com.irurueta.android.testutils.callPrivateFuncWithResult
 import com.irurueta.android.testutils.getPrivateProperty
@@ -46,6 +47,7 @@ import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.slot
 import io.mockk.verify
+import org.junit.AfterClass
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Rule
@@ -1973,6 +1975,12 @@ class AccelerometerAndGyroscopeSyncedSensorCollectorTest {
                 GyroscopeSensorType.GYROSCOPE_UNCALIBRATED,
                 SensorCoordinateSystem.ENU
             )
+        }
+
+        @JvmStatic
+        @AfterClass
+        fun releaseClassMocks() {
+            releaseMocks()
         }
     }
 }

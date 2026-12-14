@@ -217,6 +217,14 @@ test that asserts the correct behaviour). For Wi-Fi fusion it also has a walking
 `PositionFixSimulator`), combined in `WalkingWifiScenario.standard`. Use it for new algorithm tests; see
 `docs/modules/ROOT/pages/simulation-tests.adoc`.
 
+**Mocks.** A test class that creates a MockK mock or spy, directly or through a helper, must release them once, in an
+`@AfterClass` method of its companion object (`@JvmStatic`) that calls `releaseMocks()` (`lib/src/test/.../MockRelease.kt`,
+and its copy for `androidTest`). `MockKRule` and `unmockkAll()` only cancel static, object and constructor mocks; regular
+mocks and spies stay registered, use memory and keep classes instrumented for every later test of the same virtual
+machine (a spy that records a call returning a `Quaternion` left `Quaternion` instrumented and broke an unrelated
+allocation test). Release per class, not per test: removing and restoring the instrumentation after every test makes the
+virtual machine retransform classes all the time and multiplies the duration of the suite.
+
 ## Documentation
 
 Every algorithm and public class that remains in the library must be documented with an

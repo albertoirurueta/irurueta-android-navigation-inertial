@@ -28,10 +28,12 @@ import com.irurueta.android.navigation.inertial.ThreadSyncHelper
 import com.irurueta.android.navigation.inertial.calibration.SingleSensorStaticIntervalAccelerometerCalibrator
 import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorType
 import com.irurueta.android.navigation.inertial.test.LocationActivity
+import com.irurueta.android.navigation.inertial.test.releaseMocks
 import com.irurueta.android.testutils.ConditionalIgnoreRule
 import com.irurueta.android.testutils.RequiresRealDevice
 import com.irurueta.numerical.robust.RobustEstimatorMethod
 import io.mockk.spyk
+import org.junit.AfterClass
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -490,5 +492,11 @@ class SingleSensorStaticIntervalAccelerometerCalibratorTest {
         const val INSTANTANEOUS_NOISE_LEVEL_FACTOR = 3.0
 
         const val THRESHOLD_FACTOR = 3.0
+
+        @JvmStatic
+        @AfterClass
+        fun releaseClassMocks() {
+            releaseMocks()
+        }
     }
 }

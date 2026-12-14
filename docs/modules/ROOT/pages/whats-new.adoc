@@ -2,6 +2,12 @@
 
 NOTE: This documentation was generated with the assistance of AI. Please report any inaccuracies.
 
+== Unreleased
+
+* ✨ External measurements in the 6DoF pipeline: position fixes and ranges in a map frame, submitted from any thread and
+aligned in time with the history of states (the innovation is not biased by `v·latency`). The filter update is not part of
+it yet. See xref:external-measurements.adoc[External measurements].
+
 == 1.1.0
 
 First published version. It is experimental: the accuracy of its estimators has been measured in simulation only, see

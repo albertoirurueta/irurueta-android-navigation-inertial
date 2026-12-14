@@ -46,7 +46,12 @@ enum class PositionFrame {
      * Geodetic axes: latitude (rad²), longitude (rad²) and height (m²). Units are mixed, so
      * ellipse and ellipsoid conversions are not defined.
      */
-    GEODETIC
+    GEODETIC,
+
+    /**
+     * Map frame `(x, y, height)` of the external measurements, in m².
+     */
+    MAP
 }
 
 /**
@@ -205,7 +210,10 @@ class PositionCovariance {
         NonSymmetricPositiveDefiniteMatrixException::class
     )
     fun toHorizontalAccuracy2D(jointFactor2d: Double): Accuracy2D {
-        check(frame == PositionFrame.LOCAL_NED || frame == PositionFrame.POSE)
+        check(
+            frame == PositionFrame.LOCAL_NED || frame == PositionFrame.POSE ||
+                    frame == PositionFrame.MAP
+        )
         val matrix = Matrix(2, 2)
         for (i in 0 until 2) {
             for (j in 0 until 2) {
@@ -218,6 +226,9 @@ class PositionCovariance {
     }
 
     private companion object {
+        /**
+         * Number of entries of the 3x3 row-major covariance matrix.
+         */
         const val SIZE = 9
     }
 }

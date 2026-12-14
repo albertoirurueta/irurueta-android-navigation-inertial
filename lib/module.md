@@ -121,6 +121,23 @@ The variances are obtained by augmenting the pose error-state filter with clones
 marked points, so the errors common to both points cancel in the difference. Everything is pure code with no
 sensor access, and the instances are reused so nothing is allocated per sample.
 
+# Package com.irurueta.android.navigation.inertial.processors.external
+
+Measurements from sources external to the inertial sensors, such as Wi-Fi RTT position fixes and
+ranges to located access points, expressed in the map frame. `PositionFixMeasurement` and
+`RangeMeasurement` are reusable measurements with their covariance that validate themselves, and
+`ExternalMeasurement` is their common view. `ExternalMeasurementSettings` sets the capacity of the
+pending queue and the time span of the history of filter states, which is how a delayed measurement
+is aligned with the state at its own time. `MapFrame` converts positions, displacements, velocities,
+covariances and headings between the local NED frame of the filter and a map whose x and y axes are
+horizontal in meters, with the y axis either counter-clockwise or clockwise from x; the start pose of
+the filter in the map is a `MapAlignment`, and `MapGeoReference` optionally places the map on Earth.
+`ExternalFrameTransform` holds the rigid NED-to-map transform handed to an `ExternalMeasurementUpdater`,
+which decides how the filter is corrected. `ExternalMeasurementResult` reports the outcome of each
+measurement (`MeasurementStatus`, `ExternalMeasurementKind`) to an `OnExternalMeasurementProcessedListener`.
+Every conversion writes into a caller-provided array and does not allocate. The alignment is an input of
+this package; estimating it from the measurements is not part of it yet.
+
 # Package com.irurueta.android.navigation.inertial.processors.filters
 
 Smoothing filters applied to a triad of sensor measurements, such as the accelerometer samples

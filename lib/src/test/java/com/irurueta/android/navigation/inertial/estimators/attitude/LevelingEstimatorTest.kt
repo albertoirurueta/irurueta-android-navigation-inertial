@@ -35,6 +35,7 @@ import com.irurueta.android.navigation.inertial.processors.attitude.Acceleromete
 import com.irurueta.android.navigation.inertial.processors.attitude.BaseLevelingProcessor
 import com.irurueta.android.navigation.inertial.processors.attitude.GravityProcessor
 import com.irurueta.android.navigation.inertial.processors.filters.MeanAveragingFilter
+import com.irurueta.android.navigation.inertial.releaseMocks
 import com.irurueta.android.testutils.getPrivateProperty
 import com.irurueta.android.testutils.setPrivateProperty
 import com.irurueta.geometry.Quaternion
@@ -53,6 +54,7 @@ import io.mockk.justRun
 import io.mockk.mockkStatic
 import io.mockk.spyk
 import io.mockk.verify
+import org.junit.AfterClass
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -1424,5 +1426,11 @@ class LevelingEstimatorTest {
 
         const val MIN_ANGLE_DEGREES = -45.0
         const val MAX_ANGLE_DEGREES = 45.0
+
+        @JvmStatic
+        @AfterClass
+        fun releaseClassMocks() {
+            releaseMocks()
+        }
     }
 }

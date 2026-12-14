@@ -203,6 +203,22 @@ class PositionCovarianceTest {
     }
 
     @Test
+    fun mapFrame_isAcceptedByEllipsoidAndEllipseAccuracyAndByMargins() {
+        val covariance = diagonal(4.0, 9.0, 1.0)
+        covariance.frame = PositionFrame.MAP
+
+        covariance.toAccuracy3D(2.0)
+        covariance.toHorizontalAccuracy2D(2.0)
+        val margins = DoubleArray(3)
+        covariance.getMargins(2.0, margins)
+
+        assertEquals(PositionFrame.MAP, covariance.frame)
+        assertEquals(4.0, margins[0], 1e-12)
+        assertEquals(6.0, margins[1], 1e-12)
+        assertEquals(2.0, margins[2], 1e-12)
+    }
+
+    @Test
     fun jointFactor_ellipseCoverageIsNinetyFivePercent() {
         val k = ConfidenceFactor.joint(0.95, 2)
         val covariance = PositionCovariance()

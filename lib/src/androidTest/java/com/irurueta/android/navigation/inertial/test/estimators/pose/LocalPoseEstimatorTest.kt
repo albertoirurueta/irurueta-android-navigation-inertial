@@ -25,10 +25,12 @@ import com.irurueta.android.navigation.inertial.ThreadSyncHelper
 import com.irurueta.android.navigation.inertial.collectors.SensorDelay
 import com.irurueta.android.navigation.inertial.estimators.pose.LocalPoseEstimator
 import com.irurueta.android.navigation.inertial.test.LocationActivity
+import com.irurueta.android.navigation.inertial.test.releaseMocks
 import com.irurueta.android.testutils.ConditionalIgnoreRule
 import com.irurueta.android.testutils.RequiresRealDevice
 import com.irurueta.geometry.EuclideanTransformation3D
 import io.mockk.spyk
+import org.junit.AfterClass
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -145,5 +147,13 @@ class LocalPoseEstimatorTest {
                     translation[2] * translation[2]
         )
         Log.d("LocalPoseEstimatorTest", "Translation: $distance meters")
+    }
+
+    companion object {
+        @JvmStatic
+        @AfterClass
+        fun releaseClassMocks() {
+            releaseMocks()
+        }
     }
 }

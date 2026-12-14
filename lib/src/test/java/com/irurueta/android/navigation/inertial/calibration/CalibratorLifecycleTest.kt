@@ -31,6 +31,7 @@ import com.irurueta.android.navigation.inertial.calibration.intervals.measuremen
 import com.irurueta.android.navigation.inertial.calibration.noise.AccelerometerNoiseEstimator
 import com.irurueta.android.navigation.inertial.calibration.noise.AccumulatedMeasurementEstimator
 import com.irurueta.android.navigation.inertial.calibration.noise.GravityNormEstimator
+import com.irurueta.android.navigation.inertial.releaseMocks
 import com.irurueta.android.testutils.getPrivateProperty
 import com.irurueta.navigation.inertial.calibration.StandardDeviationBodyKinematics
 import com.irurueta.navigation.inertial.calibration.accelerometer.AccelerometerNonLinearCalibrator
@@ -42,6 +43,7 @@ import io.mockk.mockkConstructor
 import io.mockk.spyk
 import io.mockk.verify
 import java.util.concurrent.Executor
+import org.junit.AfterClass
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -846,5 +848,11 @@ class CalibratorLifecycleTest {
         const val INITIAL_BIAS_X = 0.1
         const val INITIAL_BIAS_Y = -0.2
         const val INITIAL_BIAS_Z = 0.3
+
+        @JvmStatic
+        @AfterClass
+        fun releaseClassMocks() {
+            releaseMocks()
+        }
     }
 }

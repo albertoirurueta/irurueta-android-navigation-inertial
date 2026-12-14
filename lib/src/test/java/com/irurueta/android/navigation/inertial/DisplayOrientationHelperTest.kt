@@ -24,6 +24,7 @@ import android.view.WindowManager
 import io.mockk.every
 import io.mockk.impl.annotations.MockK
 import io.mockk.junit4.MockKRule
+import org.junit.AfterClass
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -205,5 +206,13 @@ class DisplayOrientationHelperTest {
             DisplayOrientationHelper.getDisplayRotationRadians(context),
             0.0
         )
+    }
+
+    companion object {
+        @JvmStatic
+        @AfterClass
+        fun releaseClassMocks() {
+            releaseMocks()
+        }
     }
 }

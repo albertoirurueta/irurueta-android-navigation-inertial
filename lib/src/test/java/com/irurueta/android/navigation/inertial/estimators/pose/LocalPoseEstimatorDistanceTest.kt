@@ -29,10 +29,12 @@ import com.irurueta.android.navigation.inertial.collectors.measurements.SensorAc
 import com.irurueta.android.navigation.inertial.processors.distance.DistanceEstimate
 import com.irurueta.android.navigation.inertial.processors.distance.DistanceSettings
 import com.irurueta.android.navigation.inertial.processors.pose.LocalPoseProcessor
+import com.irurueta.android.navigation.inertial.releaseMocks
 import com.irurueta.android.testutils.getPrivateProperty
 import com.irurueta.geometry.Quaternion
 import io.mockk.impl.annotations.MockK
 import io.mockk.junit4.MockKRule
+import org.junit.AfterClass
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -274,5 +276,11 @@ class LocalPoseEstimatorDistanceTest {
         const val START_TIMESTAMP = 1_000_000_000L
 
         const val INTERVAL_NANOS = 20_000_000L
+
+        @JvmStatic
+        @AfterClass
+        fun releaseClassMocks() {
+            releaseMocks()
+        }
     }
 }

@@ -21,6 +21,7 @@ import com.irurueta.android.navigation.inertial.ENUtoNEDConverter
 import com.irurueta.android.navigation.inertial.processors.attitude.KalmanAbsoluteAttitudeProcessor
 import com.irurueta.android.navigation.inertial.processors.attitude.kalman.KalmanMagnetometerCorrector
 import com.irurueta.android.navigation.inertial.processors.attitude.kalman.MagnetometerUpdateReference
+import com.irurueta.android.navigation.inertial.releaseMocks
 import com.irurueta.android.navigation.inertial.simulation.AttitudeRunResult
 import com.irurueta.android.navigation.inertial.simulation.AttitudeRunner
 import com.irurueta.android.navigation.inertial.simulation.AttitudeRunnerAdapter
@@ -39,6 +40,7 @@ import io.mockk.every
 import io.mockk.spyk
 import io.mockk.unmockkAll
 import org.junit.After
+import org.junit.AfterClass
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -744,5 +746,11 @@ class KalmanScenariosTest {
          * Heading step of the converged heading step scenario, in degrees.
          */
         const val STEP_HEADING_DEGREES = 2.0
+
+        @JvmStatic
+        @AfterClass
+        fun releaseClassMocks() {
+            releaseMocks()
+        }
     }
 }

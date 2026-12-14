@@ -19,12 +19,14 @@ package com.irurueta.android.navigation.inertial.calibration.noise
 import com.irurueta.android.navigation.inertial.processors.attitude.KalmanAbsoluteAttitudeProcessor
 import com.irurueta.android.navigation.inertial.processors.pose.PoseFilterSettings
 import com.irurueta.android.navigation.inertial.processors.pose.zupt.StationarityDetectorSettings
+import com.irurueta.android.navigation.inertial.releaseMocks
 import io.mockk.clearAllMocks
 import io.mockk.every
 import io.mockk.impl.annotations.MockK
 import io.mockk.junit4.MockKRule
 import io.mockk.unmockkAll
 import org.junit.After
+import org.junit.AfterClass
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Rule
@@ -194,5 +196,13 @@ class SensorNoiseProfileTest {
         every { estimator.resultUnreliable }.returns(false)
         every { estimator.averageStandardDeviation }.returns(std)
         every { estimator.averageNoisePsd }.returns(psd)
+    }
+
+    companion object {
+        @JvmStatic
+        @AfterClass
+        fun releaseClassMocks() {
+            releaseMocks()
+        }
     }
 }

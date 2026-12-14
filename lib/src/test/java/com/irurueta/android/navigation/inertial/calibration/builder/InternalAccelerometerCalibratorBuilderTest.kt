@@ -18,6 +18,7 @@ package com.irurueta.android.navigation.inertial.calibration.builder
 
 import android.location.Location
 import com.irurueta.android.navigation.inertial.GravityHelper
+import com.irurueta.android.navigation.inertial.releaseMocks
 import com.irurueta.android.navigation.inertial.toNEDPosition
 import com.irurueta.navigation.inertial.calibration.StandardDeviationBodyKinematics
 import com.irurueta.navigation.inertial.calibration.accelerometer.KnownBiasAndGravityNormAccelerometerCalibrator
@@ -40,6 +41,7 @@ import com.irurueta.statistics.UniformRandomizer
 import io.mockk.every
 import io.mockk.impl.annotations.MockK
 import io.mockk.junit4.MockKRule
+import org.junit.AfterClass
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -4546,5 +4548,11 @@ class InternalAccelerometerCalibratorBuilderTest {
         const val ROBUST_STOP_THRESHOLD_FACTOR = 1e-3
 
         const val ABSOLUTE_ERROR = 1e-6
+
+        @JvmStatic
+        @AfterClass
+        fun releaseClassMocks() {
+            releaseMocks()
+        }
     }
 }

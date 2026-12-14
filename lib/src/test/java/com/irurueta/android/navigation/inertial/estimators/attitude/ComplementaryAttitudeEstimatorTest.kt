@@ -32,6 +32,7 @@ import com.irurueta.android.navigation.inertial.collectors.measurements.SensorTy
 import com.irurueta.android.navigation.inertial.processors.attitude.ComplementaryAttitudeProcessor
 import com.irurueta.android.navigation.inertial.processors.attitude.ComplementaryAttitudeProcessor.Mode
 import com.irurueta.android.navigation.inertial.processors.attitude.ComplementaryAttitudeProcessor.StepType
+import com.irurueta.android.navigation.inertial.releaseMocks
 import com.irurueta.android.navigation.inertial.simulation.SensorFrame
 import com.irurueta.android.testutils.getPrivateProperty
 import com.irurueta.android.testutils.setPrivateProperty
@@ -45,6 +46,7 @@ import io.mockk.junit4.MockKRule
 import io.mockk.mockkStatic
 import io.mockk.spyk
 import io.mockk.verify
+import org.junit.AfterClass
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -895,5 +897,11 @@ class ComplementaryAttitudeEstimatorTest {
     private companion object {
         const val G = 9.80665
         const val DT_NS = 20_000_000L
+
+        @JvmStatic
+        @AfterClass
+        fun releaseClassMocks() {
+            releaseMocks()
+        }
     }
 }

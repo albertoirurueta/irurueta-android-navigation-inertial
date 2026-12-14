@@ -55,6 +55,7 @@ import com.irurueta.android.navigation.inertial.processors.uncertainty.AttitudeE
 import com.irurueta.android.navigation.inertial.processors.uncertainty.ConfidenceFactor
 import com.irurueta.android.navigation.inertial.processors.uncertainty.PositionCovariance
 import com.irurueta.android.navigation.inertial.processors.uncertainty.PositionFrame
+import com.irurueta.android.navigation.inertial.releaseMocks
 import com.irurueta.android.navigation.inertial.simulation.SensorFrame
 import com.irurueta.android.testutils.getPrivateProperty
 import com.irurueta.android.testutils.setPrivateProperty
@@ -73,6 +74,7 @@ import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.spyk
 import io.mockk.verify
+import org.junit.AfterClass
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -2717,5 +2719,11 @@ class LocalPoseEstimatorTest {
 
         /** Attitude of a device rolled [TILT] radians about its x axis, in ENU. */
         val TILTED_ATTITUDE = Quaternion(cos(TILT / 2.0), sin(TILT / 2.0), 0.0, 0.0)
+
+        @JvmStatic
+        @AfterClass
+        fun releaseClassMocks() {
+            releaseMocks()
+        }
     }
 }

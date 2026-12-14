@@ -25,6 +25,16 @@ import com.irurueta.android.navigation.inertial.processors.correction.Measuremen
 import com.irurueta.android.navigation.inertial.processors.distance.DistanceEstimate
 import com.irurueta.android.navigation.inertial.processors.distance.DistanceMath
 import com.irurueta.android.navigation.inertial.processors.distance.DistanceSettings
+import com.irurueta.android.navigation.inertial.processors.external.ExternalMeasurementPipeline
+import com.irurueta.android.navigation.inertial.processors.external.ExternalMeasurementSettings
+import com.irurueta.android.navigation.inertial.processors.external.ExternalMeasurementUpdater
+import com.irurueta.android.navigation.inertial.processors.external.MapAlignment
+import com.irurueta.android.navigation.inertial.processors.external.MapFrame
+import com.irurueta.android.navigation.inertial.processors.external.NominalStateSource
+import com.irurueta.android.navigation.inertial.processors.external.OnExternalMeasurementProcessedListener
+import com.irurueta.android.navigation.inertial.processors.external.PositionCovarianceSource
+import com.irurueta.android.navigation.inertial.processors.external.PositionFixMeasurement
+import com.irurueta.android.navigation.inertial.processors.external.RangeMeasurement
 import com.irurueta.android.navigation.inertial.processors.pose.zupt.StationarityDetector
 import com.irurueta.android.navigation.inertial.processors.pose.zupt.StationarityDetectorSettings
 import com.irurueta.android.navigation.inertial.processors.uncertainty.AttitudeCovariance
@@ -48,6 +58,7 @@ import com.irurueta.navigation.inertial.calibration.AngularSpeedTriad
 import com.irurueta.navigation.inertial.RadiiOfCurvature
 import com.irurueta.navigation.inertial.estimators.NEDGravityEstimator
 import com.irurueta.navigation.inertial.estimators.RadiiOfCurvatureEstimator
+import kotlin.math.atan2
 import kotlin.math.ceil
 import kotlin.math.sqrt
 
@@ -269,6 +280,10 @@ import kotlin.math.sqrt
  * that give the variances are only allocated when there is a filter ([filterSettings]) and
  * [DistanceSettings.needsAugmentation] holds; otherwise the values are plain integrals of the
  * nominal state and the deviations are `NaN`.
+ * @property externalSettings settings of the queue and the history used to process measurements
+ * that do not come from the sensors (position fixes and ranges in a map frame, see [enqueue],
+ * [mapFrame], [mapAlignment] and [processPendingMeasurements]), or `null` (the default) for none,
+ * which adds a single null check per sample.
  * @see "Pose mechanisation" page (pose-mechanisation.adoc) of the documentation site.
  * @see "Pose error-state Kalman filter" page (pose-error-state-filter.adoc) of the documentation
  * site.
@@ -281,7 +296,8 @@ class LocalPoseProcessor(
     var processorListener: OnProcessedListener? = null,
     val filterSettings: PoseFilterSettings? = null,
     stationarityDetectorSettings: StationarityDetectorSettings = StationarityDetectorSettings(),
-    val distanceSettings: DistanceSettings? = null
+    val distanceSettings: DistanceSettings? = null,
+    val externalSettings: ExternalMeasurementSettings? = null
 ) {
     /**
      * Corrector of the systematic errors of the accelerometer and the gyroscope, or `null` (the
@@ -291,6 +307,55 @@ class LocalPoseProcessor(
      */
     @Volatile
     var measurementCorrector: MeasurementCorrector? = null
+
+    /**
+     * Map frame in which external measurements are expressed and the map outputs
+     * ([getMapPosition], [getMapVelocity], [getMapHeading], [PositionFrame.MAP]) are given.
+     * Not thread safe: change it from the thread that processes the samples.
+     */
+    var mapFrame: MapFrame = MapFrame()
+
+    /**
+     * Pose of the start frame of this processor in the map (see [MapAlignment]); identity by
+     * default. Not thread safe: change it from the thread that processes the samples.
+     */
+    var mapAlignment: MapAlignment = MapAlignment()
+
+    /**
+     * Updater offered every accepted external measurement with its aligned innovation, or `null`
+     * (the default) for none. Called on the thread that processes the samples.
+     */
+    var externalMeasurementUpdater: ExternalMeasurementUpdater? = null
+
+    /**
+     * Listener notified of every processed external measurement, accepted or rejected, or `null`.
+     * Called on the thread that processes the samples with a reused result.
+     */
+    var externalMeasurementListener: OnExternalMeasurementProcessedListener? = null
+
+    /**
+     * Number of external measurements dropped because the queue was full.
+     */
+    val externalDroppedCount: Long
+        get() = externalPipeline?.droppedCount ?: 0L
+
+    /**
+     * Number of external measurements older than the history window.
+     */
+    val externalStaleCount: Long
+        get() = externalPipeline?.staleCount ?: 0L
+
+    /**
+     * Number of external measurements rejected as not valid or not ready.
+     */
+    val externalInvalidCount: Long
+        get() = externalPipeline?.invalidCount ?: 0L
+
+    /**
+     * Number of external measurements accepted and offered to the updater.
+     */
+    val externalProcessedCount: Long
+        get() = externalPipeline?.processedCount ?: 0L
 
     /**
      * Copy of the location given at construction, or `null` when none was given.
@@ -503,6 +568,36 @@ class LocalPoseProcessor(
      * position-displacement update, in meters. Only meaningful while [positionHeld] is true.
      */
     private val heldDisplacement = DoubleArray(COMPONENTS)
+
+    /**
+     * Queue, history and alignment of the external measurements, or `null` when there are none.
+     */
+    @Volatile
+    private var externalPipeline: ExternalMeasurementPipeline? =
+        externalSettings?.let { ExternalMeasurementPipeline(it) }
+
+    /**
+     * Source of the current nominal position and velocity given to the external pipeline, so that
+     * it can shift its history by what an updater changed.
+     */
+    private val externalStateSource = NominalStateSource {
+        it[0] = dn
+        it[1] = de
+        it[2] = dd
+        it[3] = vn
+        it[4] = ve
+        it[5] = vd
+    }
+
+    /**
+     * Scratch 3x3 covariance used to give the position covariance in the map frame.
+     */
+    private val mapCovariance = Matrix(COMPONENTS, COMPONENTS)
+
+    /**
+     * Provides the position covariance block to the external measurements pipeline.
+     */
+    private val externalCovarianceSource = PositionCovarianceSource { readPositionBlock(it) }
 
     /**
      * Filter, detector and their settings, or `null` in the pure mechanisation.
@@ -880,6 +975,8 @@ class LocalPoseProcessor(
      * - [PositionFrame.POSE]: the axes of the published pose translation, `J` from
      * [CovarianceTransforms.nedToPoseJacobian] with the start heading.
      * - [PositionFrame.ECEF]: `J = C_n^e` at the start position (Groves eq. 2.150), m².
+     * - [PositionFrame.MAP]: `(x, y, height)` of the map frame ([mapFrame], [mapAlignment]),
+     * `J` the rotation of [MapFrame.rotateCovarianceNedToMap], m².
      * - [PositionFrame.GEODETIC]: latitude (rad), longitude (rad) and height (m), `J` from
      * [CovarianceTransforms.nedToGeodeticJacobian] evaluated once at the start position, so it is
      * only valid for displacements that are small compared with the Earth radius.
@@ -914,6 +1011,7 @@ class LocalPoseProcessor(
                 }
                 nedToGeodetic
             }
+            PositionFrame.MAP -> null
         }
 
         val offset = PoseErrorStateKalmanFilter.POSITION_INDEX
@@ -928,7 +1026,11 @@ class LocalPoseProcessor(
             }
         }
 
-        if (jacobian == null) {
+        if (frame == PositionFrame.MAP) {
+            readPositionBlock(mapCovariance)
+            mapFrame.rotateCovarianceNedToMap(mapCovariance, mapAlignment, mapCovariance)
+            result.set(mapCovariance, frame)
+        } else if (jacobian == null) {
             result.set(nedPositionCovariance, frame)
         } else {
             CovarianceTransforms.propagate(
@@ -942,6 +1044,93 @@ class LocalPoseProcessor(
             result.set(propagatedCovariance, frame)
         }
         return true
+    }
+
+    /**
+     * Gets the current position of the device in the map frame: `(x, y, height above the
+     * floor)` obtained from the displacement from the start with [mapFrame] and [mapAlignment].
+     *
+     * @param result array of length 3 where x, y and height will be stored.
+     * @throws IllegalArgumentException if the provided array does not have length 3.
+     */
+    @Throws(IllegalArgumentException::class)
+    fun getMapPosition(result: DoubleArray) {
+        require(result.size == COMPONENTS) { "result must have length 3" }
+        mapFrame.localNedToMap(dn, de, dd, mapAlignment, result)
+    }
+
+    /**
+     * Gets the current velocity of the device in the map frame `(vx, vy, vheight)`, in m/s.
+     *
+     * @param result array of length 3 where the components will be stored.
+     * @throws IllegalArgumentException if the provided array does not have length 3.
+     */
+    @Throws(IllegalArgumentException::class)
+    fun getMapVelocity(result: DoubleArray) {
+        require(result.size == COMPONENTS) { "result must have length 3" }
+        mapFrame.localNedToMapVelocity(vn, ve, vd, mapAlignment, result)
+    }
+
+    /**
+     * Gets the heading of the device in the map frame, in radians: the angle from the map x axis
+     * towards the map y axis of the device heading. The device heading is the twist of the
+     * body-to-NED attitude about the down axis, measured clockwise from north (the same angle
+     * whose value at the first sample is removed from the published pose), converted with
+     * [MapFrame.localNedToMapHeading]. It is the pose heading plus the start heading, expressed
+     * in the map.
+     *
+     * @return heading in the map frame in radians.
+     */
+    fun getMapHeading(): Double {
+        val a = nedAttitude.a
+        val d = nedAttitude.d
+        val heading = atan2(2.0 * a * d, a * a - d * d)
+        return mapFrame.localNedToMapHeading(heading, mapAlignment)
+    }
+
+    /**
+     * Queues a position fix expressed in the map frame. It is copied; it will be processed on
+     * the thread that processes the samples, right after the first sample that is not older than
+     * its timestamp, compared with the state the device had at that time.
+     *
+     * This and the other [enqueue] overload are the only members that can be called from another
+     * thread. They return `false` (and count the measurement in [externalInvalidCount]) when
+     * no sample has been processed, the measurement is not valid or its timestamp is more than
+     * `maxFutureSeconds` after the last sample. They return `false` without counting when there
+     * is no [externalSettings].
+     *
+     * @param measurement position fix; its timestamp must use the clock of the samples.
+     * @return `true` if it was queued.
+     */
+    fun enqueue(measurement: PositionFixMeasurement): Boolean =
+        externalPipeline?.enqueue(measurement) ?: false
+
+    /**
+     * Queues a range to a located point expressed in the map frame. See the other overload.
+     *
+     * @param measurement range; its timestamp must use the clock of the samples.
+     * @return `true` if it was queued.
+     */
+    fun enqueue(measurement: RangeMeasurement): Boolean =
+        externalPipeline?.enqueue(measurement) ?: false
+
+    /**
+     * Processes the queued external measurements whose timestamp is not after [timestampNs]. It
+     * is called automatically after each sample; call it only to flush measurements without a
+     * new sample. Thread that processes the samples only.
+     *
+     * @param timestampNs time up to which measurements are processed, in nanoseconds.
+     */
+    fun processPendingMeasurements(timestampNs: Long) {
+        externalPipeline?.process(
+            timestampNs,
+            mapFrame,
+            mapAlignment,
+            if (driftFilter != null) externalCovarianceSource else null,
+            externalMeasurementUpdater,
+            externalMeasurementListener,
+            externalStateSource
+        )
     }
 
     /**
@@ -1376,6 +1565,7 @@ class LocalPoseProcessor(
         cosHeading = 1.0
         sinHeading = 0.0
         clearDistance()
+        externalPipeline?.reset()
 
         vn = initialVn
         ve = initialVe
@@ -1390,6 +1580,25 @@ class LocalPoseProcessor(
         previousAd = 0.0
 
         updatePose()
+    }
+
+    /**
+     * Makes this processor use the queue, the counters and the history buffer of the external
+     * measurements of another processor, which this one replaces. Measurements already queued are
+     * kept and whoever submits to either processor reaches the same queue; the history is
+     * emptied, because the states of this processor start again. It does nothing when either
+     * processor was built without [externalSettings]. It must be called before this processor
+     * receives samples and while the other one receives none.
+     *
+     * @param other processor being replaced.
+     */
+    internal fun adoptExternalMeasurements(other: LocalPoseProcessor) {
+        if (externalPipeline == null) {
+            return
+        }
+        val pipeline = other.externalPipeline ?: return
+        pipeline.restartHistory()
+        externalPipeline = pipeline
     }
 
     /**
@@ -1475,6 +1684,7 @@ class LocalPoseProcessor(
         updatePose()
 
         processorListener?.onProcessed(this, timestamp, poseTransformation)
+        externalPipeline?.let { recordAndProcessExternal(it, timestamp) }
         return true
     }
 
@@ -1548,6 +1758,7 @@ class LocalPoseProcessor(
         }
 
         updatePose()
+        externalPipeline?.let { recordExternal(it, timestamp) }
     }
 
     /**
@@ -2067,6 +2278,12 @@ class LocalPoseProcessor(
         de -= errors[position + 1]
         dd -= errors[position + 2]
 
+        // the stored states carry the same error: keep the history consistent with the correction
+        externalPipeline?.shiftHistory(
+            -errors[position], -errors[position + 1], -errors[position + 2],
+            -errors[velocity], -errors[velocity + 1], -errors[velocity + 2]
+        )
+
         val accelerometer = PoseErrorStateKalmanFilter.ACCELEROMETER_BIAS_INDEX
         val gyroscope = PoseErrorStateKalmanFilter.GYROSCOPE_BIAS_INDEX
         for (i in 0 until COMPONENTS) {
@@ -2106,6 +2323,49 @@ class LocalPoseProcessor(
         for (i in 0 until COMPONENTS) {
             // rounding can leave a tiny negative variance on a state that is known exactly
             result[i] = sqrt(filter.getCovarianceAt(offset + i, offset + i).coerceAtLeast(0.0))
+        }
+        return true
+    }
+
+    /**
+     * Stores the state of the current sample in the history of the external measurements.
+     *
+     * @param pipeline pipeline that owns the history of states.
+     * @param timestamp time of the current sample, in nanoseconds.
+     */
+    private fun recordExternal(pipeline: ExternalMeasurementPipeline, timestamp: Long) {
+        pipeline.record(
+            timestamp, dn, de, dd, vn, ve, vd,
+            nedAttitude.a, nedAttitude.b, nedAttitude.c, nedAttitude.d
+        )
+    }
+
+    /**
+     * Records the state of the sample and processes the pending external measurements.
+     *
+     * @param pipeline pipeline that owns the history of states and the pending measurements.
+     * @param timestamp time of the current sample, in nanoseconds.
+     */
+    private fun recordAndProcessExternal(pipeline: ExternalMeasurementPipeline, timestamp: Long) {
+        recordExternal(pipeline, timestamp)
+        processPendingMeasurements(timestamp)
+    }
+
+    /**
+     * Stores the position block of the filter covariance, in NED.
+     *
+     * @param result 3x3 matrix that receives the block.
+     * @return `false` when there is no filter.
+     */
+    private fun readPositionBlock(result: Matrix): Boolean {
+        val filter = driftFilter?.filter ?: return false
+        val offset = PoseErrorStateKalmanFilter.POSITION_INDEX
+        for (i in 0 until COMPONENTS) {
+            for (j in 0 until COMPONENTS) {
+                val value = filter.getCovarianceAt(offset + i, offset + j)
+                // rounding can leave a tiny negative variance on a state known exactly
+                result.setElementAt(i, j, if (i == j) value.coerceAtLeast(0.0) else value)
+            }
         }
         return true
     }

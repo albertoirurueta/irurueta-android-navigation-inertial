@@ -413,6 +413,14 @@ measured error. `getPositionCovariance` returns the full 3x3 position block in t
 
 No method of the filter allocates. The class is not thread-safe.
 
+[NOTE]
+====
+The filter has no update from external measurements (position fixes, ranges) yet. `LocalPoseProcessor` aligns them in time,
+computes the innovation and the normalised innovation against the position block of this filter, and offers them to an
+`ExternalMeasurementUpdater`, which is the hook where the updates of #59 (position) and #60 (range) will apply their
+correction. See xref:external-measurements.adoc[External measurements].
+====
+
 [#limits]
 [#augmented]
 == Augmented states (optional)

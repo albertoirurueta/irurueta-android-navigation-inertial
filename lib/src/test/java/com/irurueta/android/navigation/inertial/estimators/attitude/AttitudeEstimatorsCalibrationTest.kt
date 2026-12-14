@@ -29,12 +29,14 @@ import com.irurueta.android.navigation.inertial.processors.attitude.Complementar
 import com.irurueta.android.navigation.inertial.processors.attitude.KalmanAbsoluteAttitudeProcessor
 import com.irurueta.android.navigation.inertial.processors.attitude.RelativeGyroscopeAttitudeProcessor
 import com.irurueta.android.navigation.inertial.processors.correction.MeasurementCorrector
+import com.irurueta.android.navigation.inertial.releaseMocks
 import com.irurueta.android.testutils.getPrivateProperty
 import com.irurueta.android.testutils.setPrivateProperty
 import com.irurueta.navigation.inertial.calibration.AccelerationTriad
 import com.irurueta.units.AccelerationUnit
 import io.mockk.impl.annotations.MockK
 import io.mockk.junit4.MockKRule
+import org.junit.AfterClass
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -278,5 +280,11 @@ class AttitudeEstimatorsCalibrationTest {
 
     private companion object {
         const val BIAS = 0.1
+
+        @JvmStatic
+        @AfterClass
+        fun releaseClassMocks() {
+            releaseMocks()
+        }
     }
 }

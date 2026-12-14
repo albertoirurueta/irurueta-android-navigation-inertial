@@ -164,6 +164,10 @@ linear map stem:[p' = J\,p] applied with the same stem:[J \Sigma J^T] propagatio
 |stem:[C_n^e], the NED to ECEF matrix of the start position (Groves eq. 2.150)
 |Needs the initial location. Rotation: same trace and eigenvalues as the local covariance.
 
+|`MAP`
+|stem:[R_{ned \to map}], the rotation of the local NED frame into the map frame through the `MapFrame` and the `MapAlignment` (the axis flips of `yDown` and of the height included)
+|Needs `externalSettings`. A rotation: same trace and eigenvalues as the local covariance. See xref:external-measurements.adoc#map-frame[External measurements].
+
 |`GEODETIC`
 |stem:[\operatorname{diag}\left(\dfrac{1}{R_N + h}, \dfrac{1}{(R_E + h)\cos L}, -1\right)] (Groves eq. 2.119), with the radii of curvature of eqs. 2.105 and 2.106
 |Latitude (rad), longitude (rad), height (m). Needs the initial location. Evaluated once, at the start position (the radii are cached), so valid for displacements small against the Earth radius, singular at the poles. Units are mixed, so there is no ellipse or ellipsoid.

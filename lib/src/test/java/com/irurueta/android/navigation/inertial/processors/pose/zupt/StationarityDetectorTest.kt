@@ -19,6 +19,7 @@ package com.irurueta.android.navigation.inertial.processors.pose.zupt
 import android.location.Location
 import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.GyroscopeSensorMeasurement
+import com.irurueta.android.navigation.inertial.releaseMocks
 import com.irurueta.android.navigation.inertial.simulation.ImuErrorModel
 import com.irurueta.android.navigation.inertial.simulation.SensorStreamSimulator
 import com.irurueta.android.navigation.inertial.simulation.SimulatedSample
@@ -31,6 +32,7 @@ import com.irurueta.geometry.Quaternion
 import com.irurueta.navigation.inertial.estimators.NEDGravityEstimator
 import io.mockk.every
 import io.mockk.mockk
+import org.junit.AfterClass
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -962,5 +964,11 @@ class StationarityDetectorTest {
         const val BURST_START_SECONDS = 2.0
 
         const val BURST_END_SECONDS = 2.1
+
+        @JvmStatic
+        @AfterClass
+        fun releaseClassMocks() {
+            releaseMocks()
+        }
     }
 }

@@ -26,6 +26,7 @@ import com.irurueta.statistics.UniformRandomizer
 import io.mockk.every
 import io.mockk.impl.annotations.MockK
 import io.mockk.junit4.MockKRule
+import org.junit.AfterClass
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotSame
 import org.junit.Rule
@@ -119,5 +120,11 @@ class GravityHelperTest {
 
         const val MIN_HEIGHT = -100.0
         const val MAX_HEIGHT = 3000.0
+
+        @JvmStatic
+        @AfterClass
+        fun releaseClassMocks() {
+            releaseMocks()
+        }
     }
 }

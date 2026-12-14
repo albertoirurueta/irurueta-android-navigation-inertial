@@ -18,6 +18,7 @@ package com.irurueta.android.navigation.inertial.calibration.noise
 
 import com.irurueta.android.navigation.inertial.collectors.measurements.MagnetometerSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.SensorCoordinateSystem
+import com.irurueta.android.navigation.inertial.releaseMocks
 import com.irurueta.android.testutils.getPrivateProperty
 import com.irurueta.android.testutils.setPrivateProperty
 import com.irurueta.navigation.inertial.calibration.MagneticFluxDensityTriad
@@ -33,6 +34,7 @@ import com.irurueta.units.TimeUnit
 import io.mockk.confirmVerified
 import io.mockk.spyk
 import io.mockk.verify
+import org.junit.AfterClass
 import org.junit.Assert.*
 import org.junit.Test
 import kotlin.math.pow
@@ -3245,5 +3247,11 @@ class MagnetometerNoiseProcessorTest {
         const val ABSOLUTE_ERROR = 1e-12
 
         const val LARGE_ABSOLUTE_ERROR = 6e-4
+
+        @JvmStatic
+        @AfterClass
+        fun releaseClassMocks() {
+            releaseMocks()
+        }
     }
 }

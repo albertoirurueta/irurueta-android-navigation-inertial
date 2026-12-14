@@ -19,11 +19,13 @@ package com.irurueta.android.navigation.inertial.calibration
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
+import com.irurueta.android.navigation.inertial.releaseMocks
 import io.mockk.mockk
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
+import org.junit.AfterClass
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -288,5 +290,13 @@ class CalibrationSolveDispatcherTest {
             Thread.sleep(5)
         }
         assertEquals(0L, latch.count)
+    }
+
+    companion object {
+        @JvmStatic
+        @AfterClass
+        fun releaseClassMocks() {
+            releaseMocks()
+        }
     }
 }

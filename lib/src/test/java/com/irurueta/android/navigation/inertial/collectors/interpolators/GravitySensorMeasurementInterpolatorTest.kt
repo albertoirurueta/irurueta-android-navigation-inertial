@@ -19,11 +19,13 @@ package com.irurueta.android.navigation.inertial.collectors.interpolators
 import com.irurueta.android.navigation.inertial.collectors.measurements.GravitySensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.SensorAccuracy
 import com.irurueta.android.navigation.inertial.collectors.measurements.SensorCoordinateSystem
+import com.irurueta.android.navigation.inertial.releaseMocks
 import com.irurueta.statistics.UniformRandomizer
 import io.mockk.Called
 import io.mockk.junit4.MockKRule
 import io.mockk.mockk
 import io.mockk.verify
+import org.junit.AfterClass
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -202,6 +204,12 @@ class GravitySensorMeasurementInterpolatorTest {
                 SensorCoordinateSystem.ENU
             )
 
+        }
+
+        @JvmStatic
+        @AfterClass
+        fun releaseClassMocks() {
+            releaseMocks()
         }
     }
 }

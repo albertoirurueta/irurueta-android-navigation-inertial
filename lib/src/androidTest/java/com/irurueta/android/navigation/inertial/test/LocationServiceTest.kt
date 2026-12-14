@@ -26,6 +26,7 @@ import io.mockk.Called
 import io.mockk.mockk
 import io.mockk.spyk
 import io.mockk.verify
+import org.junit.AfterClass
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Rule
@@ -252,5 +253,11 @@ class LocationServiceTest {
         const val TIMES = 5
 
         const val TIMEOUT = 1000L
+
+        @JvmStatic
+        @AfterClass
+        fun releaseClassMocks() {
+            releaseMocks()
+        }
     }
 }

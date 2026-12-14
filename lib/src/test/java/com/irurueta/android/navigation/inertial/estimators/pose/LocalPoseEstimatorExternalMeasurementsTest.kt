@@ -1,0 +1,410 @@
+/*
+ * Copyright (C) 2026 Alberto Irurueta Carro (alberto@irurueta.com)
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *         http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.irurueta.android.navigation.inertial.estimators.pose
+
+import com.irurueta.algebra.Matrix
+import android.content.Context
+import com.irurueta.android.navigation.inertial.collectors.AttitudeAccelerometerAndGyroscopeSyncedSensorCollector
+import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorMeasurement
+import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorType
+import com.irurueta.android.navigation.inertial.collectors.measurements.AttitudeAccelerometerAndGyroscopeSyncedSensorMeasurement
+import com.irurueta.android.navigation.inertial.collectors.measurements.AttitudeSensorMeasurement
+import com.irurueta.android.navigation.inertial.collectors.measurements.GyroscopeSensorMeasurement
+import com.irurueta.android.navigation.inertial.collectors.measurements.GyroscopeSensorType
+import com.irurueta.android.navigation.inertial.collectors.measurements.SensorAccuracy
+import com.irurueta.android.navigation.inertial.processors.external.ExternalMeasurementResult
+import com.irurueta.android.navigation.inertial.processors.external.ExternalMeasurementSettings
+import com.irurueta.android.navigation.inertial.processors.external.ExternalMeasurementUpdater
+import com.irurueta.android.navigation.inertial.processors.external.MapAlignment
+import com.irurueta.android.navigation.inertial.processors.external.MapFrame
+import com.irurueta.android.navigation.inertial.processors.external.MeasurementStatus
+import com.irurueta.android.navigation.inertial.processors.external.OnExternalMeasurementProcessedListener
+import com.irurueta.android.navigation.inertial.processors.external.PositionFixMeasurement
+import com.irurueta.android.navigation.inertial.processors.external.RangeMeasurement
+import com.irurueta.android.navigation.inertial.processors.pose.LocalPoseProcessor
+import com.irurueta.android.navigation.inertial.processors.uncertainty.PositionCovariance
+import com.irurueta.android.navigation.inertial.processors.uncertainty.PositionFrame
+import com.irurueta.android.navigation.inertial.releaseMocks
+import com.irurueta.android.testutils.getPrivateProperty
+import com.irurueta.geometry.Quaternion
+import io.mockk.impl.annotations.MockK
+import io.mockk.junit4.MockKRule
+import org.junit.AfterClass
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.PI
+
+@RunWith(RobolectricTestRunner::class)
+class LocalPoseEstimatorExternalMeasurementsTest {
+
+    @get:Rule
+    val mockkRule = MockKRule(this)
+
+    @MockK
+    private lateinit var context: Context
+
+    @Test
+    fun external_byDefault_isOff() {
+        val estimator = LocalPoseEstimator(context)
+        feed(estimator, 0, 10)
+
+        assertNull(estimator.externalSettings)
+        assertFalse(estimator.submitPositionFix(timestamp(5), 0.0, 0.0, COVARIANCE))
+        assertFalse(estimator.submitPositionFix(PositionFixMeasurement()))
+        assertFalse(estimator.submitRange(timestamp(5), 1.0, 0.1, 0.0, 0.0))
+        assertFalse(estimator.submitRange(RangeMeasurement()))
+        assertEquals(0L, estimator.externalDroppedCount)
+        assertEquals(0L, estimator.externalStaleCount)
+        assertEquals(0L, estimator.externalInvalidCount)
+        assertEquals(0L, estimator.externalProcessedCount)
+    }
+
+    @Test
+    fun externalSettings_whenProvided_areExposedAndGivenToProcessor() {
+        val settings = ExternalMeasurementSettings(queueCapacity = 4)
+        val estimator = LocalPoseEstimator(context, externalSettings = settings)
+
+        assertSame(settings, estimator.externalSettings)
+        val processor: LocalPoseProcessor =
+            requireNotNull(estimator.getPrivateProperty("poseProcessor"))
+        assertSame(settings, processor.externalSettings)
+    }
+
+    @Test
+    fun mapFrameAndAlignment_areAppliedToTheProcessor() {
+        val estimator = LocalPoseEstimator(context, externalSettings = ExternalMeasurementSettings())
+        val frame = MapFrame(yDown = true)
+        estimator.mapFrame = frame
+        estimator.mapAlignment = MapAlignment().set(10.0, 5.0, 1.0, PI / 2.0)
+
+        val processor: LocalPoseProcessor =
+            requireNotNull(estimator.getPrivateProperty("poseProcessor"))
+        assertSame(frame, estimator.mapFrame)
+        assertSame(frame, processor.mapFrame)
+        assertEquals(10.0, processor.mapAlignment.x, 0.0)
+        assertEquals(PI / 2.0, estimator.mapAlignment.yawRad, 0.0)
+        // reading gives a copy
+        estimator.mapAlignment.x = 99.0
+        assertEquals(10.0, estimator.mapAlignment.x, 0.0)
+    }
+
+    @Test
+    fun getters_beforeFirstSample_giveTheOrigin() {
+        val estimator = LocalPoseEstimator(context, externalSettings = ExternalMeasurementSettings())
+        estimator.mapAlignment = MapAlignment().set(3.0, 4.0, 0.0, 0.0)
+        val position = DoubleArray(3)
+        val velocity = DoubleArray(3)
+
+        estimator.getMapPosition(position)
+        estimator.getMapVelocity(velocity)
+
+        assertEquals(3.0, position[0], 1e-12)
+        assertEquals(4.0, position[1], 1e-12)
+        assertEquals(0.0, velocity[0], 1e-12)
+        assertEquals(0.0, estimator.getMapHeading(), 1e-12)
+        assertFalse(estimator.submitPositionFix(timestamp(0), 0.0, 0.0, COVARIANCE))
+        assertEquals(1L, estimator.externalInvalidCount)
+    }
+
+    @Test
+    fun submit_afterSamples_isProcessedOnTheSensorThreadWithTheListener() {
+        val estimator = LocalPoseEstimator(context, externalSettings = ExternalMeasurementSettings())
+        val callbackThreads = ArrayList<Thread>()
+        val results = ArrayList<ExternalMeasurementResult>()
+        estimator.externalMeasurementListener = OnExternalMeasurementProcessedListener {
+            callbackThreads.add(Thread.currentThread())
+            val copy = ExternalMeasurementResult()
+            copy.copyFrom(it)
+            results.add(copy)
+        }
+        var updated = 0
+        estimator.externalMeasurementUpdater = ExternalMeasurementUpdater { _, _, _, _ ->
+            updated++
+            true
+        }
+        val sensorThread = Thread { feed(estimator, 0, 10) }
+        sensorThread.start()
+        sensorThread.join()
+
+        val submitter = Thread {
+            assertTrue(estimator.submitPositionFix(timestamp(5), 0.0, 0.0, COVARIANCE, 0.0, 3))
+            assertTrue(estimator.submitRange(timestamp(6), 2.0, 0.1, 2.0, 0.0, 0.0, null, 4))
+            assertTrue(estimator.submitPositionFix(fixObject(timestamp(7))))
+            assertTrue(estimator.submitRange(rangeObject(timestamp(8))))
+        }
+        submitter.start()
+        submitter.join()
+        // nothing is processed until the sensor thread produces a sample
+        assertTrue(results.isEmpty())
+
+        val secondSensorThread = Thread { feed(estimator, 10, 11) }
+        secondSensorThread.start()
+        secondSensorThread.join()
+
+        assertEquals(4, results.size)
+        assertTrue(callbackThreads.all { it === secondSensorThread })
+        assertTrue(results.all { it.status == MeasurementStatus.ACCEPTED })
+        assertEquals(3, results[0].sourceId)
+        assertEquals(4, results[1].sourceId)
+        assertEquals(4, updated)
+        assertTrue(results.all { it.updateApplied })
+        assertEquals(4L, estimator.externalProcessedCount)
+        assertEquals(0L, estimator.externalInvalidCount)
+    }
+
+    @Test
+    fun submit_whileAnotherThreadHoldsTheEstimatorLock_doesNotBlock() {
+        val estimator = LocalPoseEstimator(context, externalSettings = ExternalMeasurementSettings())
+        feed(estimator, 0, 10)
+        val lock: Any = requireNotNull(estimator.getPrivateProperty("lock"))
+        val held = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val holder = Thread {
+            synchronized(lock) {
+                held.countDown()
+                release.await(10, TimeUnit.SECONDS)
+            }
+        }
+        holder.start()
+        assertTrue(held.await(5, TimeUnit.SECONDS))
+
+        val accepted = AtomicBoolean(false)
+        val submitter = Thread {
+            accepted.set(
+                estimator.submitPositionFix(timestamp(5), 0.0, 0.0, COVARIANCE) &&
+                        estimator.submitRange(timestamp(5), 1.0, 0.1, 1.0, 0.0)
+            )
+        }
+        submitter.start()
+        submitter.join(5000)
+        val finished = !submitter.isAlive
+        release.countDown()
+        holder.join(5000)
+
+        assertTrue(finished)
+        assertTrue(accepted.get())
+    }
+
+    @Test
+    fun submit_fromSeveralThreadsWhileSamplesAreProcessed_loosesNothing() {
+        val settings = ExternalMeasurementSettings(queueCapacity = 64)
+        val estimator = LocalPoseEstimator(context, externalSettings = settings)
+        val callbackCount = AtomicInteger()
+        val wrongThread = AtomicBoolean(false)
+        feed(estimator, 0, 5)
+        val sensorThreadRef = arrayOfNulls<Thread>(1)
+        estimator.externalMeasurementListener = OnExternalMeasurementProcessedListener {
+            callbackCount.incrementAndGet()
+            if (Thread.currentThread() !== sensorThreadRef[0]) {
+                wrongThread.set(true)
+            }
+        }
+        val accepted = AtomicInteger()
+        val start = CountDownLatch(1)
+        val submitters = (0 until 4).map { id ->
+            Thread {
+                start.await()
+                for (i in 0 until 200) {
+                    // timestamps in the recent past of the samples being generated
+                    if (estimator.submitPositionFix(timestamp(5), 0.0, 0.0, COVARIANCE, 0.0, id)) {
+                        accepted.incrementAndGet()
+                    }
+                }
+            }
+        }
+        val sensor = Thread { feed(estimator, 5, 3000) }
+        sensorThreadRef[0] = sensor
+        submitters.forEach { it.start() }
+        sensor.start()
+        start.countDown()
+        submitters.forEach { it.join(20000) }
+        sensor.join(20000)
+        // flush what is still queued
+        val flush = Thread { feed(estimator, 3000, 3002) }
+        sensorThreadRef[0] = flush
+        flush.start()
+        flush.join()
+
+        assertFalse(wrongThread.get())
+        assertEquals(
+            accepted.get().toLong(),
+            estimator.externalProcessedCount + estimator.externalStaleCount +
+                    estimator.externalDroppedCount
+        )
+        assertEquals(
+            estimator.externalProcessedCount + estimator.externalStaleCount,
+            callbackCount.get().toLong()
+        )
+        assertEquals(0L, estimator.externalInvalidCount)
+    }
+
+    @Test
+    fun positionCovarianceAndMargins_inMapFrame_areAvailable() {
+        val estimator = LocalPoseEstimator(context, externalSettings = ExternalMeasurementSettings())
+        estimator.estimatePositionCovariance = true
+        feed(estimator, 0, 20)
+        val covariance = PositionCovariance()
+        val margins = DoubleArray(3)
+
+        assertTrue(estimator.getPositionCovariance(covariance, PositionFrame.MAP))
+        assertTrue(estimator.getPositionErrorMargins(margins, PositionFrame.MAP))
+
+        assertEquals(PositionFrame.MAP, covariance.frame)
+        assertTrue(margins.all { it > 0.0 })
+    }
+
+    @Test
+    fun restart_clearsQueueAndCounters() {
+        val estimator = LocalPoseEstimator(context, externalSettings = ExternalMeasurementSettings())
+        feed(estimator, 0, 10)
+        assertTrue(estimator.submitPositionFix(timestamp(20), 0.0, 0.0, COVARIANCE))
+        assertFalse(estimator.submitPositionFix(timestamp(5), Double.NaN, 0.0, COVARIANCE))
+        assertEquals(1L, estimator.externalInvalidCount)
+
+        val method = LocalPoseEstimator::class.java.getDeclaredMethod("reset")
+        method.isAccessible = true
+        method.invoke(estimator)
+
+        assertEquals(0L, estimator.externalInvalidCount)
+        // not ready until the first sample of the new run
+        assertFalse(estimator.submitPositionFix(timestamp(5), 0.0, 0.0, COVARIANCE))
+    }
+
+    @Test
+    fun calibrationChange_keepsMapFrameAlignmentAndHooks() {
+        val estimator = LocalPoseEstimator(context, externalSettings = ExternalMeasurementSettings())
+        val frame = MapFrame(yDown = true)
+        estimator.mapFrame = frame
+        estimator.mapAlignment = MapAlignment().set(1.0, 2.0, 0.0, 0.5)
+        var notified = 0
+        estimator.externalMeasurementListener = OnExternalMeasurementProcessedListener { notified++ }
+        val before: LocalPoseProcessor = requireNotNull(estimator.getPrivateProperty("poseProcessor"))
+
+        val method = LocalPoseEstimator::class.java.getDeclaredMethod(
+            "applyCalibration",
+            com.irurueta.android.navigation.inertial.calibration.CalibrationResult::class.java
+        )
+        method.isAccessible = true
+        method.invoke(estimator, null)
+
+        val after: LocalPoseProcessor = requireNotNull(estimator.getPrivateProperty("poseProcessor"))
+        assertFalse(before === after)
+        assertSame(frame, after.mapFrame)
+        assertEquals(1.0, after.mapAlignment.x, 0.0)
+        feed(estimator, 0, 10)
+        assertTrue(estimator.submitPositionFix(timestamp(5), 1.0, 2.0, COVARIANCE))
+        feed(estimator, 10, 11)
+        assertEquals(1, notified)
+    }
+
+    @Test
+    fun calibrationChange_keepsQueuedMeasurementsAndCounters() {
+        val estimator = LocalPoseEstimator(context, externalSettings = ExternalMeasurementSettings())
+        var notified = 0
+        estimator.externalMeasurementListener = OnExternalMeasurementProcessedListener { notified++ }
+        feed(estimator, 0, 10)
+        assertTrue(estimator.submitPositionFix(timestamp(5), 0.0, 0.0, COVARIANCE))
+        feed(estimator, 10, 11)
+        // newer than the last sample: held in the queue
+        assertTrue(estimator.submitPositionFix(timestamp(13), 0.0, 0.0, COVARIANCE))
+        assertEquals(1L, estimator.externalProcessedCount)
+
+        val method = LocalPoseEstimator::class.java.getDeclaredMethod(
+            "applyCalibration",
+            com.irurueta.android.navigation.inertial.calibration.CalibrationResult::class.java
+        )
+        method.isAccessible = true
+        method.invoke(estimator, null)
+
+        // the new processor starts again and then reaches the held measurement
+        feed(estimator, 11, 15)
+        assertEquals(2, notified)
+        assertEquals(2L, estimator.externalProcessedCount)
+        assertEquals(0L, estimator.externalStaleCount)
+    }
+
+    private fun fixObject(timestampNs: Long): PositionFixMeasurement {
+        val fix = PositionFixMeasurement()
+        fix.set(timestampNs, 1, 0.0, 0.0, 0.0, COVARIANCE)
+        return fix
+    }
+
+    private fun rangeObject(timestampNs: Long): RangeMeasurement {
+        val range = RangeMeasurement()
+        range.set(timestampNs, 2, 3.0, 0.1, 3.0, 0.0, 0.0)
+        return range
+    }
+
+    private fun feed(estimator: LocalPoseEstimator, from: Int, to: Int) {
+        val collector: AttitudeAccelerometerAndGyroscopeSyncedSensorCollector =
+            requireNotNull(estimator.getPrivateProperty("rotationVectorCollector"))
+        val listener = requireNotNull(collector.measurementListener)
+        for (i in from until to) {
+            listener.onMeasurement(collector, measurement(timestamp(i)))
+        }
+    }
+
+    private fun measurement(timestamp: Long) =
+        AttitudeAccelerometerAndGyroscopeSyncedSensorMeasurement(
+            AttitudeSensorMeasurement(
+                Quaternion(1.0, 0.0, 0.0, 0.0),
+                null,
+                timestamp,
+                SensorAccuracy.HIGH
+            ),
+            AccelerometerSensorMeasurement(
+                0.0f, 0.0f, G,
+                null, null, null,
+                timestamp, SensorAccuracy.HIGH, AccelerometerSensorType.ACCELEROMETER
+            ),
+            GyroscopeSensorMeasurement(
+                0.0f, 0.0f, 0.0f,
+                null, null, null,
+                timestamp, SensorAccuracy.HIGH, GyroscopeSensorType.GYROSCOPE
+            ),
+            timestamp
+        )
+
+    private fun timestamp(index: Int) = START_TIMESTAMP + index * INTERVAL_NANOS
+
+    private companion object {
+        const val G = 9.80665f
+
+        const val START_TIMESTAMP = 1_000_000_000L
+
+        const val INTERVAL_NANOS = 20_000_000L
+
+        val COVARIANCE: Matrix = Matrix.identity(3, 3).apply { multiplyByScalar(0.01) }
+
+        @JvmStatic
+        @AfterClass
+        fun releaseClassMocks() {
+            releaseMocks()
+        }
+    }
+}

@@ -16,11 +16,13 @@
 
 package com.irurueta.android.navigation.inertial.simulation
 
+import com.irurueta.android.navigation.inertial.releaseMocks
 import com.irurueta.android.navigation.inertial.simulation.CalibrationBenefitRunner.AttitudeFilter
 import com.irurueta.android.navigation.inertial.simulation.CalibrationBenefitRunner.AttitudeOutcome
 import com.irurueta.android.navigation.inertial.simulation.CalibrationBenefitRunner.PoseAttitudeSource
 import com.irurueta.android.navigation.inertial.simulation.CalibrationBenefitRunner.PoseOutcome
 import com.irurueta.android.navigation.inertial.simulation.CalibrationBenefitRunner.Variant
+import org.junit.AfterClass
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Ignore
@@ -299,5 +301,11 @@ class CalibrationBenefitSimulationTest {
         val ATTITUDE_ROTATION = HashMap<String, AttitudeOutcome>()
         val POSE_REST = HashMap<String, PoseOutcome>()
         val POSE_MOVE = HashMap<String, PoseOutcome>()
+
+        @JvmStatic
+        @AfterClass
+        fun releaseClassMocks() {
+            releaseMocks()
+        }
     }
 }
