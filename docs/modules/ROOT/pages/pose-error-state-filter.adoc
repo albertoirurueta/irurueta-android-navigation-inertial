@@ -5,14 +5,18 @@ NOTE: This documentation was generated with the assistance of AI. Please report 
 
 WARNING: Every figure on this page comes from simulated sensor streams. Nothing has been validated on a device, and
 the default settings are orders of magnitude for a consumer phone IMU, not values tuned on one. The filter is a local
-implementation that is meant to be replaced by the one of `irurueta-navigation-inertial` (issue #35).
+implementation that is meant to be replaced by the one of `irurueta-navigation-inertial` (issue #35). The heading
+correction from position fixes works, but in simulation it converges to about twice its information bound and does not
+reach the 5° of issue #58 (see <<heading>>).
 
 `PoseErrorStateKalmanFilter` (package `processors.pose`) is the covariance and gain computation of a 15-state
 error-state (indirect) Kalman filter for a strapdown inertial solution in a local, Cartesian, north-east-down frame.
 `LocalPoseProcessor` runs it around its mechanisation when it is given a `PoseFilterSettings`, and
 `LocalPoseEstimator` does so by default; see xref:pose-estimators.adoc[Pose estimators]. The measurements it accepts
-are the zero updates applied while the device is detected at rest; see
-xref:stationarity-zero-updates.adoc[Stationarity detection and zero updates], which also holds the measured drift.
+are the zero updates applied while the device is detected at rest (see
+xref:stationarity-zero-updates.adoc[Stationarity detection and zero updates], which also holds the measured drift) and,
+with the optional heading aiding of `LocalPoseProcessor`, absolute position fixes (see <<position-update>> and
+xref:pose-estimators.adoc#heading-aiding[Heading aiding and the map alignment]).
 
 == What the filter is and is not
 
@@ -184,8 +188,9 @@ sample. This is how the filter meets the rule that gains must not depend on the 
 
 == Measurement updates
 
-Both measurements observe one 3-element block of the state with stem:[H = -I] on that block and uncorrelated noise
-stem:[R = \sigma^2 I_3].
+Every measurement observes one block of the state with stem:[H = -I] on that block. The two zero updates observe three
+elements with uncorrelated noise stem:[R = \sigma^2 I_3] and never correct the heading. The position update observes two
+or three elements with a full stem:[R] and is the only one that may correct it (see <<position-update>> and <<heading>>).
 
 [cols="2,2,2,2",options="header"]
 |===
@@ -203,6 +208,11 @@ stem:[R = \sigma^2 I_3].
 |stem:[\hat p(t_0) - \hat p(t)]
 |stem:[(0 \;\; 0 \;\; {-I} \;\; 0 \;\; 0)]
 |eq. 15.26, 15.30
+
+|`updatePosition(innovationNed, size, noiseCovarianceNed, applyHeadingGain)`
+|stem:[p_{fix} - \hat p]
+|stem:[(0 \;\; 0 \;\; {-I} \;\; 0 \;\; 0)], 2 or 3 rows
+|eq. 16.70; §14.3.4
 |===
 
 [stem]
@@ -211,7 +221,7 @@ S = H P H^T + R, \qquad K = P H^T S^{-1}, \qquad \hat x = K\,\delta z, \qquad
 P \leftarrow (I - K H)\,P\,(I - K H)^T + K R K^T
 ++++
 
-stem:[S] is 3×3 and is inverted in closed form (adjugate over determinant). The covariance update is the Joseph form,
+stem:[S] is 3×3 (2×2 for a horizontal position fix) and is inverted in closed form (adjugate over determinant). The covariance update is the Joseph form,
 which stays symmetric and positive semi-definite under rounding, and stem:[P] is re-symmetrised after every propagation
 and update. Each method returns the 15 estimated errors stem:[\hat x] in an array owned by the filter.
 
@@ -219,10 +229,40 @@ A zero-velocity update measures only velocity, but the propagation builds correl
 the position, attitude and bias errors in the off-diagonal terms of stem:[P]. Through them one update also removes most
 of the position drift accumulated since the previous one and corrects tilt and biases (Groves §15.3.2).
 
-[#heading]
-=== Heading is not corrected
+[#position-update]
+=== Position update
 
-The attitude error about the down axis (`HEADING_INDEX`, state 2) is a _consider_ state (Schmidt-Kalman). It is
+`updatePosition` takes an absolute position measurement that is already expressed in the local NED frame of the nominal
+state: a position fix of the map frame converted with the `MapFrame` and the `MapAlignment` (see
+xref:external-measurements.adoc[External measurements]). With the convention error = estimate − truth, the innovation
+stem:[\delta z = p_{fix} - \hat p] equals stem:[-\delta p] plus noise, hence stem:[H = -I] on the measured position
+states, the same sign as the zero position-displacement update. With stem:[b] the measured block
+(stem:[\delta p_n, \delta p_e] for a horizontal fix, `size = 2`; stem:[\delta p_n, \delta p_e, \delta p_d] otherwise,
+`size = 3`) and stem:[R] the leading `size` × `size` block of the 3×3 covariance of the fix rotated to NED:
+
+[stem]
+++++
+S = P_{bb} + R, \qquad K = -P_{\cdot b}\, S^{-1}, \qquad \hat x = K\,\delta z, \qquad
+P \leftarrow (I - K H)\,P\,(I - K H)^T + K R K^T
+++++
+
+* stem:[R] is *full*: a fix whose error ellipse is not aligned with north and east keeps its correlation, and the Joseph
+  term stem:[K R K^T] is computed with the whole matrix. Its block must be finite, symmetric and positive semi-definite
+  (`IllegalArgumentException` otherwise); a singular stem:[S] throws `IllegalStateException` and nothing is modified.
+* A 2-component update changes the down position only through its correlations with the measured states.
+* `applyHeadingGain = false` zeroes the heading row of stem:[K] before stem:[\hat x] and stem:[P] are computed, exactly
+  as the zero updates do. With `true` the row is kept and the update corrects the heading (next section).
+  `LocalPoseProcessor` passes `true` only while its heading aiding is `ALIGNED`.
+* With augmented states (see <<augmented>>) the cross covariance and stem:[\Sigma] are updated with the same full
+  stem:[R] (terms stem:[K_a R K_a^T] and stem:[K_x R K_a^T]); the 15 states are identical with and without them.
+
+Nothing is allocated. The method has no gating and no outlier rejection: those belong to issue #59.
+
+[#heading]
+=== Heading: consider state for zero updates, corrected by absolute position updates
+
+*Zero updates.* For `updateZeroVelocity` and `updateZeroPositionDisplacement` the attitude error about the down axis
+(`HEADING_INDEX`, state 2) is a _consider_ state (Schmidt-Kalman). It is
 propagated like the others, so its uncertainty and its coupling with velocity are accounted for, but its row of
 stem:[K] is set to zero before stem:[\hat x] and stem:[P] are computed. The element returned for it is always zero
 and the Joseph form, valid for any gain, keeps stem:[P] consistent with the gain that was applied.
@@ -232,12 +272,108 @@ filter attributed part of the velocity left by a move to a heading error and to 
 and `LocalPoseProcessor` then kept turning the attitude at that bias: the published heading drifted by up to 28° per
 minute at rest with the Kalman and complementary attitude sources, although those sources were steady. For the same
 reason `LocalPoseProcessor` does not remove the component about the down axis of the estimated drift
-stem:[C_b^n b_g]. The published heading is therefore exactly the one of the injected attitude
+stem:[C_b^n b_g]. Without position fixes the published heading is therefore the one of the injected attitude
 (`PoseDriftScenariosTest` bounds the difference to 0.05°), and a heading drift of a gyroscope-only attitude source is
 left uncorrected: nothing in an IMU at rest can observe it.
 
+The zero gain row does not make the accumulated correction about the down axis bit-exactly constant. The tilt
+corrections of successive zero updates are rotations about different horizontal axes, which do not commute: their
+product has a twist about the vertical of second order, bounded by the product of the accumulated tilt and the tilt
+applied. In the walking scenario of xref:pose-estimators.adoc#heading-aiding[Heading aiding] the heading correction moves
+by at most 2.45·10^-4^ rad (0.014°) during a 5 s stop, 0.24 to 0.29 of that bound; the test that asserts exact equality
+is `@Ignore`d and the bound is the one asserted.
+
 There is no zero-angular-rate update (Groves eq. 15.35, 15.36). It was implemented, evaluated and removed; see
 xref:stationarity-zero-updates.adoc#evaluation[what was evaluated].
+
+*Absolute position updates.* A position fix does observe the heading, indirectly (Groves §14.3.4 for INS/GNSS, §16.3.1
+for position fixes of any other source). No element of stem:[H] couples the measurement to the attitude, but a heading
+error stem:[\delta\psi_d] turns every horizontal displacement the device makes, so the position error it produces grows
+with the distance travelled. That coupling lives in the off-diagonal terms of stem:[P], and the gain
+stem:[K = P H^T S^{-1}] turns a position innovation into a heading correction. Two mechanisms build those terms:
+
+* *Propagation*, through the block stem:[F(v, \psi) = -[(C_b^n f_b)\wedge\]] of the system model. Its heading column is
+  stem:[(-f_e,\; f_n,\; 0)], the horizontal specific force turned by 90°: it is zero while the device does not accelerate
+  horizontally, so at constant velocity (and at rest) this term makes nothing observable.
+* *The lever arm*, stated once by `addAlignmentUncertainty` at the instant the local frame is aligned with the frame of
+  the fixes (see <<alignment-uncertainty>>). After it, a fix at a lever arm stem:[l] from the pivot observes the yaw with
+  a standard deviation of about stem:[\sigma_{fix} / |l|].
+
+A constant yaw error of the map alignment and a constant heading error of the injected attitude rotate the estimated
+track in the same way, so for this filter they are one quantity, carried by the heading state. The heading is
+observable only about the vertical and only while the device moves away from the pivot or accelerates horizontally: a
+fix says nothing of it at rest.
+
+[#alignment-uncertainty]
+==== `addAlignmentUncertainty`
+
+`addAlignmentUncertainty(yawStandardDeviation, leverNorth, leverEast, velocityNorth, velocityEast,
+translationStandardDeviation)` moves the remaining error of a map alignment into stem:[P]. Suppose the yaw of the
+alignment is wrong by a small angle stem:[\varepsilon]. In the frame of the fixes the whole estimated track is then
+rotated by stem:[\varepsilon] about the pivot stem:[\bar p] of the alignment (the centroid of the rigid fit). With the
+error convention of this page, stem:[\hat C = (I + [\delta\psi\wedge\])\,C] and stem:[\hat p = p + \delta p], a rotation by
+stem:[\varepsilon] about the down axis stem:[\hat z] gives, to first order, with stem:[l = \hat p - \bar p] the lever arm
+and stem:[\hat v] the velocity:
+
+[stem]
+++++
+\delta\psi_d = \varepsilon, \qquad
+\delta p = \varepsilon\,\hat z \times l = \varepsilon\,(-l_e,\; l_n,\; 0), \qquad
+\delta v = \varepsilon\,\hat z \times \hat v = \varepsilon\,(-v_e,\; v_n,\; 0)
+++++
+
+So the error state is stem:[\varepsilon\, j], with the sensitivity vector stem:[j] that has 1 at `HEADING_INDEX`,
+stem:[(-v_e, v_n)] on the horizontal velocity and stem:[(-l_e, l_n)] on the horizontal position, and zero elsewhere.
+The signs are checked numerically by a unit test that integrates a track with the true attitude and with the rotated
+one. The yaw error is independent of what stem:[P] already holds, so its covariance adds, together with the variance
+stem:[\sigma_t^2] of the translation of the alignment on the north and east position states:
+
+[stem]
+++++
+P \leftarrow P + \sigma_{yaw}^2\, j\, j^T + \sigma_t^2 \left(e_{p_n} e_{p_n}^T + e_{p_e} e_{p_e}^T\right)
+++++
+
+The first term has rank one: heading, horizontal velocity and horizontal position errors become fully correlated through
+the lever arm. That is what lets the next position update turn an innovation across the lever into a heading
+correction: a fix 1 m off across a lever of 10 m is a yaw error of 0.1 rad. Both terms are positive semi-definite, so
+stem:[P] stays symmetric and positive semi-definite. Down position, tilt, vertical velocity and biases are not touched;
+nothing is allocated; with both standard deviations at zero stem:[P] is left bit-identical.
+
+Limits of the call:
+
+* It is linear in stem:[\varepsilon] (see <<large-heading>>).
+* The cross covariances of the augmented states are left as they are: a position clone marked *before* the alignment
+  does not see it, so the covariance of a distance that starts at such a mark is not consistent. Mark after the
+  alignment.
+* A second call adds a second, independent, yaw error: it must be called once per alignment.
+
+[#large-heading]
+==== Large heading errors
+
+The model is linear in stem:[\delta\psi] (small-angle approximation). Groves §14.4.4 notes that the heading, unlike roll
+and pitch, is hard to initialise, that a linearised filter is not suited to a very large heading error, and that a
+conventional closed-loop filter has nevertheless been shown to work for initial attitude uncertainties of up to 30°.
+The error of the linear model of a rotation by stem:[\varepsilon] at a lever arm stem:[l] is
+stem:[(1 - \cos\varepsilon)\,|l|] along the lever and stem:[(\varepsilon - \sin\varepsilon)\,|l|] across it
+(stem:[0.13\,|l|] and stem:[0.02\,|l|] at 30°). A completely unknown heading therefore needs a coarse initialisation
+before this filter, which is what `LocalPoseProcessor` does
+(xref:pose-estimators.adoc#coarse-initialisation[Coarse initialisation]).
+
+What was measured (simulation only, `HeadingAidingScenariosTest`, walking scenario with fixes of 4 m every 3 s):
+
+* The coarse initialisation hands the filter a yaw with an error of 24.2° rms (true attitude, 40 seeds; reported
+  standard deviation 24.2°), and above 45° in 3 of 40 runs.
+* From there the filter does not diverge (no filter fault in the convergence runs) and its reported standard deviation covers the
+  error with the true attitude (share within 2σ of 1.00 at 30 s and 0.90 at 60 s). But it corrects the heading slowly:
+  19.4 to 19.8° rms at 30 s and 15.5 to 15.9° at 60 s, about twice the information bound of the fixes (9.77° and
+  7.50°). A run started with a known alignment 15° off is still 14.3° off on average at 30 s
+  (`HeadingHypothesisBankScenariosTest`).
+* With ideal sensors and the true attitude the figures are 21.9° and 16.8°, so the sensor errors are not the cause. The
+  cause has not been identified; candidates named by the tests, none evaluated, are keeping the rigid fit over the whole
+  buffer and the heading process noise.
+
+The full table, the other attitude sources and the multiple-hypothesis evaluation are in
+xref:pose-estimators.adoc#heading-measured[Measured convergence].
 
 [#feedback]
 == Feedback into the nominal state
@@ -277,6 +413,39 @@ only when the injected attitude is the plain integration of that gyroscope. With
 vector, complementary filter, Kalman filter) the tilt is already corrected with gravity and does not drift at the bias
 rate, so the estimate stays near zero on the observable axes and is not the bias of the gyroscope. Every attitude
 source of `LocalPoseEstimator` is fused.
+
+[#vertical-gyro-bias]
+*The component about the vertical.* The drift about the down axis is the exception. Without position fixes nothing
+observes it, so the processor passes zero for the down component of stem:[-C_b^n b_g \Delta t] and the vertical
+component of `getGyroscopeBias` is not meaningful. With heading aiding the heading is observable, and that component is
+the heading drift rate of the injected attitude. It is removed from stem:[q_c] only with
+`HeadingAidingSettings.estimateHeadingDrift = true` and only while the state is `ALIGNED`. What it stands for depends on
+the attitude source:
+
+[cols="2,4",options="header"]
+|===
+|Injected attitude
+|Meaning of the vertical component of stem:[b_g]
+
+|Plain integration of the gyroscope
+|The gyroscope bias about the vertical.
+
+|Fused without magnetometer (`COMPLEMENTARY` and `KALMAN` with `useMagnetometer = false`, Android game rotation vector)
+|The heading is still the integral of the gyroscope, so it is the part of that bias the source does not remove itself
+(Android applies its own bias estimation to the game rotation vector).
+
+|Fused with magnetometer (`ROTATION_VECTOR`, `COMPLEMENTARY` and `KALMAN` with the magnetometer)
+|The heading does not drift steadily: the state stays near zero and what it picks up is the slow change of the
+magnetic disturbance along the path, which is not a bias.
+|===
+
+`estimateHeadingDrift` is `false` by default because in simulation it never helped: with the true attitude and a source
+drift of 0, 3 and 10 °/min the yaw error at 60 s is 15.7°, 15.4° and 15.2° rms without the removal and 17.9°, 17.5° and
+16.9° with it, and with the Kalman attitude 23.3° against 38.9° (30 runs per case; the differences are within the
+spread of the runs, 15° and 23°). One minute with a heading standard deviation above 10° is too short to observe a
+drift of a few degrees per minute. While it is on, a zero-velocity update can turn the heading through that bias state:
+1.3° in a 5 s stop. The only attitude drifts simulated are a constant yaw drift added to the true attitude; the
+`ROTATION_VECTOR` source needs a device and was not run.
 
 `getAccelerometerBias` is the bias left in the measurements after the one Android reports for an uncalibrated sensor
 has been subtracted; it is what the mechanisation subtracts before integrating. Both biases are resolved in the body
@@ -409,16 +578,17 @@ covariance until then.
 `velocityStandardDeviation` (root sum square of the three axes, NaN without the filter),
 `getPositionStandardDeviations` and `getVelocityStandardDeviations` (per NED axis), `getAccelerometerBias` and
 `getGyroscopeBias`. The standard deviations are the filter's own estimate of the drift: as good as its tuning, not a
-measured error. `getPositionCovariance` returns the full 3x3 position block in the local NED, pose, ECEF or geodetic frame and `getFilterAttitudeCovariance` the 3x3 block of stem:[\delta\psi] (NED, a full angle; its heading element is a consider state, not a calibrated figure). The error ellipse and ellipsoid, the confidence factors and the measured consistency are in xref:uncertainty.adoc[Uncertainty of attitude and position]: in simulation the 95% position ellipsoid contains the true error at rest and after a 0.5 m move with the true and the Kalman attitude, but not with the complementary attitude, whose error (0.27 to 0.30 m) the covariance does not model.
+measured error. `getPositionCovariance` returns the full 3x3 position block in the local NED, pose, ECEF or geodetic frame and `getFilterAttitudeCovariance` the 3x3 block of stem:[\delta\psi] (NED, a full angle; without heading aiding its heading element is a consider state, not a calibrated figure; with it, its square root is `mapYawStandardDeviation`, see xref:uncertainty.adoc#map-yaw[Map yaw standard deviation]). The error ellipse and ellipsoid, the confidence factors and the measured consistency are in xref:uncertainty.adoc[Uncertainty of attitude and position]: in simulation the 95% position ellipsoid contains the true error at rest and after a 0.5 m move with the true and the Kalman attitude, but not with the complementary attitude, whose error (0.27 to 0.30 m) the covariance does not model.
 
 No method of the filter allocates. The class is not thread-safe.
 
 [NOTE]
 ====
-The filter has no update from external measurements (position fixes, ranges) yet. `LocalPoseProcessor` aligns them in time,
-computes the innovation and the normalised innovation against the position block of this filter, and offers them to an
-`ExternalMeasurementUpdater`, which is the hook where the updates of #59 (position) and #60 (range) will apply their
-correction. See xref:external-measurements.adoc[External measurements].
+Of the external measurements, only position fixes update the filter, and only with the heading aiding of
+`LocalPoseProcessor` (`updatePosition`, a minimal update without gating or outlier rejection, which are #59). Ranges
+(#60) and the floor constraint (#61) have no update yet. `LocalPoseProcessor` aligns every measurement in time, computes
+the innovation and the normalised innovation against the position block of this filter, and offers it first to the
+`ExternalMeasurementUpdater` of the caller. See xref:external-measurements.adoc[External measurements].
 ====
 
 [#limits]
@@ -431,7 +601,7 @@ accumulated path length. They exist so that a quantity that involves two instant
 has the covariance that includes the correlation between the errors at both. They are off by default (`augmentation = null`,
 one null check per call, bit-identical results) and are switched on by the `DistanceSettings` of `LocalPoseProcessor`.
 Propagation and update act on the cross covariance stem:[C] (15 x m) and on stem:[\Sigma] (m x m) only; the 15 states and
-their gain, including the zero heading row, are never altered. The equations, the slots, the cost (4 to 24% of a processor
+their gain, including the heading row (zero, or kept by a position update), are never altered. The equations, the slots, the cost (4 to 24% of a processor
 step, measured) and the checks against a brute-force reference are on
 xref:distance-estimation.adoc[Distance and path length].
 
@@ -440,10 +610,15 @@ xref:distance-estimation.adoc[Distance and path length].
 * *Simulation only.* The filter was checked against hand-computed steps, against injected biases and on the simulated
   scenarios of xref:stationarity-zero-updates.adoc#drift[Measured drift]. Nothing has been validated on a device.
 * *Unvalidated defaults.* The defaults are orders of magnitude chosen to overbound a consumer phone IMU.
-* *Heading is not observable and is not corrected.* Zero-velocity updates barely observe the heading error and the
-  gyroscope bias about the vertical (Groves §15.3.2). The heading is a consider state
-  (xref:#heading[Heading is not corrected]) and the component of the gyroscope-bias estimate about the vertical is
-  not meaningful.
+* *Heading is not observable from zero updates.* Zero-velocity updates barely observe the heading error and the
+  gyroscope bias about the vertical (Groves §15.3.2). For them the heading is a consider state (see <<heading>>) and,
+  without position fixes, the component of the gyroscope-bias estimate about the vertical is not meaningful.
+* *Heading from position fixes converges slowly and only while moving.* With the true attitude the yaw error is about
+  twice the information bound of the fixes (15.5 to 15.9° rms after 60 s of walking with fixes of 4 m every 3 s), the
+  5° of issue #58 is not met, and with the Kalman attitude the reported standard deviation does not cover the error
+  (see <<large-heading>>). The position update has no gating: one wrong fix is applied as it is (#59).
+* *A filter fault forgets the alignment uncertainty.* `reset()` restores the diagonal initial covariance, which no
+  longer carries the rank-one term of `addAlignmentUncertainty`.
 * *Horizontal accelerometer bias and tilt are not separable at constant attitude.* A zero-velocity update only fixes
   the combination stem:[C_b^n b_a - (C_b^n f_b) \times \delta\psi] (the velocity error rate of the model), which is what drives the position. The
   filter corrects that sum and splits it between tilt and bias according to their variances; the individual values are
@@ -453,7 +628,9 @@ xref:distance-estimation.adoc[Distance and path length].
   takes linear acceleration for tilt, the error after a simulated 0.5 m move is 0.27 to 0.29 m.
 * *The gyroscope-bias state is the drift of the injected attitude*, not the bias of the gyroscope, with fused attitude
   sources (see <<gyro-bias>>).
-* *Linear model.* The attitude error must stay within a few degrees.
+* *Linear model.* The attitude error must stay within a few degrees. The heading after a coarse alignment is the
+  exception, with errors of tens of degrees (see <<large-heading>>): the filter did not diverge there in simulation, and
+  nothing more is claimed.
 * *Flat, non-rotating Earth* over the tens of metres and seconds this is meant for.
 * *Local implementation.* `irurueta-navigation-inertial` has a loosely coupled ECEF filter without the velocity-only
   zero-velocity update. This class is to be replaced by the upstream one once it has it (issue #35), so its API should
@@ -463,7 +640,9 @@ xref:distance-estimation.adoc[Distance and path length].
 
 * P. D. Groves, _Principles of GNSS, Inertial, and Multisensor Integrated Navigation Systems_, 2nd ed.: eq. 3.46
   (covariance propagation), section 14.2.4 (system model in the local navigation frame, eq. 14.63 to 14.73),
-  section 14.2.6 (system noise, eq. 14.79 to 14.84), section 15.2.2 (position-displacement measurement, eq. 15.26 to
-  15.30) and section 15.3 (zero updates, eq. 15.31 to 15.36).
+  section 14.2.6 (system noise, eq. 14.79 to 14.84), section 14.3.4 (observability of the attitude and the biases
+  from position measurements), section 14.4.4 (large heading errors), section 15.2.2 (position-displacement measurement,
+  eq. 15.26 to 15.30), section 15.3 (zero updates, eq. 15.31 to 15.36), section 16.3.1 and eq. 16.70 (position fixes of
+  other sources) and section 3.4.5 (multiple-hypothesis filtering).
 * xref:pose-estimators.adoc[Pose estimators], xref:stationarity-zero-updates.adoc[Stationarity detection and zero
   updates] and xref:simulation-tests.adoc[Simulation tests].

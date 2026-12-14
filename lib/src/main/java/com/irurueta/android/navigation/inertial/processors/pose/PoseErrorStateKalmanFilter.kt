@@ -17,6 +17,7 @@
 package com.irurueta.android.navigation.inertial.processors.pose
 
 import com.irurueta.algebra.Matrix
+import com.irurueta.android.navigation.inertial.processors.external.CovarianceChecks
 import com.irurueta.geometry.Quaternion
 import kotlin.math.sqrt
 
@@ -100,13 +101,15 @@ import kotlin.math.sqrt
  *
  * ## Measurement updates
  *
- * Both measurements observe one 3-element block of the state with `H = −I` on that block,
- * and uncorrelated noise `R = σ² I`:
+ * Every measurement observes one block of the state with `H = −I` on that block. The two zero
+ * updates have uncorrelated noise `R = σ² I` and never correct the heading; the position update
+ * takes a full `R` and is the only one that may correct it (see "Heading" below):
  *
  * | Method | Innovation `δz` | `H` | Groves |
  * |---|---|---|---|
  * | [updateZeroVelocity] | `−v̂` | `(0 −I 0 0 0)` | eq. 15.31, 15.33 |
  * | [updateZeroPositionDisplacement] | `p̂(t0) − p̂(t)` | `(0 0 −I 0 0)` | eq. 15.26, 15.30 |
+ * | [updatePosition] | `p_fix − p̂` | `(0 0 −I 0 0)`, 2 or 3 rows | eq. 16.70; §14.3.4 |
  *
  * ```
  * S = H P Hᵀ + R                     (3×3, inverted in closed form)
@@ -118,24 +121,85 @@ import kotlin.math.sqrt
  * A zero-velocity update also corrects position, tilt and biases through the off-diagonal
  * terms of `P` that propagation builds up (Groves §15.3.2).
  *
- * ## Heading is not corrected
+ * ## Position update
  *
- * The attitude error about the down axis ([HEADING_INDEX]) is a *consider* state (Schmidt-Kalman):
- * it is propagated, so its uncertainty and its coupling with the other states are accounted for,
- * but its row of the gain is set to zero and the element returned for it is always zero. Gravity
+ * [updatePosition] takes an absolute position measurement (a position fix expressed in the local
+ * NED frame) with the innovation `δz = p_fix − p̂`. It observes the first 2 (north, east) or 3
+ * position states with `H = −I` on them and a full noise covariance `R` (the leading 2×2 or 3×3
+ * block of the given matrix), so the equations are the ones above with `S = P_pp + R` inverted
+ * in closed form and the Joseph term `K R Kᵀ` computed with the whole `R`. It is the only update
+ * that may apply the heading row of the gain (see below); the zero updates never do.
+ *
+ * ## Heading: consider state for zero updates, corrected by absolute position updates
+ *
+ * **Zero updates.** For [updateZeroVelocity] and [updateZeroPositionDisplacement] the attitude
+ * error about the down axis ([HEADING_INDEX]) is a *consider* state (Schmidt-Kalman): it is
+ * propagated, so its uncertainty and its coupling with the other states are accounted for, but
+ * its row of the gain is set to zero and the element returned for it is always zero. Gravity
  * gives no heading information, so a zero update at rest cannot observe it; a correction would
  * only be the residual of a move attributed to heading, and it made the heading of the corrected
  * attitude wander by degrees. The Joseph form used for `P` is valid for any gain, so the
  * covariance stays consistent with the gain actually applied.
  *
+ * **Absolute position updates.** A position fix does observe the heading, indirectly (Groves
+ * §14.3.4 for INS/GNSS, §16.3.1 for position fixes of any other source): no element of `H`
+ * couples the measurement to the attitude, but a heading error `δψ_d` turns every horizontal
+ * displacement the device makes, so the position error it produces grows with the distance
+ * travelled. That coupling is in the off-diagonal terms of `P`, and the gain `K = P Hᵀ S⁻¹`
+ * turns a position innovation into a heading correction. Two mechanisms build those terms:
+ *
+ * - propagation, through `F(v, ψ) = −[(C f)∧]`: only while there is a horizontal specific force
+ *   (the device accelerates horizontally), so at constant velocity the heading is not observable
+ *   from this term alone;
+ * - [addAlignmentUncertainty], which states the correlation geometrically at the instant the local
+ *   frame is aligned with the frame of the fixes: a yaw error `ε` of that alignment rotates the
+ *   whole estimated track about a pivot, so the position error is `ε ẑ × (p̂ − p̄)` and the
+ *   velocity error `ε ẑ × v̂`, fully correlated with the heading error. After it, a fix at a lever
+ *   arm `l` from the pivot observes the yaw with a standard deviation of about `σ_fix / |l|`.
+ *
+ * A constant yaw error of the alignment and a constant heading error of the attitude rotate the
+ * trajectory in the same way, so for this filter they are one quantity, carried by the heading
+ * state. The heading is therefore only observable while the device moves away from the pivot
+ * (or accelerates horizontally), and only about the vertical: a fix says nothing of it at rest
+ * at the pivot.
+ *
+ * [updatePosition] applies the heading row of the gain only when asked to
+ * (`applyHeadingGain = true`); otherwise the heading stays a consider state there too.
+ *
+ * **Large heading errors.** The model is linear in `δψ` (small-angle approximation). Groves
+ * §14.4.4 notes that the heading, unlike roll and pitch, is hard to initialise, that a linearised
+ * filter is not suited to a very large heading error because the attitude errors are observed
+ * through the linearised propagation of `P`, and that a conventional closed-loop filter has
+ * nevertheless been shown to work for initial attitude uncertainties of up to 30°. Here the
+ * error of the linear model of a rotation by `ε` at a lever arm `l` is `(1 − cos ε) |l|` along
+ * the lever and `(ε − sin ε) |l|` across it (0.13 `|l|` and 0.02 `|l|` at 30°), and with
+ * closed-loop feedback it shrinks at every fix. A completely unknown heading needs a coarse
+ * initialisation before this filter, not a larger `σ_yaw`.
+ *
+ * **Measured, in simulation only** (`HeadingAidingScenariosTest`: a walk of 60 s with position
+ * fixes of 4 m every 3 s, the coarse initialisation of `LocalPoseProcessor` before this filter).
+ * Handed a yaw with an error of 24.2° rms (above 45° in 3 of 40 runs), the filter did not
+ * diverge and, with the true attitude, its heading standard deviation covers the error. But it
+ * corrects the heading slowly: 19.4 to 19.8° rms at 30 s and 15.5 to 15.9° at 60 s, about twice
+ * the information bound of the fixes (9.77° and 7.50°), and the same with ideal sensors, so the
+ * cause is the use this filter makes of the fixes, which has not been explained. With an
+ * attitude that takes the acceleration of walking as tilt (the Kalman attitude filter) the error
+ * is larger, biased and not covered by the standard deviation. A bank of 12 hypotheses selected
+ * by their innovations was evaluated in test code and does not do better
+ * (`HeadingHypothesisBankScenariosTest`). Not measured on a device.
+ *
  * ## Limits
  *
  * - Heading error and the gyroscope bias about the vertical are weakly observable from
- *   zero-velocity updates (Groves §15.3.2). The heading is never corrected (see above) and the
- *   component of the gyroscope bias estimate about the vertical is not meaningful.
+ *   zero-velocity updates (Groves §15.3.2). The zero updates never correct the heading (see
+ *   above) and, without position updates that do, the component of the gyroscope bias estimate
+ *   about the vertical is not meaningful.
  * - With a constant attitude, a horizontal accelerometer bias cannot be told apart from a tilt
  *   error: zero-velocity updates only fix the combination `−[(C f)∧] δψ + C b_a`.
- * - The attitude error must stay small (a few degrees) for the linear model to hold.
+ * - The attitude error must stay small (a few degrees) for the linear model to hold. The heading
+ *   after a coarse alignment is the exception described above: it did not diverge in simulation
+ *   and converges slowly.
+ * - [updatePosition] has no gating and no outlier rejection: a wrong fix is applied as it is.
  * - All sensors of a triad are assumed to have the same noise.
  * - Nothing here observes a device that moves at constant velocity: the zero updates are only as
  *   right as the decision that the device is at rest, which is taken outside this class.
@@ -167,7 +231,7 @@ import kotlin.math.sqrt
  * No method allocates. The class is not thread-safe.
  *
  * Reference: P. D. Groves, *Principles of GNSS, Inertial, and Multisensor Integrated Navigation
- * Systems*, 2nd ed., sections 3.2, 14.2.4 to 14.2.6 and 15.2 to 15.3.
+ * Systems*, 2nd ed., sections 3.2, 14.2.4 to 14.2.6, 14.3.4, 14.4.4, 15.2 to 15.3 and 16.3.1.
  *
  * ## Defaults
  *
@@ -348,6 +412,12 @@ class PoseErrorStateKalmanFilter(
     private val gain = DoubleArray(STATE_SIZE * MEASUREMENT_SIZE)
 
     /**
+     * Innovation covariance `S` of the update in progress, 3×3 row-major. A 2-component position
+     * update only uses its upper-left 2×2 block.
+     */
+    private val innovationCovariance = DoubleArray(MEASUREMENT_SIZE * MEASUREMENT_SIZE)
+
+    /**
      * Inverse of the innovation covariance `S`, 3×3 row-major.
      */
     private val innovationCovarianceInverse = DoubleArray(MEASUREMENT_SIZE * MEASUREMENT_SIZE)
@@ -361,6 +431,17 @@ class PoseErrorStateKalmanFilter(
      * Estimated errors `x̂ = K δz` returned by the update methods.
      */
     private val corrections = DoubleArray(STATE_SIZE)
+
+    /**
+     * Measurement noise covariance `R` of the last position update, 3×3 row-major, symmetrised.
+     * Only its leading block of the size of the measurement is meaningful.
+     */
+    private val noise = DoubleArray(MEASUREMENT_SIZE * MEASUREMENT_SIZE)
+
+    /**
+     * Product `K R` of the last position update, 15×3 row-major.
+     */
+    private val gainNoise = DoubleArray(STATE_SIZE * MEASUREMENT_SIZE)
 
     /**
      * Body-to-navigation rotation matrix built from a quaternion, 3×3 row-major.
@@ -603,6 +684,298 @@ class PoseErrorStateKalmanFilter(
     }
 
     /**
+     * Position update: an absolute position measurement, already expressed in the local NED frame
+     * of the nominal state, observes the first [size] position error states.
+     *
+     * With the convention error = estimate − truth, the innovation `δz = p_fix − p̂` equals
+     * `−δp + noise`, hence `H = −I` on the measured position states (the same sign as
+     * [updateZeroPositionDisplacement]). With `b` the measured block (`δp_n, δp_e` for a
+     * horizontal fix, `δp_n, δp_e, δp_d` otherwise) and `R` the leading [size]×[size] block of
+     * [noiseCovarianceNed]:
+     *
+     * ```
+     * S = P[b, b] + R                       (2×2 or 3×3, inverted in closed form)
+     * K = −P[:, b] S⁻¹                       (15×size)
+     * K[heading, :] = 0                     unless applyHeadingGain
+     * x̂ = K δz                              (returned)
+     * P ← (I − K H) P (I − K H)ᵀ + K R Kᵀ    (Joseph form with the full R, then re-symmetrised)
+     * ```
+     *
+     * The Joseph form is valid for any gain, so `P` stays consistent with the gain applied in
+     * both cases. With [applyHeadingGain] the heading error ([HEADING_INDEX]) is corrected through
+     * its correlation with the position error, which propagation builds while the device
+     * accelerates horizontally (`F(v, ψ) = −[(C f)∧]`): the element returned for it is then not
+     * zero and its variance shrinks. Without it the heading stays a consider state, exactly as in
+     * the zero updates: its element is `0.0` and its variance does not decrease. A 2-component
+     * update only changes the down position through its correlations with the measured states.
+     *
+     * Nothing is allocated. Nothing is modified when an argument is rejected.
+     *
+     * @param innovationNed innovation `δz = p_fix − p̂` in the NED frame, in m: at least [size]
+     * elements, of which the first [size] are used. Not modified.
+     * @param size number of measured components: 2 (north and east) or 3 (north, east, down).
+     * @param noiseCovarianceNed 3×3 covariance of the measurement noise in the NED frame, in m².
+     * Only its leading [size]×[size] block is read, which must be finite, symmetric and positive
+     * semi-definite. Not modified.
+     * @param applyHeadingGain `true` to keep the heading row of the gain, so the update corrects
+     * the heading; `false` to zero it (heading as a consider state).
+     * @return the 15 estimated errors `[δψ, δv, δp, b_a, b_g]` (error = estimate − truth) to feed
+     * back: subtract `δψ`, `δv`, `δp` from the nominal state and add the bias elements to the
+     * bias estimates (see the class documentation). The array is owned by the filter and
+     * overwritten by the next update or [reset].
+     * @throws IllegalArgumentException if [size] is not 2 or 3, [innovationNed] has fewer than
+     * [size] elements or one of the used ones is not finite, or [noiseCovarianceNed] is not 3×3
+     * or its leading block is not a finite, symmetric, positive semi-definite matrix.
+     * @throws IllegalStateException if the innovation covariance is not invertible: `R` is
+     * singular and so is the measured block of `P`, or the covariance is no longer positive
+     * semi-definite. Nothing is modified.
+     */
+    fun updatePosition(
+        innovationNed: DoubleArray,
+        size: Int,
+        noiseCovarianceNed: Matrix,
+        applyHeadingGain: Boolean
+    ): DoubleArray {
+        require(size == HORIZONTAL_SIZE || size == MEASUREMENT_SIZE) { "size must be 2 or 3" }
+        require(innovationNed.size >= size) { "innovationNed must have at least $size elements" }
+        for (i in 0 until size) {
+            require(innovationNed[i].isFinite()) { "innovationNed must be finite" }
+        }
+        require(CovarianceChecks.isValid(noiseCovarianceNed, size, false)) {
+            "noiseCovarianceNed must be 3x3 with a finite, symmetric and positive " +
+                    "semi-definite leading block"
+        }
+
+        // R, symmetrised so that K R Kᵀ is symmetric up to rounding
+        for (m in 0 until size) {
+            for (n in 0 until size) {
+                noise[m * MEASUREMENT_SIZE + n] = 0.5 * (
+                        noiseCovarianceNed.getElementAt(m, n) +
+                                noiseCovarianceNed.getElementAt(n, m)
+                        )
+            }
+        }
+
+        invertPositionInnovationCovariance(size)
+
+        for (m in 0 until size) {
+            innovation[m] = innovationNed[m]
+        }
+
+        // K = P Hᵀ S⁻¹ = −P[:, block] S⁻¹
+        val offset = POSITION_INDEX
+        val inverse = innovationCovarianceInverse
+        for (i in 0 until STATE_SIZE) {
+            for (m in 0 until size) {
+                var sum = 0.0
+                for (k in 0 until size) {
+                    sum += p[i * STATE_SIZE + offset + k] * inverse[k * MEASUREMENT_SIZE + m]
+                }
+                gain[i * MEASUREMENT_SIZE + m] = -sum
+            }
+        }
+
+        if (!applyHeadingGain) {
+            // heading stays a consider state, as in the zero updates
+            for (m in 0 until size) {
+                gain[HEADING_INDEX * MEASUREMENT_SIZE + m] = 0.0
+            }
+        }
+
+        // x̂ = K δz and K R
+        for (i in 0 until STATE_SIZE) {
+            var sum = 0.0
+            for (m in 0 until size) {
+                sum += gain[i * MEASUREMENT_SIZE + m] * innovation[m]
+                var product = 0.0
+                for (k in 0 until size) {
+                    product += gain[i * MEASUREMENT_SIZE + k] * noise[k * MEASUREMENT_SIZE + m]
+                }
+                gainNoise[i * MEASUREMENT_SIZE + m] = product
+            }
+            corrections[i] = sum
+        }
+
+        // the augmented states use P and the gain actually applied, before P is overwritten
+        augmentation?.update(
+            offset,
+            size,
+            covariance,
+            gain,
+            inverse,
+            noise,
+            innovation,
+            augmentedCorrections
+        )
+
+        // scratch = (I − K H) P, with −K H = K on the columns of the block
+        for (i in 0 until STATE_SIZE) {
+            for (j in 0 until STATE_SIZE) {
+                var sum = p[i * STATE_SIZE + j]
+                for (m in 0 until size) {
+                    sum += gain[i * MEASUREMENT_SIZE + m] * p[(offset + m) * STATE_SIZE + j]
+                }
+                scratch[i * STATE_SIZE + j] = sum
+            }
+        }
+        // P = scratch (I − K H)ᵀ + (K R) Kᵀ
+        for (i in 0 until STATE_SIZE) {
+            for (j in 0 until STATE_SIZE) {
+                var sum = scratch[i * STATE_SIZE + j]
+                for (m in 0 until size) {
+                    val gainJm = gain[j * MEASUREMENT_SIZE + m]
+                    sum += scratch[i * STATE_SIZE + offset + m] * gainJm +
+                            gainNoise[i * MEASUREMENT_SIZE + m] * gainJm
+                }
+                p[i * STATE_SIZE + j] = sum
+            }
+        }
+
+        symmetrise()
+        return corrections
+    }
+
+    /**
+     * Adds to the covariance the uncertainty of the alignment between the local frame of the
+     * nominal state and the frame of the absolute position fixes (the map frame): a yaw error
+     * about the down axis and a horizontal translation error. Call it once, at the instant the
+     * alignment is set (the coarse map-yaw initialisation), before the first position update that
+     * relies on it.
+     *
+     * ## Model
+     *
+     * The alignment was fitted to a stretch of track whose centroid is `p̄` (the pivot). If its yaw
+     * is wrong by `ε` (estimate − truth, positive about the down axis, i.e. clockwise seen from
+     * above: north towards east), the whole estimated track, expressed in the frame of the fixes,
+     * is the true one rotated by `ε` about the vertical through the pivot. A constant heading
+     * error of the attitude has the same effect on the integrated trajectory, so both are one
+     * quantity, carried by the heading state `δψ_d` ([HEADING_INDEX]).
+     *
+     * ## Derivation of the signs
+     *
+     * With the convention of the class, error = estimate − truth and `Ĉ = (I + [δψ∧]) C`. For a
+     * heading-only error `δψ = (0, 0, ε)`, the estimated attitude is the true one followed by a
+     * rotation by `ε` about down, and `[δψ∧] a = δψ × a = ε ẑ × a = ε (−a_e, a_n, 0)` for any
+     * vector `a = (a_n, a_e, a_d)`. The mechanisation integrates `v' = Ĉ f + g` and `p' = v`, and
+     * gravity is along `ẑ`, which that rotation leaves unchanged, so velocity and displacement
+     * from the pivot are rotated in the same way:
+     *
+     * ```
+     * v̂     = (I + [δψ∧]) v             ⇒  δv = v̂ − v = ε ẑ × v
+     * p̂ − p̄ = (I + [δψ∧]) (p − p̄)       ⇒  δp = p̂ − p = ε ẑ × (p − p̄)
+     * ```
+     *
+     * To first order in `ε` the true lever arm and velocity can be replaced by the estimated ones,
+     * `l = p̂ − p̄` and `v̂`, which are the ones the caller has. Hence
+     *
+     * ```
+     * δψ_d = ε
+     * δv_n = −ε v_e      δv_e = ε v_n
+     * δp_n = −ε l_e      δp_e = ε l_n
+     * ```
+     *
+     * that is, the error state is `ε j` with the sensitivity vector `j` (zero elsewhere):
+     *
+     * ```
+     * j[HEADING_INDEX]      =  1
+     * j[VELOCITY_INDEX]     = −velocityEast
+     * j[VELOCITY_INDEX + 1] =  velocityNorth
+     * j[POSITION_INDEX]     = −leverEast
+     * j[POSITION_INDEX + 1] =  leverNorth
+     * ```
+     *
+     * (`j[δv] = ẑ × v̂`, `j[δp] = ẑ × l`). These signs are checked numerically by a unit test that
+     * integrates a track with the true attitude and with `(I + [δψ∧]) C`.
+     *
+     * ## What is added
+     *
+     * The yaw error is independent of the errors already in `P`, so its covariance adds:
+     *
+     * ```
+     * P ← P + σ_yaw² j jᵀ + σ_t² (e_pn e_pnᵀ + e_pe e_peᵀ)
+     * ```
+     *
+     * The first term has rank one: heading, horizontal velocity and horizontal position errors
+     * become fully correlated through the lever arm, which is what lets a later
+     * [updatePosition] with `applyHeadingGain = true` turn a position innovation across the
+     * lever into a heading correction (a fix 1 m off across a lever of 10 m is a yaw error of
+     * 0.1 rad, see the class documentation). The second term is the variance `σ_t²` of the
+     * translation of the alignment on the north and east position states, uncorrelated between
+     * them and with everything else. A term that is the sum of two positive semi-definite
+     * matrices is added, so `P` stays symmetric and positive semi-definite.
+     *
+     * The down position, the tilt, the vertical velocity and the biases are not touched.
+     *
+     * ## Limits
+     *
+     * - The model is linear in `ε`: see "Large heading errors" in the class documentation. With a
+     *   yaw standard deviation of about 24 degrees the filter did not diverge in simulation, and
+     *   converged slowly; nothing was measured on a device.
+     * - The cross covariances of the augmented states (see [augmentation]) are left as they are:
+     *   a position clone marked before the alignment does not see it (its own error under the
+     *   yaw of the alignment and its correlation with the current position are missing), so the
+     *   covariance of a displacement that starts at such a mark is not consistent. Mark after
+     *   the alignment.
+     * - A second call adds a second, independent, yaw error: do not call it again for the same
+     *   alignment.
+     *
+     * Nothing is allocated. Nothing is modified when an argument is rejected. A zero standard
+     * deviation adds nothing for its term; with both at zero `P` is left bit-identical.
+     *
+     * @param yawStandardDeviation standard deviation `σ_yaw` of the yaw of the alignment, in rad.
+     * @param leverNorth north component of the lever arm `l = p̂ − p̄` from the pivot of the
+     * alignment to the current position of the nominal state, in m.
+     * @param leverEast east component of the lever arm, in m.
+     * @param velocityNorth north component of the velocity `v̂` of the nominal state, in m/s.
+     * @param velocityEast east component of the velocity of the nominal state, in m/s.
+     * @param translationStandardDeviation standard deviation `σ_t` per horizontal axis of the
+     * translation of the alignment, in m.
+     * @throws IllegalArgumentException if a standard deviation is negative or not finite, or a
+     * lever arm or velocity component is not finite.
+     */
+    fun addAlignmentUncertainty(
+        yawStandardDeviation: Double,
+        leverNorth: Double,
+        leverEast: Double,
+        velocityNorth: Double,
+        velocityEast: Double,
+        translationStandardDeviation: Double
+    ) {
+        requireNonNegative(yawStandardDeviation, "yawStandardDeviation")
+        requireNonNegative(translationStandardDeviation, "translationStandardDeviation")
+        require(leverNorth.isFinite() && leverEast.isFinite()) { "the lever arm must be finite" }
+        require(velocityNorth.isFinite() && velocityEast.isFinite()) {
+            "the velocity must be finite"
+        }
+
+        if (yawStandardDeviation > 0.0) {
+            val variance = yawStandardDeviation * yawStandardDeviation
+            // j is zero outside the heading and the horizontal velocity and position states
+            for (row in HEADING_INDEX..POSITION_INDEX + 1) {
+                val rowSensitivity = alignmentSensitivity(
+                    row, leverNorth, leverEast, velocityNorth, velocityEast
+                )
+                for (column in HEADING_INDEX..POSITION_INDEX + 1) {
+                    // σ² (j_r j_c): the product of the two sensitivities commutes exactly, so
+                    // the term is symmetric to the last bit and P needs no re-symmetrisation
+                    p[row * STATE_SIZE + column] += variance * (
+                            rowSensitivity * alignmentSensitivity(
+                                column, leverNorth, leverEast, velocityNorth, velocityEast
+                            )
+                            )
+                }
+            }
+        }
+
+        if (translationStandardDeviation > 0.0) {
+            val variance = translationStandardDeviation * translationStandardDeviation
+            for (i in POSITION_INDEX until POSITION_INDEX + HORIZONTAL_SIZE) {
+                p[i * STATE_SIZE + i] += variance
+            }
+        }
+    }
+
+    /**
      * Copies the error covariance `P`.
      *
      * @param result array of [STATE_SIZE]² elements that receives `P` row-major, in the state
@@ -735,6 +1108,33 @@ class PoseErrorStateKalmanFilter(
     internal fun getTransition(result: DoubleArray) {
         require(result.size == phi.size) { "result must have 225 elements" }
         phi.copyInto(result)
+    }
+
+    /**
+     * Element of the sensitivity `j` of the error state to a yaw error of the alignment, see
+     * [addAlignmentUncertainty]: `1` for the heading, `ẑ × v̂` for the velocity and `ẑ × l` for
+     * the position.
+     *
+     * @param index index of the state, in `0 until STATE_SIZE`.
+     * @param leverNorth north component of the lever arm, in m.
+     * @param leverEast east component of the lever arm, in m.
+     * @param velocityNorth north component of the velocity, in m/s.
+     * @param velocityEast east component of the velocity, in m/s.
+     * @return `j[index]`: rad/rad, m/s per rad or m per rad; zero for every other state.
+     */
+    private fun alignmentSensitivity(
+        index: Int,
+        leverNorth: Double,
+        leverEast: Double,
+        velocityNorth: Double,
+        velocityEast: Double
+    ): Double = when (index) {
+        HEADING_INDEX -> 1.0
+        VELOCITY_INDEX -> -velocityEast
+        VELOCITY_INDEX + 1 -> velocityNorth
+        POSITION_INDEX -> -leverEast
+        POSITION_INDEX + 1 -> leverNorth
+        else -> 0.0
     }
 
     /**
@@ -900,15 +1300,74 @@ class PoseErrorStateKalmanFilter(
      * @throws IllegalStateException if the innovation covariance is not positive definite.
      */
     private fun invertInnovationCovariance(offset: Int, r: Double) {
-        val s00 = p[offset * STATE_SIZE + offset] + r
-        val s01 = p[offset * STATE_SIZE + offset + 1]
-        val s02 = p[offset * STATE_SIZE + offset + 2]
-        val s10 = p[(offset + 1) * STATE_SIZE + offset]
-        val s11 = p[(offset + 1) * STATE_SIZE + offset + 1] + r
-        val s12 = p[(offset + 1) * STATE_SIZE + offset + 2]
-        val s20 = p[(offset + 2) * STATE_SIZE + offset]
-        val s21 = p[(offset + 2) * STATE_SIZE + offset + 1]
-        val s22 = p[(offset + 2) * STATE_SIZE + offset + 2] + r
+        val s = innovationCovariance
+        s[0] = p[offset * STATE_SIZE + offset] + r
+        s[1] = p[offset * STATE_SIZE + offset + 1]
+        s[2] = p[offset * STATE_SIZE + offset + 2]
+        s[3] = p[(offset + 1) * STATE_SIZE + offset]
+        s[4] = p[(offset + 1) * STATE_SIZE + offset + 1] + r
+        s[5] = p[(offset + 1) * STATE_SIZE + offset + 2]
+        s[6] = p[(offset + 2) * STATE_SIZE + offset]
+        s[7] = p[(offset + 2) * STATE_SIZE + offset + 1]
+        s[8] = p[(offset + 2) * STATE_SIZE + offset + 2] + r
+
+        invertInnovationCovariance()
+    }
+
+    /**
+     * Inverts `S = P[b, b] + R` of a position update in closed form into
+     * [innovationCovarianceInverse] (3×3 row-major layout; a 2×2 inverse fills its upper-left
+     * block), with `b` the first [size] position states and `R` taken from [noise].
+     *
+     * @param size number of measured components, 2 or 3.
+     * @throws IllegalStateException if the innovation covariance is not positive definite.
+     */
+    private fun invertPositionInnovationCovariance(size: Int) {
+        val offset = POSITION_INDEX
+        val s = innovationCovariance
+        for (m in 0 until size) {
+            for (n in 0 until size) {
+                s[m * MEASUREMENT_SIZE + n] = p[(offset + m) * STATE_SIZE + offset + n] +
+                        noise[m * MEASUREMENT_SIZE + n]
+            }
+        }
+        if (size == MEASUREMENT_SIZE) {
+            invertInnovationCovariance()
+            return
+        }
+
+        val s00 = s[0]
+        val s01 = s[1]
+        val s10 = s[MEASUREMENT_SIZE]
+        val s11 = s[MEASUREMENT_SIZE + 1]
+        val determinant = s00 * s11 - s01 * s10
+        // a positive determinant alone would also accept a negative definite matrix
+        check(determinant.isFinite() && determinant > 0.0 && s00 > 0.0) {
+            "innovation covariance is not positive definite"
+        }
+        val inverse = innovationCovarianceInverse
+        inverse[0] = s11 / determinant
+        inverse[1] = -s01 / determinant
+        inverse[MEASUREMENT_SIZE] = -s10 / determinant
+        inverse[MEASUREMENT_SIZE + 1] = s00 / determinant
+    }
+
+    /**
+     * Inverts the 3×3 matrix held in [innovationCovariance] in closed form (adjugate over
+     * determinant) into [innovationCovarianceInverse].
+     *
+     * @throws IllegalStateException if the determinant is not finite and positive.
+     */
+    private fun invertInnovationCovariance() {
+        val s00 = innovationCovariance[0]
+        val s01 = innovationCovariance[1]
+        val s02 = innovationCovariance[2]
+        val s10 = innovationCovariance[3]
+        val s11 = innovationCovariance[4]
+        val s12 = innovationCovariance[5]
+        val s20 = innovationCovariance[6]
+        val s21 = innovationCovariance[7]
+        val s22 = innovationCovariance[8]
 
         val c00 = s11 * s22 - s12 * s21
         val c01 = s12 * s20 - s10 * s22
@@ -985,8 +1444,13 @@ class PoseErrorStateKalmanFilter(
         const val ATTITUDE_INDEX = 0
 
         /**
-         * Index of the heading error state: the attitude error about the down axis (rad). The
-         * updates never correct it.
+         * Index of the heading error state `δψ_d`: the attitude error about the down axis (rad),
+         * estimate − truth, positive clockwise seen from above (north towards east). It also
+         * stands for a constant yaw error of the alignment with the frame of the position fixes,
+         * which rotates the trajectory in the same way ([addAlignmentUncertainty]). The zero
+         * updates never correct it (consider state); [updatePosition] does when asked to
+         * (`applyHeadingGain`), and the caller then removes the returned value from the heading
+         * like any other attitude error.
          */
         const val HEADING_INDEX = ATTITUDE_INDEX + 2
 
@@ -1020,6 +1484,11 @@ class PoseErrorStateKalmanFilter(
          * Size of every measurement and of every block of the state.
          */
         private const val MEASUREMENT_SIZE = 3
+
+        /**
+         * Size of a horizontal (north, east) position measurement.
+         */
+        private const val HORIZONTAL_SIZE = 2
 
         /**
          * Requires a finite value that is not negative.

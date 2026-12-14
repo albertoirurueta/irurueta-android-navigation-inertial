@@ -264,7 +264,28 @@ if (estimator.getAttitudeCovariance(bodyFrame)) {
 }
 ----
 
-The sample app shows these figures on its pose and attitude screens; see xref:sample-app.adoc[Sample app].
+[[map-yaw]]
+*Map yaw standard deviation.* With the heading aiding (`HeadingAidingSettings`, see
+xref:pose-estimators.adoc#heading-aiding[Heading aiding and the map alignment]),
+`LocalPoseEstimator.getMapYawStandardDeviation()` (`LocalPoseProcessor.mapYawStandardDeviation`) is the standard
+deviation of the heading in the map, in radians:
+
+[stem]
+++++
+\sigma_{yaw} = \sqrt{P_{\psi_d \psi_d}}
+++++
+
+the heading element of the pose filter covariance, the same number as the square root of the down-down element of
+`getFilterAttitudeCovariance`. Once aligned, that state holds the remaining error of `MapAlignment.yawRad` together
+with the heading error of the injected attitude (one quantity for the filter), so it is the uncertainty of
+`getMapHeading()` and of the heading of the geo-referenced NED and ECEF frames. It starts at the first-order standard
+deviation of the rigid fit of the coarse initialisation, decreases with each position fix applied while the device
+moves and grows through the propagation otherwise. It is `NaN` while the state is `UNALIGNED` (and without the
+feature), and with `alignmentKnown` it includes the given uncertainty from the first sample on. No confidence margin
+is derived from it; multiply by `errorMarginFactor` for a per-axis margin. Its measured consistency is in
+<<consistency>>.
+
+The sample app shows the other figures on its pose and attitude screens; see xref:sample-app.adoc[Sample app].
 
 [[heading-accuracy]]
 == Heading accuracy of the Android rotation vector
@@ -348,17 +369,45 @@ xref:stationarity-zero-updates.adoc[Stationarity detection and zero updates]) an
 because the attitude error comes from linear acceleration read as tilt, which the filter does not model.
 * A share of 1.000 only shows that the region is *not over-confident*; it says nothing about being tight. The ellipsoid
   may be much larger than the error.
-* Not measured: the heading block of the pose filter (a consider state) separately; the Kalman yaw result above covers the
-  heading uncertainty of the source.
+* Not measured: the heading block of the pose filter without heading aiding (a consider state) separately; the Kalman
+  yaw result above covers the heading uncertainty of the source.
+* *Map yaw standard deviation* (heading aiding, `HeadingAidingScenariosTest`, walking scenario with position fixes of
+  4 m every 3 s, 10 seeds, 50 / 200 / 500 Hz, criterion: at least 90% of the yaw errors within 2σ):
++
+[cols="2,3,3",options="header"]
+|===
+|Attitude
+|30 s: reported σ, error rms, share within 2σ
+|60 s: reported σ, error rms, share within 2σ
+
+|True
+|26.5° to 26.6°, 19.4° to 19.8°, 1.00
+|14.7° to 14.8°, 15.5° to 15.9°, 0.90
+
+|Kalman
+|22.6° to 29.1°, 27.5° to 36.0°, 1.00 / 0.60 / 1.00
+|10.7° to 14.1°, 19.5° to 28.1°, 0.60 / 0.70 / 0.80 (`@Ignore`d)
+
+|Complementary
+|16.0° to 16.6°, 139.8° to 156.7°, 0.00 / 0.00 / 0.10
+|8.1° to 9.0°, 130.7° to 153.0°, 0.00 (`@Ignore`d)
+|===
++
+With the true attitude the reported value covers the error (at 30 s it is larger than the error, at 60 s the share is
+exactly at the criterion with 10 seeds). With the Kalman attitude it is over-confident and the error is biased; with the
+complementary attitude it is meaningless, because the yaw does not converge. At the moment of alignment (true attitude,
+40 seeds) the reported 24.2° equals the error rms of 24.2°, with 0.925 within 2σ. While the aiding is lost the value
+never decreases (it grows 0.12 to 0.21 °/s).
 
 [[limits]]
 == Assumptions and limits
 
 * The tuning of both filters is an unvalidated order of magnitude; the margins are only as good as it is. Nothing was
   measured on a device.
-* *Heading is a consider state* in the pose filter: zero-velocity updates cannot observe it, so the filter never corrects
-  it, and the yaw element of `getFilterAttitudeCovariance` is a diagnostic, not a calibrated figure. Its tilt elements
-  shrink with the zero updates.
+* *Heading is a consider state* in the pose filter for zero updates: they cannot observe it, so without heading aiding
+  the filter never corrects it, and the yaw element of `getFilterAttitudeCovariance` is a diagnostic, not a calibrated
+  figure. Its tilt elements shrink with the zero updates. With heading aiding that element is the map yaw variance:
+  consistent in simulation with the true attitude only (see <<consistency>>).
 * The Kalman attitude covariance ignores systematic magnetometer and gyroscope errors (see <<consistency>>), so its yaw
   margin is optimistic by a large factor in simulation.
 * First order only: Jacobians are evaluated at the estimate, valid while the angles are small. Euler margins are

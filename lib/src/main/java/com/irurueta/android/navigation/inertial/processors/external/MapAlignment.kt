@@ -24,10 +24,12 @@ package com.irurueta.android.navigation.inertial.processors.external
  * is the position where the filter started, its axes are north, east and down, and `dn/de/dd` are
  * displacements in it. Its height axis is the map height reversed (down vs. up).
  *
- * In this change the alignment is an **input** chosen by the caller (the default is the identity:
- * the filter started at the map origin, floor level, with north along the map x axis). Estimating
- * it from external measurements (Wi-Fi position fixes and ranges) is what #58 will do; that
- * estimation will write its result into an instance of this class.
+ * By default the alignment is an **input** chosen by the caller (the default is the identity:
+ * the filter started at the map origin, floor level, with north along the map x axis). With the
+ * heading aiding of `LocalPoseProcessor` ([HeadingAidingSettings]) it is also an **output**: the
+ * alignment is estimated from position fixes while the device walks and written, once, into the
+ * instance the processor holds (see [HeadingAidingState]); an alignment known beforehand is then
+ * only trusted with [HeadingAidingSettings.alignmentKnown].
  *
  * Instances are mutable and reusable, to avoid allocations in sensor loops.
  *
@@ -38,12 +40,25 @@ package com.irurueta.android.navigation.inertial.processors.external
  * from above (physical sense, whichever [MapFrame.yDown] is), in radians.
  */
 class MapAlignment {
+    /**
+     * Map x coordinate of the start position, in meters.
+     */
     var x: Double = 0.0
 
+    /**
+     * Map y coordinate of the start position, in meters.
+     */
     var y: Double = 0.0
 
+    /**
+     * Height of the start position above the map floor, in meters, up positive.
+     */
     var height: Double = 0.0
 
+    /**
+     * Angle from the map x axis to the local north axis, counter-clockwise seen from above, in
+     * radians.
+     */
     var yawRad: Double = 0.0
 
     /**

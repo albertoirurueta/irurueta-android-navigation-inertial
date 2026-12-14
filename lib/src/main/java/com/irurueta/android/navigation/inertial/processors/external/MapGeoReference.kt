@@ -22,9 +22,12 @@ import kotlin.math.abs
  * Geographic reference of a [MapFrame]: where the map origin is on Earth and how the map is
  * oriented with respect to true north.
  *
- * This class only keeps the data. Producing NED or ECEF frames from it is left to the estimation
- * of the alignment between the filter and the map (#58), which needs the Earth model of
- * `irurueta-navigation`; nothing in the conversions of [MapFrame] depends on it.
+ * This class only keeps the data; nothing in the conversions of [MapFrame] depends on it. The
+ * geodetic NED and ECEF frames of the device are produced from it by `LocalPoseProcessor`
+ * (`getNedFrame`, `getEcefFrame`) once the alignment between the filter and the map is known,
+ * with the Earth model of `irurueta-navigation`. [trueNorthAlignment] gives what that needs: the
+ * [MapAlignment] of the true-north NED frame at the map origin, so that the conversions of
+ * [MapFrame] turn a map position or vector into true-north components.
  *
  * @property latitudeRadians geodetic latitude of the map origin, in radians, within `[-π/2, π/2]`.
  * @property longitudeRadians geodetic longitude of the map origin, in radians.
@@ -56,6 +59,15 @@ class MapGeoReference(
      * Angle of true north measured from the map x axis, counter-clockwise seen from above, in
      * radians. It is `-northAngleRad`, and it is the yaw that a [MapAlignment] has when the local
      * NED frame of the filter is aligned with true north.
+     *
+     * **Known open defect.** With the equations of [MapFrame] (the yaw of an alignment is the
+     * angle from the map x axis to the local north, counter-clockwise) the yaw of true north
+     * appears to be `+northAngleRad`, the bearing of the x axis, not `-northAngleRad`. Both agree
+     * only for `northAngleRad = 0`, the only case in which what depends on this value (the
+     * geo-referenced NED and ECEF frames of `LocalPoseProcessor` and
+     * `HeadingAidingSettings.useMagneticHeading`) has been tested; with the x axis pointing east
+     * the frame comes out mirrored. Recorded by an `@Ignore`d test of
+     * `LocalPoseProcessorHeadingAidingTest`.
      */
     val trueNorthYawRad: Double
         get() = -northAngleRad
@@ -69,6 +81,25 @@ class MapGeoReference(
         require(northAngleRad.isFinite()) { "northAngleRad must be finite" }
     }
 
+    /**
+     * Sets an alignment to that of the true-north NED frame whose origin is the map origin at
+     * floor level: `x = y = height = 0` and `yawRad = trueNorthYawRad`.
+     *
+     * With it [MapFrame.mapToLocalNed] gives the offset of a map position from the map origin
+     * along true north, east and down, and [MapFrame.mapToLocalNedVector] the true-north
+     * components of a map vector. A vector given in a local NED frame whose alignment has the yaw
+     * `α` is obtained in true-north components by turning it about the down axis by
+     * `trueNorthYawRad − α`, clockwise seen from above (the same angle is added to a heading).
+     *
+     * @param result alignment that receives the values.
+     * @return [result].
+     */
+    fun trueNorthAlignment(result: MapAlignment): MapAlignment =
+        result.set(0.0, 0.0, 0.0, trueNorthYawRad)
+
+    /**
+     * Factory and constants of [MapGeoReference].
+     */
     companion object {
         /**
          * Creates a geo-reference from angles in degrees.

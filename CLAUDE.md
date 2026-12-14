@@ -158,7 +158,7 @@ before changing an area.
     fixed attitude is detected as rest;
   - hand tremor is accepted only up to about 0.2° at 5 Hz, with thin margins, and the simulated
     tremor does not translate as a real hand does;
-  - heading is not observable from zero-velocity updates, so it is a consider state the filter
+  - heading is not observable from zero-velocity updates, so for them it is a consider state the filter
     never corrects (a free gain made the published heading drift up to 28° per minute at rest);
     the yaw gyroscope bias estimate is meaningless and a heading drift of the attitude source
     stays; a horizontal accelerometer bias is not separable from tilt at constant attitude;
@@ -179,6 +179,27 @@ before changing an area.
     step (none when off). Known limits: the complementary source (0.24 to 0.42 m, not in the covariance) and the Kalman source
     on a 3 s arc (2.5 to 6 cm short: it takes acceleration as tilt), fixed in simulation by the opt-in
     `LocalPoseEstimator.maxTiltCorrectionPauseSeconds` (about 1 cm, inside of the margin). The default `minimumSpeed` is 0.01 m/s. Not measured on a device (the sample app has a Measure region for it).
+  - external measurements (#57, `processors.external`, optional `ExternalMeasurementSettings`): position fixes and ranges
+    in a map frame (`MapFrame`, `MapAlignment`, `MapGeoReference`) are queued from any thread and compared with the state
+    at their own timestamp. Alone they do not correct the filter; the complete updates are #59 (position, gating), #60
+    (range) and #61 (floor).
+  - map alignment and heading from position fixes (#58, optional `HeadingAidingSettings`, off by default, states
+    `UNALIGNED` / `ALIGNED` / `LOST`): a closed-form rigid fit (`MapYawInitializer`) writes `MapAlignment` once, then a
+    built-in updater applies each fix with `PoseErrorStateKalmanFilter.updatePosition` (full `R`, heading gain active only
+    while `ALIGNED`) and the heading correction goes to the attitude correction, never to the attitude source; zero updates
+    still apply no heading gain. In simulation (`WalkingWifiScenario.standard`, fixes of 4 m every 3 s, any start yaw) the
+    yaw information bound is 9.77 degrees at 30 s and 7.50 at 60 s, and the yaw error with the true attitude is 19.4 to
+    19.8 degrees rms at 30 s and 15.5 to 15.9 at 60 s (covered by the reported sigma); the issue's 5 degrees at 30 s is
+    not met. Known limits (11 `@Ignore`d tests): Kalman attitude 27.5 to 36.0 and 19.5 to 28.1 degrees, biased and not
+    covered; complementary does not converge; ideal sensors give the same error, so the limit is how the filter uses the
+    fixes for heading, unexplained; the coarse initialisation fails its decision rule (below 45 degrees at alignment in
+    0.925 of the runs, 0.95 required) and a test-only bank of 12 yaw hypotheses is worse or no better (no production
+    bank); `estimateHeadingDrift` does not help (default `false`); the heading correction moves up to 2.45e-4 rad in a
+    stop (second-order twist of tilt corrections); no gating of the fixes. With a geo-referenced map `getNedFrame` /
+    `getEcefFrame` work without magnetometer once aligned, tested only with the map x axis along true north:
+    `MapGeoReference.trueNorthYawRad` returns `-northAngleRad` where `+northAngleRad` appears correct (open defect of
+    #57, an `@Ignore`d test of `LocalPoseProcessorHeadingAidingTest`). Fix seeds of consecutive fixture seeds are
+    correlated: use `HeadingAidingFixture.INDEPENDENT_FIX_SEEDS`. Not measured on a device.
 
   The filter is to be replaced by the upstream one (#35). The device figures of #17 are still
   to be measured (slot in `docs/modules/ROOT/pages/stationarity-zero-updates.adoc`).

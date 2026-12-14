@@ -185,6 +185,50 @@ at the former 0.05). Known limits: the complementary source, 0.24 to 0.42 m, not
 on the 3 s arc, 2.5 to 6 cm short, because it takes part of the acceleration as tilt, unless
 `maxTiltCorrectionPauseSeconds` is set (about 1 cm, inside of the margin). Cost when on: 4 to 24% of a processor step, no allocation; free when off or without uncertainty.
 
+[#heading-aiding]
+=== Heading and map alignment from position fixes
+
+With the optional heading aiding (xref:pose-estimators.adoc#heading-aiding[Heading aiding and the map alignment]) the
+pipeline finds the pose of its start frame in a map and corrects the heading from position fixes. Simulation only:
+`WalkingWifiScenario.standard`, `TYPICAL_PHONE`, fixes of 4 m per horizontal axis every 3 s, 10 seeds, 50 to 500 Hz,
+any start yaw (0°, 90°, 179° and −135° give identical figures).
+
+[cols="3,2,2",options="header"]
+|===
+|Yaw error in the map (rms)
+|After 30 s
+|After 60 s
+
+|Information bound of the fixes (1σ)
+|9.77°
+|7.50°
+
+|True attitude
+|19.4° to 19.8°
+|15.5° to 15.9°
+
+|Kalman attitude
+|27.5° to 36.0°
+|19.5° to 28.1°
+
+|Complementary attitude
+|does not converge (140° to 157°)
+|does not converge (131° to 153°)
+|===
+
+* The "within 5° after 30 s" of issue #58 is *not met*: 32 of 120 runs with the true attitude, 8 of 120 with the Kalman
+  attitude, 0 of 120 with the complementary one. It is below the information bound, so position fixes of this quality
+  alone cannot meet it.
+* With the true attitude the reported standard deviation covers the error; with the other two it does not
+  (xref:uncertainty.adoc#consistency[Measured consistency]).
+* A heading drift of the source of 3 or 10 °/min does not increase the error (15.2° to 15.7° rms at 60 s), while without
+  aiding it is the accumulated drift (3° and 10°).
+* The coarse initialisation aligns at 12.5 s with an error of 24.2° rms (true attitude) and fails the rule fixed
+  beforehand (below 45° in 95% of 40 seeds: 0.925; Kalman attitude 0.55 to 0.825). A bank of 12 yaw hypotheses,
+  evaluated in test code, is worse or no better, so none was added.
+* With a geo-referenced map the NED and ECEF frames are valid without magnetometer once aligned, with the heading error
+  of the map yaw.
+
 [#pose-limits]
 === Known limits
 
@@ -225,12 +269,40 @@ stationary and the zero-velocity update applied then is wrong.
 simulated tremor is a pure rotation: a real hand also translates.
 |xref:stationarity-zero-updates.adoc#limits[Stationarity detection, limits].
 
-|Heading is not observable
-|Gravity carries no heading information, so the heading error is a consider state the filter never corrects. With a
-free gain the published heading drifted by up to 28° per minute at rest. A heading drift of the attitude source stays,
-and the yaw component of the gyroscope-bias estimate is meaningless.
-|xref:pose-error-state-filter.adoc#heading[Heading is not corrected]; `PoseDriftScenariosTest` bounds the difference
+|Heading is not observable from zero updates
+|Gravity carries no heading information, so for zero updates the heading error is a consider state the filter never
+corrects. With a free gain the published heading drifted by up to 28° per minute at rest. Without position fixes a
+heading drift of the attitude source stays, and the yaw component of the gyroscope-bias estimate is meaningless.
+|xref:pose-error-state-filter.adoc#heading[The heading in the filter]; `PoseDriftScenariosTest` bounds the difference
 between the published and the injected heading to 0.05°.
+
+|Heading from position fixes is coarse
+|About twice the information bound with the true attitude (15.5° to 15.9° rms after 60 s), single runs up to 49° at
+30 s; 5° at 30 s is not met. With ideal sensors it is the same (21.9° and 16.8°), so the cause is how the filter uses
+the fixes, which is not explained.
+|`@Ignore`d tests of `HeadingAidingScenariosTest` (per-seed bound, decision rule);
+xref:pose-estimators.adoc#heading-measured[Measured convergence].
+
+|Heading aiding with the Kalman and complementary attitude
+|Kalman: larger, biased error that the reported standard deviation does not cover. Complementary: the yaw does not
+converge. Both take the acceleration of walking as tilt.
+|`@Ignore`d tests `HeadingAidingScenariosTest.convergence_kalmanAttitude_…` and `convergence_complementaryAttitude_…`.
+
+|Coarse initialisation of the map yaw
+|Error above 45° at the moment of alignment in 7.5% of the runs (true attitude) and up to 45% (Kalman). Twelve
+hypotheses selected by their innovations do not do better.
+|`@Ignore`d tests `HeadingAidingScenariosTest.initialisation_…` and three of `HeadingHypothesisBankScenariosTest`.
+
+|Heading correction during a stop
+|Zero updates apply no heading gain, but the accumulated correction moves by up to 2.45·10^-4^ rad (0.014°) in a 5 s
+stop: second-order twist of tilt corrections that do not commute. With `estimateHeadingDrift = true` it moves 1.3°.
+|`@Ignore`d test `HeadingAidingScenariosTest.headingCorrection_duringTheStopAndWhileLost_isExactlyConstant`.
+
+|Geo-referenced frame with a map not along true north
+|`MapGeoReference.trueNorthYawRad` returns `-northAngleRad` where `+northAngleRad` appears correct: with the map x axis
+pointing east the frame is mirrored. Open defect; tested only with `northAngleRad = 0`.
+|`@Ignore`d test
+`LocalPoseProcessorHeadingAidingTest.geoReferencedFrame_withTheMapXAxisPointingEast_putsADeviceOnTheXAxisToTheEast`.
 
 |Horizontal accelerometer bias and tilt
 |They are not separable at constant attitude: the filter corrects their sum, which is what drives the position.
@@ -430,6 +502,10 @@ tape measure at known distances; nothing is recorded yet.
 |Heading drift and disturbance without the magnetometer
 |xref:pose-estimators.adoc#device-experiment[Device experiment: magnetometer on and off].
 
+|Map alignment and heading from position fixes
+|No procedure yet: it needs a source of position fixes in a map (the Wi-Fi fusion of #55) and a surveyed path. The
+sample app does not show it.
+
 |Sample app rendering and smoke tests
 |The instrumented tests under `app/src/androidTest` are compiled but have not been run
 (xref:sample-app.adoc[Sample app], section "Limits").
@@ -438,7 +514,8 @@ tape measure at known distances; nothing is recorded yet.
 == References
 
 * P. D. Groves, _Principles of GNSS, Inertial, and Multisensor Integrated Navigation Systems_, 2nd ed., Artech House,
-  2013: section 15.3 (zero-velocity updates and what they observe).
+  2013: section 15.3 (zero-velocity updates and what they observe), sections 14.3.4 and 14.4.4 (observability of the
+  heading from position measurements and large heading errors).
 * xref:simulation-tests.adoc[Simulation tests], xref:complementary-attitude.adoc[Complementary attitude filter],
   xref:kalman-attitude.adoc[Kalman attitude filter], xref:pose-mechanisation.adoc[Pose mechanisation],
   xref:pose-error-state-filter.adoc[Pose error-state Kalman filter],

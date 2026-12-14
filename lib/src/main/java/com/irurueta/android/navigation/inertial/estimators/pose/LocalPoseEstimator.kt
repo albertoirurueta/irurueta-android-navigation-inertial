@@ -44,6 +44,8 @@ import com.irurueta.android.navigation.inertial.processors.distance.DistanceEsti
 import com.irurueta.android.navigation.inertial.processors.distance.DistanceSettings
 import com.irurueta.android.navigation.inertial.processors.external.ExternalMeasurementSettings
 import com.irurueta.android.navigation.inertial.processors.external.ExternalMeasurementUpdater
+import com.irurueta.android.navigation.inertial.processors.external.HeadingAidingSettings
+import com.irurueta.android.navigation.inertial.processors.external.HeadingAidingState
 import com.irurueta.android.navigation.inertial.processors.external.MapAlignment
 import com.irurueta.android.navigation.inertial.processors.external.MapFrame
 import com.irurueta.android.navigation.inertial.processors.external.OnExternalMeasurementProcessedListener
@@ -217,6 +219,27 @@ private val DEFAULT_STATIONARITY_DETECTOR_SETTINGS = StationarityDetectorSetting
  * [headingTimeConstant] are ignored, the location is not used to refer the heading to true north
  * (it still gives gravity), and [getNedFrame] and [getEcefFrame] return `false`.
  *
+ * The exception is a map whose place on Earth is known. With [headingAidingSettings] and a
+ * [mapFrame] that has a geo-reference ([MapFrame.geoReference]), once the pose of the start frame
+ * in the map is known ([headingAidingState] is [HeadingAidingState.ALIGNED] or
+ * [HeadingAidingState.LOST]) both methods return the frame obtained from the position in the map
+ * and the geo-reference, with the heading referred to true north through [mapAlignment]. Before
+ * that they return `false`. See *Heading aiding* and [LocalPoseProcessor.getEcefFrame].
+ *
+ * ## Heading aiding
+ *
+ * With [headingAidingSettings] (which needs [externalSettings] and the drift filter) the pose
+ * processor estimates the pose of the start frame in the map, [mapAlignment], from the position
+ * fixes given to [submitPositionFix] while the device walks, and from then on corrects the
+ * heading with them; see *Heading aiding* of [LocalPoseProcessor] for the algorithm.
+ * [headingAidingState] tells how far it is, [getMapYawStandardDeviation] how well the heading in
+ * the map is known and [getHeadingCorrection] what has been added to the heading of the attitude
+ * source. The attitude source itself is never changed, and zero-velocity updates never apply a
+ * heading gain. Without the settings nothing of this runs. In simulation the heading in the map
+ * is known to 19 to 20° rms after 30 s and about 16° after 60 s of walking with position fixes
+ * of 4 m every 3 s and the true attitude, and worse with the attitude sources of this estimator
+ * (see the measured figures in [LocalPoseProcessor]); nothing is measured on a device.
+ *
  * ## Output
  *
  * The pose is relative to the start: origin at the position of the first sample, z axis up, and
@@ -232,9 +255,15 @@ private val DEFAULT_STATIONARITY_DETECTOR_SETTINGS = StationarityDetectorSetting
  * - gravity is evaluated with the WGS84 model at that location instead of the standard gravity
  *   (9.80665 m/s²),
  * - [getNedFrame] and [getEcefFrame] return the absolute position, velocity and attitude (they
- *   return `false` otherwise), and
+ *   return `false` otherwise, unless they come from a geo-referenced map, see below), and
  * - the World Magnetic Model ([useWorldMagneticModel], on by default) refers the heading of
  *   every attitude source to true north instead of magnetic north.
+ *
+ * A geo-referenced map replaces the location for the absolute frames: with
+ * [headingAidingSettings], a [mapFrame] with a geo-reference and a known alignment
+ * ([headingAidingState] not [HeadingAidingState.UNALIGNED]), [getNedFrame] and [getEcefFrame] are
+ * computed from the map and need no [initialLocation] (they take precedence over it when both
+ * exist). Gravity still comes from the location, or is the standard one.
  *
  * The provided location is copied: the pose processor and the attitude processor each receive
  * their own copy, the instance given by the caller is never modified, and the estimated (drifted)
@@ -289,7 +318,8 @@ private val DEFAULT_STATIONARITY_DETECTOR_SETTINGS = StationarityDetectorSetting
  * magnetometer (see *Without magnetometer*). When `false`, [magnetometerSensorType],
  * [magnetometerNormTolerance], [worldMagneticModel], [useWorldMagneticModel], [timestamp],
  * [headingTimeConstant] and the declination use of [initialLocation] are irrelevant, and
- * [getNedFrame] and [getEcefFrame] return `false` because the heading has no north reference.
+ * [getNedFrame] and [getEcefFrame] return `false` because the heading has no north reference,
+ * except with a geo-referenced map and a known alignment (see *Without magnetometer*).
  * @property tiltTimeConstant time constant in seconds of the gravity (tilt) correction. Only used
  * when [attitudeSource] is [AttitudeSource.COMPLEMENTARY].
  * @property headingTimeConstant time constant in seconds of the magnetic heading correction. Only
@@ -329,12 +359,17 @@ private val DEFAULT_STATIONARITY_DETECTOR_SETTINGS = StationarityDetectorSetting
  * [submitRange]), or `null` (default) for none, with no cost per sample. They are passed to the pose
  * processor. A measurement is applied on the sensor thread at its own timestamp; see
  * `external-measurements.adoc` of the documentation site.
+ * @property headingAidingSettings settings of the heading aiding (see *Heading aiding*): the
+ * estimation of [mapAlignment] from position fixes and the correction of the heading with them, or
+ * `null` (default) for none, which leaves every result unchanged. They are passed to every pose
+ * processor this estimator builds. They need [externalSettings] and [poseFilterSettings].
  * @property poseAvailableListener listener notified when a new pose is available.
  * @property accuracyChangedListener listener notified when the accuracy of a sensor changes.
  * @throws IllegalArgumentException if [attitudeSource] is [AttitudeSource.COMPLEMENTARY] and
  * [tiltTimeConstant], [accelerationGate], or (when [useMagnetometer] is `true`)
  * [headingTimeConstant] or [magnetometerNormTolerance] is not valid (zero, negative or not
- * finite).
+ * finite), or if [headingAidingSettings] is given and [externalSettings] or [poseFilterSettings]
+ * is `null`.
  * @see "Pose estimators" page (pose-estimators.adoc) of the documentation site.
  * @see "Pose mechanisation" page (pose-mechanisation.adoc) of the documentation site.
  * @see "Conventions" page (conventions.adoc) of the documentation site.
@@ -368,7 +403,8 @@ class LocalPoseEstimator(
     @Volatile var poseAvailableListener: OnPoseAvailableListener? = null,
     @Volatile var accuracyChangedListener: OnAccuracyChangedListener? = null,
     val distanceSettings: DistanceSettings? = null,
-    val externalSettings: ExternalMeasurementSettings? = null
+    val externalSettings: ExternalMeasurementSettings? = null,
+    val headingAidingSettings: HeadingAidingSettings? = null
 ) {
     /**
      * Velocity of the device when the estimator starts, in the local navigation frame (NED) and
@@ -656,12 +692,36 @@ class LocalPoseEstimator(
     /**
      * Pose of the start frame of the estimator in the map (see [MapAlignment]). Reading returns a
      * copy; writing copies the given instance under the lock that guards the samples.
+     *
+     * Without [headingAidingSettings] it is only an input. With them it is also an output: once
+     * [headingAidingState] is not [HeadingAidingState.UNALIGNED], reading returns the alignment
+     * estimated by the pose processor. Writing gives a new alignment of the caller, the one that
+     * is restored by every [start] (the start frame changes with it, so an estimated alignment
+     * is discarded then) and when the pose processor is rebuilt ([calibration]). Writing while
+     * the state is [HeadingAidingState.UNALIGNED] also restarts the coarse initialisation without
+     * the fixes stored so far, and the written values are later replaced by the estimated ones;
+     * writing once aligned replaces the estimated alignment and keeps the state. An alignment
+     * known beforehand is only trusted, and never estimated, with
+     * [HeadingAidingSettings.alignmentKnown]: set it here before [start].
      */
     var mapAlignment: MapAlignment
         get() = synchronized(lock) { MapAlignment().copyFrom(alignment) }
         set(value) {
-            synchronized(lock) { alignment.copyFrom(value) }
+            synchronized(lock) {
+                callerAlignment.copyFrom(value)
+                alignment.copyFrom(value)
+                // assigning tells the processor that the values are those of the caller
+                poseProcessor.mapAlignment = alignment
+            }
         }
+
+    /**
+     * State of the heading aiding (see *Heading aiding* in the class documentation), read under
+     * the lock that guards the samples. Always [HeadingAidingState.UNALIGNED] without
+     * [headingAidingSettings].
+     */
+    val headingAidingState: HeadingAidingState
+        get() = synchronized(lock) { poseProcessor.headingAidingState }
 
     /**
      * Number of external measurements dropped because the queue was full.
@@ -701,8 +761,18 @@ class LocalPoseEstimator(
     @Volatile
     var externalMeasurementUpdater: ExternalMeasurementUpdater? = null
 
-    /** Alignment shared with the pose processor, guarded by [lock]. */
+    /**
+     * Alignment shared with the pose processor, guarded by [lock]. With heading aiding the
+     * processor writes the estimated alignment into it.
+     */
     private val alignment = MapAlignment()
+
+    /**
+     * Alignment last given by the caller through [mapAlignment] (the identity when none),
+     * guarded by [lock]. A new pose processor starts from it, because [alignment] may hold the
+     * estimate of the processor it replaces.
+     */
+    private val callerAlignment = MapAlignment()
 
     /** Forwards to [externalMeasurementListener], so that it can change after construction. */
     private val externalListenerForwarder =
@@ -1162,6 +1232,31 @@ class LocalPoseEstimator(
     fun getMapHeading(): Double = synchronized(lock) { poseProcessor.getMapHeading() }
 
     /**
+     * Gets the standard deviation of the yaw of the map alignment, which is that of
+     * [getMapHeading] as the drift filter estimates it, in radians. Read under the lock that
+     * guards the samples.
+     *
+     * @return standard deviation in radians, or `NaN` while [headingAidingState] is
+     * [HeadingAidingState.UNALIGNED], which includes an estimator without
+     * [headingAidingSettings].
+     * @see LocalPoseProcessor.mapYawStandardDeviation
+     */
+    fun getMapYawStandardDeviation(): Double =
+        synchronized(lock) { poseProcessor.mapYawStandardDeviation }
+
+    /**
+     * Gets the accumulated heading correction: what the heading aiding has added to the heading
+     * of the attitude source, in radians, positive clockwise seen from above. A diagnostic; the
+     * attitude source itself is not changed. Read under the lock that guards the samples.
+     *
+     * @return correction in radians, within `(-π, π]`; zero without [headingAidingSettings] up
+     * to the second-order twist left by the tilt corrections.
+     * @see LocalPoseProcessor.headingCorrectionRad
+     */
+    fun getHeadingCorrection(): Double =
+        synchronized(lock) { poseProcessor.headingCorrectionRad }
+
+    /**
      * Stops this estimator. The last estimated pose remains available until the next [start].
      */
     fun stop() {
@@ -1185,42 +1280,56 @@ class LocalPoseEstimator(
 
     /**
      * Gets the absolute position (latitude, longitude, height), velocity and attitude of the
-     * device as a geodetic NED frame. It requires an initial location and [useMagnetometer].
+     * device as a geodetic NED frame. It requires either an initial location and
+     * [useMagnetometer], or a geo-referenced map with a known alignment.
      *
      * Without magnetometer the heading has no north reference (it is relative to the heading of
-     * the device at start), so no absolute attitude exists and this method returns `false`.
-     * A heading referred to a map is tracked in issue #55.
+     * the device at start), so no absolute attitude exists and this method returns `false`,
+     * unless the frame comes from the map: with [headingAidingSettings], a [mapFrame] that has a
+     * geo-reference and [headingAidingState] [HeadingAidingState.ALIGNED] or
+     * [HeadingAidingState.LOST], the position is that of the device in the map and the heading
+     * is referred to true north through [mapAlignment]
+     * (see [LocalPoseProcessor.getEcefFrame]). That frame is also the one returned with
+     * [useMagnetometer], in place of the one of the initial location, when those conditions
+     * hold.
      *
      * @param result instance where the frame will be stored. It is left untouched when this
      * method returns `false`.
-     * @return `true` if the frame was computed, `false` when there is no initial location or
-     * [useMagnetometer] is `false`.
+     * @return `true` if the frame was computed; `false` when the frame cannot come from a
+     * geo-referenced map and there is no initial location or [useMagnetometer] is `false`.
      */
     fun getNedFrame(result: NEDFrame): Boolean {
-        if (!useMagnetometer) {
-            return false
+        return synchronized(lock) {
+            val processor = poseProcessor
+            (useMagnetometer || processor.isGeoReferenced) && processor.getNedFrame(result)
         }
-        return synchronized(lock) { poseProcessor.getNedFrame(result) }
     }
 
     /**
      * Gets the absolute position, velocity and attitude of the device as an ECEF frame. It
-     * requires an initial location and [useMagnetometer].
+     * requires either an initial location and [useMagnetometer], or a geo-referenced map with a
+     * known alignment.
      *
      * Without magnetometer the heading has no north reference (it is relative to the heading of
-     * the device at start), so no absolute attitude exists and this method returns `false`.
-     * A heading referred to a map is tracked in issue #55.
+     * the device at start), so no absolute attitude exists and this method returns `false`,
+     * unless the frame comes from the map: with [headingAidingSettings], a [mapFrame] that has a
+     * geo-reference and [headingAidingState] [HeadingAidingState.ALIGNED] or
+     * [HeadingAidingState.LOST], the position is that of the device in the map and the heading
+     * is referred to true north through [mapAlignment]
+     * (see [LocalPoseProcessor.getEcefFrame]). That frame is also the one returned with
+     * [useMagnetometer], in place of the one of the initial location, when those conditions
+     * hold.
      *
      * @param result instance where the frame will be stored. It is left untouched when this
      * method returns `false`.
-     * @return `true` if the frame was computed, `false` when there is no initial location or
-     * [useMagnetometer] is `false`.
+     * @return `true` if the frame was computed; `false` when the frame cannot come from a
+     * geo-referenced map and there is no initial location or [useMagnetometer] is `false`.
      */
     fun getEcefFrame(result: ECEFFrame): Boolean {
-        if (!useMagnetometer) {
-            return false
+        return synchronized(lock) {
+            val processor = poseProcessor
+            (useMagnetometer || processor.isGeoReferenced) && processor.getEcefFrame(result)
         }
-        return synchronized(lock) { poseProcessor.getEcefFrame(result) }
     }
 
     /**
@@ -1422,7 +1531,10 @@ class LocalPoseEstimator(
      * @param velocity velocity of the device when the estimator starts, in NED and m/s.
      * @param filterSettings settings of the drift filter, or `null` to disable it.
      * @param detectorSettings settings of the stationarity detector.
-     * @return a new pose processor, with [distanceSettings].
+     * @return a new pose processor, with [distanceSettings], [externalSettings] and
+     * [headingAidingSettings], that starts from the alignment the caller gave.
+     * @throws IllegalArgumentException if [headingAidingSettings] is given and [externalSettings]
+     * or the filter settings are `null`.
      */
     private fun createPoseProcessor(
         location: Location?,
@@ -1444,9 +1556,12 @@ class LocalPoseEstimator(
             filterSettings = filterSettings,
             stationarityDetectorSettings = settings,
             distanceSettings = distanceSettings,
-            externalSettings = externalSettings
+            externalSettings = externalSettings,
+            headingAidingSettings = headingAidingSettings
         ).also {
             it.mapFrame = mapFrame
+            // the shared instance may hold the estimate of the processor being replaced
+            alignment.copyFrom(callerAlignment)
             it.mapAlignment = alignment
             it.externalMeasurementListener = externalListenerForwarder
             it.externalMeasurementUpdater = externalUpdaterForwarder

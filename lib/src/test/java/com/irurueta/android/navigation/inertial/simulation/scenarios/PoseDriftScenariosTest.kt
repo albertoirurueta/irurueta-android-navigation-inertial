@@ -18,9 +18,15 @@ package com.irurueta.android.navigation.inertial.simulation.scenarios
 
 import com.irurueta.android.navigation.inertial.ENUtoNEDConverter
 import com.irurueta.android.navigation.inertial.processors.attitude.ComplementaryAttitudeProcessor
+import com.irurueta.android.navigation.inertial.processors.external.ExternalMeasurementSettings
+import com.irurueta.android.navigation.inertial.processors.external.HeadingAidingSettings
+import com.irurueta.android.navigation.inertial.processors.external.HeadingAidingState
 import com.irurueta.android.navigation.inertial.processors.pose.LocalPoseProcessor
 import com.irurueta.android.navigation.inertial.processors.pose.PoseFilterSettings
 import com.irurueta.android.navigation.inertial.processors.pose.zupt.StationarityDetectorSettings
+import com.irurueta.android.navigation.inertial.processors.uncertainty.AttitudeCovariance
+import com.irurueta.android.navigation.inertial.processors.uncertainty.PositionCovariance
+import com.irurueta.android.navigation.inertial.processors.uncertainty.PositionFrame
 import com.irurueta.android.navigation.inertial.simulation.AttitudeRunner
 import com.irurueta.android.navigation.inertial.simulation.AttitudeRunnerAdapter
 import com.irurueta.android.navigation.inertial.simulation.ImuErrorModel
@@ -33,6 +39,7 @@ import com.irurueta.android.navigation.inertial.simulation.toSyncedAccelerometer
 import com.irurueta.geometry.Quaternion
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Ignore
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -351,6 +358,74 @@ class PoseDriftScenariosTest {
         }
     }
 
+    /**
+     * Regression of the zero-update behaviour (issue #58): heading aiding that is configured but
+     * never receives a position fix must change nothing. Two processors that differ only in
+     * `headingAidingSettings` receive the same rest stream and the same attitude; after every
+     * sample their position, velocity, attitude, heading, bias estimates and filter covariance
+     * must be equal, value by value, with no tolerance.
+     */
+    @Test
+    fun rest_headingAidingSetAndNoFixSubmitted_isIdenticalSampleBySampleToNoHeadingAiding() {
+        for (rate in ScenarioSupport.RATES_HZ) {
+            val samples = STREAMS.getOrPut("$REST|$rate") {
+                SensorStreamSimulator.simulate(trajectory(REST), rate, ERRORS, seed = SEED)
+            }
+            for (name in SOURCES) {
+                val label = "rest, $rate Hz, $name"
+                val source = attitudeSource(name)
+                val without = LocalPoseProcessor(
+                    filterSettings = DEFAULT_FILTER,
+                    externalSettings = ExternalMeasurementSettings()
+                )
+                val aided = LocalPoseProcessor(
+                    filterSettings = DEFAULT_FILTER,
+                    externalSettings = ExternalMeasurementSettings(),
+                    headingAidingSettings = HeadingAidingSettings()
+                )
+                val expected = PoseSnapshot()
+                val actual = PoseSnapshot()
+                var count = 0
+                var stationary = 0
+                for (sample in samples) {
+                    val attitude =
+                        ENUtoNEDConverter.convertAndReturnNew(source.process(sample) ?: continue)
+                    val synced = sample.toSyncedAccelerometerGyroscope()
+                    val accelerometer = checkNotNull(synced.accelerometerMeasurement)
+                    val gyroscope = checkNotNull(synced.gyroscopeMeasurement)
+                    without.process(attitude, accelerometer, gyroscope, sample.timestampNs)
+                    aided.process(attitude, accelerometer, gyroscope, sample.timestampNs)
+
+                    expected.read(without)
+                    actual.read(aided)
+                    val index = expected.firstDifference(actual)
+                    if (index >= 0) {
+                        fail(
+                            "$label, sample $count: ${PoseSnapshot.name(index)} is " +
+                                    "${actual.values[index]} with heading aiding and " +
+                                    "${expected.values[index]} without it"
+                        )
+                    }
+                    if (aided.headingAidingState != HeadingAidingState.UNALIGNED) {
+                        fail("$label, sample $count: state ${aided.headingAidingState}")
+                    }
+                    if (aided.isStationary) {
+                        stationary++
+                    }
+                    count++
+                }
+                // guards against a vacuous test: the stream was processed, zero updates were
+                // applied during most of it and no external measurement reached either filter
+                assertTrue("$label: $count samples", count > rate)
+                assertTrue("$label: $stationary stationary of $count", 2 * stationary > count)
+                assertTrue("$label: the filter is off", aided.isFilterEnabled)
+                assertEquals("$label: fixes without aiding", 0L, without.externalProcessedCount)
+                assertEquals("$label: fixes with aiding", 0L, aided.externalProcessedCount)
+                assertEquals("$label: filter faults", 0, aided.filterFaultCount)
+            }
+        }
+    }
+
     @Test
     fun driftTable_printsEveryCombination() {
         var lines = 0
@@ -496,6 +571,133 @@ class PoseDriftScenariosTest {
         return DriftRun(
             count, finalError, maxError, settleChange, stationary.toDouble() / maxOf(count, 1)
         )
+    }
+
+    /**
+     * Everything a [LocalPoseProcessor] publishes about its pose and its filter after a sample,
+     * as one array of numbers, so that two processors can be compared value by value.
+     */
+    private class PoseSnapshot {
+        /** Values read by [read], in the order of [NAMES]. */
+        val values = DoubleArray(SIZE)
+
+        private val triple = DoubleArray(COMPONENTS)
+
+        private val positionCovariance = PositionCovariance()
+
+        private val attitudeCovariance = AttitudeCovariance()
+
+        /**
+         * Reads the outputs of a processor that has its filter enabled.
+         *
+         * @param processor processor to read.
+         */
+        fun read(processor: LocalPoseProcessor) {
+            var offset = 0
+            processor.getNedDisplacement(triple)
+            offset = put(triple, offset)
+            processor.getVelocity(triple)
+            offset = put(triple, offset)
+            val rotation = processor.poseTransformation.rotation.toQuaternion()
+            values[offset++] = rotation.a
+            values[offset++] = rotation.b
+            values[offset++] = rotation.c
+            values[offset++] = rotation.d
+            offset = put(processor.poseTransformation.translation, offset)
+
+            check(processor.getPositionCovariance(positionCovariance, PositionFrame.LOCAL_NED))
+            offset = put(positionCovariance.covariance, offset)
+            // the attitude block of the filter, heading variance included, and the NED attitude
+            check(processor.getFilterAttitudeCovariance(attitudeCovariance))
+            offset = put(attitudeCovariance.covariance, offset)
+            values[offset++] = attitudeCovariance.attitude.a
+            values[offset++] = attitudeCovariance.attitude.b
+            values[offset++] = attitudeCovariance.attitude.c
+            values[offset++] = attitudeCovariance.attitude.d
+            check(processor.getVelocityStandardDeviations(triple))
+            offset = put(triple, offset)
+            processor.getAccelerometerBias(triple)
+            offset = put(triple, offset)
+            processor.getGyroscopeBias(triple)
+            offset = put(triple, offset)
+
+            values[offset++] = processor.getMapHeading()
+            values[offset++] = processor.headingCorrectionRad
+            values[offset++] = processor.positionStandardDeviation
+            values[offset++] = processor.velocityStandardDeviation
+            values[offset++] = processor.mapYawStandardDeviation
+            values[offset++] = if (processor.isStationary) 1.0 else 0.0
+            values[offset++] = processor.stationarityConfidence
+            values[offset++] = processor.filterFaultCount.toDouble()
+            check(offset == SIZE) { "read $offset values instead of $SIZE" }
+        }
+
+        /**
+         * Compares with another snapshot without tolerance (`NaN` equals `NaN`).
+         *
+         * @param other snapshot to compare with.
+         * @return index of the first value that differs, or -1 when all are equal.
+         */
+        fun firstDifference(other: PoseSnapshot): Int {
+            for (i in 0 until SIZE) {
+                val a = values[i]
+                val b = other.values[i]
+                if (a != b && !(a.isNaN() && b.isNaN())) {
+                    return i
+                }
+            }
+            return -1
+        }
+
+        private fun put(source: DoubleArray, offset: Int): Int {
+            source.copyInto(values, offset)
+            return offset + source.size
+        }
+
+        companion object {
+            const val COMPONENTS = 3
+
+            /** Name and number of values of every block, in the order [read] writes them. */
+            val NAMES = listOf(
+                "NED displacement" to 3,
+                "velocity" to 3,
+                "pose rotation" to 4,
+                "pose translation" to 3,
+                "position covariance" to 9,
+                "attitude covariance" to 9,
+                "NED attitude" to 4,
+                "velocity standard deviation" to 3,
+                "accelerometer bias" to 3,
+                "gyroscope bias" to 3,
+                "map heading" to 1,
+                "heading correction" to 1,
+                "position standard deviation" to 1,
+                "velocity standard deviation (norm)" to 1,
+                "map yaw standard deviation" to 1,
+                "stationary" to 1,
+                "stationarity confidence" to 1,
+                "filter fault count" to 1
+            )
+
+            val SIZE = NAMES.sumOf { it.second }
+
+            /**
+             * Name of the value at an index of [values], for the failure message.
+             *
+             * @param index index of the value.
+             * @return name of its block and position within it.
+             */
+            fun name(index: Int): String {
+                var start = 0
+                for ((name, size) in NAMES) {
+                    if (index < start + size) {
+                        return "$name[${index - start}]"
+                    }
+                    start += size
+                }
+                return "value $index"
+            }
+        }
     }
 
     /**

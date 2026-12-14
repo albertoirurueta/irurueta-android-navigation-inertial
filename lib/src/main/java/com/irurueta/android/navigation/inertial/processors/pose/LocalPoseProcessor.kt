@@ -27,9 +27,16 @@ import com.irurueta.android.navigation.inertial.processors.distance.DistanceMath
 import com.irurueta.android.navigation.inertial.processors.distance.DistanceSettings
 import com.irurueta.android.navigation.inertial.processors.external.ExternalMeasurementPipeline
 import com.irurueta.android.navigation.inertial.processors.external.ExternalMeasurementSettings
+import com.irurueta.android.navigation.inertial.processors.external.ExternalHistoricState
+import com.irurueta.android.navigation.inertial.processors.external.ExternalMeasurement
 import com.irurueta.android.navigation.inertial.processors.external.ExternalMeasurementUpdater
+import com.irurueta.android.navigation.inertial.processors.external.HeadingAidingSettings
+import com.irurueta.android.navigation.inertial.processors.external.HeadingAidingState
 import com.irurueta.android.navigation.inertial.processors.external.MapAlignment
 import com.irurueta.android.navigation.inertial.processors.external.MapFrame
+import com.irurueta.android.navigation.inertial.processors.external.MapGeoReference
+import com.irurueta.android.navigation.inertial.processors.external.MapYawFit
+import com.irurueta.android.navigation.inertial.processors.external.MapYawInitializer
 import com.irurueta.android.navigation.inertial.processors.external.NominalStateSource
 import com.irurueta.android.navigation.inertial.processors.external.OnExternalMeasurementProcessedListener
 import com.irurueta.android.navigation.inertial.processors.external.PositionCovarianceSource
@@ -60,6 +67,8 @@ import com.irurueta.navigation.inertial.estimators.NEDGravityEstimator
 import com.irurueta.navigation.inertial.estimators.RadiiOfCurvatureEstimator
 import kotlin.math.atan2
 import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
@@ -189,6 +198,117 @@ import kotlin.math.sqrt
  * filter, Android rotation vector) the tilt does not drift, and the estimate stays near zero on
  * the observable axes.
  *
+ * ## Heading aiding
+ *
+ * Everything in this section only happens when [headingAidingSettings] is given, which needs
+ * the filtered mode and [externalSettings]. Without it nothing below runs and the results are
+ * bit-identical to those of a processor built without the argument.
+ *
+ * **Frame chain.**
+ *
+ * ```
+ * body ──q_inj──► frame of the attitude source ──q_c──► local NED of the start ──MapAlignment──► map
+ * ```
+ *
+ * `q_inj` is the injected attitude, which is never changed. `q_c` is the accumulated correction
+ * of *Attitude correction*: its tilt part comes from the zero updates and its part about the
+ * down axis ([headingCorrectionRad]) only from position fixes. [mapAlignment] (a translation and
+ * a yaw, see [MapFrame]) is written **once**, by the coarse initialisation, and then stays
+ * fixed. A constant error of its yaw and a constant heading error of the injected attitude
+ * rotate the estimated track in the same way, so they are one quantity for the filter: after
+ * the alignment its heading state ([PoseErrorStateKalmanFilter.HEADING_INDEX]) holds the
+ * remaining error of the alignment plus the heading drift of the attitude source, and its
+ * corrections go to `q_c`.
+ *
+ * **States** ([headingAidingState], see [HeadingAidingState]). The position fixes accepted by
+ * the pipeline of external measurements ([enqueue]) are first offered to
+ * [externalMeasurementUpdater]; those it does not apply go to a built-in updater. Ranges are
+ * ignored by it.
+ *
+ * - `UNALIGNED`: each fix is stored with the horizontal position the processor had at its time
+ *   and with the weight `1/σ²`, `σ²` the mean of its two horizontal variances. A closed-form
+ *   weighted rigid fit over the stored points ([HeadingAidingSettings], coarse initialisation)
+ *   gives the alignment for any initial yaw. It is accepted when the distance walked over the
+ *   stored points is at least [HeadingAidingSettings.initDistanceMeters] **and** its predicted
+ *   yaw standard deviation `σ_yaw` is at most
+ *   [HeadingAidingSettings.maxInitialYawStandardDeviationRad]. Then [mapAlignment] is written
+ *   (x, y and yaw; the height too when the fix is 3D), and its remaining error is added to the
+ *   covariance ([PoseErrorStateKalmanFilter.addAlignmentUncertainty]): `σ_yaw` on the heading,
+ *   fully correlated with the horizontal position and velocity through the lever arm from the
+ *   centroid of the fit to the current position, plus the variance of the translation. No fix
+ *   changes the nominal state in this state.
+ * - `ALIGNED`: each fix is a position update of the filter
+ *   ([PoseErrorStateKalmanFilter.updatePosition]) with the innovation of the pipeline (fix minus
+ *   the position at the time of the fix, 2 or 3 components), the covariance of the fix rotated
+ *   to NED and **the heading gain active**; the errors are fed back as in *Drift bounding*, so
+ *   `q_c` turns about the down axis by `−δψ_d`. The heading is observable only while the device
+ *   moves: a heading error shows as a position error proportional to the distance walked.
+ * - `LOST`: no fix was applied for [HeadingAidingSettings.aidingTimeoutSeconds]. Fixes still
+ *   update position and velocity, but the first one is applied with the heading gain zeroed,
+ *   after which the state is `ALIGNED` again. Meanwhile the heading is a consider state and its
+ *   variance grows with the propagation.
+ *
+ * With [HeadingAidingSettings.alignmentKnown] the state starts as `ALIGNED` with the
+ * [mapAlignment] the caller set, and its uncertainty
+ * ([HeadingAidingSettings.knownYawStandardDeviationRad],
+ * [HeadingAidingSettings.knownPositionStandardDeviationMeters]) is added to the covariance at
+ * the first sample. With [HeadingAidingSettings.useMagneticHeading] and a [mapFrame] that has a
+ * geo-reference, the yaw is the one of the true north (`MapGeoReference.trueNorthYawRad`) with
+ * [HeadingAidingSettings.magneticHeadingStandardDeviationRad] and the translation is the
+ * one that puts the position at the time of the first fix on that fix (`a = fix − R p̂`, standard
+ * deviation that of the fix); without a geo-reference the coarse initialisation is used.
+ * `alignmentKnown` takes precedence over `useMagneticHeading`.
+ *
+ * **Absolute frames.** When [mapFrame] has a geo-reference and the state is `ALIGNED` or `LOST`
+ * ([isGeoReferenced]), [getNedFrame] and [getEcefFrame] are obtained from the position in the map
+ * and the geo-reference, with the heading referred to true north through the alignment. They
+ * then need neither an initial location nor an attitude source with a north reference; see
+ * [getEcefFrame].
+ *
+ * **Zero updates never apply a heading gain.** They keep the zeroed heading gain in every state.
+ * At rest [headingCorrectionRad] is still not bit-exactly constant: tilt corrections about
+ * different axes do not commute and leave a twist of second order, bounded by the product of
+ * the accumulated tilt and the tilt applied (at most 2.45e-4 rad, 0.014°, in a 5 s stop of the
+ * simulated walk). With [HeadingAidingSettings.estimateHeadingDrift] a zero update can also turn
+ * the heading through the vertical gyroscope-bias state (1.3° in that stop).
+ *
+ * **Gyroscope bias about the vertical.** With the heading observable, the component of `b_g`
+ * about the down axis is the heading drift rate of the injected attitude. It is removed from
+ * `q_c` (the down component of `−C_b^n b_g dt`) only with
+ * [HeadingAidingSettings.estimateHeadingDrift] and only while `ALIGNED`; otherwise the drift
+ * about the down axis is left in, as without heading aiding. What it stands for depends on the
+ * attitude source:
+ *
+ * - plain integration of the gyroscope: the gyroscope bias about the vertical;
+ * - a fused attitude without magnetometer (complementary or Kalman filter without it, Android
+ *   game rotation vector): its heading is still the integral of the gyroscope, so it is the
+ *   part of that bias the source does not remove itself;
+ * - a fused attitude with magnetometer (Android rotation vector): the heading does not drift
+ *   steadily, the state stays near zero and what it picks up is the slow change of the magnetic
+ *   disturbance along the path, which is not a bias.
+ *
+ * **Limits.** The filter is linear in the heading error, so the alignment handed to it must be
+ * within a few tens of degrees (see [PoseErrorStateKalmanFilter]). The published pose keeps the
+ * start heading of the first sample, so a heading correction rotates the published attitude by
+ * the same small angle, and it reaches [poseTransformation] with the next sample. A filter
+ * fault ([filterFaultCount]) restores the initial covariance, which no longer carries the
+ * uncertainty of the alignment. A position clone of the distance estimation marked before the
+ * alignment does not see it. The position update has no gating: a wrong fix is applied as it is.
+ * The geo-referenced frames are right only for a map whose x axis is along true north (open
+ * defect of [MapGeoReference.trueNorthYawRad]).
+ *
+ * **Measured, in simulation only** (`HeadingAidingScenariosTest`: a simulated walk of 60 s,
+ * consumer-grade sensor errors, position fixes of 4 m per axis every 3 s, 50 to 500 Hz, any
+ * start yaw). The information bound of the yaw is 9.77° at 30 s and 7.50° at 60 s. With the
+ * true attitude the alignment is taken at 12.5 s with an error of 24.2° rms, and the yaw error
+ * is 19.4 to 19.8° rms at 30 s and 15.5 to 15.9° at 60 s, covered by
+ * [mapYawStandardDeviation]; one run reaches 48.6°. With the Kalman attitude it is 27.5 to 36.0°
+ * and 19.5 to 28.1°, biased and not covered; with the complementary attitude the yaw does not
+ * converge. "Within 5° after 30 s" (issue #58) is not met. The error does not grow with a
+ * heading drift of the source of up to 10 °/min. The initialisation is above 45° in 3 of 40
+ * runs, and a bank of 12 yaw hypotheses, evaluated in test code, does not improve it. Every
+ * default is an unvalidated order of magnitude, and nothing has been measured on a device.
+ *
  * ## Sensor calibration
  *
  * When [measurementCorrector] is set, the accelerometer is corrected with it instead of with the
@@ -225,11 +345,12 @@ import kotlin.math.sqrt
  *   wobbles more than the detector tolerates (about 0.2° at 5 Hz with the default settings) is
  *   never detected as stationary, and its position then drifts as in the pure mechanisation.
  * - **Observability.** Heading error and the gyroscope bias about the vertical are not
- *   observable from zero-velocity updates at rest (Groves §15.3.2). The filter therefore never
- *   corrects the heading and the processor does not remove the estimated drift about the down
- *   axis: the heading of the pose is the heading of the injected attitude, a heading drift of
- *   the attitude source is not corrected and the component of [getGyroscopeBias] about the
- *   vertical is not meaningful.
+ *   observable from zero-velocity updates at rest (Groves §15.3.2). Without heading aiding the
+ *   filter therefore never corrects the heading and the processor does not remove the estimated
+ *   drift about the down axis: the heading of the pose is the heading of the injected attitude,
+ *   a heading drift of the attitude source is not corrected and the component of
+ *   [getGyroscopeBias] about the vertical is not meaningful. With heading aiding (see *Heading
+ *   aiding*) position fixes correct the heading while the device moves.
  *   With a constant attitude a horizontal accelerometer bias cannot be told apart from a tilt
  *   error: the filter corrects their sum, which is what drives the position, and splits it
  *   between both according to their variances.
@@ -284,6 +405,12 @@ import kotlin.math.sqrt
  * that do not come from the sensors (position fixes and ranges in a map frame, see [enqueue],
  * [mapFrame], [mapAlignment] and [processPendingMeasurements]), or `null` (the default) for none,
  * which adds a single null check per sample.
+ * @property headingAidingSettings settings of the heading aiding (see *Heading aiding* in the
+ * class documentation): the estimation of [mapAlignment] from position fixes and the correction
+ * of the heading with them, or `null` (the default) for none, which leaves every result
+ * bit-identical. It needs [externalSettings] and [filterSettings].
+ * @throws IllegalArgumentException if [headingAidingSettings] is given and [externalSettings] or
+ * [filterSettings] is `null`.
  * @see "Pose mechanisation" page (pose-mechanisation.adoc) of the documentation site.
  * @see "Pose error-state Kalman filter" page (pose-error-state-filter.adoc) of the documentation
  * site.
@@ -297,7 +424,8 @@ class LocalPoseProcessor(
     val filterSettings: PoseFilterSettings? = null,
     stationarityDetectorSettings: StationarityDetectorSettings = StationarityDetectorSettings(),
     val distanceSettings: DistanceSettings? = null,
-    val externalSettings: ExternalMeasurementSettings? = null
+    val externalSettings: ExternalMeasurementSettings? = null,
+    val headingAidingSettings: HeadingAidingSettings? = null
 ) {
     /**
      * Corrector of the systematic errors of the accelerometer and the gyroscope, or `null` (the
@@ -318,12 +446,41 @@ class LocalPoseProcessor(
     /**
      * Pose of the start frame of this processor in the map (see [MapAlignment]); identity by
      * default. Not thread safe: change it from the thread that processes the samples.
+     *
+     * Without heading aiding it is only an input. With [headingAidingSettings] it is also an
+     * output: the coarse initialisation (or the first fix, with
+     * [HeadingAidingSettings.useMagneticHeading]) writes x, y and yaw, and the height when the
+     * fix is 3D, **into the instance held here**, once, when [headingAidingState] becomes
+     * [HeadingAidingState.ALIGNED]; later heading corrections do not change it (they go to
+     * [headingCorrectionRad]). The values it had before are kept and [reset] puts them back,
+     * because the start frame changes with a reset.
+     *
+     * Assign this property to give a new alignment: the assigned instance becomes the alignment
+     * of the caller, the one [reset] keeps, and while the state is
+     * [HeadingAidingState.UNALIGNED] the coarse initialisation starts again without the fixes
+     * stored so far. A change made directly to the fields of the instance is not noticed: it
+     * does not restart the initialisation, and it is lost at [reset] when the alignment had been
+     * estimated. An alignment that is known beforehand is only trusted with
+     * [HeadingAidingSettings.alignmentKnown]; otherwise it is replaced by the estimated one.
      */
     var mapAlignment: MapAlignment = MapAlignment()
+        set(value) {
+            field = value
+            headingAiding?.let {
+                it.alignmentEstimated = false
+                if (headingAidingState == HeadingAidingState.UNALIGNED) {
+                    it.initializer.clear()
+                }
+            }
+        }
 
     /**
      * Updater offered every accepted external measurement with its aligned innovation, or `null`
      * (the default) for none. Called on the thread that processes the samples.
+     *
+     * With [headingAidingSettings] it is still offered every measurement first; a position fix
+     * for which it is `null` or returns `false` is then handled by the built-in updater of the
+     * heading aiding (see the class documentation), and one for which it returns `true` is not.
      */
     var externalMeasurementUpdater: ExternalMeasurementUpdater? = null
 
@@ -463,6 +620,68 @@ class LocalPoseProcessor(
      */
     val velocityStandardDeviation: Double
         get() = blockStandardDeviation(PoseErrorStateKalmanFilter.VELOCITY_INDEX)
+
+    /**
+     * State of the heading aiding (see *Heading aiding* in the class documentation). Always
+     * [HeadingAidingState.UNALIGNED] without [headingAidingSettings]. With
+     * [HeadingAidingSettings.alignmentKnown] it is [HeadingAidingState.ALIGNED] from
+     * construction and after [reset].
+     */
+    var headingAidingState: HeadingAidingState = HeadingAidingState.UNALIGNED
+        private set
+
+    /**
+     * Standard deviation of the yaw of the map alignment, in radians: `sqrt(P[ψ_d, ψ_d])`, the
+     * heading state of the filter, which once aligned holds the remaining error of
+     * [MapAlignment.yawRad] together with the heading error of the injected attitude (they are
+     * one quantity, see the class documentation). It is therefore the standard deviation of
+     * [getMapHeading] as the filter estimates it, as good as its tuning. `NaN` while
+     * [headingAidingState] is [HeadingAidingState.UNALIGNED], which includes a processor without
+     * heading aiding. With [HeadingAidingSettings.alignmentKnown] the uncertainty of the known
+     * alignment is only included from the first sample on.
+     */
+    val mapYawStandardDeviation: Double
+        get() {
+            val filter = driftFilter?.filter
+            if (filter == null || headingAidingState == HeadingAidingState.UNALIGNED) {
+                return Double.NaN
+            }
+            val heading = PoseErrorStateKalmanFilter.HEADING_INDEX
+            // rounding can leave a tiny negative variance on a state known exactly
+            return sqrt(filter.getCovarianceAt(heading, heading).coerceAtLeast(0.0))
+        }
+
+    /**
+     * Accumulated heading correction, in radians: the twist about the down axis of the
+     * accumulated attitude correction `q_c` (see *Attitude correction* in the class
+     * documentation), positive clockwise seen from above, within `(-π, π]`. It is what has been
+     * added to the heading of the injected attitude. A diagnostic: it is zero in the pure
+     * mechanisation, a zero update applies no rotation about the down axis in any state (two
+     * tilt corrections about different axes do not commute, which leaves a twist of second
+     * order, the product of both angles, and nothing else), and it changes with position fixes
+     * while [headingAidingState] is [HeadingAidingState.ALIGNED] and, with
+     * [HeadingAidingSettings.estimateHeadingDrift], with the removal of the estimated heading
+     * drift.
+     */
+    val headingCorrectionRad: Double
+        get() {
+            val a = attitudeCorrection.a
+            val d = attitudeCorrection.d
+            return atan2(2.0 * a * d, a * a - d * d)
+        }
+
+    /**
+     * Whether [getNedFrame] and [getEcefFrame] are obtained from the geo-reference of the map
+     * instead of [initialLocation]: `true` when [mapFrame] has a [MapFrame.geoReference] and
+     * [headingAidingState] is [HeadingAidingState.ALIGNED] or [HeadingAidingState.LOST], that is,
+     * when the pose of the start frame in a map whose place on Earth is known has been estimated
+     * or given. Both frames are then valid without an initial location and without a north
+     * reference in the injected attitude (an attitude source without magnetometer). Always
+     * `false` without [headingAidingSettings].
+     */
+    val isGeoReferenced: Boolean
+        get() = mapFrame.geoReference != null &&
+                headingAidingState != HeadingAidingState.UNALIGNED
 
     /**
      * Rotation instance held by [poseTransformation].
@@ -871,6 +1090,41 @@ class LocalPoseProcessor(
      */
     private var segmentFaultCount = 0
 
+    /**
+     * What the heading aiding adds, or `null` without [headingAidingSettings].
+     */
+    private val headingAiding: HeadingAiding? = headingAidingSettings?.let {
+        require(externalSettings != null && filterSettings != null) {
+            "headingAidingSettings needs externalSettings and filterSettings"
+        }
+        HeadingAiding(it)
+    }
+
+    /**
+     * What [getEcefFrame] needs of the geo-reference of [mapFrame], created the first time a
+     * geo-referenced frame is requested and evaluated again only when [mapFrame] changes.
+     */
+    private var geoReferencedOrigin: GeoReferencedOrigin? = null
+
+    /**
+     * Updater given to the pipeline of external measurements with heading aiding, or `null`
+     * without it: it offers the measurement to [externalMeasurementUpdater] and, when that one
+     * does not apply it, to the built-in updater ([applyHeadingAiding]).
+     */
+    private val headingUpdater: ExternalMeasurementUpdater? = headingAiding?.let { aiding ->
+        ExternalMeasurementUpdater { innovation, measurement, state, transform ->
+            externalMeasurementUpdater?.update(innovation, measurement, state, transform) == true ||
+                    applyHeadingAiding(aiding, innovation, measurement, state)
+        }
+    }
+
+    /**
+     * Time of the last position fix applied by the built-in updater (or of the alignment, or of
+     * the first sample), in nanoseconds. The aiding is lost
+     * [HeadingAidingSettings.aidingTimeoutSeconds] after it.
+     */
+    private var lastAcceptedFixNs = 0L
+
     init {
         poseTransformation.rotation = poseRotation
 
@@ -1079,6 +1333,14 @@ class LocalPoseProcessor(
      * [MapFrame.localNedToMapHeading]. It is the pose heading plus the start heading, expressed
      * in the map.
      *
+     * The attitude is the corrected one, `q_c ⊗ q_inj`: with heading aiding it includes
+     * [headingCorrectionRad], so a position fix applied while [headingAidingState] is
+     * [HeadingAidingState.ALIGNED] changes this heading at once, and its standard deviation is
+     * [mapYawStandardDeviation]. It is only meaningful with a [mapAlignment] that is known: set
+     * by the caller, or estimated once the state is not [HeadingAidingState.UNALIGNED]. Without
+     * heading aiding it is the heading of the injected attitude through the alignment given by
+     * the caller.
+     *
      * @return heading in the map frame in radians.
      */
     fun getMapHeading(): Double {
@@ -1127,7 +1389,8 @@ class LocalPoseProcessor(
             mapFrame,
             mapAlignment,
             if (driftFilter != null) externalCovarianceSource else null,
-            externalMeasurementUpdater,
+            // with heading aiding the built-in updater runs after the one of the caller
+            headingUpdater ?: externalMeasurementUpdater,
             externalMeasurementListener,
             externalStateSource
         )
@@ -1138,10 +1401,14 @@ class LocalPoseProcessor(
      * body-to-NED attitude. The covariance is a full small rotation in rad², resolved in the NED
      * frame ([AttitudeErrorFrame.NED]).
      *
-     * This is a diagnostic, not a calibrated figure of the published attitude: the heading
-     * element is a consider state that the filter never corrects (heading is not observable from
-     * zero-velocity updates), so it only grows with the process noise, while the tilt elements
-     * shrink with zero-velocity updates. Nothing is allocated.
+     * This is a diagnostic, not a calibrated figure of the published attitude. Without heading
+     * aiding the heading element is a consider state that the filter never corrects (heading is
+     * not observable from zero-velocity updates), so it only grows with the process noise, while
+     * the tilt elements shrink with zero-velocity updates. With heading aiding the heading
+     * element (the square of [mapYawStandardDeviation]) also holds the remaining error of the yaw
+     * of [mapAlignment]: it jumps up when the alignment is written, shrinks with the position
+     * fixes applied while [headingAidingState] is [HeadingAidingState.ALIGNED] and the device
+     * moves, and grows again while it is [HeadingAidingState.LOST]. Nothing is allocated.
      *
      * @param result instance where the attitude and its covariance will be stored. It is left
      * untouched when this method returns `false`.
@@ -1196,7 +1463,16 @@ class LocalPoseProcessor(
      * the drift rate of the injected attitude (see the class documentation): the gyroscope bias
      * when that attitude is the plain integration of the gyroscope, about zero on the observable
      * axes for a fused attitude. The component about the vertical is not observable from
-     * zero-velocity updates, so it is not meaningful.
+     * zero-velocity updates, so without heading aiding it is not meaningful.
+     *
+     * With heading aiding, and only after position fixes have been applied while the device
+     * moved, the component about the vertical is the heading drift rate of the injected attitude:
+     * the vertical gyroscope bias for a plain integration of the gyroscope, the part of it the
+     * source does not remove for a fused attitude without magnetometer, and about zero (it then
+     * follows the change of the magnetic disturbance, not a bias) for a fused attitude with
+     * magnetometer. It is removed from the attitude only with
+     * [HeadingAidingSettings.estimateHeadingDrift] and while [headingAidingState] is
+     * [HeadingAidingState.ALIGNED]; otherwise it is an estimate that is not applied.
      *
      * The bias is resolved in the body frame with NED-style axes; in Android device axes it is
      * `(y, x, −z)` of the stored values. It is zero in the pure mechanisation and after [reset].
@@ -1217,11 +1493,15 @@ class LocalPoseProcessor(
      * so its axes are the North, East and Down directions at the current position.
      *
      * Before any sample is processed the frame is at [initialLocation] with [initialVelocity]
-     * and an identity attitude.
+     * and an identity attitude. While [isGeoReferenced] holds the frame comes from the
+     * geo-reference of the map instead (see [getEcefFrame]): the position is that of the device
+     * in the map and the heading is referred to true north, whatever the injected attitude
+     * takes as north.
      *
      * @param result instance where the frame will be stored. It is left untouched when this
      * method returns `false`.
-     * @return `true` if the frame was computed, `false` when there is no initial location.
+     * @return `true` if the frame was computed, `false` when there is no initial location and
+     * [isGeoReferenced] is `false`.
      */
     fun getNedFrame(result: NEDFrame): Boolean {
         if (!getEcefFrame(ecefFrame)) {
@@ -1235,8 +1515,9 @@ class LocalPoseProcessor(
     /**
      * Gets the absolute position, velocity and attitude of the device as an ECEF frame.
      *
-     * The local state is mapped with the navigation-to-ECEF rotation `C_n^e` evaluated at the
-     * start position (Groves eq. 2.150):
+     * **From the initial location** (the default). The local state is mapped with the
+     * navigation-to-ECEF rotation `C_n^e` evaluated at the start position (Groves eq. 2.150),
+     * which assumes that the north of the injected attitude is the geodetic north:
      *
      * ```
      * p_ecef = p0_ecef + C_n^e d
@@ -1247,11 +1528,45 @@ class LocalPoseProcessor(
      * Before any sample is processed the frame is at [initialLocation] with [initialVelocity]
      * and an identity body-to-navigation attitude.
      *
+     * **From the geo-reference of the map**, while [isGeoReferenced] holds ([mapFrame] has a
+     * [MapFrame.geoReference] and [headingAidingState] is [HeadingAidingState.ALIGNED] or
+     * [HeadingAidingState.LOST]); it takes precedence over the initial location, which is not
+     * needed. The local state is first expressed in the true-north NED frame `t` whose origin is
+     * the map origin at floor level (latitude and longitude of the geo-reference, height
+     * `MapGeoReference.heightMeters + MapFrame.floorHeightMeters`):
+     *
+     * ```
+     * (x, y, h)  = localNedToMap(d)              with mapAlignment (yaw α)
+     * d_t        = mapToLocalNed(x, y, h)        with MapGeoReference.trueNorthAlignment (yaw α_T)
+     * v_t        = R_z(θ) v ,  C_b^t = R_z(θ) C_b^n ,  θ = α_T − α
+     * p_ecef = p_origin_ecef + C_t^e d_t ,  v_ecef = C_t^e v_t ,  C_b^e = C_t^e C_b^t
+     * ```
+     *
+     * `α` is [MapAlignment.yawRad] of [mapAlignment], `α_T` is
+     * [MapGeoReference.trueNorthYawRad] and `C_t^e` is `C_n^e` at the map origin. `R_z(θ)` is a
+     * rotation about the down axis, positive clockwise seen from above: the local north of the
+     * filter is `α − α_T` counter-clockwise from true north, so **the true-north heading is the
+     * heading in the local frame minus `mapAlignment.yawRad − geoReference.trueNorthYawRad`**,
+     * and the horizontal components turn as `n_t = n cos θ − e sin θ`,
+     * `e_t = n sin θ + e cos θ`. The down axis is shared. Like the first form it uses one
+     * tangent plane, here at the map origin, which is exact to first order in the size of the
+     * map over the radius of the Earth.
+     *
+     * The frame is as good as the alignment: its heading error is that of [getMapHeading]
+     * ([mapYawStandardDeviation]). The values change at once when the alignment becomes
+     * available, because the two forms do not refer to the same origin nor the same north.
+     *
      * @param result instance where the frame will be stored. It is left untouched when this
      * method returns `false`.
-     * @return `true` if the frame was computed, `false` when there is no initial location.
+     * @return `true` if the frame was computed, `false` when there is no initial location and
+     * [isGeoReferenced] is `false`.
      */
     fun getEcefFrame(result: ECEFFrame): Boolean {
+        val geoReference = mapFrame.geoReference
+        if (geoReference != null && headingAidingState != HeadingAidingState.UNALIGNED) {
+            getGeoReferencedEcefFrame(geoReference, result)
+            return true
+        }
         if (initialLocation == null) {
             return false
         }
@@ -1537,6 +1852,12 @@ class LocalPoseProcessor(
      * In the filtered mode it also restores the initial covariance of the filter, empties the
      * window of the stationarity detector and discards the bias estimates and the accumulated
      * attitude correction.
+     *
+     * With heading aiding it also discards the fixes stored for the coarse initialisation and
+     * returns [headingAidingState] to its initial value ([HeadingAidingState.UNALIGNED], or
+     * [HeadingAidingState.ALIGNED] with [HeadingAidingSettings.alignmentKnown]). The start frame
+     * changes with a reset, so an estimated [mapAlignment] is no longer valid: the values the
+     * caller had set (the identity when none) are put back into it.
      */
     fun reset() {
         initialized = false
@@ -1562,6 +1883,7 @@ class LocalPoseProcessor(
             it.filter.reset()
             it.detector.reset()
         }
+        resetHeadingAiding()
         cosHeading = 1.0
         sinHeading = 0.0
         clearDistance()
@@ -1590,6 +1912,10 @@ class LocalPoseProcessor(
      * processor was built without [externalSettings]. It must be called before this processor
      * receives samples and while the other one receives none.
      *
+     * The heading aiding of this processor starts again as after [reset] (stored fixes, state
+     * and times): nothing of the alignment estimated by the other processor is taken, because
+     * the start frame of this one is new.
+     *
      * @param other processor being replaced.
      */
     internal fun adoptExternalMeasurements(other: LocalPoseProcessor) {
@@ -1599,6 +1925,7 @@ class LocalPoseProcessor(
         val pipeline = other.externalPipeline ?: return
         pipeline.restartHistory()
         externalPipeline = pipeline
+        resetHeadingAiding()
     }
 
     /**
@@ -1630,6 +1957,14 @@ class LocalPoseProcessor(
 
         if (!readSample(attitude, accelerometerMeasurement)) {
             return false
+        }
+
+        val aiding = headingAiding
+        if (aiding != null && headingAidingState == HeadingAidingState.ALIGNED &&
+            timestamp - lastAcceptedFixNs > aiding.timeoutNs
+        ) {
+            // no fix for too long: heading is a consider state again until the next one
+            headingAidingState = HeadingAidingState.LOST
         }
 
         val drift = driftFilter
@@ -1747,6 +2082,8 @@ class LocalPoseProcessor(
         previousTimestamp = timestamp
         timeIntervalSeconds = 0.0
         initialized = true
+
+        headingAiding?.let { startHeadingAiding(it, timestamp) }
 
         driftFilter?.let {
             detectStationarity(
@@ -1877,6 +2214,11 @@ class LocalPoseProcessor(
      * Removes from the accumulated attitude correction the drift of the injected attitude over
      * one interval, `q_c ← q(−C_b^n b_g dt) ⊗ q_c`, using `C_b^n` of the previous sample.
      *
+     * The component about the down axis (the heading drift) is only removed with
+     * [HeadingAidingSettings.estimateHeadingDrift] and while [headingAidingState] is
+     * [HeadingAidingState.ALIGNED], which is when position fixes make it observable; otherwise
+     * it is left in.
+     *
      * @param dt time elapsed since the previous sample, in seconds.
      */
     private fun removeAttitudeDrift(dt: Double) {
@@ -1888,11 +2230,19 @@ class LocalPoseProcessor(
         }
 
         val m = bodyToNav
+        val aiding = headingAiding
+        val down = if (aiding != null && aiding.settings.estimateHeadingDrift &&
+            headingAidingState == HeadingAidingState.ALIGNED
+        ) {
+            -(m[6] * bx + m[7] * by + m[8] * bz) * dt
+        } else {
+            // heading is not observable: the drift about the down axis is left in
+            0.0
+        }
         rotateAttitudeCorrection(
             -(m[0] * bx + m[1] * by + m[2] * bz) * dt,
             -(m[3] * bx + m[4] * by + m[5] * bz) * dt,
-            // heading is never corrected: the drift about the down axis is left in
-            0.0
+            down
         )
     }
 
@@ -2352,6 +2702,278 @@ class LocalPoseProcessor(
     }
 
     /**
+     * Starts the heading aiding of a run at its first sample: the timeout of the aiding counts
+     * from it and, with [HeadingAidingSettings.alignmentKnown], the uncertainty of the alignment
+     * given by the caller is added to the covariance of the filter, with no lever arm because
+     * the device is at the origin of the start frame.
+     *
+     * @param aiding heading aiding of this processor.
+     * @param timestamp time of the first sample, in nanoseconds.
+     */
+    private fun startHeadingAiding(aiding: HeadingAiding, timestamp: Long) {
+        lastAcceptedFixNs = timestamp
+        val settings = aiding.settings
+        if (settings.alignmentKnown) {
+            driftFilter?.filter?.addAlignmentUncertainty(
+                settings.knownYawStandardDeviationRad,
+                0.0,
+                0.0,
+                vn,
+                ve,
+                settings.knownPositionStandardDeviationMeters
+            )
+        }
+    }
+
+    /**
+     * Returns the heading aiding to the state it has before the first sample: no stored fixes,
+     * the initial state and, when [mapAlignment] had been estimated, the values the caller had
+     * set in it. Does nothing without heading aiding.
+     */
+    private fun resetHeadingAiding() {
+        val aiding = headingAiding ?: return
+        aiding.initializer.clear()
+        if (aiding.alignmentEstimated) {
+            mapAlignment.copyFrom(aiding.callerAlignment)
+            aiding.alignmentEstimated = false
+        }
+        headingAidingState = if (aiding.settings.alignmentKnown) {
+            HeadingAidingState.ALIGNED
+        } else {
+            HeadingAidingState.UNALIGNED
+        }
+        lastAcceptedFixNs = 0L
+    }
+
+    /**
+     * Built-in updater of the heading aiding: handles the position fixes the updater of the
+     * caller did not apply. While [HeadingAidingState.UNALIGNED] a fix only feeds the
+     * initialisation of the alignment; afterwards it is a position update of the filter.
+     *
+     * @param aiding heading aiding of this processor.
+     * @param innovation innovation of the pipeline in NED: the fix minus the position at its
+     * time.
+     * @param measurement measurement being processed.
+     * @param state state the processor had at the time of the measurement.
+     * @return `true` if the nominal state was corrected; `false` for a range, while not aligned
+     * or when the update was not applied.
+     */
+    private fun applyHeadingAiding(
+        aiding: HeadingAiding,
+        innovation: DoubleArray,
+        measurement: ExternalMeasurement,
+        state: ExternalHistoricState
+    ): Boolean {
+        val fix = measurement as? PositionFixMeasurement ?: return false
+        val filter = driftFilter?.filter ?: return false
+        if (headingAidingState == HeadingAidingState.UNALIGNED) {
+            initializeAlignment(aiding, filter, fix, state)
+            return false
+        }
+        return updatePositionWithFix(aiding, filter, fix, innovation)
+    }
+
+    /**
+     * Uses a position fix received while [HeadingAidingState.UNALIGNED] to find the alignment.
+     *
+     * With [HeadingAidingSettings.useMagneticHeading] and a geo-referenced [mapFrame] the yaw is
+     * that of the true north and the translation puts the position at the time of the fix on
+     * the fix. Otherwise the fix is stored and the rigid fit over the stored points is accepted
+     * when the walked distance and the predicted yaw standard deviation pass the thresholds of
+     * the settings. When an alignment results it is written into [mapAlignment], its
+     * uncertainty is added to the covariance with the lever arm from its pivot (the position at
+     * the fix, or the centroid of the fit) to the current position, and the state becomes
+     * [HeadingAidingState.ALIGNED]. The nominal state is not changed.
+     *
+     * @param aiding heading aiding of this processor.
+     * @param filter filter that receives the uncertainty of the alignment.
+     * @param fix position fix in the map frame.
+     * @param state state the processor had at the time of the fix.
+     */
+    private fun initializeAlignment(
+        aiding: HeadingAiding,
+        filter: PoseErrorStateKalmanFilter,
+        fix: PositionFixMeasurement,
+        state: ExternalHistoricState
+    ) {
+        val settings = aiding.settings
+        val north = state.position[0]
+        val east = state.position[1]
+        // one variance per fix: the fit takes the horizontal error as isotropic
+        val variance = 0.5 * (fix.covariance.getElementAt(0, 0) + fix.covariance.getElementAt(1, 1))
+        val weight = 1.0 / variance
+        if (!(weight.isFinite() && weight > 0.0 && north.isFinite() && east.isFinite())) {
+            return
+        }
+
+        val alignment = mapAlignment
+        val geoReference = mapFrame.geoReference
+        val yawStandardDeviation: Double
+        val translationStandardDeviation: Double
+        val pivotNorth: Double
+        val pivotEast: Double
+        if (settings.useMagneticHeading && geoReference != null) {
+            aiding.callerAlignment.copyFrom(alignment)
+            alignment.yawRad = geoReference.trueNorthYawRad
+            // a = fix − R p̂, with R the rotation of the alignment that now has the yaw
+            mapFrame.localNedToMapVector(north, east, 0.0, alignment, aiding.mapPoint)
+            alignment.x = fix.x - aiding.mapPoint[0]
+            alignment.y = fix.y - aiding.mapPoint[1]
+            yawStandardDeviation = settings.magneticHeadingStandardDeviationRad
+            translationStandardDeviation = sqrt(variance)
+            pivotNorth = north
+            pivotEast = east
+        } else {
+            val fit = aiding.fit
+            aiding.initializer.add(fix.timestampNs, fix.x, fix.y, weight, north, east)
+            if (!aiding.initializer.fit(mapFrame, fit) ||
+                fit.distanceMeters < settings.initDistanceMeters ||
+                fit.yawStandardDeviation > settings.maxInitialYawStandardDeviationRad
+            ) {
+                return
+            }
+            aiding.callerAlignment.copyFrom(alignment)
+            alignment.x = fit.x
+            alignment.y = fit.y
+            alignment.yawRad = fit.yawRad
+            yawStandardDeviation = fit.yawStandardDeviation
+            translationStandardDeviation = fit.translationStandardDeviation
+            pivotNorth = fit.centroidNorth
+            pivotEast = fit.centroidEast
+        }
+        if (!fix.is2D) {
+            // h = a_h − d: the height of the start above the floor
+            alignment.height = fix.height + state.position[2]
+        }
+        aiding.alignmentEstimated = true
+
+        filter.addAlignmentUncertainty(
+            yawStandardDeviation,
+            dn - pivotNorth,
+            de - pivotEast,
+            vn,
+            ve,
+            translationStandardDeviation
+        )
+        headingAidingState = HeadingAidingState.ALIGNED
+        lastAcceptedFixNs = fix.timestampNs
+    }
+
+    /**
+     * Applies a position fix as a position update of the filter and feeds its corrections back,
+     * with the heading gain only while [HeadingAidingState.ALIGNED]. The state is then
+     * [HeadingAidingState.ALIGNED]. The position held for the zero position-displacement update
+     * is moved by the same correction: the device has not moved, its estimated position has.
+     * The acceleration is recomputed so that the next integration step starts from the corrected
+     * attitude and biases.
+     *
+     * A covariance that is no longer positive definite is handled as in [applyZeroUpdates]: the
+     * covariance is restored, the fault is counted and the nominal state and the aiding state
+     * are kept.
+     *
+     * @param aiding heading aiding of this processor.
+     * @param filter filter to update.
+     * @param fix position fix in the map frame.
+     * @param innovation innovation of the pipeline in NED: 2 components for a 2D fix, 3
+     * otherwise.
+     * @return `true` if the update was applied.
+     */
+    private fun updatePositionWithFix(
+        aiding: HeadingAiding,
+        filter: PoseErrorStateKalmanFilter,
+        fix: PositionFixMeasurement,
+        innovation: DoubleArray
+    ): Boolean {
+        val size = if (fix.is2D) HORIZONTAL_COMPONENTS else COMPONENTS
+        for (i in 0 until size) {
+            if (!innovation[i].isFinite()) {
+                return false
+            }
+        }
+        mapFrame.rotateCovarianceMapToNed(fix.covariance, mapAlignment, aiding.fixCovariance)
+
+        try {
+            val errors = filter.updatePosition(
+                innovation,
+                size,
+                aiding.fixCovariance,
+                headingAidingState == HeadingAidingState.ALIGNED
+            )
+            feedBack(errors)
+            if (positionHeld) {
+                val position = PoseErrorStateKalmanFilter.POSITION_INDEX
+                for (i in 0 until COMPONENTS) {
+                    heldDisplacement[i] -= errors[position + i]
+                }
+            }
+        } catch (_: IllegalStateException) {
+            // same policy as the zero updates: start the covariance again, keep the nominal state
+            filter.reset()
+            filterFaultCount++
+            return false
+        }
+
+        computeAcceleration()
+        previousAn = an
+        previousAe = ae
+        previousAd = ad
+
+        headingAidingState = HeadingAidingState.ALIGNED
+        lastAcceptedFixNs = fix.timestampNs
+        return true
+    }
+
+    /**
+     * Implementation of [getEcefFrame] from the geo-reference of the map (see there for the
+     * equations). Does not allocate once the origin has been evaluated for [mapFrame].
+     *
+     * @param geoReference geo-reference of [mapFrame].
+     * @param result instance where the frame is stored.
+     */
+    private fun getGeoReferencedEcefFrame(geoReference: MapGeoReference, result: ECEFFrame) {
+        val frame = mapFrame
+        val origin = geoReferencedOrigin ?: GeoReferencedOrigin().also { geoReferencedOrigin = it }
+        if (origin.mapFrame !== frame) {
+            origin.evaluate(frame, geoReference)
+        }
+        val trueNorth = origin.alignment
+        val alignment = mapAlignment
+        val point = origin.point
+
+        // position: local NED of the filter -> map -> true-north NED at the map origin
+        frame.localNedToMap(dn, de, dd, alignment, point)
+        frame.mapToLocalNed(point[0], point[1], point[2], trueNorth, point)
+        val m = origin.nedToEcef
+        val ecef = origin.ecefPosition
+        result.setCoordinates(
+            ecef.x + m[0] * point[0] + m[1] * point[1] + m[2] * point[2],
+            ecef.y + m[3] * point[0] + m[4] * point[1] + m[5] * point[2],
+            ecef.z + m[6] * point[0] + m[7] * point[1] + m[8] * point[2]
+        )
+
+        // velocity: the same rotation, without the offsets
+        frame.localNedToMapVector(vn, ve, vd, alignment, point)
+        frame.mapToLocalNedVector(point[0], point[1], point[2], trueNorth, point)
+        result.setVelocityCoordinates(
+            m[0] * point[0] + m[1] * point[1] + m[2] * point[2],
+            m[3] * point[0] + m[4] * point[1] + m[5] * point[2],
+            m[6] * point[0] + m[7] * point[1] + m[8] * point[2]
+        )
+
+        // attitude: twist about down by θ = α_T − α, then C_t^e
+        val halfAngle = 0.5 * (trueNorth.yawRad - alignment.yawRad)
+        val twist = origin.twist
+        twist.a = cos(halfAngle)
+        twist.b = 0.0
+        twist.c = 0.0
+        twist.d = sin(halfAngle)
+        Quaternion.product(twist, nedAttitude, origin.attitude)
+        Quaternion.product(origin.nedToEcefRotation, origin.attitude, bodyToEcefRotation)
+        bodyToEcefRotation.normalize()
+        result.setCoordinateTransformationRotation(bodyToEcefRotation)
+    }
+
+    /**
      * Stores the position block of the filter covariance, in NED.
      *
      * @param result 3x3 matrix that receives the block.
@@ -2427,6 +3049,142 @@ class LocalPoseProcessor(
     )
 
     /**
+     * What the heading aiding adds to the filtered mode, allocated once and kept together so
+     * that it is either all present or all absent.
+     *
+     * @property settings settings of the heading aiding.
+     */
+    private class HeadingAiding(val settings: HeadingAidingSettings) {
+        /**
+         * Buffer and rigid fit of the coarse initialisation of the alignment.
+         */
+        val initializer = MapYawInitializer(settings.initBufferCapacity)
+
+        /**
+         * Result of the fit, reused.
+         */
+        val fit = MapYawFit()
+
+        /**
+         * Scratch 3x3 covariance of a position fix rotated to NED, in m².
+         */
+        val fixCovariance = Matrix(COMPONENTS, COMPONENTS)
+
+        /**
+         * Scratch vector in the map frame.
+         */
+        val mapPoint = DoubleArray(COMPONENTS)
+
+        /**
+         * Values [mapAlignment] had when the estimated alignment was written into it, put back
+         * by [reset]. Only meaningful while [alignmentEstimated] is `true`.
+         */
+        val callerAlignment = MapAlignment()
+
+        /**
+         * [HeadingAidingSettings.aidingTimeoutSeconds] in nanoseconds.
+         */
+        val timeoutNs = (settings.aidingTimeoutSeconds * NANOS_PER_SECOND).toLong()
+
+        /**
+         * Whether [mapAlignment] holds an alignment written by the heading aiding since the last
+         * time the caller assigned it or [reset] was called.
+         */
+        var alignmentEstimated = false
+    }
+
+    /**
+     * What [getEcefFrame] needs of a geo-referenced [MapFrame], allocated once and evaluated
+     * for one map frame at a time: the true-north NED frame whose origin is the map origin at
+     * floor level.
+     */
+    private class GeoReferencedOrigin {
+        /**
+         * Map frame the values below were evaluated for, or `null` before the first evaluation.
+         */
+        var mapFrame: MapFrame? = null
+            private set
+
+        /**
+         * Alignment of the true-north NED frame at the map origin
+         * ([MapGeoReference.trueNorthAlignment]).
+         */
+        val alignment = MapAlignment()
+
+        /**
+         * ECEF position of the map origin at floor level.
+         */
+        val ecefPosition = ECEFPosition()
+
+        /**
+         * `C_n^e` at the map origin, in row-major order.
+         */
+        val nedToEcef = DoubleArray(COMPONENTS * COMPONENTS)
+
+        /**
+         * `C_n^e` at the map origin as a quaternion.
+         */
+        val nedToEcefRotation = Quaternion()
+
+        /**
+         * Scratch vector for the conversions of a position and a velocity.
+         */
+        val point = DoubleArray(COMPONENTS)
+
+        /**
+         * Scratch rotation about the down axis from the local NED frame of the filter to the
+         * true-north one.
+         */
+        val twist = Quaternion()
+
+        /**
+         * Scratch attitude from the body to the true-north NED frame.
+         */
+        val attitude = Quaternion()
+
+        /**
+         * Scratch matrix that receives `C_n^e`.
+         */
+        private val matrix = Matrix(COMPONENTS, COMPONENTS)
+
+        /**
+         * Scratch ECEF velocity required by the position converter.
+         */
+        private val ecefVelocity = ECEFVelocity()
+
+        /**
+         * Evaluates the origin for a map frame. Does not allocate.
+         *
+         * @param frame map frame the origin belongs to.
+         * @param geoReference geo-reference of [frame].
+         */
+        fun evaluate(frame: MapFrame, geoReference: MapGeoReference) {
+            val latitude = geoReference.latitudeRadians
+            val longitude = geoReference.longitudeRadians
+            NEDtoECEFPositionVelocityConverter.convertNEDtoECEF(
+                latitude,
+                longitude,
+                geoReference.heightMeters + frame.floorHeightMeters,
+                0.0,
+                0.0,
+                0.0,
+                ecefPosition,
+                ecefVelocity
+            )
+            CoordinateTransformation.nedToEcefMatrix(latitude, longitude, matrix)
+            for (row in 0 until COMPONENTS) {
+                for (column in 0 until COMPONENTS) {
+                    nedToEcef[row * COMPONENTS + column] = matrix.getElementAt(row, column)
+                }
+            }
+            nedToEcefRotation.fromMatrix(matrix)
+            nedToEcefRotation.normalize()
+            geoReference.trueNorthAlignment(alignment)
+            mapFrame = frame
+        }
+    }
+
+    /**
      * Constants of the processor: the standard gravity used without an initial location, the
      * sizes and unit conversions of the mechanisation, the thresholds that reject degenerate
      * attitudes and headings, and the largest number of steps a covariance propagation is split
@@ -2444,9 +3202,19 @@ class LocalPoseProcessor(
         private const val COMPONENTS = 3
 
         /**
+         * Number of components of a horizontal position (a position fix without height).
+         */
+        private const val HORIZONTAL_COMPONENTS = 2
+
+        /**
          * Converts nanoseconds to seconds.
          */
         private const val NANOS_TO_SECONDS = 1e-9
+
+        /**
+         * Nanoseconds in one second.
+         */
+        private const val NANOS_PER_SECOND = 1e9
 
         /**
          * Squared norm below which an attitude quaternion is rejected as not valid.

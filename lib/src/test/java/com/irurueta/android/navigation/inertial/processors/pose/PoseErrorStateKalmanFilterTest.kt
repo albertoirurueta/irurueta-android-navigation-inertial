@@ -17,6 +17,7 @@
 package com.irurueta.android.navigation.inertial.processors.pose
 
 import com.irurueta.algebra.Matrix
+import com.irurueta.algebra.Utils
 import com.irurueta.android.navigation.inertial.simulation.ImuErrorModel
 import com.irurueta.android.navigation.inertial.simulation.SensorStreamSimulator
 import com.irurueta.android.navigation.inertial.simulation.Trajectories
@@ -28,6 +29,7 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.Random
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
@@ -788,6 +790,550 @@ class PoseErrorStateKalmanFilterTest {
         assertTrue(augmented.getAugmentedVariance() > 0.0)
     }
 
+    @Test
+    fun zeroUpdates_whenFixedSequence_neverCorrectHeadingAndAreBitIdenticalToGoldenValues() {
+        // golden values captured with the code as it was before updatePosition was added: the
+        // zero updates must not change by a single bit
+        val plain = createFilter()
+        val plainResults = runGoldenSequence(plain, marks = false)
+
+        assertEquals(GOLDEN_UPDATES * GOLDEN_CHUNK, plainResults.size)
+        assertHeadingNeverCorrected(plainResults)
+        assertEquals(GOLDEN_CORRECTIONS_HASH, bitHash(plainResults))
+        assertEquals(GOLDEN_COVARIANCE_HASH, bitHash(covariance(plain)))
+        val p = covariance(plain)
+        for (i in 0 until 15) {
+            assertEquals(GOLDEN_VARIANCES[i], p[i * 15 + i], 0.0)
+        }
+
+        val augmented = createFilter()
+        val augmentation = FilterAugmentation()
+        augmentation.configure(startEnd = true, rolling = true, path = true)
+        augmented.augmentation = augmentation
+        augmentation.setPathStep(DoubleArray(15) { 0.01 * (it + 1) })
+        val augmentedResults = runGoldenSequence(augmented, marks = true)
+
+        assertHeadingNeverCorrected(augmentedResults)
+        assertEquals(GOLDEN_AUGMENTED_CORRECTIONS_HASH, bitHash(augmentedResults))
+        assertEquals(GOLDEN_COVARIANCE_HASH, bitHash(covariance(augmented)))
+    }
+
+    @Test
+    fun updatePosition_whenHeadingIsCoupledToPosition_correctsHeadingOnlyWhenAsked() {
+        // a horizontal specific force couples the heading error to velocity and then to position
+        val free = createCoupledFilter()
+        val consider = createCoupledFilter()
+        val heading = PoseErrorStateKalmanFilter.HEADING_INDEX
+        val position = PoseErrorStateKalmanFilter.POSITION_INDEX
+        assertTrue(abs(free.getCovarianceAt(heading, position)) > 1e-9)
+        val headingVariance = free.getCovarianceAt(heading, heading)
+        // not parallel to the horizontal force: a heading error moves the position across it
+        val innovation = doubleArrayOf(0.3, 0.2, 0.1)
+        val noise = isotropicNoise(0.01)
+
+        val freeErrors = free.updatePosition(innovation, 3, noise, applyHeadingGain = true)
+
+        assertTrue(abs(freeErrors[heading]) > 1e-6)
+        assertTrue(free.getCovarianceAt(heading, heading) < headingVariance)
+        assertSymmetric(free)
+        assertPositiveSemiDefinite(free)
+
+        val considerErrors =
+            consider.updatePosition(innovation, 3, noise, applyHeadingGain = false)
+
+        assertEquals(0.0, considerErrors[heading], 0.0)
+        assertTrue(consider.getCovarianceAt(heading, heading) >= headingVariance)
+        assertEquals(headingVariance, consider.getCovarianceAt(heading, heading), 1e-15)
+        // the position is corrected in both cases
+        assertTrue(abs(considerErrors[position]) > 0.1)
+        assertTrue(abs(freeErrors[position]) > 0.1)
+        assertSymmetric(consider)
+        assertPositiveSemiDefinite(consider)
+
+        // the same with a horizontal fix
+        val free2 = createCoupledFilter()
+        val consider2 = createCoupledFilter()
+        assertTrue(abs(free2.updatePosition(innovation, 2, noise, true)[heading]) > 1e-6)
+        assertTrue(free2.getCovarianceAt(heading, heading) < headingVariance)
+        assertEquals(0.0, consider2.updatePosition(innovation, 2, noise, false)[heading], 0.0)
+        assertEquals(headingVariance, consider2.getCovarianceAt(heading, heading), 1e-15)
+    }
+
+    @Test
+    fun updatePosition_whenThreeComponentsAndIsotropicNoise_equalsGenericKalmanUpdate() {
+        val filter = createCoupledFilter()
+        val before = covariance(filter)
+        val innovation = doubleArrayOf(0.3, -0.2, 0.1)
+        val noise = isotropicNoise(0.05)
+        val expected = referenceUpdate(before, innovation, 3, noise, applyHeadingGain = false)
+
+        val errors = filter.updatePosition(innovation, 3, noise, applyHeadingGain = false)
+
+        assertClose(expected.corrections, errors)
+        assertClose(expected.covariance, covariance(filter))
+        assertEquals(0.0, errors[PoseErrorStateKalmanFilter.HEADING_INDEX], 0.0)
+    }
+
+    @Test
+    fun updatePosition_whenFullNoiseCovariance_equalsGenericKalmanUpdate() {
+        // correlated noise, 2 and 3 components, with and without the heading gain
+        for (size in 2..3) {
+            for (applyHeadingGain in listOf(false, true)) {
+                val filter = createCoupledFilter()
+                val before = covariance(filter)
+                val innovation = doubleArrayOf(-0.15, 0.25, 0.05)
+                val noise = correlatedNoise()
+                val expected = referenceUpdate(before, innovation, size, noise, applyHeadingGain)
+
+                val errors = filter.updatePosition(innovation, size, noise, applyHeadingGain)
+
+                assertClose(expected.corrections, errors)
+                assertClose(expected.covariance, covariance(filter))
+            }
+        }
+    }
+
+    @Test
+    fun updatePosition_whenTwoComponents_changesDownPositionOnlyThroughCorrelations() {
+        val down = PoseErrorStateKalmanFilter.POSITION_INDEX + 2
+        // the elements of R outside the 2×2 block are not read
+        val noise = correlatedNoise()
+        noise.setElementAt(2, 2, Double.NaN)
+        noise.setElementAt(0, 2, 1.0e6)
+        noise.setElementAt(2, 1, -1.0e6)
+        // only the first two elements of the innovation are read
+        val innovation = doubleArrayOf(0.3, -0.2, Double.NaN)
+
+        // diagonal P: the down position is not correlated with the fix and stays as it was
+        val diagonal = createFilter()
+        val downVariance = diagonal.getCovarianceAt(down, down)
+        val diagonalErrors = diagonal.updatePosition(innovation, 2, noise, true)
+        assertEquals(0.0, diagonalErrors[down], 0.0)
+        assertEquals(downVariance, diagonal.getCovarianceAt(down, down), 0.0)
+        assertTrue(abs(diagonalErrors[PoseErrorStateKalmanFilter.POSITION_INDEX]) > 0.01)
+        assertTrue(
+            diagonal.getCovarianceAt(
+                PoseErrorStateKalmanFilter.POSITION_INDEX,
+                PoseErrorStateKalmanFilter.POSITION_INDEX
+            ) < SD_POSITION * SD_POSITION
+        )
+
+        // correlated P: it matches the matrix reference
+        val filter = createCoupledFilter()
+        val before = covariance(filter)
+        val expected = referenceUpdate(
+            before, doubleArrayOf(0.3, -0.2), 2, correlatedNoise(), applyHeadingGain = true
+        )
+        val errors = filter.updatePosition(innovation, 2, noise, applyHeadingGain = true)
+        assertClose(expected.corrections, errors)
+        assertClose(expected.covariance, covariance(filter))
+        assertTrue(filter.getCovarianceAt(down, down) <= before[down * 15 + down])
+    }
+
+    @Test
+    fun updatePosition_whenCalledAThousandTimes_keepsCovarianceSymmetricAndNonNegative() {
+        val random = Random(58L)
+        val filter = createFilter()
+        val attitude = Quaternion()
+        val force = DoubleArray(3)
+        val innovation = DoubleArray(3)
+        val noise = Matrix(3, 3)
+        val factor = DoubleArray(9)
+        repeat(1000) {
+            force[0] = 3.0 * random.nextGaussian()
+            force[1] = 3.0 * random.nextGaussian()
+            force[2] = -G + random.nextGaussian()
+            repeat(5) { filter.predict(0.01, attitude, force) }
+
+            // random positive semi-definite R = A Aᵀ, sometimes singular
+            val scale = if (random.nextInt(10) == 0) 0.0 else 0.01 + random.nextDouble()
+            for (i in 0 until 9) {
+                factor[i] = scale * random.nextGaussian()
+            }
+            for (i in 0 until 3) {
+                for (j in 0 until 3) {
+                    var sum = 0.0
+                    for (k in 0 until 3) {
+                        sum += factor[i * 3 + k] * factor[j * 3 + k]
+                    }
+                    noise.setElementAt(i, j, sum)
+                }
+                innovation[i] = random.nextGaussian()
+            }
+            val size = 2 + random.nextInt(2)
+
+            filter.updatePosition(innovation, size, noise, random.nextBoolean())
+
+            assertSymmetric(filter)
+            for (i in 0 until 15) {
+                assertTrue(filter.getCovarianceAt(i, i) >= 0.0)
+            }
+        }
+        assertPositiveSemiDefinite(filter)
+    }
+
+    @Test
+    fun updatePosition_withAugmentation_neverAltersTheFifteenStates() {
+        val plain = createFilter()
+        val augmented = createFilter()
+        val augmentation = FilterAugmentation()
+        augmentation.configure(startEnd = true, rolling = true, path = true)
+        augmented.augmentation = augmentation
+        augmentation.setPathStep(DoubleArray(15) { 0.01 * (it + 1) })
+        var augmentedCorrection = 0.0
+
+        val expected = runPositionSequence(plain)
+        val actual = runPositionSequence(augmented) { step ->
+            when (step) {
+                5 -> {
+                    augmented.markClone(FilterAugmentation.START)
+                    augmented.markClone(FilterAugmentation.PATH)
+                }
+                20 -> augmented.markClone(FilterAugmentation.ROLLING)
+                40 -> augmented.markClone(FilterAugmentation.END)
+            }
+            augmentedCorrection += augmented.augmentedCorrections.sumOf { abs(it) }
+        }
+
+        assertArrayEquals(expected, actual, 0.0)
+        assertArrayEquals(covariance(plain), covariance(augmented), 0.0)
+        // the augmented states were updated too
+        assertTrue(augmentedCorrection > 0.0)
+        val displacement = Matrix(3, 3)
+        assertTrue(augmented.getDisplacementCovariance(displacement))
+        for (i in 0 until 3) {
+            assertTrue(displacement.getElementAt(i, i) > 0.0)
+            for (j in 0 until 3) {
+                assertEquals(
+                    displacement.getElementAt(i, j), displacement.getElementAt(j, i), 1e-12
+                )
+            }
+        }
+        assertTrue(augmented.getAugmentedVariance() > 0.0)
+    }
+
+    @Test
+    fun updatePosition_whenInvalidArguments_throwsAndLeavesCovarianceUntouched() {
+        val filter = createCoupledFilter()
+        val before = covariance(filter)
+        val innovation = doubleArrayOf(0.1, 0.2, 0.3)
+        val noise = isotropicNoise(0.1)
+
+        for (size in listOf(-1, 0, 1, 4)) {
+            assertThrows(IllegalArgumentException::class.java) {
+                filter.updatePosition(innovation, size, noise, true)
+            }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            filter.updatePosition(DoubleArray(2), 3, noise, true)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            filter.updatePosition(DoubleArray(1), 2, noise, true)
+        }
+        for (invalid in listOf(Double.NaN, Double.POSITIVE_INFINITY)) {
+            assertThrows(IllegalArgumentException::class.java) {
+                filter.updatePosition(doubleArrayOf(0.1, invalid, 0.3), 3, noise, true)
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                filter.updatePosition(doubleArrayOf(0.1, 0.2, invalid), 3, noise, true)
+            }
+        }
+        // not 3×3
+        assertThrows(IllegalArgumentException::class.java) {
+            filter.updatePosition(innovation, 2, Matrix(2, 2), true)
+        }
+        // not finite, not symmetric, negative variance, not positive semi-definite
+        val invalidNoises = listOf(
+            isotropicNoise(0.1).also { it.setElementAt(1, 1, Double.NaN) },
+            isotropicNoise(0.1).also { it.setElementAt(0, 1, 0.005) },
+            isotropicNoise(0.1).also { it.setElementAt(0, 0, -0.01) },
+            isotropicNoise(0.1).also {
+                it.setElementAt(0, 1, 0.02)
+                it.setElementAt(1, 0, 0.02)
+            }
+        )
+        for (invalid in invalidNoises) {
+            for (size in 2..3) {
+                assertThrows(IllegalArgumentException::class.java) {
+                    filter.updatePosition(innovation, size, invalid, false)
+                }
+            }
+        }
+        // a 3×3 matrix whose third row is not valid is rejected only for 3 components
+        val invalidDown = isotropicNoise(0.1).also { it.setElementAt(2, 2, -1.0) }
+        assertThrows(IllegalArgumentException::class.java) {
+            filter.updatePosition(innovation, 3, invalidDown, false)
+        }
+        assertArrayEquals(before, covariance(filter), 0.0)
+        filter.updatePosition(innovation, 2, invalidDown, false)
+    }
+
+    @Test
+    fun updatePosition_whenInnovationCovarianceIsSingular_throwsIllegalStateException() {
+        // neither the position block of P nor R has any variance
+        for (size in 2..3) {
+            val filter = createFilter(positionSd = 0.0)
+            val before = covariance(filter)
+            assertThrows(IllegalStateException::class.java) {
+                filter.updatePosition(DoubleArray(3), size, Matrix(3, 3), true)
+            }
+            assertArrayEquals(before, covariance(filter), 0.0)
+        }
+    }
+
+    @Test
+    fun updatePosition_whenNoiseIsSingular_isAccepted_andReturnsSharedArray() {
+        // a positive semi-definite R is enough while P makes S invertible
+        val filter = createCoupledFilter()
+        val shared = filter.updateZeroVelocity(doubleArrayOf(0.0, 0.0, 0.0), 0.01)
+
+        val errors = filter.updatePosition(doubleArrayOf(0.1, -0.1, 0.05), 3, Matrix(3, 3), true)
+
+        assertSame(shared, errors)
+        // a noise-free fix removes the whole position uncertainty
+        for (i in 0 until 3) {
+            val index = PoseErrorStateKalmanFilter.POSITION_INDEX + i
+            assertEquals(0.0, filter.getCovarianceAt(index, index), 1e-12)
+        }
+        assertSymmetric(filter)
+    }
+
+    @Test
+    fun addAlignmentUncertainty_whenTrackIsIntegratedWithHeadingError_matchesSignsOfSensitivity() {
+        // a track integrated with the true attitude C and with Ĉ = (I + [δψ∧]) C, δψ = (0, 0, ε)
+        val epsilon = 1e-4
+        val pivot = doubleArrayOf(3.0, -2.0, 1.0)
+        val track = integrateWithHeadingError(epsilon, pivot)
+        val errors = DoubleArray(6) { track.estimated[it] - track.truth[it] }
+        // the track is long and fast enough on both horizontal axes for the signs to show
+        for (i in intArrayOf(0, 1, 3, 4)) {
+            assertTrue("error $i is too small: ${errors[i]}", abs(errors[i]) > 1e-5)
+        }
+
+        // sensitivity as the implementation builds it: P = σ² j jᵀ on a filter with P = 0, and
+        // j[heading] = 1, so the heading column of P over σ² is j
+        val filter = PoseErrorStateKalmanFilter(S_RG, S_RA, S_BAD, S_BGD, 0.0, 0.0, 0.0, 0.0, 0.0)
+        val yawSd = 0.3
+        // velocity is the first block of the integrated state, position the second
+        filter.addAlignmentUncertainty(
+            yawSd,
+            track.estimated[3] - pivot[0],
+            track.estimated[4] - pivot[1],
+            track.estimated[0],
+            track.estimated[1],
+            0.0
+        )
+        val heading = PoseErrorStateKalmanFilter.HEADING_INDEX
+        val velocity = PoseErrorStateKalmanFilter.VELOCITY_INDEX
+        val position = PoseErrorStateKalmanFilter.POSITION_INDEX
+        val p = covariance(filter)
+        val j = DoubleArray(15) { p[it * 15 + heading] / (yawSd * yawSd) }
+
+        assertEquals(1.0, j[heading], 1e-15)
+        // δv = ε j[δv] and δp = ε j[δp], up to the second order in ε (j is built with the
+        // estimated lever arm and velocity, which differ from the true ones by a factor ε)
+        for (i in 0 until 3) {
+            val velocityError = errors[i]
+            val positionError = errors[3 + i]
+            assertEquals(
+                velocityError,
+                epsilon * j[velocity + i],
+                1e-3 * abs(velocityError) + 1e-12
+            )
+            assertEquals(
+                positionError,
+                epsilon * j[position + i],
+                1e-3 * abs(positionError) + 1e-12
+            )
+        }
+        // explicit signs: δp_n = −ε l_e, δp_e = ε l_n, δv_n = −ε v_e, δv_e = ε v_n
+        assertEquals(-(track.estimated[4] - pivot[1]), j[position], 0.0)
+        assertEquals(track.estimated[3] - pivot[0], j[position + 1], 0.0)
+        assertEquals(-track.estimated[1], j[velocity], 0.0)
+        assertEquals(track.estimated[0], j[velocity + 1], 0.0)
+        // nothing else is sensitive to the yaw of the alignment, and the term has rank one
+        for (i in 0 until 15) {
+            if (i != heading && i !in velocity..velocity + 1 && i !in position..position + 1) {
+                assertEquals(0.0, j[i], 0.0)
+            }
+            for (k in 0 until 15) {
+                assertEquals(yawSd * yawSd * j[i] * j[k], p[i * 15 + k], 1e-12)
+            }
+        }
+    }
+
+    @Test
+    fun addAlignmentUncertainty_whenCovarianceIsCoupled_addsBothTermsAndStaysPositiveSemiDefinite() {
+        val filter = createCoupledFilter()
+        val before = covariance(filter)
+        val yawSd = Math.toRadians(35.0)
+        val translationSd = 2.5
+        val j = DoubleArray(15)
+        j[PoseErrorStateKalmanFilter.HEADING_INDEX] = 1.0
+        j[PoseErrorStateKalmanFilter.VELOCITY_INDEX] = -(-0.8)
+        j[PoseErrorStateKalmanFilter.VELOCITY_INDEX + 1] = 1.2
+        j[PoseErrorStateKalmanFilter.POSITION_INDEX] = -7.0
+        j[PoseErrorStateKalmanFilter.POSITION_INDEX + 1] = -12.0
+
+        filter.addAlignmentUncertainty(yawSd, -12.0, 7.0, 1.2, -0.8, translationSd)
+
+        val after = covariance(filter)
+        for (i in 0 until 15) {
+            for (k in 0 until 15) {
+                var expected = before[i * 15 + k] + yawSd * yawSd * j[i] * j[k]
+                if (i == k && i - PoseErrorStateKalmanFilter.POSITION_INDEX in 0..1) {
+                    expected += translationSd * translationSd
+                }
+                assertEquals(expected, after[i * 15 + k], 1e-12 * maxOf(1.0, abs(expected)))
+            }
+        }
+        assertSymmetric(filter)
+        assertPositiveSemiDefinite(filter)
+
+        // and it stays so through later propagations and updates that correct the heading
+        val bodyToNav = rotationMatrix(doubleArrayOf(0.1, -0.2, 0.3))
+        val noise = isotropicNoise(4.0)
+        for (step in 0 until 400) {
+            filter.predict(0.01, bodyToNav, doubleArrayOf(sin(step * 0.05), -0.5, -9.81))
+            if (step % 50 == 0) {
+                filter.updatePosition(doubleArrayOf(0.5, -1.0, 0.2), 2 + step / 50 % 2, noise, true)
+            }
+        }
+        assertSymmetric(filter)
+        assertPositiveSemiDefinite(filter)
+    }
+
+    @Test
+    fun addAlignmentUncertainty_thenPositionUpdateAcrossLever_returnsHeadingCorrectionOfTheLever() {
+        val heading = PoseErrorStateKalmanFilter.HEADING_INDEX
+        val yawSd = 0.5
+        val fixSd = 0.5
+        val lever = 10.0
+        val noise = isotropicNoise(fixSd)
+        // share of the innovation attributed to the yaw: σ_yaw² l² / (σ_yaw² l² + P_pp + R)
+        val yawVariance = yawSd * yawSd * lever * lever
+        val k = yawVariance / (yawVariance + SD_POSITION * SD_POSITION + fixSd * fixSd)
+        assertTrue(k > 0.98)
+
+        // lever to the north: a heading error ε moves the estimate ε·l to the east, so a fix 1 m
+        // to the east of the estimate (δz_e = p_fix − p̂ = +1, δp_e = −1) is ε = −1 / 10
+        val north = createFilter()
+        north.addAlignmentUncertainty(yawSd, lever, 0.0, 0.0, 0.0, 0.0)
+        val headingVariance = north.getCovarianceAt(heading, heading)
+        assertEquals(SD_ATTITUDE * SD_ATTITUDE + yawSd * yawSd, headingVariance, 1e-15)
+        val northErrors = north.updatePosition(doubleArrayOf(0.0, 1.0), 2, noise, true)
+        assertTrue(northErrors[heading] < 0.0)
+        assertEquals(-0.1 * k, northErrors[heading], 1e-12)
+        // the estimate was 1 m to the west of the fix: δp_e = −(P_pp / S) · 1 m
+        val positionShare = (yawVariance + SD_POSITION * SD_POSITION) /
+                (yawVariance + SD_POSITION * SD_POSITION + fixSd * fixSd)
+        assertEquals(
+            -positionShare,
+            northErrors[PoseErrorStateKalmanFilter.POSITION_INDEX + 1],
+            1e-12
+        )
+        assertTrue(north.getCovarianceAt(heading, heading) < 0.05 * headingVariance)
+        assertSymmetric(north)
+        assertPositiveSemiDefinite(north)
+
+        // the opposite error gives the opposite correction
+        val opposite = createFilter()
+        opposite.addAlignmentUncertainty(yawSd, lever, 0.0, 0.0, 0.0, 0.0)
+        assertEquals(
+            0.1 * k,
+            opposite.updatePosition(doubleArrayOf(0.0, -1.0, 0.0), 3, noise, true)[heading],
+            1e-12
+        )
+
+        // lever to the east: a heading error ε moves the estimate −ε·l to the north, so a fix
+        // 1 m to the north of the estimate (δp_n = −1) is ε = +1 / 10
+        val east = createFilter()
+        east.addAlignmentUncertainty(yawSd, 0.0, lever, 0.0, 0.0, 0.0)
+        assertEquals(
+            0.1 * k,
+            east.updatePosition(doubleArrayOf(1.0, 0.0), 2, noise, true)[heading],
+            1e-12
+        )
+
+        // an innovation along the lever says nothing of the heading
+        val along = createFilter()
+        along.addAlignmentUncertainty(yawSd, lever, 0.0, 0.0, 0.0, 0.0)
+        assertEquals(
+            0.0,
+            along.updatePosition(doubleArrayOf(1.0, 0.0), 2, noise, true)[heading],
+            1e-15
+        )
+
+        // and as a consider state the heading is still not corrected
+        val consider = createFilter()
+        consider.addAlignmentUncertainty(yawSd, lever, 0.0, 0.0, 0.0, 0.0)
+        assertEquals(
+            0.0,
+            consider.updatePosition(doubleArrayOf(0.0, 1.0), 2, noise, false)[heading],
+            0.0
+        )
+        assertEquals(headingVariance, consider.getCovarianceAt(heading, heading), 1e-15)
+    }
+
+    @Test
+    fun addAlignmentUncertainty_whenStandardDeviationsAreZero_leavesCovarianceUnchanged() {
+        val filter = createCoupledFilter()
+        val before = covariance(filter)
+
+        filter.addAlignmentUncertainty(0.0, 10.0, -5.0, 1.0, 2.0, 0.0)
+
+        val after = covariance(filter)
+        for (i in before.indices) {
+            assertEquals(before[i].toRawBits(), after[i].toRawBits())
+        }
+
+        // only the translation: the two horizontal position variances and nothing else
+        filter.addAlignmentUncertainty(0.0, 10.0, -5.0, 1.0, 2.0, 3.0)
+        val translated = covariance(filter)
+        for (i in before.indices) {
+            val row = i / 15 - PoseErrorStateKalmanFilter.POSITION_INDEX
+            val expected = if (i / 15 == i % 15 && row in 0..1) before[i] + 9.0 else before[i]
+            assertEquals(expected, translated[i], 0.0)
+        }
+
+        // only the yaw, at the pivot and at rest: the heading variance and nothing else
+        filter.addAlignmentUncertainty(0.2, 0.0, 0.0, 0.0, 0.0, 0.0)
+        val rotated = covariance(filter)
+        val heading = PoseErrorStateKalmanFilter.HEADING_INDEX
+        for (i in before.indices) {
+            val expected =
+                if (i == heading * 15 + heading) translated[i] + 0.2 * 0.2 else translated[i]
+            assertEquals(expected, rotated[i], 0.0)
+        }
+    }
+
+    @Test
+    fun addAlignmentUncertainty_whenInvalidArguments_throwsAndLeavesCovarianceUntouched() {
+        val filter = createCoupledFilter()
+        val before = covariance(filter)
+        val valid = doubleArrayOf(0.5, 10.0, -5.0, 1.0, 2.0, 3.0)
+        val invalid = doubleArrayOf(Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY)
+
+        for (index in valid.indices) {
+            for (value in invalid) {
+                val a = valid.copyOf()
+                a[index] = value
+                assertThrows(IllegalArgumentException::class.java) {
+                    filter.addAlignmentUncertainty(a[0], a[1], a[2], a[3], a[4], a[5])
+                }
+            }
+        }
+        // a standard deviation cannot be negative; a lever arm or a velocity can
+        assertThrows(IllegalArgumentException::class.java) {
+            filter.addAlignmentUncertainty(-0.5, 10.0, -5.0, 1.0, 2.0, 3.0)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            filter.addAlignmentUncertainty(0.5, 10.0, -5.0, 1.0, 2.0, -3.0)
+        }
+
+        assertArrayEquals(before, covariance(filter), 0.0)
+    }
+
     /**
      * Runs the closed loop at 50, 200 and 500 Hz on a static trajectory and checks that the bias
      * estimates reach the injected values on the observable axes, with the same result at every
@@ -1009,6 +1555,272 @@ class PoseErrorStateKalmanFilterTest {
     }
 
     /**
+     * Runs a fixed sequence of predictions and zero updates that only uses exactly rounded
+     * arithmetic (no trigonometric function), so that its results are the same bits on every
+     * platform. Returns, for every update, the 15 corrections followed by the 10 augmented
+     * corrections and, with [marks], the displacement covariance and the path variance at the end.
+     */
+    private fun runGoldenSequence(filter: PoseErrorStateKalmanFilter, marks: Boolean): DoubleArray {
+        val attitude = Quaternion(1.0, 0.1, -0.2, 0.3)
+        val force = DoubleArray(3)
+        val velocity = DoubleArray(3)
+        val position = DoubleArray(3)
+        val held = DoubleArray(3)
+        val displacement = Matrix(3, 3)
+        val results = ArrayList<Double>()
+        for (step in 0 until 60) {
+            if (marks) {
+                when (step) {
+                    5 -> {
+                        filter.markClone(FilterAugmentation.START)
+                        filter.markClone(FilterAugmentation.PATH)
+                    }
+                    20 -> filter.markClone(FilterAugmentation.ROLLING)
+                    40 -> filter.markClone(FilterAugmentation.END)
+                }
+            }
+            force[0] = 0.5 - 0.02 * step
+            force[1] = -0.3 + 0.01 * (step % 7)
+            force[2] = -9.81 + 0.001 * step
+            filter.predict(0.01, attitude, force)
+            if (step % 5 == 0) {
+                velocity[0] = 0.01 - 0.001 * (step % 3)
+                velocity[1] = -0.02
+                velocity[2] = 0.005
+                results.addAll(filter.updateZeroVelocity(velocity, 0.05).toList())
+                results.addAll(filter.augmentedCorrections.toList())
+            }
+            if (step % 9 == 0) {
+                position[0] = 0.002
+                position[1] = -0.001
+                position[2] = 0.003 - 0.0001 * step
+                results.addAll(
+                    filter.updateZeroPositionDisplacement(position, held, 0.02).toList()
+                )
+                results.addAll(filter.augmentedCorrections.toList())
+            }
+        }
+        if (marks) {
+            filter.getDisplacementCovariance(displacement)
+            results.addAll(displacement.buffer.toList())
+            results.add(filter.getAugmentedVariance())
+        }
+        return results.toDoubleArray()
+    }
+
+    /**
+     * Checks that the heading element of every update of [runGoldenSequence] is exactly zero.
+     */
+    private fun assertHeadingNeverCorrected(results: DoubleArray) {
+        for (update in 0 until GOLDEN_UPDATES) {
+            assertEquals(
+                0.0,
+                results[update * GOLDEN_CHUNK + PoseErrorStateKalmanFilter.HEADING_INDEX],
+                0.0
+            )
+        }
+    }
+
+    /**
+     * Hash of the bits of every value: two arrays with the same hash are, for the purpose of
+     * these tests, bit-identical.
+     */
+    private fun bitHash(values: DoubleArray): Long {
+        var result = 17L
+        for (value in values) {
+            result = result * 31L + value.toRawBits()
+        }
+        return result
+    }
+
+    /**
+     * Runs a fixed sequence of predictions (rotated attitude, varying specific force) and
+     * position updates of 2 and 3 components, with and without the heading gain and with a
+     * correlated noise covariance, and returns every correction produced. [beforeStep] is called
+     * with the step before its prediction.
+     */
+    private fun runPositionSequence(
+        filter: PoseErrorStateKalmanFilter,
+        beforeStep: (Int) -> Unit = {}
+    ): DoubleArray {
+        val bodyToNav = rotationMatrix(doubleArrayOf(0.1, -0.2, 0.3))
+        val noise = correlatedNoise()
+        val results = ArrayList<Double>()
+        for (step in 0 until 100) {
+            beforeStep(step)
+            val force = doubleArrayOf(2.0 * sin(step * 0.3), -1.5, -9.81 + 0.05 * cos(step * 0.1))
+            filter.predict(0.01, bodyToNav, force)
+            if (step % 4 == 0) {
+                val innovation = doubleArrayOf(0.02 * sin(step * 0.7), -0.01, 0.005 * step % 0.03)
+                results.addAll(
+                    filter.updatePosition(innovation, 2 + step / 4 % 2, noise, step % 3 == 0)
+                        .toList()
+                )
+            }
+            if (step % 15 == 0) {
+                results.addAll(
+                    filter.updateZeroVelocity(doubleArrayOf(0.01, -0.02, 0.005), 0.05).toList()
+                )
+            }
+        }
+        return results.toDoubleArray()
+    }
+
+    /**
+     * Filter propagated for 1 s under a horizontal specific force, which correlates the heading
+     * error with the velocity and position errors.
+     */
+    private fun createCoupledFilter(): PoseErrorStateKalmanFilter {
+        val filter = createFilter()
+        val force = doubleArrayOf(3.0, -2.0, -9.8)
+        val attitude = Quaternion()
+        repeat(200) { filter.predict(0.005, attitude, force) }
+        return filter
+    }
+
+    private fun isotropicNoise(standardDeviation: Double): Matrix {
+        val result = Matrix(3, 3)
+        for (i in 0 until 3) {
+            result.setElementAt(i, i, standardDeviation * standardDeviation)
+        }
+        return result
+    }
+
+    /** Positive definite 3×3 noise covariance with correlated components, in m². */
+    private fun correlatedNoise(): Matrix {
+        val result = Matrix(3, 3)
+        result.fromArray(
+            doubleArrayOf(
+                0.04, 0.012, -0.006,
+                0.012, 0.09, 0.015,
+                -0.006, 0.015, 0.0225
+            )
+        )
+        return result
+    }
+
+    /**
+     * Generic Kalman update written with matrix algebra: `H = −I` on the first [size] position
+     * states, `S = H P Hᵀ + R`, `K = P Hᵀ S⁻¹` (heading row zeroed unless [applyHeadingGain]),
+     * `x̂ = K δz` and the Joseph form `P ← (I − K H) P (I − K H)ᵀ + K R Kᵀ`.
+     */
+    private fun referenceUpdate(
+        covariance: DoubleArray,
+        innovation: DoubleArray,
+        size: Int,
+        noise: Matrix,
+        applyHeadingGain: Boolean
+    ): ReferenceUpdate {
+        val p = Matrix(15, 15)
+        // symmetric: the order of the array does not matter
+        p.fromArray(covariance)
+        val h = Matrix(size, 15)
+        val r = Matrix(size, size)
+        val dz = Matrix(size, 1)
+        for (i in 0 until size) {
+            h.setElementAt(i, PoseErrorStateKalmanFilter.POSITION_INDEX + i, -1.0)
+            dz.setElementAt(i, 0, innovation[i])
+            for (j in 0 until size) {
+                r.setElementAt(i, j, noise.getElementAt(i, j))
+            }
+        }
+        val ht = h.transposeAndReturnNew()
+        val s = h.multiplyAndReturnNew(p).multiplyAndReturnNew(ht).addAndReturnNew(r)
+        val k = p.multiplyAndReturnNew(ht).multiplyAndReturnNew(Utils.inverse(s))
+        if (!applyHeadingGain) {
+            for (j in 0 until size) {
+                k.setElementAt(PoseErrorStateKalmanFilter.HEADING_INDEX, j, 0.0)
+            }
+        }
+        val corrections = k.multiplyAndReturnNew(dz)
+        val a = Matrix.identity(15, 15).subtractAndReturnNew(k.multiplyAndReturnNew(h))
+        val updated = a.multiplyAndReturnNew(p).multiplyAndReturnNew(a.transposeAndReturnNew())
+            .addAndReturnNew(k.multiplyAndReturnNew(r).multiplyAndReturnNew(k.transposeAndReturnNew()))
+        val result = DoubleArray(15 * 15)
+        for (i in 0 until 15) {
+            for (j in 0 until 15) {
+                result[i * 15 + j] = updated.getElementAt(i, j)
+            }
+        }
+        return ReferenceUpdate(DoubleArray(15) { corrections.getElementAt(it, 0) }, result)
+    }
+
+    /**
+     * Compares two arrays with a tolerance relative to the largest expected magnitude.
+     */
+    private fun assertClose(expected: DoubleArray, actual: DoubleArray) {
+        val scale = expected.maxOf { abs(it) }
+        assertArrayEquals(expected, actual, 1e-11 * maxOf(scale, 1e-6))
+    }
+
+    /**
+     * Result of [referenceUpdate].
+     *
+     * @property corrections the 15 estimated errors `K δz`.
+     * @property covariance updated covariance, 15×15 row-major.
+     */
+    private class ReferenceUpdate(val corrections: DoubleArray, val covariance: DoubleArray)
+
+    /**
+     * Integrates the same body-frame specific force for 4 s from rest at [pivot], once with the
+     * true attitude `C` and once with `Ĉ = (I + [δψ∧]) C`, `δψ = (0, 0, epsilon)`: the error
+     * convention of the filter for a heading-only error. The horizontal acceleration varies so
+     * that the track bends and ends with a lever arm and a velocity on both horizontal axes.
+     *
+     * @param epsilon heading error about the down axis (estimate − truth), in rad.
+     * @param pivot start position (north, east, down) of both tracks, in m.
+     * @return the final velocity and position of both tracks.
+     */
+    private fun integrateWithHeadingError(epsilon: Double, pivot: DoubleArray): HeadingErrorTrack {
+        val truthAttitude = rotationMatrix(doubleArrayOf(0.05, -0.03, 0.7))
+        val error = doubleArrayOf(
+            1.0, -epsilon, 0.0,
+            epsilon, 1.0, 0.0,
+            0.0, 0.0, 1.0
+        )
+        val estimatedAttitude = multiply(error, truthAttitude)
+        val navToBody = DoubleArray(9) { truthAttitude[it % 3 * 3 + it / 3] }
+        val truth = doubleArrayOf(0.0, 0.0, 0.0, pivot[0], pivot[1], pivot[2])
+        val estimated = truth.copyOf()
+        val dt = 0.005
+        for (step in 0 until 800) {
+            val t = step * dt
+            // true acceleration in NED, and the specific force f_b = Cᵀ (a − g) that produces it
+            val acceleration = doubleArrayOf(1.5 * cos(0.9 * t), 0.8 + sin(0.5 * t), 0.2 * sin(t))
+            val force = rotate(
+                navToBody,
+                doubleArrayOf(acceleration[0], acceleration[1], acceleration[2] - G)
+            )
+            integrate(truth, rotate(truthAttitude, force), dt)
+            integrate(estimated, rotate(estimatedAttitude, force), dt)
+        }
+        return HeadingErrorTrack(truth, estimated)
+    }
+
+    /**
+     * One step of the mechanisation `v' = C f + g`, `p' = v` on a state `[v, p]`.
+     *
+     * @param state velocity (0..2) and position (3..5) in NED, updated in place.
+     * @param forceNed specific force resolved in the navigation frame, in m/s².
+     * @param dt interval in seconds.
+     */
+    private fun integrate(state: DoubleArray, forceNed: DoubleArray, dt: Double) {
+        for (i in 0 until 3) {
+            val acceleration = forceNed[i] + if (i == 2) G else 0.0
+            state[3 + i] += state[i] * dt + 0.5 * acceleration * dt * dt
+            state[i] += acceleration * dt
+        }
+    }
+
+    /**
+     * Result of [integrateWithHeadingError]: velocity (0..2) and position (3..5) in NED.
+     *
+     * @property truth state integrated with the true attitude.
+     * @property estimated state integrated with the attitude that has the heading error.
+     */
+    private class HeadingErrorTrack(val truth: DoubleArray, val estimated: DoubleArray)
+
+    /**
      * Minimal strapdown mechanisation with closed-loop feedback of the filter corrections, at
      * rest: a zero-velocity update follows every propagation.
      *
@@ -1101,6 +1913,30 @@ class PoseErrorStateKalmanFilterTest {
 
         /** About 6 % of the injected 0.5 °/s. */
         const val GYROSCOPE_BIAS_TOLERANCE = 5.0e-4
+
+        /** Zero updates of the golden sequence: 12 of velocity and 7 of position. */
+        const val GOLDEN_UPDATES = 19
+
+        /** Values recorded per update: 15 corrections and 10 augmented corrections. */
+        const val GOLDEN_CHUNK = 25
+
+        /** Bit hash of the corrections of the golden sequence, before `updatePosition`. */
+        const val GOLDEN_CORRECTIONS_HASH = -2364176142762296540L
+
+        /** The same with every augmented column, marks and the final displacement covariance. */
+        const val GOLDEN_AUGMENTED_CORRECTIONS_HASH = 637653097040086113L
+
+        /** Bit hash of `P` after the golden sequence, with and without augmentation. */
+        const val GOLDEN_COVARIANCE_HASH = -250437958618530971L
+
+        /** Diagonal of `P` after the golden sequence. */
+        val GOLDEN_VARIANCES = doubleArrayOf(
+            4.251963659020294E-4, 4.1591408508422653E-4, 7.130405459862685E-4,
+            9.083827446744456E-4, 9.121645039837707E-4, 7.539802845986543E-4,
+            8.25649785956977E-5, 8.258055268779052E-5, 8.211211696257656E-5,
+            0.022110113742431024, 0.02215271331555117, 0.004989494140096819,
+            7.742522532676707E-4, 7.735190871222072E-4, 8.995986585009436E-4
+        )
 
         val RATES = intArrayOf(50, 200, 500)
 

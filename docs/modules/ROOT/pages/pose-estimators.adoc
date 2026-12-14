@@ -22,7 +22,8 @@ xref:pose-mechanisation.adoc[Pose mechanisation] (the integration),
 xref:pose-error-state-filter.adoc[Pose error-state Kalman filter] and
 xref:stationarity-zero-updates.adoc[Stationarity detection and zero updates] (the drift bounding). Position fixes and ranges
 in a map frame, received late from another source, are handled as described in
-xref:external-measurements.adoc[External measurements]. All the measured
+xref:external-measurements.adoc[External measurements]; with the optional heading aiding, position fixes also give the
+place and the heading of the start frame in the map (see <<heading-aiding>>). All the measured
 figures and the known limits are gathered in xref:performance-and-limits.adoc#pose[Measured performance and limits].
 The pose estimators and processors of earlier versions, and their replacements, are listed in
 xref:migration.adoc[Migration].
@@ -67,7 +68,8 @@ xref:pose-mechanisation.adoc[Pose mechanisation]. What a caller of the estimator
   which is what a renderer expects. For a device that starts lying flat it is the device frame of the first sample.
 * *Absolute frames.* With an initial location, `getNedFrame(result)` and `getEcefFrame(result)` derive the geodetic NED
   and ECEF frames from the same local state; both return `false` without one (see
-  xref:pose-mechanisation.adoc#absolute[Absolute NED and ECEF frames]).
+  xref:pose-mechanisation.adoc#absolute[Absolute NED and ECEF frames]). With heading aiding and a geo-referenced map
+  they come from the map instead (see <<geo-referenced>>).
 * *Gravity.* It is evaluated once, with the WGS84 model at the initial location or the standard gravity without one.
 * *Attitude.* The attitude stem:[q] is a Hamilton body-to-navigation quaternion, which is what the attitude processors
   of this library output (see xref:conventions.adoc[Conventions]).
@@ -128,7 +130,8 @@ applies its own gyroscope bias estimation to it.
 
 Without a north reference `magnetometerSensorType`, `magnetometerNormTolerance`, `worldMagneticModel`,
 `useWorldMagneticModel`, `timestamp` and `headingTimeConstant` are ignored, the location is not used to refer the
-heading to true north (it still gives gravity), and `getNedFrame` and `getEcefFrame` return `false`.
+heading to true north (it still gives gravity), and `getNedFrame` and `getEcefFrame` return `false`, unless the frame
+comes from a geo-referenced map through the heading aiding (see <<geo-referenced>>).
 `getGyroscopeBias` still is not the gyroscope bias for the fused sources: it is the drift of the injected attitude.
 
 The heading error grows as the residual yaw gyroscope bias times the elapsed time. Measured results (simulation, not
@@ -197,6 +200,426 @@ What it does not do:
   xref:stationarity-zero-updates.adoc#device[Device figures]. The filter is local to this library and is to be replaced
   by the one of `irurueta-navigation-inertial` (issue #35).
 
+[#heading-aiding]
+== Heading aiding and the map alignment
+
+WARNING: Simulation only, and the result is modest. With position fixes of 4 m every 3 s the heading in the map is known
+to 19 to 20° rms after 30 s of walking and to about 16° after 60 s with the true attitude, worse with the attitude
+sources of the estimator, and the "within 5° after 30 s" of issue #58 is *not met* (see <<heading-measured>>). Nothing
+is measured on a device and every default is an unvalidated order of magnitude.
+
+An inertial pose starts at an arbitrary origin and, without a magnetometer, with an arbitrary heading; zero-velocity
+updates cannot observe the heading (see xref:pose-error-state-filter.adoc#heading[the heading in the filter]). Position
+fixes given in a map frame make both observable while the device walks: a yaw error rotates the estimated track about a
+point, so it shows as a position error proportional to the distance walked.
+
+The feature is optional and off by default. It is enabled with a `HeadingAidingSettings` (package
+`processors.external`), a constructor argument of `LocalPoseProcessor` and `LocalPoseEstimator` next to
+`externalSettings`; it needs `externalSettings` and the drift filter (`IllegalArgumentException` otherwise). Without it
+nothing below runs. With it and no fix submitted, pose, heading and covariance are identical sample by sample to those
+without it (`PoseDriftScenariosTest`, rest scenario, 50, 200 and 500 Hz).
+
+[source,kotlin]
+----
+val estimator = LocalPoseEstimator(
+    context,
+    useMagnetometer = false,
+    externalSettings = ExternalMeasurementSettings(),
+    headingAidingSettings = HeadingAidingSettings()
+)
+estimator.mapFrame = MapFrame(yDown = true)          // optionally with a MapGeoReference
+estimator.start()
+
+// any thread, as the fixes arrive (see External measurements)
+estimator.submitPositionFix(timestampNs, x, y, covariance)
+
+// from onPoseAvailable
+if (estimator.headingAidingState != HeadingAidingState.UNALIGNED) {
+    estimator.getMapPosition(position)               // x, y, height in the map
+    val heading = estimator.getMapHeading()          // rad, in the map
+    val sigma = estimator.getMapYawStandardDeviation()
+}
+----
+
+=== Frame chain
+
+[mermaid]
+....
+flowchart LR
+    B["Body"] -- "q_inj\ninjected attitude\n(never changed)" --> S["Frame of the\nattitude source"]
+    S -- "q_c\ntilt: zero updates\nheading: position fixes" --> N["Local NED\nof the start"]
+    N -- "MapAlignment\nx, y, height, yaw\n(written once)" --> M["Map"]
+    M -. "MapGeoReference\n(optional)" .-> E["True-north NED\nECEF"]
+....
+
+* stem:[q_{inj}] is the attitude of the source. It is never modified: the heading correction does not go back to the
+  attitude filter.
+* stem:[q_c] is the accumulated attitude correction of the processor, stem:[q = q_c \otimes q_{inj}] (see
+  xref:pose-error-state-filter.adoc#feedback[Feedback into the nominal state]). Its tilt part comes from the zero
+  updates; its twist about the down axis, `headingCorrectionRad` (`getHeadingCorrection()` in the estimator), comes
+  only from position fixes. This is the closed loop of the heading.
+* `MapAlignment` (the pose of the start frame in the map, see xref:external-measurements.adoc#alignment[The alignment])
+  is written *once*, by the coarse initialisation, and then stays fixed.
+
+A constant error of the yaw of the alignment and a constant heading error of the injected attitude rotate the estimated
+track in the same way, so they are one quantity. After the alignment the heading state of the filter holds the
+remaining error of the alignment plus the heading drift of the attitude source, and its corrections go to
+stem:[q_c]. The published heading in the map is therefore `mapAlignment.yawRad` composed with `headingCorrectionRad`
+and the heading of the source.
+
+=== States
+
+`headingAidingState` (`HeadingAidingState`) is `UNALIGNED` when the feature is off.
+
+[mermaid]
+....
+flowchart LR
+    U["UNALIGNED\nfixes are buffered\nno state change"] -- "fit accepted:\ndistance and sigma" --> A["ALIGNED\nposition update\nheading gain active"]
+    A -- "no applied fix for\naidingTimeoutSeconds" --> L["LOST\nheading is a\nconsider state"]
+    L -- "next fix\n(applied without heading gain)" --> A
+....
+
+The position fixes accepted by the pipeline of external measurements are offered first to the
+`externalMeasurementUpdater` of the caller; those it does not apply (or all of them when it is `null`) go to a built-in
+updater. Ranges are ignored by it.
+
+[cols="1,5",options="header"]
+|===
+|State
+|What a position fix does
+
+|`UNALIGNED`
+|It is stored with the horizontal position the processor had at the time of the fix. Nothing changes in the nominal
+state or in the filter. When the fit over the stored points is accepted (next section), `mapAlignment` is written,
+its uncertainty is added to the filter covariance and the state becomes `ALIGNED`.
+
+|`ALIGNED`
+|It is a position update of the filter (xref:pose-error-state-filter.adoc#position-update[Position update]) with the
+innovation of the pipeline (fix minus the position at the time of the fix, 2 or 3 components), the covariance of the
+fix rotated to NED and *the heading gain active*. The errors are fed back as for a zero update, so stem:[q_c] turns
+about the down axis by stem:[-\delta\psi_d].
+
+|`LOST`
+|The first fix is applied with the heading gain zeroed (position and velocity are corrected, the heading is not), and
+the state is `ALIGNED` again.
+|===
+
+Zero updates keep the zero heading gain in every state.
+
+[#coarse-initialisation]
+=== Coarse initialisation
+
+The filter is linear in the heading error, so it cannot start from an unknown heading (see
+xref:pose-error-state-filter.adoc#large-heading[Large heading errors]). While `UNALIGNED`, `MapYawInitializer`
+(internal) keeps the last `initBufferCapacity` fixes stem:[(x_k, y_k)] with the inertial horizontal positions
+stem:[(n_k, e_k)] at their times and the weights stem:[w_k = 1/\sigma_k^2] (stem:[\sigma_k^2] is the mean of the two
+horizontal variances of the fix). The alignment is the weighted rigid fit (rotation and translation) between both sets,
+in closed form and for any yaw. With a tilde for a value centred at its weighted mean, a bar for that mean and
+stem:[y' = s\,y], stem:[s = -1] for a `yDown` map and stem:[+1] otherwise:
+
+[stem]
+++++
+\begin{aligned}
+C &= \sum_k w_k\,(\tilde n_k \tilde x_k - \tilde e_k \tilde y'_k), \qquad
+S = \sum_k w_k\,(\tilde e_k \tilde x_k + \tilde n_k \tilde y'_k), \qquad
+\psi = \operatorname{atan2}(S, C) \\
+a_x &= \bar x - (\bar n \cos\psi + \bar e \sin\psi), \qquad
+a_y = \bar y - s\,(\bar n \sin\psi - \bar e \cos\psi) \\
+\sigma_\psi^2 &= \frac{1}{\sum_k w_k\,(\tilde n_k^2 + \tilde e_k^2)}, \qquad
+\sigma_t^2 = \frac{1}{\sum_k w_k}
+\end{aligned}
+++++
+
+stem:[\sigma_\psi] is the first-order standard deviation of the yaw and stem:[\sigma_t] that of the translation per
+axis, at the centroid. The fit needs at least 3 points and a spread that is not degenerate.
+
+*Trigger.* The fit is accepted when both conditions hold:
+
+* the distance walked over the stored points (the sum of the inertial chords between consecutive ones) is at least
+  `initDistanceMeters`, and
+* stem:[\sigma_\psi \le] `maxInitialYawStandardDeviationRad`.
+
+The second condition is needed because a distance says nothing about the accuracy: with fixes of 4 m every 3 s, 8 m of
+walking give a yaw of 30° to 40°.
+
+*Hand-over to the filter.* `mapAlignment` receives stem:[(a_x, a_y, \psi)] (and the height, when the fix is 3D), and
+`PoseErrorStateKalmanFilter.addAlignmentUncertainty` adds stem:[\sigma_\psi] on the heading state, fully correlated
+with the horizontal position and velocity through the lever arm from the centroid of the fit to the current position,
+plus stem:[\sigma_t^2] on the horizontal position (derivation in
+xref:pose-error-state-filter.adoc#alignment-uncertainty[`addAlignmentUncertainty`]).
+
+*Alternatives.* With `alignmentKnown = true` the state starts as `ALIGNED` with the `mapAlignment` set by the caller
+before `start()`, and `knownYawStandardDeviationRad` and `knownPositionStandardDeviationMeters` are added to the
+covariance at the first sample. With `useMagneticHeading = true` and a geo-referenced map, the yaw is that of true north
+(`MapGeoReference.trueNorthYawRad`) with `magneticHeadingStandardDeviationRad`, and the translation is the one that
+puts the position at the time of the first fix on that fix; without a geo-reference the coarse initialisation is used.
+`alignmentKnown` takes precedence. Both paths are covered by unit tests only, not by a scenario; the second one is
+affected by the open defect of <<geo-referenced>>.
+
+Writing `LocalPoseEstimator.mapAlignment` while `UNALIGNED` restarts the initialisation without the stored fixes, and
+the written values are later replaced by the estimated ones. An alignment known beforehand is trusted only with
+`alignmentKnown`.
+
+=== Settings
+
+[cols="3,1,4",options="header"]
+|===
+|`HeadingAidingSettings`
+|Default
+|Effect
+
+|`initDistanceMeters`
+|8.0 m
+|Minimum distance walked before the fit is accepted. Larger: later and more accurate.
+
+|`maxInitialYawStandardDeviationRad`
+|0.5 rad (29°)
+|Largest predicted stem:[\sigma_\psi] accepted. Smaller: later alignment. Larger: an error beyond the small-angle
+model of the filter.
+
+|`initBufferCapacity`
+|32
+|Fixes kept for the fit (at least 3); the oldest is overwritten, so it also bounds the time span of the fit.
+
+|`aidingTimeoutSeconds`
+|30 s
+|Time without an applied fix after which the state is `LOST`.
+
+|`estimateHeadingDrift`
+|`false`
+|Remove the heading drift rate the filter estimates (the vertical component of its gyroscope-bias state) while
+`ALIGNED`. It did not help in simulation; see
+xref:pose-error-state-filter.adoc#vertical-gyro-bias[the component about the vertical].
+
+|`useMagneticHeading`, `magneticHeadingStandardDeviationRad`
+|`false`, 0.35 rad (20°)
+|Take the yaw from the heading of the attitude source through the geo-reference.
+
+|`alignmentKnown`, `knownYawStandardDeviationRad`, `knownPositionStandardDeviationMeters`
+|`false`, 0.05 rad (3°), 1.0 m
+|Trust the alignment of the caller, with that uncertainty.
+|===
+
+Every numeric value must be finite and positive. They are unvalidated orders of magnitude.
+
+Outputs, under the estimator lock: `headingAidingState`, `getMapYawStandardDeviation()` (the square root of the heading
+variance of the filter, `NaN` while `UNALIGNED`; see xref:uncertainty.adoc#map-yaw[Map yaw standard deviation]),
+`getHeadingCorrection()` and `mapAlignment` (the estimated one once aligned), besides `getMapPosition`,
+`getMapVelocity` and `getMapHeading` of xref:external-measurements.adoc#outputs[External measurements].
+
+[#heading-measured]
+=== Measured convergence (simulation only)
+
+`HeadingAidingScenariosTest` runs `WalkingWifiScenario.standard` (a walk of about 60 s at 1.4 m/s with turns and a 5 s
+stop; see xref:simulation-tests.adoc#heading-aiding[Simulation tests]) with `ImuErrorModel.TYPICAL_PHONE`, default
+settings, and the synthetic fixes of stem:[\sigma = 4] m per horizontal axis every 3 s, delivered 0.5 s late. The
+injected attitude is rotated about the vertical by an unknown start yaw. The yaw error is `getMapHeading()` minus the
+true heading of the device in the map.
+
+*Information bound.* With a perfect inertial track, no estimator can know the yaw from stem:[N] fixes at true positions
+stem:[a_k] better than
+
+[stem]
+++++
+\sigma_{bound} = \frac{\sigma_{fix}}{\sqrt{\sum_k |a_k - \bar a|^2}}
+++++
+
+which is 0.1706 rad = *9.77°* with the 11 fixes of the first 30 s and 0.1310 rad = *7.50°* with the 20 fixes of 60 s
+(`HeadingOffsets.yawInformationBound`). The 5° of the issue is below the bound at 30 s, so it could not be met by any
+method with these fixes alone.
+
+*Result.* Ten seeds per cell; the fix errors use independent seeds drawn from a master generator, because the fixes of
+consecutive fixture seeds are correlated (the fixture-seed tables are printed too and no conclusion differs). The
+figures are *identical for the start yaws 0°, 90°, 179° and −135°* (the rms changes by less than 10^-10^ degrees), so
+each row holds for the four of them. Cells are 50 / 200 / 500 Hz.
+
+[cols="2,3,3,3",options="header"]
+|===
+|Attitude source
+|Aligned at
+|Yaw error rms at 30 s (reported σ; share within 2σ)
+|Yaw error rms at 60 s (reported σ; share within 2σ)
+
+|True attitude
+|12.5 s
+|19.8° / 19.6° / 19.4° (26.6° / 26.5° / 26.5°; 1.00)
+|15.8° / 15.9° / 15.5° (14.8° / 14.8° / 14.7°; 0.90)
+
+|Kalman
+|15.5 / 15.5 / 12.5 s
+|31.1° / 36.0° / 27.5° (27.1° / 22.6° / 29.1°; 1.00 / 0.60 / 1.00)
+|28.1° / 21.5° / 19.5° (10.7° / 11.8° / 14.1°; 0.60 / 0.70 / 0.80)
+
+|Complementary
+|6.5 to 9.5 s
+|156.7° / 139.8° / 140.4° (16.0° / 16.3° / 16.6°; 0.00 / 0.00 / 0.10)
+|153.0° / 136.7° / 130.7° (9.0° / 8.4° / 8.1°; 0.00)
+
+|Information bound
+|
+|9.77°
+|7.50°
+|===
+
+* *True attitude.* The state is `ALIGNED` at 12.5 s in every run. The error is about twice the bound, it decreases
+  from 30 s to 60 s and the reported standard deviation covers it. Single seeds reach 48.6° at 30 s and 36.9° at 60 s.
+  The horizontal position error in the map is 3.2 m on average at 30 s and 3.6 m at 60 s (maxima 5.3 m and 9.2 m),
+  against the 4 m per axis of one fix.
+* *Kalman attitude.* The error is larger, biased (mean −20° to −33° at 30 s) and *not consistent* with the reported
+  standard deviation (shares within 2σ of 0.60 to 1.00, 0.60 to 0.80 at 60 s). The inertial track is already 9.4 to 17.9 m off when the alignment is taken, because the
+  Kalman attitude takes the acceleration of walking as tilt, and the fit absorbs that error as a rotation. At 50 Hz
+  the position error in the map at 60 s is 31.8 m on average (4.6 m and 5.9 m at 200 and 500 Hz).
+* *Complementary attitude.* The yaw *does not converge* (rms 131° to 157°) while the filter reports 8° to 17°: the same
+  limit of that source as in the rest of the 6DoF pipeline, here not usable at all.
+* *The 5° of the issue is not met.* The yaw error is within 5° at 30 s in 32 of 120 runs with the true attitude
+  (0.27), 8 of 120 with the Kalman attitude (0.07) and 0 of 120 with the complementary one.
+* *Sensor errors are not the cause.* With ideal sensors and the true attitude the error is 21.9° rms at 30 s and 16.8°
+  at 60 s. What limits it is how the filter uses the fixes for the heading after the start, which has not been
+  explained (see xref:pose-error-state-filter.adoc#large-heading[Large heading errors]).
+* *At the moment of alignment* (40 seeds): true attitude 12.5 s, yaw error 24.2° rms with a reported 24.2°; Kalman
+  attitude 12.5 to 15.5 s, 34.0° to 48.0° rms.
+* The `ROTATION_VECTOR` source needs a device and was not run.
+
+*Drifting attitude source.* A constant yaw drift of 0, 3 and 10 °/min is added to the true attitude. Without aiding
+(true start alignment given, no fixes) the yaw error at 60 s is the accumulated drift: 0.00°, −2.98° and −9.95°. With
+aiding it does not grow with the drift: 15.7°, 15.4° and 15.2° rms at 60 s over 30 runs. `estimateHeadingDrift = true`
+is never better (17.9°, 17.5° and 16.9°; Kalman attitude without drift 38.9° against 23.3°) and the difference is
+within the spread of the runs, so its default stays `false`.
+
+*Decision rule of the initialisation: failed.* The plan of #58 fixed the rule beforehand: the simple initialisation
+passes when the yaw error at the moment of alignment is below 45° in at least 95% of 40 seeds. It is 0.925 (37 of 40)
+with the true attitude at every rate, and 0.55 / 0.55 / 0.825 with the Kalman attitude at 50 / 200 / 500 Hz.
+
+*Multiple hypotheses: evaluated, negative.* Because the rule failed, `HeadingHypothesisBankScenariosTest` evaluates, in
+test code only, the alternative of Groves §3.4.5 and §14.4.4: a bank of 12 processors with `alignmentKnown` and yaws
+every 30° (standard deviation 15°), of which the one with the smallest accumulated normalised innovation of its fixes
+is selected. Over 40 seeds and three rates, for the start yaws 0° and −135° (grid offsets of 0° and 15°):
+
+[cols="3,2,2",options="header"]
+|===
+|True attitude
+|Yaw error rms at 30 s
+|Yaw error rms at 60 s
+
+|Simple initialisation (same 40 seeds)
+|25.6°
+|13.9°
+
+|Bank, hypothesis selected at 15 s
+|63.0° / 59.6°
+|39.7° / 37.9°
+
+|Bank, hypothesis selected at 30 s
+|44.0° / 45.2°
+|22.8° / 25.4°
+
+|Bank, re-selected with every fix
+|
+|11.8° / 11.6°
+
+|Oracle: hypothesis nearest to the truth
+|6.8° / 15.9°
+|9.4° / 10.4°
+|===
+
+The selected hypothesis is within 30° of the truth in only 0.475 / 0.375 of the runs after 15 s and 0.650 / 0.458 after
+30 s: a wrong hypothesis adds little to its innovations, because the fix noise dominates the innovation covariance and
+the filter moves position and velocity to the fixes. Selected at 15 s or 30 s the bank is worse than the simple
+initialisation by 3.5 to 5.4 standard errors; re-selected with every fix it is not different at 60 s (0.9 to 1.4
+standard errors). With the Kalman attitude it is worse as well (56.9° / 57.0° at 30 s against 37.3°), and re-selecting
+is better only at 200 Hz. Selecting by the likelihood (adding stem:[\ln\det S]) changes no share by more than 0.03.
+*Recommendation: no production filter bank.* The limit is not the start but the use the filter makes of the fixes for
+the heading afterwards: a hypothesis that starts 15° off is still 14.3° off on average at 30 s.
+
+Note that the simple initialisation is 25.6° / 13.9° over these 40 seeds and 19.4° to 19.8° / 15.5° to 15.9° over the
+first 10: the spread between seeds (15° to 20°) is as large as the figures, so differences of a few degrees between
+rows of the tables are not significant.
+
+=== Zero updates and loss of aiding
+
+* *Zero updates never apply a heading gain*, in any state. `headingCorrectionRad` is still not bit-exactly constant
+  during a stop: tilt corrections about different axes do not commute and leave a second-order twist, at most
+  2.45·10^-4^ rad (0.014°) in the 5 s stop of the scenario with the fixes withheld (see
+  xref:pose-error-state-filter.adoc#heading[the heading in the filter]). With `estimateHeadingDrift = true` the
+  correction moves 1.3° in that stop, through the vertical gyroscope-bias state.
+* *Loss of aiding.* With the fixes stopped at 30 s, the state becomes `LOST` `aidingTimeoutSeconds` after the last
+  applied fix (27 s in the scenario, so at 57.0 s with the default 30 s and at 37.0 s with 10 s).
+  From then on the reported standard deviation never decreases (it grows 0.12 to 0.21 °/s through the propagation),
+  the heading correction stays (changes below 1.5·10^-6^ rad, the same second-order twist) and the error stays what it
+  was (19.4° to 19.8° rms). The next applied fix returns to `ALIGNED`.
+
+[#geo-referenced]
+=== Geo-referenced NED and ECEF frames without magnetometer
+
+When the `MapFrame` has a `MapGeoReference` (latitude, longitude and height of the map origin, bearing of the map x
+axis) and the state is `ALIGNED` or `LOST` (`LocalPoseProcessor.isGeoReferenced`), `getNedFrame` and `getEcefFrame`
+are obtained from the position in the map and the geo-reference. They need neither an initial location nor a north
+reference in the attitude, so they are valid with `useMagnetometer = false`; before the alignment they return `false`
+as before. This form takes precedence over the initial location.
+
+The local state is expressed in the true-north NED frame stem:[t] whose origin is the map origin at floor level. With
+stem:[\alpha] the yaw of `mapAlignment`, stem:[\alpha_T] `MapGeoReference.trueNorthYawRad` and
+stem:[\theta = \alpha_T - \alpha]:
+
+[stem]
+++++
+d_t = \text{mapToNed}_{\alpha_T}\!\big(\text{nedToMap}_{\alpha}(d)\big), \qquad
+v_t = R_z(\theta)\,v, \qquad C_b^t = R_z(\theta)\,C_b^n, \qquad
+p^e = p^e_{origin} + C_t^e\, d_t, \quad v^e = C_t^e\, v_t, \quad C_b^e = C_t^e\, C_b^t
+++++
+
+stem:[R_z(\theta)] is a rotation about the down axis, positive clockwise seen from above, and stem:[C_t^e] the
+navigation-to-ECEF rotation at the map origin (one tangent plane, exact to first order in the size of the map over the
+radius of the Earth). The true-north heading is the heading in the local frame minus
+stem:[\alpha - \alpha_T].
+
+*Measured.* In the scenario with a geo-referenced map (true attitude, start yaw 90°, one seed per rate) the NED frame is
+not available before the alignment and valid from 12.5 s on, and its heading error equals the map yaw error in
+magnitude with the opposite rotation sense (the sum stays below 3.7·10^-6^ rad): 14.4° to 15.0° at 30 s and 7.5° to
+9.1° at 60 s for that seed. The frame is as good as the alignment, no better. Its values jump when the alignment
+becomes available, because the two forms do not share origin or north.
+
+*Known open defect.* These frames were tested only with a map whose x axis points to true north
+(`northAngleRad = 0`). `MapGeoReference.trueNorthYawRad`, which exists since #57, returns `-northAngleRad`, while with
+the equations of `MapFrame` (yaw = angle from the map x axis to north, counter-clockwise) the yaw of true north appears
+to be `+northAngleRad`. With a map whose x axis points east the geo-referenced frame comes out mirrored (west, heading
+of 180°). It is recorded by the `@Ignore`d test
+`LocalPoseProcessorHeadingAidingTest.geoReferencedFrame_withTheMapXAxisPointingEast_putsADeviceOnTheXAxisToTheEast`
+and is not fixed here, because the fix changes an expectation of `MapGeoReferenceTest`. Until then *use the
+geo-referenced frames, and `useMagneticHeading`, only with `northAngleRad = 0`*.
+
+=== The published pose rotates with a heading correction
+
+The start-frame pose used for rendering (`poseTransformation`) keeps the heading of the first sample as its reference.
+A heading correction changes stem:[q_c] and therefore the attitude of the pose by the same angle, and it reaches
+`poseTransformation` with the next sample. With corrections of several degrees per fix right after the alignment, a
+rendered scene turns visibly at each fix. Smoothing it is not done.
+
+[#heading-limits]
+=== Limits of the heading aiding
+
+* *Accuracy.* About twice the information bound with the true attitude; 5° at 30 s is not met; a single run can be
+  off by 49° at 30 s and 37° at 60 s.
+* *Attitude source.* With the Kalman attitude the error is larger, biased and not covered by the reported standard
+  deviation; with the complementary attitude the yaw does not converge. Both take the acceleration of walking as
+  tilt, which the filter does not model.
+* *Only while moving.* A fix at rest says nothing about the heading, and nothing is observable at the pivot.
+* *The initialisation fails its own rule* (error above 45° at alignment in 7.5% of the runs with the true attitude and
+  in up to 45% with the Kalman one), and a bank of hypotheses does not improve it.
+* *Linear filter* handed an error of tens of degrees. It did not diverge in the convergence runs (no filter fault);
+  nothing more is claimed. A filter fault (`filterFaultCount`) restores the initial covariance, which no longer
+  carries the uncertainty of the alignment.
+* *No gating or outlier rejection* of the fixes (#59), no range update (#60), no floor constraint (#61).
+* *One scenario.* One walk, one fix quality (4 m, 3 s, latency 0.5 s), white fix errors. Other paths, fix rates and
+  correlated fix errors were not run.
+* *Distance marks.* A distance start marked before the alignment does not see it; mark after it (see
+  xref:distance-estimation.adoc[Distance and path length]).
+* *Geo-reference* only with `northAngleRad = 0` (open defect above).
+* The limits are recorded as 11 `@Ignore`d tests that assert the expected behaviour: 7 in
+  `HeadingAidingScenariosTest`, 3 in `HeadingHypothesisBankScenariosTest` and 1 in
+  `LocalPoseProcessorHeadingAidingTest`.
+* *Not measured on a device.*
+
 == Parameters and their effect
 
 === `LocalPoseProcessor`
@@ -264,6 +687,14 @@ location, a copy of `initialLocation` is set as their location (WGS84 gravity), 
 |`distanceSettings` (default `null`: off)
 |A `DistanceSettings` enables the distance and the path length between two marked points. The same argument of
 `LocalPoseProcessor`; no constructor overload was added. See <<distance>>.
+
+|`externalSettings` (default `null`: off)
+|An `ExternalMeasurementSettings` enables position fixes and ranges in a map frame. See
+xref:external-measurements.adoc[External measurements].
+
+|`headingAidingSettings` (default `null`: off)
+|A `HeadingAidingSettings` enables the estimation of the map alignment and the heading correction from position fixes.
+It needs `externalSettings` and `poseFilterSettings`. See <<heading-aiding>>.
 
 |`poseAvailableListener`, `accuracyChangedListener`
 |Notified on the collector thread.
@@ -438,7 +869,8 @@ Not measured on a device. Procedure, on the pose screen of the sample app:
   and cross-coupling; in simulation it lowers the unfiltered drift and the error after a move and stop (see
   xref:calibration-experiment.adoc[Calibration experiment]), and on a device that is _not measured_.
 * *Heading.* The start frame depends on the heading of the first sample only; a later heading error of the attitude
-  source rotates the measured acceleration and therefore the trajectory. When `useWorldMagneticModel` is `false`, or
+  source rotates the measured acceleration and therefore the trajectory. Only the optional heading aiding corrects it,
+  from position fixes and with the limits of <<heading-limits>>. When `useWorldMagneticModel` is `false`, or
   there is no initial location, the north of the attitude is magnetic north; the declination is evaluated once, so it is
   not updated if the device travels far or the estimator runs for years.
 * *Distance.* The distance between two marked points is only as good as the attitude source and needs the device at rest
@@ -457,10 +889,11 @@ Not measured on a device. Procedure, on the pose screen of the sample app:
 
 The absolute NED and ECEF frames exist so that the inertial result can be combined with a position source that is
 accurate in the long term but slow or noisy (Wi-Fi or Bluetooth indoor positioning, GNSS, a known landmark). The IMU
-gives a smooth, high-rate displacement that is accurate for a few seconds; the external source bounds the drift. The
-library does not implement that fusion filter yet; it provides the inertial side in a frame the other source can use,
-and, for measurements in a map frame, the queue, the time alignment and the innovation described in
-xref:external-measurements.adoc[External measurements] (the updates are planned in #59 and #60):
+gives a smooth, high-rate displacement that is accurate for a few seconds; the external source bounds the drift. For
+position fixes in a map frame the library has a minimal fusion: the queue, the time alignment and the innovation of
+xref:external-measurements.adoc[External measurements] and, with <<heading-aiding>>, a position update of the filter
+(without gating; the complete update is #59 and the range update #60). For any other case it provides the inertial side
+in a frame the other source can use, and the caller does the fusion:
 
 . Create the estimator with the first external fix as `initialLocation`.
 . Between fixes, read `getEcefFrame` (or `getNedFrame`) within `onPoseAvailable`: it is the fix propagated by the
@@ -480,7 +913,8 @@ frame when latitude, longitude and height are needed.
 == References
 
 * P. D. Groves, _Principles of GNSS, Inertial, and Multisensor Integrated Navigation Systems_, 2nd ed.: chapter 14
-  (INS/GNSS integration) and section 15.3 (zero updates). The references of the mechanisation are on
+  (INS/GNSS integration; 14.3.4 observability, 14.4.4 large heading errors), section 3.4.5 (multiple-hypothesis
+  filtering), section 16.3.1 (position fixes) and section 15.3 (zero updates). The references of the mechanisation are on
   xref:pose-mechanisation.adoc[Pose mechanisation].
 * xref:pose-mechanisation.adoc[Pose mechanisation], xref:complementary-attitude.adoc[Complementary attitude filter],
   xref:kalman-attitude.adoc[Kalman attitude filter], xref:pose-error-state-filter.adoc[Pose error-state Kalman filter],
