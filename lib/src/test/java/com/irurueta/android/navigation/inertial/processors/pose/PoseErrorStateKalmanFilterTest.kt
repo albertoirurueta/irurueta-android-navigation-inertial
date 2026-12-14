@@ -1146,11 +1146,15 @@ class PoseErrorStateKalmanFilterTest {
                 1e-3 * abs(positionError) + 1e-12
             )
         }
-        // explicit signs: δp_n = −ε l_e, δp_e = ε l_n, δv_n = −ε v_e, δv_e = ε v_n
-        assertEquals(-(track.estimated[4] - pivot[1]), j[position], 0.0)
-        assertEquals(track.estimated[3] - pivot[0], j[position + 1], 0.0)
-        assertEquals(-track.estimated[1], j[velocity], 0.0)
-        assertEquals(track.estimated[0], j[velocity + 1], 0.0)
+        // explicit signs: δp_n = −ε l_e, δp_e = ε l_n, δv_n = −ε v_e, δv_e = ε v_n. Not to the
+        // last bit: j is σ² x / σ², which rounds, and the track comes from sines and cosines
+        // whose last bit depends on the platform
+        val leverNorth = track.estimated[3] - pivot[0]
+        val leverEast = track.estimated[4] - pivot[1]
+        assertEquals(-leverEast, j[position], 1e-12 * abs(leverEast))
+        assertEquals(leverNorth, j[position + 1], 1e-12 * abs(leverNorth))
+        assertEquals(-track.estimated[1], j[velocity], 1e-12 * abs(track.estimated[1]))
+        assertEquals(track.estimated[0], j[velocity + 1], 1e-12 * abs(track.estimated[0]))
         // nothing else is sensitive to the yaw of the alignment, and the term has rank one
         for (i in 0 until 15) {
             if (i != heading && i !in velocity..velocity + 1 && i !in position..position + 1) {
