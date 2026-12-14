@@ -135,8 +135,18 @@ the filter in the map is a `MapAlignment`, and `MapGeoReference` optionally plac
 `ExternalFrameTransform` holds the rigid NED-to-map transform handed to an `ExternalMeasurementUpdater`,
 which decides how the filter is corrected. `ExternalMeasurementResult` reports the outcome of each
 measurement (`MeasurementStatus`, `ExternalMeasurementKind`) to an `OnExternalMeasurementProcessedListener`.
-Every conversion writes into a caller-provided array and does not allocate. The alignment is an input of
-this package; estimating it from the measurements is not part of it yet.
+Every conversion writes into a caller-provided array and does not allocate. The alignment can be given by
+the caller or estimated while the device walks: `MapYawInitializer` (internal) is a closed-form weighted
+2D rigid fit between the position fixes and the inertial positions at their times, which returns the
+translation, the yaw and their first-order standard deviations. `HeadingAidingSettings` configures when
+that coarse alignment is accepted (walked distance and predicted yaw uncertainty) and how the heading is
+corrected afterwards, and `HeadingAidingState` (`UNALIGNED`, `ALIGNED`, `LOST`) reports whether the
+alignment is known and whether position fixes are still arriving. `LocalPoseProcessor` and
+`LocalPoseEstimator` run it when they are given a `HeadingAidingSettings`: a built-in updater feeds the
+position fixes to the fit and, once aligned, applies them as position updates of the pose filter that also
+correct the heading. In simulation the heading in the map is then known to about 16 degrees after a minute
+of walking with fixes of 4 m, about twice the information bound of those fixes; nothing is measured on a
+device.
 
 # Package com.irurueta.android.navigation.inertial.processors.filters
 
@@ -187,7 +197,9 @@ with the system noise of Groves eq. 14.82 and applies zero-velocity and zero pos
 updates, returning the estimated errors for the caller to feed back into the
 nominal state. Its noise and initial uncertainty values are held by `PoseFilterSettings`, a plain
 data holder with defaults for a consumer-grade phone IMU. The filter is experimental and has not
-been validated on a device.
+been validated on a device. Optionally it carries augmented states (clones of the position at two marked
+instants and a path length state), which give the covariance of the distance and of the path length between
+marked points without altering the 15 states (`FilterAugmentation`, internal).
 
 See the "Pose mechanisation" page (`pose-mechanisation.adoc`) and "Pose error-state Kalman filter" page (`pose-error-state-filter.adoc`) of the documentation site.
 

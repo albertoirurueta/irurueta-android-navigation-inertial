@@ -3,11 +3,13 @@
 
 NOTE: This documentation was generated with the assistance of AI. Please report any inaccuracies.
 
-WARNING: This page describes the plumbing only: the measurements are handed over, aligned in time and compared with the
-state the device had when they were taken, but they do *not* correct the filter yet. The Kalman updates are the
-follow-up issues #59 (position fix), #60 (range) and #61 (floor); the estimation of the alignment between the map and
-the start frame is #58. Every figure on this page comes from simulated sensor streams; nothing has been measured on a
-device.
+WARNING: This page describes the plumbing: the measurements are handed over, aligned in time and compared with the
+state the device had when they were taken. By themselves they do *not* correct the filter. The only built-in correction
+is the optional heading aiding (#58), which estimates the alignment between the map and the start frame and applies a
+minimal position update for the position fixes (see <<updaters>> and
+xref:pose-estimators.adoc#heading-aiding[Heading aiding and the map alignment]). The complete Kalman updates are the
+follow-up issues #59 (position fix, with gating), #60 (range) and #61 (floor). Every figure on this page comes from
+simulated sensor streams; nothing has been measured on a device.
 
 `LocalPoseEstimator` (and `LocalPoseProcessor`) can receive measurements that do not come from their own sensors:
 
@@ -36,7 +38,7 @@ flowchart LR
     Q -- "pop every m with t_m <= t_k" --> P
     H -- "interpolate state at t_m" --> I["Innovation and NIS"]
     P --> I
-    I --> U["ExternalMeasurementUpdater\n(#59, #60)"]
+    I --> U["ExternalMeasurementUpdater\nof the caller, then the built-in\none of the heading aiding"]
     I --> L["OnExternalMeasurementProcessedListener\nExternalMeasurementResult"]
 ....
 
@@ -57,8 +59,12 @@ The adapter is code of the caller: the library does not depend on any Wi-Fi libr
   geo-reference, or above the start of the filter when there is none;
 * `geoReference` (`MapGeoReference`) is optional and holds where the map origin is on Earth (latitude, longitude, height)
   and the bearing `northAngleRad` of the map x axis from true north (clockwise seen from above; `π/2` when x points
-  east). It is data only: nothing in the conversions depends on it, and producing NED or ECEF frames from it is part of
-  #58. It does provide `trueNorthYawRad`, the yaw that an alignment has when the start frame is aligned with true north.
+  east). It is data only: nothing in the conversions of `MapFrame` depends on it. With the heading aiding,
+  `LocalPoseProcessor` produces the geodetic NED and ECEF frames from it once the alignment is known (see
+  xref:pose-estimators.adoc#geo-referenced[Geo-referenced NED and ECEF frames]). It provides `trueNorthYawRad`, the
+  yaw that an alignment has when the start frame is aligned with true north (`+northAngleRad`: a point on the map x
+  axis is at `n = cos α`, `e = sin α`), and `trueNorthAlignment(result)`, the alignment of the true-north NED frame at
+  the map origin. The getter returned `-northAngleRad` in #57; that sign was wrong and is fixed.
 
 `MapFrame` converts without allocation, writing into a caller array, positions, direction vectors and velocities (rotation
 only) between the map and the local NED frame, and the heading of the device. It also rotates 3x3 covariances
@@ -100,12 +106,35 @@ p_{ned} = R_{map \to ned}\,(p_m - t) ,\qquad t = (x, y, h)
 and the inverse for the output. The default is the identity: the filter started at the map origin, floor level, with
 north along the map x axis.
 
-*Here the alignment is an input*, set by the caller (or by the tests) through `LocalPoseEstimator.mapAlignment`; changing it is
-applied under the estimator lock, so it never interleaves with a sample. What #58 will do is estimate it from the
-measurements themselves: the position of the start frame follows from the fixes, but the yaw (the heading of the start
-frame in the map) is not observable from inertial data and zero-velocity updates (see
-xref:pose-error-state-filter.adoc#heading[Heading is not corrected]), and has to come from the motion seen by the
-external source. The result will be written into an instance of this class.
+*Who writes the alignment.* The yaw (the heading of the start frame in the map) is not observable from inertial data
+and zero-velocity updates (see xref:pose-error-state-filter.adoc#heading[the heading in the filter]), so it comes from
+one of two places:
+
+[cols="2,4",options="header"]
+|===
+|Case
+|Who writes `MapAlignment`
+
+|No `HeadingAidingSettings` (default)
+|The caller, through `LocalPoseEstimator.mapAlignment` (applied under the estimator lock, so it never interleaves with
+a sample). It is an input only, and nothing estimates or corrects it.
+
+|`HeadingAidingSettings`, default values
+|The pose processor, *once*: the coarse initialisation fits it to the position fixes while the device walks and writes
+x, y and yaw (and the height, when the fix is 3D). Before that the getter returns what the caller set; afterwards the
+estimated one. It is not written again: the later corrections go to the heading correction of the attitude, not to the
+alignment. A value written by the caller while `UNALIGNED` restarts the initialisation and is later replaced.
+
+|`HeadingAidingSettings(alignmentKnown = true)`
+|The caller, before `start()`. It is trusted with the given standard deviations and never estimated.
+
+|`HeadingAidingSettings(useMagneticHeading = true)` and a geo-referenced map
+|The pose processor, at the first fix: the yaw of true north and the translation that puts the position on that fix.
+|===
+
+`start()` restores the alignment the caller set (the start frame changes with it, so an estimated alignment is
+discarded). The algorithm, its measured accuracy (about 16° rms after 60 s of walking with fixes of 4 m; simulation
+only) and its limits are in xref:pose-estimators.adoc#heading-aiding[Heading aiding and the map alignment].
 
 [#time-base]
 == Time base and latency
@@ -277,7 +306,25 @@ synchronisation).
   `copyFrom` to keep it.
 * `externalMeasurementUpdater` (`ExternalMeasurementUpdater`, a `fun interface`) is called for every accepted measurement
   with the aligned innovation, the measurement, the historic state and the transform; it returns whether it corrected the
-  state. It is `null` by default: #59 and #60 will implement it and apply the correction in the filter.
+  state. It is `null` by default; see <<updaters>>.
+
+[#updaters]
+== Built-in updater and user updater
+
+An accepted measurement can be applied by two updaters, in this order:
+
+. *The updater of the caller* (`externalMeasurementUpdater`), when one is set. If it returns `true` the measurement is
+  taken as applied and nothing else sees it. It is the hook for a fusion the library does not have: the caller owns the
+  correction and its consistency with the filter.
+. *The built-in updater of the heading aiding*, only with `HeadingAidingSettings`, for what the first one did not apply
+  (or everything, when it is `null`). It handles *position fixes only* and returns `false` for ranges. While
+  `UNALIGNED` it stores the fix for the coarse initialisation and applies nothing (`updateApplied = false`); once
+  aligned it applies `PoseErrorStateKalmanFilter.updatePosition` with the innovation and the covariance of the fix
+  rotated to NED, and feeds the errors back (`updateApplied = true`). It has no gating and no outlier rejection.
+
+Without heading aiding and without a user updater no measurement changes the state: the listener still reports the
+innovation of each one. A user updater that applies position fixes while the heading aiding is on hides them from the
+coarse initialisation and from the heading correction.
 
 == Settings
 
@@ -308,8 +355,11 @@ All values must be finite and positive. They are unvalidated orders of magnitude
 
 == Limits
 
-* *No correction yet.* The updater hook is the contract for #59 and #60; nothing here changes the filter state.
-* *The alignment is an input* until #58, and the heading of the map is not observable from the inertial data.
+* *No correction without heading aiding.* The updater hook is the contract for #59 and #60. The built-in updater of
+  the heading aiding applies position fixes only, without gating; ranges change nothing.
+* *The alignment is an input* unless the heading aiding estimates it, and then it is only as good as that estimation
+  (see xref:pose-estimators.adoc#heading-limits[its limits]).
+* *Geo-reference:* a map whose x axis is not along true north is covered by one unit test only (see <<map-frame>>).
 * *The ring holds more than the window below 500 Hz* (`window / minInterval + 2` entries: about 5 s at 200 Hz and 20 s
   at 50 Hz for the default 2 s), but a measurement is stale by its age: one older than `historyWindowSeconds` with
   respect to the last sample is rejected whatever the ring still holds.

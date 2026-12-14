@@ -17,6 +17,7 @@
 package com.irurueta.android.navigation.inertial.processors.external
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Test
 
@@ -29,7 +30,7 @@ class MapGeoReferenceTest {
         assertEquals(-0.1, geo.longitudeRadians, 0.0)
         assertEquals(12.0, geo.heightMeters, 0.0)
         assertEquals(0.3, geo.northAngleRad, 0.0)
-        assertEquals(-0.3, geo.trueNorthYawRad, 0.0)
+        assertEquals(0.3, geo.trueNorthYawRad, 0.0)
         assertEquals(Math.toDegrees(0.7), geo.latitudeDegrees, 1e-12)
         assertEquals(Math.toDegrees(-0.1), geo.longitudeDegrees, 1e-12)
     }
@@ -48,6 +49,20 @@ class MapGeoReferenceTest {
         assertEquals(-Math.PI / 2.0, geo.longitudeRadians, 1e-12)
         assertEquals(5.0, geo.heightMeters, 0.0)
         assertEquals(Math.PI / 2.0, geo.northAngleRad, 1e-12)
+    }
+
+    @Test
+    fun trueNorthAlignment_setsTheOriginAndTheTrueNorthYaw() {
+        val geo = MapGeoReference(0.7, -0.1, 12.0, 0.3)
+        val alignment = MapAlignment().set(1.0, 2.0, 3.0, 4.0)
+
+        val result = geo.trueNorthAlignment(alignment)
+
+        assertSame(alignment, result)
+        assertEquals(0.0, alignment.x, 0.0)
+        assertEquals(0.0, alignment.y, 0.0)
+        assertEquals(0.0, alignment.height, 0.0)
+        assertEquals(geo.trueNorthYawRad, alignment.yawRad, 0.0)
     }
 
     @Test

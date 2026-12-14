@@ -886,6 +886,74 @@ test is `@Ignore`d because it records a known limit: below 500 Hz the window is 
 timestamp. `ExternalMeasurementConcurrencyTest` checks the submission from several threads. See
 xref:external-measurements.adoc#time-base[External measurements].
 
+[#heading-aiding]
+=== Heading aiding (unknown start yaw)
+
+The scenarios of issue #58 give `WalkingWifiScenario.standard` to a `LocalPoseProcessor` that does not know its start
+heading and has to find the map alignment from the synthetic fixes. Their figures and conclusions are in
+xref:pose-estimators.adoc#heading-measured[Measured convergence]; this section is the fixture.
+
+*Helpers.*
+
+* `HeadingOffsets` (package `simulation`): `rotateAboutDown(attitudeNed, yawRad, result)` multiplies an attitude on the
+  left by a rotation about the down axis, so that the injected attitude reports a heading offset by `yawRad` with the
+  tilt unchanged; `driftingYaw(startYawRad, driftRadPerSecond, timeSeconds)` is a start yaw plus a constant drift;
+  `yawInformationBound(fixTimes, truePositions, sigma, upToSeconds)` returns
+  stem:[\sigma / \sqrt{\sum_k |a_k - \bar a|^2}], the 1σ bound of the yaw that any estimator can reach from the fixes up
+  to a time with a perfect inertial track. For the standard scenario it is 0.1706 rad (9.77°) at 30 s (11 fixes) and
+  0.1310 rad (7.50°) at 60 s (20 fixes); `HeadingOffsetsTest` asserts it against the hand value.
+* `HeadingAidingFixture` (package `simulation.scenarios`, internal): the streams of one realisation as a processor takes
+  them (`Streams`: measurements, truth in the map, the stop, the fixes as `PositionFixMeasurement` with their delivery
+  time), the attitude of each `Source` (`TRUE`, `KALMAN`, `COMPLEMENTARY`, computed once per rate and seed with
+  `AttitudeRunner`) and the seeds of the fix errors (`FixNoise`). Both test classes below share it, so a run of one can
+  be compared with the same run of the other.
+
+*Seeds of the fixes.* `WalkingWifiScenario` seeds its synthetic fixes with consecutive values of a `java.util.Random`
+seed, and the first values of generators with consecutive seeds are correlated: over the seeds 1 to 40 the east error
+of the first fix has a mean of +1.3σ instead of 0. That fix is one end of the short track of the coarse initialisation,
+so consecutive seeds are not independent realisations of it. `FixNoise.INDEPENDENT` keeps everything of the scenario
+but draws the seed of the fixes of each run from a master `Random(58)`; the tables are also printed with the fixture
+seeds, and no conclusion differs (the decision rule gives 0.900 instead of 0.925 with the true attitude).
+
+*Set-up.* The injected attitude is that of the source rotated about the down axis by the start yaw stem:[\psi_0] plus an
+optional drift. The office map is ENU (x east, y north), for which the alignment of a true NED start frame has a yaw
+of 90°, so the true yaw of the alignment is stem:[90^\circ + \psi(t)]. Each fix is enqueued right before the first sample
+at or after its delivery time. The yaw error is `getMapHeading()` minus the true heading of the device in the map.
+
+[cols="3,5",options="header"]
+|===
+|Test class
+|What it covers
+
+|`HeadingAidingScenariosTest` (18 tests, 5 `@Ignore`d; about 85 s on 4 threads)
+|Convergence at 30 s and 60 s for the start yaws 0°, 90°, 179° and −135°, three attitude sources and three rates
+(10 seeds), against the bound and the reported standard deviation; independence of the start yaw; a drifting source
+with and without `estimateHeadingDrift`; the heading correction during the stop; loss of aiding and recovery; the
+decision rule of the initialisation (40 seeds); ideal sensors; a geo-referenced map.
+
+|`HeadingHypothesisBankScenariosTest` (6 tests, none `@Ignore`d; about 150 s on 6 threads)
+|A test-only bank of 12 processors with `alignmentKnown` and yaws every 30°, selected by the accumulated normalised
+innovation after 15 s, 30 s and with every fix, against the simple initialisation on the same runs and against two
+oracles. No production code.
+
+|`PoseDriftScenariosTest.rest_headingAidingSetAndNoFixSubmitted_isIdenticalSampleBySampleToNoHeadingAiding`
+|With the settings and no fix, the rest scenario is identical sample by sample to the one without them (50, 200 and
+500 Hz, 7 attitude sources).
+|===
+
+Every figure is printed with the prefix `HEADING|`. Nothing is tuned to make a figure pass: the five expectations of the library
+that do not hold are `@Ignore`d tests that assert the expected behaviour (the per-seed bound of 3 times the information
+bound, the consistency with the Kalman and the complementary attitude, and the decision rule with the true and the
+Kalman attitude). What was expected of the bank and did not hold (selection within 30° in 95% of the runs, better than
+the simple initialisation, within 5° at 30 s) is reported in its figures only: it is a rejected design with no
+production code. The geo-referenced scenario uses a map whose x axis is along true north; an x axis
+off true north (`MapGeoReference.trueNorthYawRad` other than zero) is covered by a unit test of
+`LocalPoseProcessorHeadingAidingTest` only.
+
+Limits of these scenarios: one walk and one fix quality; white fix errors; a drift of the source only as a constant yaw
+rate added to the true attitude; the bank evaluated for the start yaws 0° and −135° over 40 seeds and for 90° and 179°
+over 10.
+
 === Fixed known bugs of issue #14
 
 Two bugs were reproduced before being fixed, and their tests are now active:
@@ -1274,6 +1342,11 @@ scenario of #56, so that their figures are comparable:
   5.83 m RMS horizontal) and the fixture error of inertial-only integration with ideal sensors (0.88, 0.19 and 0.065 m
   at 50, 200 and 500 Hz), below which a horizontal threshold cannot be met at that rate.
 * Record a behaviour that is wrong as an `@Ignore`d test that asserts the correct one, as elsewhere in the fixture.
+* *Seeds*: do not use consecutive scenario seeds as independent realisations of the fixes; use
+  `HeadingAidingFixture.INDEPENDENT_FIX_SEEDS` (see <<heading-aiding>>).
+* *Heading baseline* (#58): the yaw information bound (9.77° at 30 s, 7.50° at 60 s) and the measured yaw error with the
+  true attitude (19.4° to 19.8° and 15.5° to 15.9° rms), below which a heading or position threshold of a later issue
+  should not be set without a change of the heading estimation.
 
 == References
 

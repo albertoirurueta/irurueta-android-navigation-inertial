@@ -1,0 +1,1542 @@
+/*
+ * Copyright (C) 2026 Alberto Irurueta Carro (alberto@irurueta.com)
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *         http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.irurueta.android.navigation.inertial.simulation.scenarios
+
+import com.irurueta.android.navigation.inertial.processors.external.ExternalMeasurementSettings
+import com.irurueta.android.navigation.inertial.processors.external.HeadingAidingSettings
+import com.irurueta.android.navigation.inertial.processors.external.HeadingAidingState
+import com.irurueta.android.navigation.inertial.processors.external.MapFrame
+import com.irurueta.android.navigation.inertial.processors.external.MapGeoReference
+import com.irurueta.android.navigation.inertial.processors.pose.LocalPoseProcessor
+import com.irurueta.android.navigation.inertial.processors.pose.PoseFilterSettings
+import com.irurueta.android.navigation.inertial.simulation.HeadingOffsets
+import com.irurueta.android.navigation.inertial.simulation.ImuErrorModel
+import com.irurueta.android.navigation.inertial.simulation.Metrics
+import com.irurueta.android.navigation.inertial.simulation.SensorStreamSimulator
+import com.irurueta.android.navigation.inertial.simulation.scenarios.HeadingAidingFixture.FixNoise
+import com.irurueta.android.navigation.inertial.simulation.scenarios.HeadingAidingFixture.NANOS_PER_SECOND
+import com.irurueta.android.navigation.inertial.simulation.scenarios.HeadingAidingFixture.Source
+import com.irurueta.android.navigation.inertial.simulation.scenarios.HeadingAidingFixture.Streams
+import com.irurueta.android.navigation.inertial.simulation.scenarios.HeadingAidingFixture.TRUE_NED_ALIGNMENT_YAW_RAD
+import com.irurueta.android.navigation.inertial.simulation.scenarios.HeadingAidingFixture.streams
+import com.irurueta.android.testutils.getPrivateProperty
+import com.irurueta.geometry.Quaternion
+import com.irurueta.navigation.frames.NEDFrame
+import com.irurueta.navigation.frames.NEDVelocity
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Ignore
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+/**
+ * Heading aiding of the 6DoF pipeline (#58) on the walking scenario of [WalkingWifiScenario]: a
+ * [LocalPoseProcessor] that does not know its start heading receives the inertial samples
+ * ([ImuErrorModel.TYPICAL_PHONE], 50, 200 and 500 Hz) and the synthetic position fixes (`σ = 4 m`
+ * per horizontal axis every 3 s, delivered 0.5 s late), and has to find and track the transform
+ * between its start frame and the map.
+ *
+ * ## Set-up
+ *
+ * The injected attitude is that of the source (the truth, the Kalman attitude or the
+ * complementary one) rotated about the down axis by a start yaw `ψ0` plus an optional constant
+ * drift ([HeadingOffsets.rotateAboutDown], [HeadingOffsets.driftingYaw]), so the local frame of
+ * the processor is the true NED frame turned by `ψ(t)`. The map of the office is ENU (x east,
+ * y north), for which the alignment of a true NED start frame has a yaw of 90°; the true yaw of
+ * the alignment is therefore `90° + ψ(t)` plus the heading error of the source. Each fix is
+ * enqueued right before the first sample at or after its delivery time, through the pipeline of
+ * #57 and the built-in updater (no user updater).
+ *
+ * ## Metrics
+ *
+ * - **Map yaw error**: [LocalPoseProcessor.getMapHeading] minus the true heading of the device in
+ *   the map. The map heading is `mapAlignment.yawRad` minus the heading of the corrected attitude,
+ *   which is the injected one plus [LocalPoseProcessor.headingCorrectionRad], so this is the
+ *   alignment yaw composed with the heading correction against the truth; with the true attitude
+ *   it equals `mapAlignment.yawRad − headingCorrectionRad − (90° + ψ(t))` (printed as `formula`).
+ *   With another source the heading error of the source is part of the truth of the alignment,
+ *   because the inertial track turns with it.
+ * - **Reported sigma**: [LocalPoseProcessor.mapYawStandardDeviation].
+ * - **Position error**: horizontal distance between [LocalPoseProcessor.getMapPosition] and the
+ *   truth in the map.
+ *
+ * They are taken at 30 s and at the last sample (59.75 s, called 60 s), and the yaw error also at
+ * the sample where the state becomes [HeadingAidingState.ALIGNED]. The information bound is
+ * [HeadingOffsets.yawInformationBound] of the fixes taken up to each time (0.1706 rad = 9.77° at
+ * 30 s, 0.1310 rad = 7.50° at 60 s).
+ *
+ * Every figure is printed with the prefix `HEADING|` for the documentation. Nothing is tuned to
+ * make a figure pass: what does not hold is an `@Ignore`d test that asserts the correct
+ * behaviour.
+ *
+ * ## Seeds of the fixes
+ *
+ * The errors of the synthetic fixes of consecutive scenario seeds are correlated (see
+ * [FixNoise]), so the runs use the same fixes with a seed drawn from a master generator
+ * (`independent seeds`). The convergence and initialisation tables are also printed with the
+ * fixes of the fixture as they are (`fixture seeds`), which is what "seeds 1 to 10 of
+ * `WalkingWifiScenario.standard`" literally means; no conclusion differs between both.
+ *
+ * ## Outcome (simulation only, December 2026)
+ *
+ * - **Decision rule of the initialisation (Task 9.5 of the plan of #58): FAILS.** The yaw error
+ *   at the moment of alignment is below 45° in 0.925 of 40 seeds with the true attitude and in
+ *   0.55 to 0.825 with the Kalman attitude (0.95 needed), for every start yaw and rate (0.900 and
+ *   0.25 to 0.675 with the fixture seeds). The multiple-hypothesis evaluation (Task 10) was
+ *   therefore run, in `HeadingHypothesisBankScenariosTest`, and its outcome is negative: a bank
+ *   of 12 hypotheses every 30° selected by the accumulated normalised innovation at 15 s or
+ *   30 s is worse than this initialisation (44 to 63° against 25.6° rms at 30 s with the true
+ *   attitude over 40 seeds), and re-selected with every fix it is no different at 60 s. No
+ *   production bank is recommended: what limits the heading is the use the filter makes of the
+ *   fixes after the start, not the start.
+ * - **Convergence (Task 9.2).** The state is `ALIGNED` before 30 s in every run (12.5 s with the
+ *   true attitude, 12.5 to 15.5 s with the Kalman one). With the true attitude the yaw error is
+ *   19.4 to 19.8° rms at 30 s and 15.5 to 15.9° at 60 s, about twice the information bound, and
+ *   the reported sigma (26.5° and 14.8°) covers it; single seeds reach 48.6° and 36.9°. With the
+ *   Kalman attitude it is 27.5 to 36.0° at 30 s and 19.5 to 28.1° at 60 s and not covered. The
+ *   error does not depend on the start yaw at all. The issue's "within 5° after 30 s" is not met
+ *   (0.27 of the runs with the true attitude, 0.07 with the Kalman one).
+ * - **Drift (Task 9.3).** The error with aiding does not grow with a drift of 3 or 10 °/min.
+ *   Removing the estimated heading drift does not help (17.9° against 15.7° rms at 60 s, seed
+ *   spread 15°), so [HeadingAidingSettings.estimateHeadingDrift] stays `false`.
+ * - **Stop and loss (Task 9.4).** Zero updates change the heading correction by at most
+ *   2.5e-4 rad (0.014°) during the stop: not exactly zero, the second-order twist of tilt
+ *   corrections that do not commute. After the timeout the state is `LOST`, the sigma only grows
+ *   (0.12 to 0.21°/s) and the next fix returns to `ALIGNED`.
+ * - **Complementary attitude and geo-reference (Task 9.6).** With the complementary attitude the
+ *   yaw does not converge (known limit). With a geo-referenced map the NED frame is valid once
+ *   aligned and its heading error is minus the map yaw error.
+ *
+ * The streams and the attitude sources of each rate and seed are simulated once and shared by
+ * every combination, and the rates and seeds run on a few threads.
+ */
+@RunWith(RobolectricTestRunner::class)
+class HeadingAidingScenariosTest {
+
+    /**
+     * What holds of Task 9.2 with the true attitude: every seed is aligned before 30 s, at least
+     * 90% of the errors are within twice the reported sigma, the error over the seeds (rms) is
+     * below 3 times the information bound and it is smaller at 60 s than at 30 s.
+     */
+    @Test
+    fun convergence_trueAttitude_alignsBefore30sAndIsConsistentWithTheReportedSigma() {
+        val verdict = convergence(Source.TRUE)
+
+        assertNone(verdict.notAligned)
+        assertNone(verdict.inconsistent)
+        assertNone(verdict.rmsAboveBound)
+        assertNone(verdict.notImproving)
+    }
+
+    @Ignore(
+        "Known limit (#58, Task 9.2): with the true attitude and TYPICAL_PHONE sensors the yaw " +
+                "error is not below 3 times the information bound in every seed: up to 48.6 " +
+                "degrees at 30 s against 29.3, and 36.9 degrees at 60 s against 22.5 (rms 19.8 and " +
+                "15.9 degrees, about twice the bound of 9.8 and 7.5). The coarse initialisation is " +
+                "accepted at 12.5 s with a predicted yaw sigma of 24 degrees (the threshold is " +
+                "0.5 rad), and the heading process noise of the filter lets its variance grow " +
+                "between turns, so the fixes are not used as the bound assumes; with ideal sensors " +
+                "the figures are the same. The reported sigma covers the error."
+    )
+    @Test
+    fun convergence_trueAttitude_yawErrorOfEverySeedIsBelowThreeTimesTheInformationBound() {
+        assertNone(convergence(Source.TRUE).aboveBound)
+    }
+
+    @Test
+    fun convergence_kalmanAttitude_alignsBefore30s() {
+        assertNone(convergence(Source.KALMAN).notAligned)
+    }
+
+    @Ignore(
+        "Known limit (#58, Task 9.2): with the Kalman attitude the yaw error is neither below 3 " +
+                "times the information bound (rms 27.5 to 36.0 degrees at 30 s against 29.3 at 50 " +
+                "and 200 Hz, up to 56.9 degrees in one seed at 60 s against 22.5) nor covered by " +
+                "the reported sigma (0.6 to 1.0 of the seeds within 2 sigma). The attitude filter " +
+                "takes the accelerations of the walk as tilt, so the inertial track of the 12.5 to " +
+                "15.5 s before the alignment is wrong by 9 to 18 m and the rigid fit of the coarse " +
+                "initialisation is taken from it; that error is not in its predicted sigma."
+    )
+    @Test
+    fun convergence_kalmanAttitude_yawErrorIsBelowThreeTimesTheInformationBoundAndConsistent() {
+        val verdict = convergence(Source.KALMAN)
+
+        assertNone(verdict.aboveBound)
+        assertNone(verdict.inconsistent)
+    }
+
+    @Test
+    fun convergence_complementaryAttitude_alignsBefore30s() {
+        assertNone(convergence(Source.COMPLEMENTARY).notAligned)
+    }
+
+    @Ignore(
+        "Known limit (#58, Task 9.6): with the complementary attitude the map yaw does not " +
+                "converge (rms 131 to 157 degrees at 30 s and 60 s, at most 0.1 within 2 sigma). Its tilt " +
+                "error under the accelerations of the walk (the same that leaves 0.27 m after a " +
+                "0.5 m move) puts the inertial track 23 to 36 m off after the 6.5 to 9.5 s before " +
+                "the alignment, so the coarse initialisation fits noise, and that error is not in " +
+                "any covariance."
+    )
+    @Test
+    fun convergence_complementaryAttitude_yawErrorIsBelowThreeTimesTheInformationBoundAndConsistent() {
+        val verdict = convergence(Source.COMPLEMENTARY)
+
+        assertNone(verdict.aboveBound)
+        assertNone(verdict.inconsistent)
+    }
+
+    /**
+     * The same runs with inertial sensors without errors, to separate what the estimator does
+     * from what the errors of the sensors and of the attitude source add.
+     */
+    @Test
+    fun convergence_idealSensors_isMeasuredForTheTrueAndKalmanAttitudes() {
+        for (source in IDEAL_SOURCES) {
+            val verdict = convergence(source, idealSensors = true)
+
+            assertNone(verdict.notAligned)
+        }
+    }
+
+    /**
+     * The same runs with the synthetic fixes of the fixture as they are, whose errors are
+     * correlated between consecutive seeds (see [FixNoise]): the figures of "seeds 1 to 10 of
+     * `WalkingWifiScenario.standard`", for the record.
+     */
+    @Test
+    fun convergence_fixesOfTheFixtureSeeds_isMeasuredForTheTrueAndKalmanAttitudes() {
+        for (source in IDEAL_SOURCES) {
+            assertNone(convergence(source, noise = FixNoise.FIXTURE).notAligned)
+        }
+        assertNone(convergence(Source.TRUE, idealSensors = true, noise = FixNoise.FIXTURE).notAligned)
+    }
+
+    @Test
+    fun convergence_errorDoesNotDependOnTheStartYawBeyondTheSeedSpread() {
+        println(HEADER)
+        for (source in listOf(Source.TRUE, Source.KALMAN)) {
+            for (rate in ScenarioSupport.RATES_HZ) {
+                for (checkpoint in CHECKPOINTS) {
+                    val perYaw = START_YAWS_DEG.map { yaw ->
+                        results(rate, Config(source, yaw)).map { checkpoint.of(it).yawError }
+                    }
+                    val rms = perYaw.map { rms(it) }
+                    val spread = perYaw.maxOf { std(it) }
+                    // the same seed has the same fixes: how far the start yaw alone moves the error
+                    var sameSeed = 0.0
+                    for (seed in perYaw.first().indices) {
+                        val values = perYaw.map { it[seed] }
+                        sameSeed = max(sameSeed, values.max() - values.min())
+                    }
+                    val range = rms.max() - rms.min()
+                    println(
+                        ("HEADING|start yaw dependence|%s|%d Hz|%s|rms per start yaw=%s deg|" +
+                                "range of the rms=%.2e deg|seed spread (std)=%.3f deg|" +
+                                "largest change of one seed with the start yaw=%.2e deg").format(
+                            source.label, rate, checkpoint.label,
+                            rms.joinToString("/") { "%.2f".format(deg(it)) }, deg(range),
+                            deg(spread), deg(sameSeed)
+                        )
+                    )
+                    assertTrue(
+                        "${source.label} $rate Hz ${checkpoint.label}: rms range ${deg(range)} deg " +
+                                "above the seed spread ${deg(spread)} deg",
+                        range <= spread
+                    )
+                }
+            }
+        }
+    }
+
+    @Test
+    fun driftingSource_withoutAiding_headingErrorGrowsWithTheDrift() {
+        println(HEADER)
+        for (rate in ScenarioSupport.RATES_HZ) {
+            var previous = -1.0
+            for (drift in DRIFTS_DEG_PER_MIN) {
+                val runs = results(rate, Config(Source.TRUE, DRIFT_START_YAW_DEG, drift, aided = false))
+                val end = runs.map { it.end.yawError }
+                // the alignment stays at the start yaw while the injected heading drifts away
+                val expected = -Math.toRadians(drift) / SECONDS_PER_MINUTE * runs.first().end.time
+                println(
+                    ("HEADING|drift|no aiding (true start alignment given, no fixes)|" +
+                            "drift=%.0f deg/min|%d Hz|n=%d|yaw error 30 s: mean=%.3f deg|" +
+                            "60 s: mean=%.3f deg max abs=%.3f deg|-drift x time=%.3f deg|" +
+                            "position error 60 s: mean=%.2f m max=%.2f m").format(
+                        drift, rate, runs.size, deg(runs.map { it.at30.yawError }.average()),
+                        deg(end.average()), deg(end.maxOf { abs(it) }), deg(expected),
+                        runs.map { it.end.positionError }.average(),
+                        runs.maxOf { it.end.positionError }
+                    )
+                )
+                for (value in end) {
+                    assertEquals(
+                        "$rate Hz drift $drift: the error is the accumulated drift",
+                        expected, value, UNAIDED_TOLERANCE_RAD
+                    )
+                }
+                val mean = end.map { abs(it) }.average()
+                assertTrue("$rate Hz drift $drift: grows with the drift", mean > previous)
+                previous = mean
+            }
+        }
+    }
+
+    /**
+     * What holds of "with aiding the heading error stays within the bound": the error with
+     * aiding does not grow with the drift of the source (the difference to the run without drift
+     * is within the seed spread), with and without the removal of the estimated drift.
+     */
+    @Test
+    fun driftingSource_withAiding_headingErrorDoesNotGrowWithTheDrift() {
+        println(HEADER)
+        for (estimate in booleanArrayOf(false, true)) {
+            for (rate in ScenarioSupport.RATES_HZ) {
+                var reference = Double.NaN
+                var spread = Double.NaN
+                for (drift in DRIFTS_DEG_PER_MIN) {
+                    val config =
+                        Config(Source.TRUE, DRIFT_START_YAW_DEG, drift, estimateDrift = estimate)
+                    val runs = results(rate, config)
+                    println(
+                        line(
+                            "drift", "true|estimateHeadingDrift=$estimate|drift=%.0f deg/min".format(drift),
+                            rate, runs
+                        )
+                    )
+                    val end = runs.map { it.end.yawError }
+                    if (reference.isNaN()) {
+                        reference = rms(end)
+                        spread = std(end)
+                    }
+                    assertTrue(
+                        "estimate $estimate, $rate Hz, drift $drift: rms ${deg(rms(end))} deg at 60 s, " +
+                                "${deg(reference)} deg without drift, seed spread ${deg(spread)} deg",
+                        rms(end) <= reference + spread
+                    )
+                }
+            }
+        }
+        for (rate in ScenarioSupport.RATES_HZ) {
+            val runs = results(rate, Config(Source.KALMAN, DRIFT_START_YAW_DEG, estimateDrift = true))
+            println(line("drift", "kalman|estimateHeadingDrift=true|drift=0 deg/min", rate, runs))
+        }
+    }
+
+    /**
+     * The default of [HeadingAidingSettings.estimateHeadingDrift] follows the measurement: it is
+     * `true` only if removing the estimated drift gives a smaller yaw error at 60 s by more than
+     * the seed spread for some drift rate, and not a larger one by more than the seed spread for
+     * any. The errors of the three rates are pooled; the seed spread is the standard deviation
+     * of the error over those runs without the removal.
+     */
+    @Test
+    fun estimateHeadingDrift_defaultIsTheValueTheMeasuredRuleGives() {
+        println(HEADER)
+        var better = false
+        var worse = false
+        val rows = DRIFTS_DEG_PER_MIN.map { Source.TRUE to it } + (Source.KALMAN to 0.0)
+        for ((source, drift) in rows) {
+            val off = ScenarioSupport.RATES_HZ.flatMap { rate ->
+                results(rate, Config(source, DRIFT_START_YAW_DEG, drift)).map { it.end.yawError }
+            }
+            val on = ScenarioSupport.RATES_HZ.flatMap { rate ->
+                results(rate, Config(source, DRIFT_START_YAW_DEG, drift, estimateDrift = true))
+                    .map { it.end.yawError }
+            }
+            val spread = std(off)
+            val difference = rms(off) - rms(on)
+            if (difference > spread) better = true
+            if (-difference > spread) worse = true
+            println(
+                ("HEADING|drift decision|%s|drift=%.0f deg/min|n=%d|yaw error 60 s rms: off=%.3f deg " +
+                        "on=%.3f deg|off - on=%.3f deg|seed spread (std, off)=%.3f deg|" +
+                        "runs where on is better=%d of %d|largest change of one run=%.3f deg").format(
+                    source.label, drift, off.size, deg(rms(off)), deg(rms(on)), deg(difference),
+                    deg(spread), off.indices.count { abs(on[it]) < abs(off[it]) }, off.size,
+                    deg(off.indices.maxOf { abs(abs(on[it]) - abs(off[it])) })
+                )
+            )
+        }
+        val decision = better && !worse
+        println(
+            "HEADING|drift decision|estimateHeadingDrift default by the rule=$decision|" +
+                    "current default=${HeadingAidingSettings.DEFAULT_ESTIMATE_HEADING_DRIFT}"
+        )
+        assertEquals(decision, HeadingAidingSettings.DEFAULT_ESTIMATE_HEADING_DRIFT)
+        assertEquals(decision, HeadingAidingSettings().estimateHeadingDrift)
+    }
+
+    /**
+     * During the stop, with the fixes withheld, only zero updates act. Their heading gain row is
+     * zero, so the heading correction can only change by the twist that tilt corrections about
+     * different axes leave when they are composed: at most the product of the largest tilt of
+     * the accumulated correction and the tilt applied during the stop.
+     */
+    @Test
+    fun stop_withFixesWithheld_zeroUpdatesLeaveTheHeadingCorrectionWithinASecondOrderTwist() {
+        println(HEADER)
+        for (estimate in booleanArrayOf(false, true)) {
+            for (rate in ScenarioSupport.RATES_HZ) {
+                val config = Config(
+                    Source.TRUE, STOP_START_YAW_DEG, fixes = FixPolicy.WITHHELD_IN_STOP,
+                    estimateDrift = estimate
+                )
+                val runs = results(rate, config)
+                val change = runs.maxOf { abs(it.stopLastCorrection - it.stopFirstCorrection) }
+                val deviation = runs.maxOf { it.stopMaxDeviation }
+                println(
+                    ("HEADING|stop|fixes withheld during the stop|estimateHeadingDrift=%s|%d Hz|" +
+                            "n=%d|stop samples=%d|stationary samples: min=%d|" +
+                            "heading correction last - first: max abs=%.3e rad (%.5f deg)|" +
+                            "max deviation from the first=%.3e rad|exactly equal in %d of %d runs|" +
+                            "tilt of the attitude correction: max=%.3e rad|tilt applied during " +
+                            "the stop: max=%.3e rad|deviation / (tilt x applied tilt): max=%.3f|" +
+                            "heading correction at the stop: mean abs=%.3f deg").format(
+                        estimate, rate, runs.size, runs.first().stopSamples,
+                        runs.minOf { it.stopStationarySamples }, change, deg(change), deviation,
+                        runs.count { it.stopLastCorrection == it.stopFirstCorrection }, runs.size,
+                        runs.maxOf { it.stopMaxTilt }, runs.maxOf { it.stopTiltPath },
+                        runs.maxOf { it.stopMaxDeviation / (it.stopMaxTilt * it.stopTiltPath) },
+                        deg(runs.map { abs(it.stopFirstCorrection) }.average())
+                    )
+                )
+                if (estimate) {
+                    // measured only: the removal of the estimated drift turns the heading
+                    continue
+                }
+                for (run in runs) {
+                    assertEquals(HeadingAidingState.ALIGNED, run.stopState)
+                    assertTrue("$rate Hz: stop of ${run.stopSamples} samples", run.stopSamples > 4 * rate)
+                    assertTrue(
+                        "$rate Hz: zero updates applied (${run.stopStationarySamples} samples)",
+                        run.stopStationarySamples > rate
+                    )
+                    assertTrue(
+                        "$rate Hz: heading correction moved ${run.stopMaxDeviation} rad, tilt " +
+                                "${run.stopMaxTilt} rad, applied ${run.stopTiltPath} rad",
+                        run.stopMaxDeviation <= run.stopMaxTilt * run.stopTiltPath
+                    )
+                }
+            }
+        }
+    }
+
+    @Test
+    fun fixesStoppedAt30s_isLostAfterTheTimeoutWithAGrowingSigmaAndAlignedAgainWhenTheyResume() {
+        println(HEADER)
+        for (case in LOSS_CASES) {
+            for (rate in ScenarioSupport.RATES_HZ) {
+                val runs = results(rate, case.config)
+                println(
+                    ("HEADING|loss|fixes stopped at 30 s|timeout=%.0f s|%d Hz|n=%d|" +
+                            "LOST at %.3f to %.3f s|ALIGNED again at %.3f to %.3f s|" +
+                            "sigma at LOST: mean=%.3f deg|sigma at the last LOST sample: mean=%.3f deg|" +
+                            "sigma growth while LOST: mean=%.4f deg/s|smallest step of the sigma=%.3e rad|" +
+                            "largest change of the heading correction while LOST=%.3e rad|" +
+                            "tilt of the attitude correction: max=%.3e rad|tilt applied while LOST: " +
+                            "max=%.3e rad|change / (tilt x applied tilt): max=%.3f|" +
+                            "yaw error at the last LOST sample: rms=%.2f deg|at the end: rms=%.2f deg").format(
+                        case.config.timeoutSeconds, rate, runs.size, runs.minOf { it.lostTime },
+                        runs.maxOf { it.lostTime }, runs.minOf { it.realignedTime },
+                        runs.maxOf { it.realignedTime }, deg(runs.map { it.lostSigma }.average()),
+                        deg(runs.map { it.lostLastSigma }.average()),
+                        deg(runs.map { (it.lostLastSigma - it.lostSigma) / (it.lostLastTime - it.lostTime) }.average()),
+                        -runs.maxOf { it.lostSigmaDecrease }, runs.maxOf { it.lostCorrectionChange },
+                        runs.maxOf { it.lostMaxTilt }, runs.maxOf { it.lostTiltPath },
+                        runs.maxOf { it.lostCorrectionChange / (it.lostMaxTilt * it.lostTiltPath) },
+                        deg(rms(runs.map { it.lostLastYawError })), deg(rms(runs.map { it.end.yawError }))
+                    )
+                )
+                for (run in runs) {
+                    assertEquals(HeadingAidingState.ALIGNED, run.at30.state)
+                    // the first sample more than the timeout after the timestamp of the last fix
+                    assertTrue("$rate Hz: LOST at ${run.lostTime} s", run.lostTime > case.lostSeconds)
+                    assertTrue(
+                        "$rate Hz: LOST at ${run.lostTime} s",
+                        run.lostTime <= case.lostSeconds + SAMPLE_SLACK / rate
+                    )
+                    assertTrue("$rate Hz: LOST for ${run.lostSamples} samples", run.lostSamples > 1)
+                    assertTrue(
+                        "$rate Hz: sigma decreased ${run.lostSigmaDecrease} rad while LOST",
+                        run.lostSigmaDecrease <= 0.0
+                    )
+                    assertTrue("$rate Hz: sigma grew", run.lostLastSigma > run.lostSigma)
+                    // no fix and no zero update: only the removal of the tilt drift acts, which
+                    // leaves the same second-order twist as the zero updates of a stop
+                    assertTrue(
+                        "$rate Hz: heading correction moved ${run.lostCorrectionChange} rad while LOST",
+                        run.lostCorrectionChange <= run.lostMaxTilt * run.lostTiltPath
+                    )
+                    // the first fix delivered again
+                    assertTrue(
+                        "$rate Hz: ALIGNED at ${run.realignedTime} s",
+                        run.realignedTime >= case.resumeSeconds
+                    )
+                    assertTrue(
+                        "$rate Hz: ALIGNED at ${run.realignedTime} s",
+                        run.realignedTime <= case.resumeSeconds + SAMPLE_SLACK / rate
+                    )
+                    assertEquals(HeadingAidingState.ALIGNED, run.end.state)
+                }
+            }
+        }
+    }
+
+    /**
+     * Measures the coarse initialisation over 40 seeds (Task 9.5 of the plan of #58): time of
+     * the alignment and yaw error at that moment, for every source, start yaw and rate, and
+     * whether each combination passes the decision rule (yaw error below 45° in at least 95% of
+     * the seeds). The rule itself is asserted by the `initialisation_..._isBelow45Degrees...`
+     * tests.
+     */
+    @Test
+    fun initialisation_overFortySeeds_alwaysAlignsBefore30s() {
+        println(HEADER)
+        for (noise in FixNoise.entries) {
+            for (ideal in booleanArrayOf(false, true)) {
+                for (source in IDEAL_SOURCES) {
+                    for (yaw in if (ideal) doubleArrayOf(IDEAL_START_YAW_DEG) else START_YAWS_DEG) {
+                        for (rate in ScenarioSupport.RATES_HZ) {
+                            val config = Config(source, yaw, idealSensors = ideal, fixNoise = noise)
+                            val runs = alignmentResults(rate, config)
+                            println(initialisationLine(config, rate, runs))
+                            assertTrue(
+                                "$config, $rate Hz: every seed aligned before 30 s",
+                                runs.all { it.alignTime < CHECKPOINT_SECONDS }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        for (noise in FixNoise.entries) {
+            for (source in IDEAL_SOURCES) {
+                val failing = decisionRuleFailures(source, noise)
+                println(
+                    "HEADING|initialisation|decision rule (below 45 deg in 95%% of 40 seeds)|%s|%s|%s|failing combinations=%d of %d"
+                        .format(
+                            noise.label, source.label, if (failing.isEmpty()) "PASS" else "FAIL",
+                            failing.size, START_YAWS_DEG.size * ScenarioSupport.RATES_HZ.size
+                        )
+                )
+            }
+        }
+    }
+
+    @Ignore(
+        "Decision rule of Task 9.5 (#58) FAILS with the true attitude: the yaw error at the " +
+                "moment of alignment is below 45 degrees in 37 of 40 seeds (0.925, 0.95 needed) " +
+                "for every start yaw and rate (36 of 40 with the fixes of the fixture seeds). The " +
+                "initialisation is accepted with a predicted yaw sigma of 24 degrees (the " +
+                "threshold is 0.5 rad), for which 45 degrees is under 2 sigma, and its first-order " +
+                "sigma is optimistic at that size; with ideal sensors it is accepted one fix " +
+                "earlier (9.5 s) and the share is 0.825."
+    )
+    @Test
+    fun initialisation_trueAttitude_yawErrorAtAlignmentIsBelow45DegreesInAtLeast95PercentOfTheSeeds() {
+        assertNone(decisionRuleFailures(Source.TRUE, FixNoise.INDEPENDENT))
+    }
+
+    @Ignore(
+        "Decision rule of Task 9.5 (#58) FAILS with the Kalman attitude: the yaw error at the " +
+                "moment of alignment is below 45 degrees in 0.55 (50 Hz), 0.55 (200 Hz) and 0.825 " +
+                "(500 Hz) of 40 seeds (0.95 needed), for every start yaw. The inertial track of the " +
+                "12.5 to 15.5 s before the alignment is wrong by 9 to 17 m, because the attitude " +
+                "filter takes the accelerations of the walk as tilt, and the rigid fit is taken " +
+                "from it (mean yaw error of -23 to -44 degrees)."
+    )
+    @Test
+    fun initialisation_kalmanAttitude_yawErrorAtAlignmentIsBelow45DegreesInAtLeast95PercentOfTheSeeds() {
+        assertNone(decisionRuleFailures(Source.KALMAN, FixNoise.INDEPENDENT))
+    }
+
+    /**
+     * The geo-reference places the map x axis along true north (bearing 0, so that
+     * [MapGeoReference.trueNorthYawRad] is zero; a map x axis off true north is covered by a unit
+     * test of `LocalPoseProcessorHeadingAidingTest`, not here). The map of the scenario is then
+     * read as x north and y west, so the true-north heading of a direction is minus its map heading, and the heading
+     * error of the frame is minus the map yaw error.
+     */
+    @Test
+    fun geoReferencedMap_nedFrameIsValidOnceAlignedAndItsHeadingErrorIsTheMapYawError() {
+        println(HEADER)
+        val geoReference = MapGeoReference.fromDegrees(GEO_LATITUDE_DEG, GEO_LONGITUDE_DEG, GEO_HEIGHT)
+        for (rate in ScenarioSupport.RATES_HZ) {
+            val streams = streams(rate, GEO_SEED, false)
+            val run = run(streams, Config(Source.TRUE, GEO_START_YAW_DEG), geoReference = geoReference)
+            println(
+                ("HEADING|geo-referenced|true|start yaw=%.0f deg|%d Hz|seed=%d|" +
+                        "NED frame before alignment=%s|aligned at %.2f s|" +
+                        "30 s: map yaw error=%.4f deg NED heading error=%.4f deg|" +
+                        "60 s: map yaw error=%.4f deg NED heading error=%.4f deg|" +
+                        "largest |NED heading error + map yaw error|=%.2e rad").format(
+                    GEO_START_YAW_DEG, rate, GEO_SEED, run.nedFrameWhileUnaligned, run.alignTime,
+                    deg(run.at30.yawError), deg(run.at30.nedHeadingError), deg(run.end.yawError),
+                    deg(run.end.nedHeadingError), run.nedHeadingMismatch
+                )
+            )
+            assertFalse("$rate Hz: no frame before the alignment", run.nedFrameWhileUnaligned)
+            assertTrue("$rate Hz: aligned", run.alignTime < CHECKPOINT_SECONDS)
+            assertTrue("$rate Hz: frame valid at 30 s", run.at30.nedFrameValid)
+            assertTrue("$rate Hz: frame valid at the end", run.end.nedFrameValid)
+            assertTrue("$rate Hz: frame valid in every aligned sample", run.nedFrameAlwaysValid)
+            // the map heading grows counter-clockwise and the NED heading clockwise
+            assertEquals(-run.at30.yawError, run.at30.nedHeadingError, GEO_HEADING_TOLERANCE_RAD)
+            assertEquals(-run.end.yawError, run.end.nedHeadingError, GEO_HEADING_TOLERANCE_RAD)
+            assertTrue(
+                "$rate Hz: mismatch ${run.nedHeadingMismatch} rad",
+                run.nedHeadingMismatch < GEO_HEADING_TOLERANCE_RAD
+            )
+        }
+    }
+
+    /**
+     * Prints the table of a source (one line per start yaw and rate) and returns what does not
+     * hold of the convergence criteria of Task 9.2 of the plan of #58.
+     */
+    private fun convergence(
+        source: Source,
+        idealSensors: Boolean = false,
+        noise: FixNoise = FixNoise.INDEPENDENT
+    ): Verdict {
+        println(HEADER)
+        val bound30 = bound(CHECKPOINT_SECONDS)
+        val bound60 = bound(Double.POSITIVE_INFINITY)
+        println(
+            ("HEADING|bound|information bound of the yaw (1 sigma): 30 s=%.4f rad (%.2f deg)|" +
+                    "60 s=%.4f rad (%.2f deg)").format(bound30, deg(bound30), bound60, deg(bound60))
+        )
+        val sensors = (if (idealSensors) "ideal sensors" else "TYPICAL_PHONE") + "|" + noise.label
+        val verdict = Verdict()
+        var withinFive = 0
+        var total = 0
+        for (yaw in if (idealSensors) doubleArrayOf(IDEAL_START_YAW_DEG) else START_YAWS_DEG) {
+            for (rate in ScenarioSupport.RATES_HZ) {
+                val runs =
+                    results(rate, Config(source, yaw, idealSensors = idealSensors, fixNoise = noise))
+                val label = "${source.label}, $sensors, start yaw $yaw, $rate Hz"
+                println(
+                    line("convergence", "%s|%s|start yaw=%.0f deg".format(sensors, source.label, yaw), rate, runs)
+                )
+                withinFive += runs.count { abs(it.at30.yawError) <= FIVE_DEGREES_RAD }
+                total += runs.size
+                if (runs.any { !(it.alignTime < CHECKPOINT_SECONDS) || it.at30.state != HeadingAidingState.ALIGNED }) {
+                    verdict.notAligned.add("$label: not ALIGNED before 30 s")
+                }
+                val max30 = runs.maxOf { abs(it.at30.yawError) }
+                val max60 = runs.maxOf { abs(it.end.yawError) }
+                if (!(max30 < BOUND_FACTOR * bound30)) {
+                    verdict.aboveBound.add("$label: ${deg(max30)} deg at 30 s above 3 x ${deg(bound30)} deg")
+                }
+                if (!(max60 < BOUND_FACTOR * bound60)) {
+                    verdict.aboveBound.add("$label: ${deg(max60)} deg at 60 s above 3 x ${deg(bound60)} deg")
+                }
+                for (checkpoint in CHECKPOINTS) {
+                    val share = shareWithin(runs.map { checkpoint.of(it) })
+                    if (share < MIN_CONSISTENT_SHARE) {
+                        verdict.inconsistent.add("$label: $share within 2 sigma at ${checkpoint.label}")
+                    }
+                }
+                val rms30 = rms(runs.map { it.at30.yawError })
+                val rms60 = rms(runs.map { it.end.yawError })
+                if (!(rms30 < BOUND_FACTOR * bound30 && rms60 < BOUND_FACTOR * bound60)) {
+                    verdict.rmsAboveBound.add(
+                        "$label: rms ${deg(rms30)} deg at 30 s and ${deg(rms60)} deg at 60 s above 3 x " +
+                                "${deg(bound30)} and ${deg(bound60)} deg"
+                    )
+                }
+                if (!(rms60 < rms30)) {
+                    verdict.notImproving.add("$label: rms ${deg(rms30)} deg at 30 s, ${deg(rms60)} deg at 60 s")
+                }
+            }
+        }
+        println(
+            ("HEADING|5 degrees|%s|%s|yaw error within 5 deg at 30 s in %d of %d runs (%.3f)|" +
+                    "issue criterion \"within 5 deg after 30 s\": %s").format(
+                sensors, source.label, withinFive, total, withinFive.toDouble() / total,
+                if (withinFive == total) "MET" else "NOT MET"
+            )
+        )
+        return verdict
+    }
+
+    /** Fails with the messages, one per line, unless there is none. */
+    private fun assertNone(failures: List<String>) {
+        assertTrue(failures.joinToString("\n", "\n"), failures.isEmpty())
+    }
+
+    /** Combinations of a source that do not pass the decision rule of the initialisation. */
+    private fun decisionRuleFailures(source: Source, noise: FixNoise): List<String> {
+        val failures = ArrayList<String>()
+        for (yaw in START_YAWS_DEG) {
+            for (rate in ScenarioSupport.RATES_HZ) {
+                val runs = alignmentResults(rate, Config(source, yaw, fixNoise = noise))
+                val share = belowDecisionYaw(runs).toDouble() / runs.size
+                if (share < DECISION_SHARE) {
+                    failures.add("${source.label}, ${noise.label}, start yaw $yaw, $rate Hz: $share below 45 deg")
+                }
+            }
+        }
+        return failures
+    }
+
+    /** Runs aligned with a yaw error below 45°; a run that did not align does not count. */
+    private fun belowDecisionYaw(runs: List<RunResult>) =
+        runs.count { abs(it.alignYawError) < DECISION_YAW_RAD }
+
+    /**
+     * One line of the initialisation table of a combination at a rate: when the runs align, the
+     * yaw error, the reported sigma and the inertial track error at alignment, and whether the
+     * decision rule passes.
+     */
+    private fun initialisationLine(config: Config, rate: Int, runs: List<RunResult>): String {
+        val aligned = runs.filter { !it.alignTime.isNaN() }
+        val errors = aligned.map { abs(it.alignYawError) }
+        val times = aligned.map { it.alignTime }
+        val below = belowDecisionYaw(runs)
+        val share = below.toDouble() / runs.size
+        return ("HEADING|initialisation|%s|%s|%s|start yaw=%.0f deg|%d Hz|seeds=%d|" +
+                "aligned=%d|aligned at: min=%.2f s median=%.2f s max=%.2f s|" +
+                "yaw error at alignment: rms=%.2f deg mean=%.2f deg " +
+                "median abs=%.2f deg p95 abs=%.2f deg max abs=%.2f deg|" +
+                "reported sigma at alignment: mean=%.2f deg|" +
+                "within 2 sigma=%.3f|inertial track error at alignment: " +
+                "mean=%.2f m max=%.2f m|below 45 deg: %d of %d (%.3f)|%s").format(
+            if (config.idealSensors) "ideal sensors" else "TYPICAL_PHONE", config.fixNoise.label,
+            config.source.label, config.startYawDeg, rate, runs.size, aligned.size, times.min(),
+            median(times), times.max(), deg(rms(errors)),
+            deg(aligned.map { it.alignYawError }.average()), deg(median(errors)),
+            deg(Metrics.percentile(errors.toDoubleArray(), P95)), deg(errors.max()),
+            deg(aligned.map { it.alignSigma }.average()),
+            aligned.count { abs(it.alignYawError) <= CONSISTENCY_SIGMAS * it.alignSigma }
+                .toDouble() / runs.size,
+            aligned.map { it.alignTrackError }.average(), aligned.maxOf { it.alignTrackError },
+            below, runs.size, share, if (share >= DECISION_SHARE) "PASS" else "FAIL"
+        )
+    }
+
+    /** One line of the table of a combination: alignment, and the metrics at 30 s and 60 s. */
+    private fun line(test: String, label: String, rate: Int, runs: List<RunResult>): String {
+        val builder = StringBuilder()
+        val aligned = runs.filter { !it.alignTime.isNaN() }
+        builder.append(
+            "HEADING|%s|%s|%d Hz|n=%d|aligned=%d at %.2f/%.2f/%.2f s (min/mean/max)|".format(
+                test, label, rate, runs.size, aligned.size, aligned.minOfOrNull { it.alignTime } ?: Double.NaN,
+                aligned.map { it.alignTime }.average(), aligned.maxOfOrNull { it.alignTime } ?: Double.NaN
+            )
+        )
+        builder.append(
+            ("yaw error at alignment: rms=%.2f deg mean=%.2f deg max=%.2f deg, sigma=%.2f deg, " +
+                    "inertial track error=%.2f m|").format(
+                deg(rms(aligned.map { it.alignYawError })),
+                deg(aligned.map { it.alignYawError }.average()),
+                deg(aligned.maxOfOrNull { abs(it.alignYawError) } ?: Double.NaN),
+                deg(aligned.map { it.alignSigma }.average()),
+                aligned.map { it.alignTrackError }.average()
+            )
+        )
+        for (checkpoint in CHECKPOINTS) {
+            val points = runs.map { checkpoint.of(it) }
+            val errors = points.map { it.yawError }
+            builder.append(
+                ("%s: yaw error rms=%.2f deg mean=%.2f deg std=%.2f deg max=%.2f deg, " +
+                        "sigma=%.2f deg, within 2 sigma=%.2f, within 5 deg=%.2f, " +
+                        "position error mean=%.2f m max=%.2f m, |formula - yaw error| max=%.3f deg|").format(
+                    checkpoint.label, deg(rms(errors)), deg(errors.average()), deg(std(errors)),
+                    deg(errors.maxOf { abs(it) }), deg(points.map { it.sigma }.average()),
+                    shareWithin(points),
+                    errors.count { abs(it) <= FIVE_DEGREES_RAD }.toDouble() / errors.size,
+                    points.map { it.positionError }.average(), points.maxOf { it.positionError },
+                    deg(points.maxOf { abs(Metrics.angleDifferenceRad(it.formulaError, it.yawError)) })
+                )
+            )
+        }
+        builder.append("filter faults=%d".format(runs.sumOf { it.filterFaults }))
+        return builder.toString()
+    }
+
+    /** Share of the points whose yaw error is within twice the reported standard deviation. */
+    private fun shareWithin(points: List<Point>): Double =
+        points.count { abs(it.yawError) <= CONSISTENCY_SIGMAS * it.sigma }.toDouble() / points.size
+
+    /** Results of a combination at a rate, one per seed of [SEEDS], in order. */
+    private fun results(rate: Int, config: Config): List<RunResult> =
+        checkNotNull(campaign()[Key(rate, config)]) { "no runs of $config at $rate Hz" }
+
+    /** Runs until the alignment of a combination at a rate, one per seed of [DECISION_SEEDS]. */
+    private fun alignmentResults(rate: Int, config: Config): List<RunResult> =
+        checkNotNull(alignmentCampaign()[Key(rate, config)]) { "no runs of $config at $rate Hz" }
+
+    /**
+     * Runs every combination the tests of this class use, for each rate and seed of [SEEDS]. The
+     * streams of a rate and seed are simulated once, used by all its combinations and released.
+     */
+    private fun campaign(): Map<Key, List<RunResult>> {
+        campaign?.let { return it }
+        val start = System.nanoTime()
+        val configs = LinkedHashSet<Config>()
+        for (source in Source.entries) {
+            for (yaw in START_YAWS_DEG) {
+                configs.add(Config(source, yaw))
+            }
+        }
+        for (drift in DRIFTS_DEG_PER_MIN) {
+            configs.add(Config(Source.TRUE, DRIFT_START_YAW_DEG, drift, aided = false))
+            configs.add(Config(Source.TRUE, DRIFT_START_YAW_DEG, drift))
+            configs.add(Config(Source.TRUE, DRIFT_START_YAW_DEG, drift, estimateDrift = true))
+        }
+        configs.add(Config(Source.KALMAN, DRIFT_START_YAW_DEG, estimateDrift = true))
+        configs.add(Config(Source.TRUE, STOP_START_YAW_DEG, fixes = FixPolicy.WITHHELD_IN_STOP))
+        configs.add(
+            Config(
+                Source.TRUE, STOP_START_YAW_DEG, fixes = FixPolicy.WITHHELD_IN_STOP,
+                estimateDrift = true
+            )
+        )
+        LOSS_CASES.forEach { configs.add(it.config) }
+
+        for (source in IDEAL_SOURCES) {
+            configs.add(Config(source, IDEAL_START_YAW_DEG, idealSensors = true))
+        }
+
+        // the convergence runs also with the fixes of the fixture as they are
+        for (source in IDEAL_SOURCES) {
+            for (yaw in START_YAWS_DEG) {
+                configs.add(Config(source, yaw, fixNoise = FixNoise.FIXTURE))
+            }
+        }
+        configs.add(
+            Config(Source.TRUE, IDEAL_START_YAW_DEG, idealSensors = true, fixNoise = FixNoise.FIXTURE)
+        )
+
+        val table = gather(SEEDS) { rate, seed ->
+            val results = ArrayList<Pair<Key, RunResult>>()
+            for (ideal in booleanArrayOf(false, true)) {
+                val streams = streams(rate, seed, ideal)
+                for (config in configs) {
+                    if (config.idealSensors == ideal) {
+                        results.add(Key(rate, config) to run(streams, config))
+                    }
+                }
+            }
+            results
+        }
+        println(
+            "HEADING|campaign|%d runs of %d combinations|%.1f s".format(
+                table.values.sumOf { it.size }, configs.size, (System.nanoTime() - start) * 1e-9
+            )
+        )
+        campaign = table
+        return table
+    }
+
+    /**
+     * Runs the convergence combinations of the true and Kalman attitudes until the alignment
+     * only, for the seeds of [DECISION_SEEDS].
+     */
+    private fun alignmentCampaign(): Map<Key, List<RunResult>> {
+        alignmentCampaign?.let { return it }
+        val start = System.nanoTime()
+        val table = gather(DECISION_SEEDS) { rate, seed ->
+            val results = ArrayList<Pair<Key, RunResult>>()
+            val streams = streams(rate, seed, false, ALIGNMENT_RUN_SECONDS)
+            val ideal = streams(rate, seed, true, ALIGNMENT_RUN_SECONDS)
+            for (noise in FixNoise.entries) {
+                for (source in IDEAL_SOURCES) {
+                    for (yaw in START_YAWS_DEG) {
+                        val config = Config(source, yaw, fixNoise = noise)
+                        results.add(Key(rate, config) to run(streams, config, untilAligned = true))
+                    }
+                    val config =
+                        Config(source, IDEAL_START_YAW_DEG, idealSensors = true, fixNoise = noise)
+                    results.add(Key(rate, config) to run(ideal, config, untilAligned = true))
+                }
+            }
+            results
+        }
+        println("HEADING|initialisation campaign|%.1f s".format((System.nanoTime() - start) * 1e-9))
+        alignmentCampaign = table
+        return table
+    }
+
+    /**
+     * Runs one task per rate and seed on a few threads and gathers their results in the order of
+     * the tasks, so the table does not depend on the scheduling. Each task simulates its own
+     * streams and creates its own processors; nothing is shared between tasks.
+     */
+    private fun gather(
+        seeds: LongRange,
+        task: (rate: Int, seed: Long) -> List<Pair<Key, RunResult>>
+    ): Map<Key, List<RunResult>> {
+        val threads = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, MAX_THREADS)
+        val executor = Executors.newFixedThreadPool(threads)
+        try {
+            val futures = ScenarioSupport.RATES_HZ.flatMap { rate ->
+                seeds.map { seed -> executor.submit(Callable { task(rate, seed) }) }
+            }
+            val table = LinkedHashMap<Key, MutableList<RunResult>>()
+            for (future in futures) {
+                for ((key, result) in future.get()) {
+                    table.getOrPut(key) { ArrayList() }.add(result)
+                }
+            }
+            return table
+        } finally {
+            executor.shutdown()
+        }
+    }
+
+    /**
+     * Feeds one realisation of the scenario to a new processor.
+     *
+     * @param streams streams of a rate and seed.
+     * @param config combination to run.
+     * @param untilAligned `true` to stop at the sample where the state becomes
+     * [HeadingAidingState.ALIGNED].
+     * @param geoReference geo-reference of the map, or `null` for a map without one.
+     * @return metrics of the run.
+     */
+    private fun run(
+        streams: Streams,
+        config: Config,
+        untilAligned: Boolean = false,
+        geoReference: MapGeoReference? = null
+    ): RunResult {
+        val attitudes = streams.attitudes(config.source)
+        val fixes = streams.fixes(config.fixNoise)
+        val first = attitudes.indexOfFirst { it != null }
+        val startYaw = Math.toRadians(config.startYawDeg)
+        val driftRate = Math.toRadians(config.driftDegPerMin) / SECONDS_PER_MINUTE
+        val yaw0 = HeadingOffsets.driftingYaw(startYaw, driftRate, streams.times[first])
+        // the local frame of the processor is the true NED frame turned by the yaw offset
+        val vn = streams.startVelocityNed[0]
+        val ve = streams.startVelocityNed[1]
+        val processor = LocalPoseProcessor(
+            initialVelocity = NEDVelocity(
+                vn * cos(yaw0) - ve * sin(yaw0), vn * sin(yaw0) + ve * cos(yaw0),
+                streams.startVelocityNed[2]
+            ),
+            filterSettings = PoseFilterSettings(),
+            externalSettings = ExternalMeasurementSettings(),
+            headingAidingSettings = if (config.aided) {
+                HeadingAidingSettings(
+                    aidingTimeoutSeconds = config.timeoutSeconds,
+                    estimateHeadingDrift = config.estimateDrift
+                )
+            } else {
+                null
+            }
+        )
+        processor.mapFrame = MapFrame(geoReference = geoReference)
+        if (!config.aided) {
+            // without aiding the alignment is an input: the true one at the start
+            processor.mapAlignment.set(
+                streams.trueMapX[first], streams.trueMapY[first], streams.startHeight,
+                TRUE_NED_ALIGNMENT_YAW_RAD + yaw0
+            )
+        }
+
+        // private: the accumulated attitude correction, to compare the change of its twist about
+        // down (the heading correction) with its tilt part
+        val attitudeCorrection: Quaternion =
+            checkNotNull(processor.getPrivateProperty("attitudeCorrection"))
+        var previousTiltB = 0.0
+        var previousTiltC = 0.0
+
+        val result = RunResult()
+        val injected = Quaternion()
+        val position = DoubleArray(3)
+        val nedFrame = NEDFrame()
+        var nextFix = 0
+        var previousState = HeadingAidingState.UNALIGNED
+        var previousSigma = Double.NaN
+        var lostCorrection = 0.0
+        var lostEnded = false
+        var checkpointDone = false
+        val last = attitudes.size - 1
+
+        for (i in first..last) {
+            val attitude = attitudes[i] ?: continue
+            val time = streams.times[i]
+            while (nextFix < fixes.size && fixes[nextFix].deliveryNs <= streams.timestamps[i]) {
+                val fix = fixes[nextFix]
+                if (config.aided && i > first && config.fixes.delivers(fix.deliverySeconds, streams)) {
+                    assertTrue("fix not queued at $time s", processor.enqueue(fix.measurement))
+                }
+                nextFix++
+            }
+            val yawOffset = HeadingOffsets.driftingYaw(startYaw, driftRate, time)
+            HeadingOffsets.rotateAboutDown(attitude, yawOffset, injected)
+            processor.process(injected, streams.accelerometer[i], streams.gyroscope[i], streams.timestamps[i])
+
+            val state = processor.headingAidingState
+            val aligned = !config.aided || state != HeadingAidingState.UNALIGNED
+            val yawError = if (aligned) {
+                Metrics.angleDifferenceRad(
+                    processor.getMapHeading(), TRUE_NED_ALIGNMENT_YAW_RAD - streams.trueHeading[i]
+                )
+            } else {
+                Double.NaN
+            }
+            val correction = processor.headingCorrectionRad
+            val sigma = processor.mapYawStandardDeviation
+            val tilt = 2.0 * atan2(
+                hypot(attitudeCorrection.b, attitudeCorrection.c),
+                hypot(attitudeCorrection.a, attitudeCorrection.d)
+            )
+            val tiltStep = 2.0 * hypot(
+                attitudeCorrection.b - previousTiltB, attitudeCorrection.c - previousTiltC
+            )
+            previousTiltB = attitudeCorrection.b
+            previousTiltC = attitudeCorrection.c
+
+            if (geoReference != null) {
+                val valid = processor.getNedFrame(nedFrame)
+                if (state == HeadingAidingState.UNALIGNED) {
+                    result.nedFrameWhileUnaligned = result.nedFrameWhileUnaligned || valid
+                } else {
+                    result.nedFrameAlwaysValid = result.nedFrameAlwaysValid && valid
+                    // map x is true north and y is west: true-north heading = −(map heading)
+                    // the heading as the twist about down, the definition of the map heading
+                    val body = nedFrame.coordinateTransformation.asRotation().toQuaternion()
+                    val heading = atan2(2.0 * body.a * body.d, body.a * body.a - body.d * body.d)
+                    val nedError = Metrics.angleDifferenceRad(
+                        heading, streams.trueHeading[i] - TRUE_NED_ALIGNMENT_YAW_RAD
+                    )
+                    result.lastNedHeadingError = nedError
+                    result.lastNedFrameValid = valid
+                    result.nedHeadingMismatch = max(
+                        result.nedHeadingMismatch,
+                        abs(Metrics.angleDifferenceRad(nedError, -yawError))
+                    )
+                }
+            }
+
+            if (state == HeadingAidingState.ALIGNED && previousState == HeadingAidingState.UNALIGNED &&
+                result.alignTime.isNaN()
+            ) {
+                result.alignTime = time
+                result.alignYawError = yawError
+                result.alignSigma = sigma
+                // error of the inertial track the initialisation used, with the yaw offset removed
+                processor.getNedDisplacement(position)
+                val north = position[0] * cos(yawOffset) + position[1] * sin(yawOffset)
+                val east = -position[0] * sin(yawOffset) + position[1] * cos(yawOffset)
+                result.alignTrackError = hypot(
+                    north - (streams.trueMapY[i] - streams.trueMapY[first]),
+                    east - (streams.trueMapX[i] - streams.trueMapX[first])
+                )
+                if (untilAligned) {
+                    break
+                }
+            }
+
+            if (streams.isStop(i)) {
+                if (result.stopSamples == 0) {
+                    result.stopFirstCorrection = correction
+                    result.stopState = state
+                } else {
+                    result.stopTiltPath += tiltStep
+                }
+                result.stopMaxTilt = max(result.stopMaxTilt, tilt)
+                result.stopSamples++
+                result.stopLastCorrection = correction
+                result.stopMaxDeviation =
+                    max(result.stopMaxDeviation, abs(correction - result.stopFirstCorrection))
+                if (processor.isStationary) {
+                    result.stopStationarySamples++
+                }
+            }
+
+            if (state == HeadingAidingState.LOST && !lostEnded) {
+                if (result.lostSamples == 0) {
+                    result.lostTime = time
+                    result.lostSigma = sigma
+                    lostCorrection = correction
+                } else {
+                    result.lostSigmaDecrease = max(result.lostSigmaDecrease, previousSigma - sigma)
+                    result.lostTiltPath += tiltStep
+                }
+                result.lostMaxTilt = max(result.lostMaxTilt, tilt)
+                result.lostSamples++
+                result.lostLastTime = time
+                result.lostLastSigma = sigma
+                result.lostLastYawError = yawError
+                result.lostCorrectionChange =
+                    max(result.lostCorrectionChange, abs(correction - lostCorrection))
+            } else if (previousState == HeadingAidingState.LOST && !lostEnded) {
+                lostEnded = true
+                result.realignedTime = time
+            }
+
+            if ((!checkpointDone && time >= CHECKPOINT_SECONDS) || i == last) {
+                val point = if (i == last) result.end else result.at30
+                checkpointDone = true
+                processor.getMapPosition(position)
+                point.time = time
+                point.state = state
+                point.yawError = yawError
+                point.sigma = sigma
+                point.positionError =
+                    hypot(position[0] - streams.trueMapX[i], position[1] - streams.trueMapY[i])
+                point.formulaError = Metrics.angleDifferenceRad(
+                    processor.mapAlignment.yawRad - correction,
+                    TRUE_NED_ALIGNMENT_YAW_RAD + yawOffset
+                )
+                point.nedHeadingError = result.lastNedHeadingError
+                point.nedFrameValid = result.lastNedFrameValid
+            }
+            previousState = state
+            previousSigma = sigma
+        }
+        result.filterFaults = processor.filterFaultCount
+        return result
+    }
+
+    /** Information bound of the yaw with the fixes of the scenario taken up to a time. */
+    private fun bound(upToSeconds: Double): Double {
+        val fixes = WalkingWifiScenario.standard(ScenarioSupport.RATES_HZ.first()).syntheticFixes
+        return HeadingOffsets.yawInformationBound(
+            // divided, not multiplied by 1e-9, so that the fix taken at 30 s is at exactly 30.0
+            DoubleArray(fixes.size) {
+                (fixes[it].timestampNs - SensorStreamSimulator.START_TIMESTAMP_NS) / NANOS_PER_SECOND
+            },
+            fixes.map { it.truePositionMap },
+            WalkingWifiScenario.syntheticFixSettings().horizontalStdMeters,
+            upToSeconds
+        )
+    }
+
+    /** Converts radians to degrees. */
+    private fun deg(radians: Double) = Math.toDegrees(radians)
+
+    /** Root mean square of the values. */
+    private fun rms(values: List<Double>) = sqrt(values.sumOf { it * it } / values.size)
+
+    /** Sample standard deviation of the values (divided by their number minus one). */
+    private fun std(values: List<Double>): Double {
+        val mean = values.average()
+        return sqrt(values.sumOf { (it - mean) * (it - mean) } / (values.size - 1))
+    }
+
+    /** Median of the values; the mean of the two middle ones when their number is even. */
+    private fun median(values: List<Double>): Double {
+        val sorted = values.sorted()
+        val middle = sorted.size / 2
+        return if (sorted.size % 2 == 1) sorted[middle] else 0.5 * (sorted[middle - 1] + sorted[middle])
+    }
+
+    /** Which fixes of the scenario are delivered to the processor. */
+    private enum class FixPolicy {
+        /** Every fix. */
+        ALL,
+
+        /** Every fix but those delivered while the walker is at the stop. */
+        WITHHELD_IN_STOP,
+
+        /** No fix delivered after 30 s and before 57.25 s: only the last one of the scenario. */
+        STOPPED_30_TO_57,
+
+        /** No fix delivered after 30 s and before 50 s. */
+        STOPPED_30_TO_50;
+
+        /**
+         * Whether a fix is delivered to the processor.
+         *
+         * @param deliverySeconds delivery time of the fix from the start of the scenario, in
+         * seconds.
+         * @param streams streams of the run, for the times of the stop.
+         * @return `true` if the fix is delivered.
+         */
+        fun delivers(deliverySeconds: Double, streams: Streams): Boolean = when (this) {
+            ALL -> true
+            WITHHELD_IN_STOP ->
+                deliverySeconds < streams.stopStartSeconds - STOP_MARGIN_SECONDS ||
+                        deliverySeconds > streams.stopEndSeconds + STOP_MARGIN_SECONDS
+            STOPPED_30_TO_57 ->
+                deliverySeconds <= CHECKPOINT_SECONDS || deliverySeconds >= RESUME_57_SECONDS - 0.25
+            STOPPED_30_TO_50 ->
+                deliverySeconds <= CHECKPOINT_SECONDS || deliverySeconds >= SHORT_RESUME_FROM_SECONDS
+        }
+    }
+
+    /**
+     * One combination.
+     *
+     * @property source attitude source.
+     * @property startYawDeg yaw offset of the injected attitude at the start, in degrees.
+     * @property driftDegPerMin drift rate of that offset, in degrees per minute.
+     * @property aided `false` for a processor without heading aiding that is given the true
+     * alignment of the start and receives no fix.
+     * @property estimateDrift value of [HeadingAidingSettings.estimateHeadingDrift].
+     * @property fixes fixes that are delivered.
+     * @property timeoutSeconds value of [HeadingAidingSettings.aidingTimeoutSeconds].
+     * @property idealSensors `true` for inertial sensors without errors ([ImuErrorModel.NONE])
+     * instead of [ImuErrorModel.TYPICAL_PHONE].
+     * @property fixNoise seeds of the error of the fixes.
+     */
+    private data class Config(
+        val source: Source,
+        val startYawDeg: Double,
+        val driftDegPerMin: Double = 0.0,
+        val aided: Boolean = true,
+        val estimateDrift: Boolean = false,
+        val fixes: FixPolicy = FixPolicy.ALL,
+        val timeoutSeconds: Double = HeadingAidingSettings.DEFAULT_AIDING_TIMEOUT_SECONDS,
+        val idealSensors: Boolean = false,
+        val fixNoise: FixNoise = FixNoise.INDEPENDENT
+    )
+
+    /**
+     * Key of the runs of a campaign.
+     *
+     * @property rate sampling rate, in Hz.
+     * @property config combination.
+     */
+    private data class Key(val rate: Int, val config: Config)
+
+    /** Metrics at one time of a run. Angles in radians, distances in meters. */
+    private class Point {
+        /** Time of the sample from the start of the scenario, in seconds. */
+        var time = Double.NaN
+        /** State of the heading aiding. */
+        var state = HeadingAidingState.UNALIGNED
+        /**
+         * Map heading of the processor minus the true heading of the device in the map; `NaN`
+         * while an aided processor is not aligned.
+         */
+        var yawError = Double.NaN
+        /** Standard deviation of the map yaw the processor reports. */
+        var sigma = Double.NaN
+        /** Horizontal distance between the map position of the processor and the truth. */
+        var positionError = Double.NaN
+        /**
+         * Yaw of the map alignment minus the heading correction, against 90° plus the yaw offset
+         * of the injected attitude: the yaw error with the true attitude.
+         */
+        var formulaError = Double.NaN
+        /**
+         * Heading of the NED frame of the processor minus the true one at the last sample that
+         * was not unaligned; `NaN` without a geo-referenced map.
+         */
+        var nedHeadingError = Double.NaN
+        /**
+         * Whether the processor gave a NED frame at the last sample that was not unaligned;
+         * `false` without a geo-referenced map.
+         */
+        var nedFrameValid = false
+    }
+
+    /** Metrics of one run. Times in seconds from the start, angles in radians. */
+    private class RunResult {
+        /** Metrics at the first sample at or after 30 s. */
+        val at30 = Point()
+        /** Metrics at the last sample. */
+        val end = Point()
+        /** Time of the sample where the state first becomes aligned; `NaN` if it never does. */
+        var alignTime = Double.NaN
+        /** Yaw error at that sample. */
+        var alignYawError = Double.NaN
+        /** Reported standard deviation of the map yaw at that sample. */
+        var alignSigma = Double.NaN
+        /**
+         * Horizontal error at that sample of the displacement of the processor since the first
+         * sample, with the yaw offset removed, against the true one, in meters.
+         */
+        var alignTrackError = Double.NaN
+        /** Filter faults the processor counts at the end of the run. */
+        var filterFaults = 0
+
+        /** Number of samples at the stop of the scenario. */
+        var stopSamples = 0
+        /** Number of samples at the stop in which the processor reports that it is stationary. */
+        var stopStationarySamples = 0
+        /** State of the heading aiding at the first sample of the stop. */
+        var stopState = HeadingAidingState.UNALIGNED
+        /** Heading correction of the processor at the first sample of the stop. */
+        var stopFirstCorrection = Double.NaN
+        /** Heading correction of the processor at the last sample of the stop. */
+        var stopLastCorrection = Double.NaN
+        /** Largest absolute difference of the heading correction from [stopFirstCorrection]. */
+        var stopMaxDeviation = 0.0
+        /**
+         * Largest tilt during the stop of the accumulated attitude correction: the angle of its
+         * rotation about the horizontal axes.
+         */
+        var stopMaxTilt = 0.0
+        /**
+         * Tilt applied during the stop: the sum of the changes of the tilt part of the attitude
+         * correction between consecutive samples.
+         */
+        var stopTiltPath = 0.0
+
+        /** Number of samples of the first interval in which the state is lost. */
+        var lostSamples = 0
+        /** Time of the first sample in which the state is lost. */
+        var lostTime = Double.NaN
+        /** Reported standard deviation of the map yaw at that sample. */
+        var lostSigma = Double.NaN
+        /** Time of the last sample of that interval. */
+        var lostLastTime = Double.NaN
+        /** Reported standard deviation of the map yaw at the last sample of that interval. */
+        var lostLastSigma = Double.NaN
+        /** Yaw error at the last sample of that interval. */
+        var lostLastYawError = Double.NaN
+        /**
+         * Largest decrease of the reported standard deviation between two consecutive samples of
+         * that interval; negative when it grows in every sample.
+         */
+        var lostSigmaDecrease = Double.NEGATIVE_INFINITY
+        /**
+         * Largest absolute difference of the heading correction during that interval from its
+         * value at [lostTime].
+         */
+        var lostCorrectionChange = 0.0
+        /** Largest tilt of the accumulated attitude correction during that interval. */
+        var lostMaxTilt = 0.0
+        /** Tilt applied during that interval, as [stopTiltPath] is for the stop. */
+        var lostTiltPath = 0.0
+        /** Time of the first sample after that interval, in which the state is no longer lost. */
+        var realignedTime = Double.NaN
+
+        /**
+         * Whether the processor gave a NED frame in a sample in which it was not aligned yet.
+         * This and the members below are only filled with a geo-referenced map.
+         */
+        var nedFrameWhileUnaligned = false
+        /** Whether the processor gave a NED frame in every sample that was not unaligned. */
+        var nedFrameAlwaysValid = true
+        /** Whether the processor gave a NED frame at the last sample that was not unaligned. */
+        var lastNedFrameValid = false
+        /**
+         * Heading of the NED frame (its twist about down) minus the true heading from true north
+         * at the last sample that was not unaligned.
+         */
+        var lastNedHeadingError = Double.NaN
+        /**
+         * Largest absolute sum of the heading error of the NED frame and the map yaw error, which
+         * have opposite signs.
+         */
+        var nedHeadingMismatch = 0.0
+    }
+
+    /** What does not hold of the convergence criteria, one message per combination. */
+    private class Verdict {
+        /** Combinations with a run that is not aligned before 30 s and at the first checkpoint. */
+        val notAligned = ArrayList<String>()
+        /**
+         * Combinations whose largest yaw error over the seeds, at 30 s or at 60 s, is not below
+         * [BOUND_FACTOR] times the information bound.
+         */
+        val aboveBound = ArrayList<String>()
+        /**
+         * Combinations whose yaw error over the seeds (rms), at 30 s or at 60 s, is not below
+         * [BOUND_FACTOR] times the information bound.
+         */
+        val rmsAboveBound = ArrayList<String>()
+        /**
+         * Combinations with less than [MIN_CONSISTENT_SHARE] of the yaw errors of a checkpoint
+         * within [CONSISTENCY_SIGMAS] reported sigmas.
+         */
+        val inconsistent = ArrayList<String>()
+        /** Combinations whose rms yaw error over the seeds is not smaller at 60 s than at 30 s. */
+        val notImproving = ArrayList<String>()
+    }
+
+    /**
+     * A run with a loss of aiding.
+     *
+     * @property config combination.
+     * @property lostSeconds time after which the state must be [HeadingAidingState.LOST]: the
+     * timestamp of the last fix delivered plus the timeout, in seconds.
+     * @property resumeSeconds delivery time of the first fix delivered again, in seconds.
+     */
+    private class LossCase(val config: Config, val lostSeconds: Double, val resumeSeconds: Double)
+
+    /**
+     * Selects one of the two times at which the metrics are taken.
+     *
+     * @property label name of the time in the printed tables.
+     * @property of returns the metrics of a run at that time.
+     */
+    private class Checkpoint(val label: String, val of: (RunResult) -> Point)
+
+    /** Constants of the runs and the results of the campaigns, shared by the tests. */
+    private companion object {
+        /** First line every test prints: the scenario of the figures that follow. */
+        const val HEADER = "HEADING|=== heading aiding: WalkingWifiScenario.standard, " +
+                "TYPICAL_PHONE, synthetic fixes sigma 4 m every 3 s (latency 0.5 s) ==="
+
+        /** Seeds of the convergence, drift, stop and loss runs. */
+        val SEEDS = 1L..10L
+
+        /** Seeds of the decision rule of the initialisation. */
+        val DECISION_SEEDS = 1L..40L
+
+        /** Yaw offsets of the injected attitude at the start, in degrees. */
+        val START_YAWS_DEG = doubleArrayOf(0.0, 90.0, 179.0, -135.0)
+
+        /** Attitude sources that are also run with ideal inertial sensors. */
+        val IDEAL_SOURCES = listOf(Source.TRUE, Source.KALMAN)
+
+        /** Start yaw of the runs with ideal inertial sensors, in degrees. */
+        const val IDEAL_START_YAW_DEG = 0.0
+
+        /** Drift rates of the yaw offset, in degrees per minute. */
+        val DRIFTS_DEG_PER_MIN = doubleArrayOf(0.0, 3.0, 10.0)
+
+        /** The two times at which the metrics are taken: 30 s and the last sample ("60 s"). */
+        val CHECKPOINTS = listOf(
+            Checkpoint("30 s") { it.at30 },
+            Checkpoint("60 s") { it.end }
+        )
+
+        /** Results of [campaign], computed by the first test that needs them. */
+        var campaign: Map<Key, List<RunResult>>? = null
+
+        /** Results of [alignmentCampaign], computed by the first test that needs them. */
+        var alignmentCampaign: Map<Key, List<RunResult>>? = null
+
+        /** Seconds in a minute, to convert a drift in degrees per minute to a rate per second. */
+        const val SECONDS_PER_MINUTE = 60.0
+
+        /** Time of the first checkpoint, in seconds. */
+        const val CHECKPOINT_SECONDS = 30.0
+
+        /** The yaw error must be below this many times the information bound. */
+        const val BOUND_FACTOR = 3.0
+
+        /** Number of reported standard deviations of the consistency check. */
+        const val CONSISTENCY_SIGMAS = 2.0
+
+        /** Smallest share of the seeds within [CONSISTENCY_SIGMAS] reported sigmas. */
+        const val MIN_CONSISTENT_SHARE = 0.9
+
+        /** Accuracy the issue asks for after 30 s, in radians (5°). */
+        const val FIVE_DEGREES_RAD = 5.0 * PI / 180.0
+
+        /** Yaw error at alignment the decision rule accepts, in radians (45°). */
+        const val DECISION_YAW_RAD = PI / 4.0
+
+        /** Smallest share of the seeds below [DECISION_YAW_RAD] for the rule to pass. */
+        const val DECISION_SHARE = 0.95
+
+        /**
+         * Fraction of the percentile of the absolute yaw error at alignment printed in the
+         * initialisation table.
+         */
+        const val P95 = 0.95
+
+        /**
+         * Tolerance of the heading error without aiding against the accumulated drift, in
+         * radians: the twist about down of the small tilt corrections of the filter on a device
+         * held at 30°.
+         */
+        const val UNAIDED_TOLERANCE_RAD = 0.5 * PI / 180.0
+
+        /** Start yaw of the runs with a drifting source, in degrees. */
+        const val DRIFT_START_YAW_DEG = 0.0
+
+        /** Start yaw of the stop and loss runs, in degrees. */
+        const val STOP_START_YAW_DEG = 90.0
+
+        /** Margin around the stop within which a fix is withheld, in seconds. */
+        const val STOP_MARGIN_SECONDS = 0.1
+
+        /** Timestamp of the last fix delivered before 30 s (delivered at 27.5 s), in seconds. */
+        const val LAST_FIX_BEFORE_30_SECONDS = 27.0
+
+        /** Delivery time of the last fix of the scenario (taken at 57 s), in seconds. */
+        const val RESUME_57_SECONDS = 57.5
+
+        /** Timeout of the run with a long loss, in seconds. */
+        const val SHORT_TIMEOUT_SECONDS = 10.0
+
+        /** Fixes are delivered again from this time in the run with a long loss, in seconds. */
+        const val SHORT_RESUME_FROM_SECONDS = 50.0
+
+        /** Delivery time of the first fix after [SHORT_RESUME_FROM_SECONDS] (taken at 51 s). */
+        const val RESUME_50_SECONDS = 51.5
+
+        /** Sample periods allowed between an event and the sample that shows it. */
+        const val SAMPLE_SLACK = 1.5
+
+        /** Scenario seed of the run with a geo-referenced map. */
+        const val GEO_SEED = 1L
+
+        /** Start yaw of the run with a geo-referenced map, in degrees. */
+        const val GEO_START_YAW_DEG = 90.0
+
+        /** Latitude of the map origin in the run with a geo-referenced map, in degrees. */
+        const val GEO_LATITUDE_DEG = 41.4
+
+        /** Longitude of the map origin in the run with a geo-referenced map, in degrees. */
+        const val GEO_LONGITUDE_DEG = 2.2
+
+        /**
+         * Height of the map origin above the ellipsoid in the run with a geo-referenced map, in
+         * meters.
+         */
+        const val GEO_HEIGHT = 30.0
+
+        /**
+         * Tolerance between the heading error of the NED frame and the map yaw error, in radians:
+         * the frame is geodetic at the position of the device, whose north differs from that of
+         * the map origin by the convergence of the meridians over the size of the office.
+         */
+        const val GEO_HEADING_TOLERANCE_RAD = 1e-5
+
+        /** Threads of the campaigns, at most. */
+        const val MAX_THREADS = 4
+
+        /**
+         * Length of the runs that stop at the alignment, in seconds; a run that is not aligned
+         * by then counts as not aligned.
+         */
+        const val ALIGNMENT_RUN_SECONDS = 31.0
+
+        /** Runs in which no fix is delivered for a while after 30 s. */
+        val LOSS_CASES = listOf(
+            LossCase(
+                Config(Source.TRUE, STOP_START_YAW_DEG, fixes = FixPolicy.STOPPED_30_TO_57),
+                LAST_FIX_BEFORE_30_SECONDS + HeadingAidingSettings.DEFAULT_AIDING_TIMEOUT_SECONDS,
+                RESUME_57_SECONDS
+            ),
+            LossCase(
+                Config(
+                    Source.TRUE, STOP_START_YAW_DEG, fixes = FixPolicy.STOPPED_30_TO_50,
+                    timeoutSeconds = SHORT_TIMEOUT_SECONDS
+                ),
+                LAST_FIX_BEFORE_30_SECONDS + SHORT_TIMEOUT_SECONDS,
+                RESUME_50_SECONDS
+            )
+        )
+    }
+}

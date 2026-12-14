@@ -17,6 +17,7 @@
 package com.irurueta.android.navigation.inertial.processors.pose
 
 import com.irurueta.algebra.Matrix
+import com.irurueta.algebra.Utils
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -473,6 +474,69 @@ class FilterAugmentationTest {
         }
     }
 
+    @Test
+    fun updateWithFullNoise_whenNoActiveColumn_zeroesCorrections() {
+        val augmentation = FilterAugmentation()
+        augmentation.configure(startEnd = true, rolling = false, path = false)
+        val corrections = DoubleArray(6) { 1.0 }
+
+        augmentation.update(
+            6, 3, matrixOf(randomP(9)), DoubleArray(45), identity3(), identity3(),
+            doubleArrayOf(1.0, 1.0, 1.0), corrections
+        )
+
+        assertTrue(corrections.all { it == 0.0 })
+        val sigma = DoubleArray(36)
+        augmentation.copyCovarianceTo(sigma)
+        assertTrue(sigma.all { it == 0.0 })
+    }
+
+    @Test
+    fun updateWithFullNoise_whenIsotropicAndThreeComponents_equalsScalarVariant() {
+        val scalar = FullNoiseHarness(21)
+        val full = FullNoiseHarness(21)
+        val p = scalar.p15()
+        val noiseSd = 0.05
+        val r = noiseSd * noiseSd
+        val gain = gain(p, 6, noiseSd)
+        val inverse = sInverse(p, 6, noiseSd)
+        val innovation = doubleArrayOf(0.02, -0.01, 0.015)
+        val scalarCorrections = DoubleArray(10)
+        val fullCorrections = DoubleArray(10)
+
+        scalar.augmentation.update(
+            6, matrixOf(p), gain, inverse, r, innovation, scalarCorrections
+        )
+        full.augmentation.update(
+            6, 3, matrixOf(p), gain, inverse, doubleArrayOf(r, 0.0, 0.0, 0.0, r, 0.0, 0.0, 0.0, r),
+            innovation, fullCorrections
+        )
+
+        assertTrue(scalarCorrections.any { abs(it) > 1e-6 })
+        assertArrayEquals(scalarCorrections, fullCorrections, 1e-14)
+        assertArrayEquals(scalar.augmentation.estimates, full.augmentation.estimates, 1e-14)
+        val expectedCross = DoubleArray(STATE_SIZE * 10)
+        val actualCross = DoubleArray(STATE_SIZE * 10)
+        scalar.augmentation.copyCrossCovarianceTo(expectedCross)
+        full.augmentation.copyCrossCovarianceTo(actualCross)
+        assertArrayEquals(expectedCross, actualCross, 1e-13)
+        val expectedSigma = DoubleArray(100)
+        val actualSigma = DoubleArray(100)
+        scalar.augmentation.copyCovarianceTo(expectedSigma)
+        full.augmentation.copyCovarianceTo(actualSigma)
+        assertArrayEquals(expectedSigma, actualSigma, 1e-13)
+    }
+
+    @Test
+    fun updateWithFullNoise_matchesTheDenseJosephFormOfTheJointCovariance() {
+        // 2 and 3 components, correlated noise, heading row of the gain zeroed or not
+        for (size in 2..3) {
+            for (zeroHeading in listOf(true, false)) {
+                FullNoiseHarness(30 + size).assertUpdateMatchesDenseJosephForm(size, zeroHeading)
+            }
+        }
+    }
+
     /** Converts a row-major array into a square matrix. */
     private fun matrixOf(values: DoubleArray): Matrix {
         val result = Matrix(STATE_SIZE, STATE_SIZE)
@@ -760,8 +824,142 @@ class FilterAugmentationTest {
         }
     }
 
+    /**
+     * A [FilterAugmentation] with every slot configured, the start, rolling and path columns
+     * active and a few propagations behind, next to the brute-force [AugmentedFilterReference]
+     * that holds the same joint covariance (25 × 25), to check the update with a full noise
+     * covariance.
+     */
+    private inner class FullNoiseHarness(seed: Int) {
+        val augmentation = FilterAugmentation()
+
+        private val random = Random(seed.toLong() * 104729L)
+        private val reference = AugmentedFilterReference(10)
+
+        init {
+            augmentation.configure(startEnd = true, rolling = true, path = true)
+            reference.setCovariance(randomP(seed))
+            augmentation.cloneCurrentPosition(
+                FilterAugmentation.START, matrixOf(p15()), doubleArrayOf(0.1, -0.2, 0.3)
+            )
+            reference.clone(REFERENCE_INDEX[FilterAugmentation.START])
+            // the path state starts at exactly zero: the reference rows stay zero
+            augmentation.cloneCurrentPosition(FilterAugmentation.PATH, matrixOf(p15()))
+            val g = DoubleArray(STATE_SIZE)
+            for (step in 0 until 6) {
+                val phi = randomPhi(random, 0.02)
+                val halfQ = DoubleArray(STATE_SIZE) { 1e-4 * (1.0 + random.nextDouble()) }
+                val gRows = Array(10) { DoubleArray(STATE_SIZE) }
+                for (k in 0 until STATE_SIZE) {
+                    g[k] = 0.05 * random.nextGaussian()
+                }
+                augmentation.setPathStep(g)
+                gRows[REFERENCE_INDEX[FilterAugmentation.PATH]] = g.copyOf()
+                augmentation.propagate(phi, matrixOf(p15()), halfQ)
+                reference.predict(phi, halfQ, gRows)
+                if (step == 2) {
+                    augmentation.cloneCurrentPosition(FilterAugmentation.ROLLING, matrixOf(p15()))
+                    reference.clone(REFERENCE_INDEX[FilterAugmentation.ROLLING])
+                }
+            }
+        }
+
+        fun p15(): DoubleArray = topLeft(reference.getCovariance(), JOINT_SIZE)
+
+        /**
+         * Updates the augmentation with a correlated noise covariance and compares `C'`, `Σ'`,
+         * the corrections and the estimates with `J' = (I − K H) J (I − K H)ᵀ + K R Kᵀ` computed
+         * on the joint covariance `J` with matrix algebra, `K = J Hᵀ S⁻¹`.
+         */
+        fun assertUpdateMatchesDenseJosephForm(size: Int, zeroHeading: Boolean) {
+            val offset = PoseErrorStateKalmanFilter.POSITION_INDEX
+            val noise = doubleArrayOf(
+                0.04, 0.012, -0.006,
+                0.012, 0.09, 0.015,
+                -0.006, 0.015, 0.0225
+            )
+            val innovation = DoubleArray(3) { 0.05 * random.nextGaussian() }
+
+            val joint = Matrix(JOINT_SIZE, JOINT_SIZE)
+            // symmetric: the order of the array does not matter
+            joint.fromArray(reference.getCovariance())
+            val h = Matrix(size, JOINT_SIZE)
+            val r = Matrix(size, size)
+            val dz = Matrix(size, 1)
+            for (i in 0 until size) {
+                h.setElementAt(i, offset + i, -1.0)
+                dz.setElementAt(i, 0, innovation[i])
+                for (j in 0 until size) {
+                    r.setElementAt(i, j, noise[i * 3 + j])
+                }
+            }
+            val ht = h.transposeAndReturnNew()
+            val sInverse = Utils.inverse(
+                h.multiplyAndReturnNew(joint).multiplyAndReturnNew(ht).addAndReturnNew(r)
+            )
+            val k = joint.multiplyAndReturnNew(ht).multiplyAndReturnNew(sInverse)
+            if (zeroHeading) {
+                for (j in 0 until size) {
+                    k.setElementAt(PoseErrorStateKalmanFilter.HEADING_INDEX, j, 0.0)
+                }
+            }
+            val a = Matrix.identity(JOINT_SIZE, JOINT_SIZE)
+                .subtractAndReturnNew(k.multiplyAndReturnNew(h))
+            val expected = a.multiplyAndReturnNew(joint)
+                .multiplyAndReturnNew(a.transposeAndReturnNew())
+                .addAndReturnNew(
+                    k.multiplyAndReturnNew(r).multiplyAndReturnNew(k.transposeAndReturnNew())
+                )
+            val expectedCorrections = k.multiplyAndReturnNew(dz)
+
+            // what the filter hands over: its 15 gain rows and S⁻¹ in the 3 × 3 layouts
+            val gainX = DoubleArray(STATE_SIZE * 3)
+            val inverse = DoubleArray(9)
+            for (j in 0 until size) {
+                for (i in 0 until STATE_SIZE) {
+                    gainX[i * 3 + j] = k.getElementAt(i, j)
+                }
+                for (i in 0 until size) {
+                    inverse[i * 3 + j] = sInverse.getElementAt(i, j)
+                }
+            }
+            val corrections = DoubleArray(10)
+            val estimatesBefore = augmentation.estimates.copyOf()
+
+            augmentation.update(
+                offset, size, matrixOf(p15()), gainX, inverse, noise, innovation, corrections
+            )
+
+            val cross = DoubleArray(STATE_SIZE * 10)
+            val sigma = DoubleArray(100)
+            augmentation.copyCrossCovarianceTo(cross)
+            augmentation.copyCovarianceTo(sigma)
+            var largestCorrection = 0.0
+            for (column in 0 until 10) {
+                assertClose(expectedCorrections.getElementAt(STATE_SIZE + column, 0), corrections[column])
+                assertClose(
+                    estimatesBefore[column] + corrections[column], augmentation.estimates[column]
+                )
+                largestCorrection = maxOf(largestCorrection, abs(corrections[column]))
+                for (i in 0 until STATE_SIZE) {
+                    assertClose(expected.getElementAt(i, STATE_SIZE + column), cross[i * 10 + column])
+                }
+                for (other in 0 until 10) {
+                    assertClose(
+                        expected.getElementAt(STATE_SIZE + column, STATE_SIZE + other),
+                        sigma[column * 10 + other]
+                    )
+                }
+            }
+            assertTrue(largestCorrection > 1e-6)
+        }
+    }
+
     private companion object {
         const val STATE_SIZE = PoseErrorStateKalmanFilter.STATE_SIZE
+
+        /** Size of the joint covariance of the reference: 15 states and 10 augmented states. */
+        const val JOINT_SIZE = 25
 
         /** First augmented index of each slot in the reference (always 10 augmented states). */
         val REFERENCE_INDEX = intArrayOf(0, 3, 6, 9)

@@ -84,6 +84,17 @@ import com.irurueta.algebra.Matrix
  * â ← â + K_a δz
  * ```
  *
+ * A position update of the filter measures only the first 2 or 3 states of the position block
+ * and has a full noise covariance `R` instead of `r I`. The reduction is the same with
+ * `S = P_bb + R`, sums over the measured components only, and `R` in place of `r`:
+ *
+ * ```
+ * C' = A (C + P Bᵀ) + K_x R K_aᵀ
+ * Σ' = Σ + B C + Cᵀ Bᵀ + B P Bᵀ + K_a R K_aᵀ
+ * ```
+ *
+ * It is the second overload of [update]; there the filter may keep the heading row of `K_x`.
+ *
  * The gain `K_x` actually applied by the filter, with the heading row zeroed, must be used in `A`:
  * the Joseph form is valid for any gain, but only if it is the one used to correct the state.
  * Using the optimal gain instead would claim a heading correction the filter never makes and
@@ -133,31 +144,85 @@ internal class FilterAugmentation {
      */
     val estimates = DoubleArray(MAX_COLUMNS)
 
+    /**
+     * Cross covariance `C` between the 15 error states (rows) and the augmented states (columns),
+     * 15 × [columnCount] row-major, with the storage of [MAX_COLUMNS] columns allocated.
+     */
     private val cross = DoubleArray(STATE_SIZE * MAX_COLUMNS)
 
+    /**
+     * Covariance `Σ` of the augmented states, [columnCount] × [columnCount] row-major and symmetric,
+     * with the storage of [MAX_COLUMNS] columns allocated.
+     */
     private val sigma = DoubleArray(MAX_COLUMNS * MAX_COLUMNS)
 
+    /**
+     * First column of each slot ([START], [END], [ROLLING] and [PATH]), or -1 when the slot is not
+     * configured. Set by [configure].
+     */
     private val offsets = IntArray(SLOT_COUNT) { -1 }
 
+    /**
+     * Whether each slot, indexed by slot, has been cloned and is in use. Set by [cloneCurrentPosition]
+     * and cleared by [release] and [invalidate].
+     */
     private val active = BooleanArray(SLOT_COUNT)
 
+    /**
+     * Columns of the active slots in slot order, of which the first [activeCount] elements are
+     * meaningful. Rebuilt whenever a slot is activated or released, so that every product skips the
+     * inactive columns.
+     */
     private val activeColumns = IntArray(MAX_COLUMNS)
 
+    /**
+     * Number of active augmented columns, that is, of valid elements of [activeColumns].
+     */
     private var activeCount = 0
 
+    /**
+     * Row `g` that drives the path state (15 elements), used by [propagate] while [hasPathStep] is
+     * `true`. Set by [setPathStep].
+     */
     private val pathStep = DoubleArray(STATE_SIZE)
 
+    /**
+     * Whether [pathStep] has been set and is used by [propagate]. Cleared by [clearPathStep] and
+     * [invalidate].
+     */
     private var hasPathStep = false
 
+    /**
+     * Scratch vector of 15 elements for the cross covariance columns of [update] and
+     * [applyPathChord].
+     */
     private val tmp = DoubleArray(STATE_SIZE)
 
+    /**
+     * Scratch vector of 15 elements holding `(P + Q/2) gᵀ` in [propagate].
+     */
     private val tmp2 = DoubleArray(STATE_SIZE)
 
+    /**
+     * Scratch dot products per augmented column, indexed by column: `g C_b` in [propagate] and the
+     * projections on the chord direction in [applyPathChord].
+     */
     private val columnDots = DoubleArray(MAX_COLUMNS)
 
+    /**
+     * Augmented gain `K_a = −C[block, :]ᵀ S⁻¹` of the update in progress, one row of 3 elements per
+     * column (row-major, indexed by column).
+     */
     private val augmentedGain = DoubleArray(MAX_COLUMNS * MEASUREMENT_SIZE)
 
+    /**
+     * Product `P Bᵀ` of the update in progress, 15 × [columnCount] row-major, with the storage of
+     * [MAX_COLUMNS] columns allocated.
+     */
     private val pbt = DoubleArray(STATE_SIZE * MAX_COLUMNS)
+
+    /** Product `R K_aᵀ` of one augmented column in the update with a full noise covariance. */
+    private val noiseGain = DoubleArray(MEASUREMENT_SIZE)
 
     /**
      * Configures the columns and clears everything. Slots are laid out in the order
@@ -462,6 +527,123 @@ internal class FilterAugmentation {
     }
 
     /**
+     * Applies a measurement update with `H = −I` on the first [size] states of the 3-element
+     * block at [offset] and a full noise covariance `R`, following the reduced Joseph form of the
+     * class documentation, and corrects the estimates:
+     *
+     * ```
+     * K_a = −C[b, :]ᵀ S⁻¹                          (m × size, b the measured states)
+     * Σ' = Σ + B C + Cᵀ Bᵀ + B P Bᵀ + K_a R K_aᵀ
+     * C' = A (C + P Bᵀ) + K_x R K_aᵀ               (A = I + K_x E, B = K_a E)
+     * â ← â + K_a δz
+     * ```
+     *
+     * The 3 × 3 arguments keep their row-major layout whatever [size] is: with 2 components only
+     * their upper-left 2 × 2 block, and the first 2 columns of [gainX], are read.
+     *
+     * @param offset first state of the measured block (6 for position).
+     * @param size number of measured components, 2 or 3.
+     * @param p covariance `P` of the filter **before** the update, 15 × 15 and symmetric.
+     * @param gainX gain `K_x` applied by the filter (15 × 3 row-major), with the heading row as
+     * the filter applied it (zeroed or not).
+     * @param innovationInverse inverse of the innovation covariance `S⁻¹`, 3 × 3 row-major.
+     * @param noise measurement noise covariance `R`, 3 × 3 row-major and symmetric.
+     * @param innovation innovation `δz`, at least [size] elements.
+     * @param corrections receives `K_a δz`, [columnCount] elements (zero in inactive columns).
+     */
+    fun update(
+        offset: Int,
+        size: Int,
+        p: Matrix,
+        gainX: DoubleArray,
+        innovationInverse: DoubleArray,
+        noise: DoubleArray,
+        innovation: DoubleArray,
+        corrections: DoubleArray
+    ) {
+        val m = columnCount
+        corrections.fill(0.0, 0, m)
+        if (activeCount == 0) {
+            return
+        }
+
+        val pBuffer = p.buffer
+
+        // K_a = −C[block, :]ᵀ S⁻¹ and corrections K_a δz
+        for (k in 0 until activeCount) {
+            val a = activeColumns[k]
+            var correction = 0.0
+            for (c in 0 until size) {
+                var sum = 0.0
+                for (d in 0 until size) {
+                    sum += cross[(offset + d) * m + a] * innovationInverse[d * MEASUREMENT_SIZE + c]
+                }
+                augmentedGain[a * MEASUREMENT_SIZE + c] = -sum
+                correction -= sum * innovation[c]
+            }
+            corrections[a] = correction
+            estimates[a] += correction
+        }
+
+        // Σ' = Σ + B C + Cᵀ Bᵀ + B P Bᵀ + K_a R K_aᵀ, with the cross covariance before the update
+        for (ka in 0 until activeCount) {
+            val a = activeColumns[ka]
+            for (kb in 0 until activeCount) {
+                val b = activeColumns[kb]
+                var sum = 0.0
+                for (c in 0 until size) {
+                    val gainA = augmentedGain[a * MEASUREMENT_SIZE + c]
+                    val gainB = augmentedGain[b * MEASUREMENT_SIZE + c]
+                    sum += gainA * cross[(offset + c) * m + b] +
+                            gainB * cross[(offset + c) * m + a]
+                    for (d in 0 until size) {
+                        sum += gainA * (
+                                pBuffer[(offset + c) * STATE_SIZE + offset + d] +
+                                        noise[c * MEASUREMENT_SIZE + d]
+                                ) * augmentedGain[b * MEASUREMENT_SIZE + d]
+                    }
+                }
+                sigma[a * m + b] += sum
+            }
+        }
+
+        // P Bᵀ, 15 × m
+        for (k in 0 until activeCount) {
+            val a = activeColumns[k]
+            for (i in 0 until STATE_SIZE) {
+                var sum = 0.0
+                for (c in 0 until size) {
+                    sum += pBuffer[i * STATE_SIZE + offset + c] * augmentedGain[a * MEASUREMENT_SIZE + c]
+                }
+                pbt[i * m + a] = sum
+            }
+        }
+
+        // C' = A (C + P Bᵀ) + K_x R K_aᵀ with A = I + K_x E
+        for (k in 0 until activeCount) {
+            val a = activeColumns[k]
+            for (i in 0 until STATE_SIZE) {
+                tmp[i] = cross[i * m + a] + pbt[i * m + a]
+            }
+            // R K_aᵀ of this column
+            for (c in 0 until size) {
+                var sum = 0.0
+                for (d in 0 until size) {
+                    sum += noise[c * MEASUREMENT_SIZE + d] * augmentedGain[a * MEASUREMENT_SIZE + d]
+                }
+                noiseGain[c] = sum
+            }
+            for (i in 0 until STATE_SIZE) {
+                var sum = tmp[i]
+                for (c in 0 until size) {
+                    sum += gainX[i * MEASUREMENT_SIZE + c] * (tmp[offset + c] + noiseGain[c])
+                }
+                cross[i * m + a] = sum
+            }
+        }
+    }
+
+    /**
      * Closes a chord of the path length in the chord mode: the path error state jumps by
      * `δs ← δs + uᵀ (δp − δr)`, where `δp` is the position error of the filter, `δr` the error of
      * the [ROLLING] clone taken at the start of the chord and `u` the unit direction of the chord
@@ -602,6 +784,13 @@ internal class FilterAugmentation {
         System.arraycopy(sigma, 0, result, 0, columnCount * columnCount)
     }
 
+    /**
+     * Clears the cross covariance, the rows and columns of `Σ` and the estimates of the columns
+     * `offset until offset + size`.
+     *
+     * @param offset first column to clear.
+     * @param size number of columns to clear.
+     */
     private fun clearColumns(offset: Int, size: Int) {
         val m = columnCount
         for (c in offset until offset + size) {
@@ -616,6 +805,9 @@ internal class FilterAugmentation {
         }
     }
 
+    /**
+     * Clears every column, the estimates and the path step, and deactivates every slot.
+     */
     private fun clearAll() {
         cross.fill(0.0)
         sigma.fill(0.0)
@@ -625,6 +817,9 @@ internal class FilterAugmentation {
         activeCount = 0
     }
 
+    /**
+     * Rebuilds [activeColumns] and [activeCount] from the active slots, in slot order.
+     */
     private fun rebuildActiveColumns() {
         var count = 0
         for (slot in 0 until SLOT_COUNT) {
@@ -664,10 +859,25 @@ internal class FilterAugmentation {
          */
         const val MAX_COLUMNS = 10
 
+    /**
+     * Number of slots: [START], [END], [ROLLING] and [PATH].
+     */
         private const val SLOT_COUNT = 4
+    /**
+     * Number of position error states of a clone.
+     */
         private const val CLONE_SIZE = 3
+    /**
+     * Size of the measured block of the filter and of every innovation.
+     */
         private const val MEASUREMENT_SIZE = 3
+    /**
+     * Number of error states of the filter.
+     */
         private const val STATE_SIZE = PoseErrorStateKalmanFilter.STATE_SIZE
+    /**
+     * Index of the first position error state `δp` of the filter.
+     */
         private const val POSITION_INDEX = PoseErrorStateKalmanFilter.POSITION_INDEX
     }
 }
