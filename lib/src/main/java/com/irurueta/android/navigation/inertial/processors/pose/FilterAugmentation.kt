@@ -663,6 +663,96 @@ internal class FilterAugmentation {
     }
 
     /**
+     * Applies a scalar measurement update with `H = −uᵀ` on the 3-element block at [offset] (a
+     * range), following the reduced Joseph form of the class documentation, and corrects the
+     * estimates. With `w = H C` (1 × m), `S = H P Hᵀ + R`, `K_a = Cᵀ Hᵀ / S`, `g = P Hᵀ` and `K_x`
+     * the gain applied by the filter:
+     *
+     * ```
+     * Σ' = Σ − K_a w − wᵀ K_aᵀ + S K_a K_aᵀ
+     * C' = (I − K_x H) (C − g K_aᵀ) + R K_x K_aᵀ
+     * â ← â + K_a δz
+     * ```
+     *
+     * @param offset first state of the measured block (6 for position).
+     * @param unit unit vector `u` (at least 3 elements); `H = −uᵀ` on the block.
+     * @param p covariance `P` of the filter **before** the update, 15 × 15 and symmetric.
+     * @param gainX gain `K_x` applied by the filter: column 0 of a 15 × 3 row-major array (heading
+     * row as the filter applied it).
+     * @param s innovation variance `S`.
+     * @param r measurement noise variance `R`.
+     * @param innovation innovation `δz`.
+     * @param corrections receives `K_a δz`, [columnCount] elements (zero in inactive columns).
+     */
+    fun updateRange(
+        offset: Int,
+        unit: DoubleArray,
+        p: Matrix,
+        gainX: DoubleArray,
+        s: Double,
+        r: Double,
+        innovation: Double,
+        corrections: DoubleArray
+    ) {
+        val m = columnCount
+        corrections.fill(0.0, 0, m)
+        if (activeCount == 0) {
+            return
+        }
+
+        val pBuffer = p.buffer
+
+        // w = H C and K_a = Cᵀ Hᵀ / S = w ᵀ / S (stored in augmentedGain, column 0)
+        for (k in 0 until activeCount) {
+            val a = activeColumns[k]
+            var w = 0.0
+            for (c in 0 until MEASUREMENT_SIZE) {
+                w -= unit[c] * cross[(offset + c) * m + a]
+            }
+            val ka = w / s
+            augmentedGain[a * MEASUREMENT_SIZE] = ka
+            augmentedGain[a * MEASUREMENT_SIZE + 1] = w
+            val correction = ka * innovation
+            corrections[a] = correction
+            estimates[a] += correction
+        }
+
+        // Σ' = Σ − K_a w − wᵀ K_aᵀ + S K_a K_aᵀ
+        for (ka in 0 until activeCount) {
+            val a = activeColumns[ka]
+            val gainA = augmentedGain[a * MEASUREMENT_SIZE]
+            val wA = augmentedGain[a * MEASUREMENT_SIZE + 1]
+            for (kb in 0 until activeCount) {
+                val b = activeColumns[kb]
+                val gainB = augmentedGain[b * MEASUREMENT_SIZE]
+                val wB = augmentedGain[b * MEASUREMENT_SIZE + 1]
+                sigma[a * m + b] += -gainA * wB - wA * gainB + s * gainA * gainB
+            }
+        }
+
+        // C' = (I − K_x H) (C − g K_aᵀ) + R K_x K_aᵀ, with g = P Hᵀ
+        for (k in 0 until activeCount) {
+            val a = activeColumns[k]
+            val gainA = augmentedGain[a * MEASUREMENT_SIZE]
+            for (i in 0 until STATE_SIZE) {
+                var g = 0.0
+                for (c in 0 until MEASUREMENT_SIZE) {
+                    g -= pBuffer[i * STATE_SIZE + offset + c] * unit[c]
+                }
+                tmp[i] = cross[i * m + a] - g * gainA
+            }
+            var hTmp = 0.0
+            for (c in 0 until MEASUREMENT_SIZE) {
+                hTmp -= unit[c] * tmp[offset + c]
+            }
+            for (i in 0 until STATE_SIZE) {
+                val kx = gainX[i * MEASUREMENT_SIZE]
+                cross[i * m + a] = tmp[i] - kx * hTmp + r * kx * gainA
+            }
+        }
+    }
+
+    /**
      * Closes a chord of the path length in the chord mode: the path error state jumps by
      * `δs ← δs + uᵀ (δp − δr)`, where `δp` is the position error of the filter, `δr` the error of
      * the [ROLLING] clone taken at the start of the chord and `u` the unit direction of the chord

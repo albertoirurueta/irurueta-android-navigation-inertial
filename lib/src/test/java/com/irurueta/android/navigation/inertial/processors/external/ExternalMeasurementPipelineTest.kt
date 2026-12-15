@@ -136,6 +136,44 @@ class ExternalMeasurementPipelineTest {
     }
 
     @Test
+    fun process_range_exposesUnitVectorDistanceAndVarianceToTheUpdater() {
+        val pipeline = ExternalMeasurementPipeline(ExternalMeasurementSettings())
+        // device 3 m north of the start, point 1 m north of it
+        for (i in 0 until 11) {
+            pipeline.record(timestamp(i), 3.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0)
+        }
+        val range = RangeMeasurement()
+        range.set(
+            timestamp(5), 1, 2.5, 0.1, 1.0, 0.0, Double.NaN,
+            covarianceMatrix(0.04, 0.0, 0.0, 0.0, 0.09, 0.0, 0.0, 0.0, 1.0)
+        )
+        assertTrue(pipeline.enqueue(range))
+        assertTrue(java.lang.Double.isNaN(pipeline.rangeVariance))
+        val seen = DoubleArray(5)
+
+        pipeline.process(
+            timestamp(10), MapFrame(), MapAlignment(),
+            { it.initialize(0.0); true },
+            { _, _, _, _ ->
+                seen[0] = pipeline.rangeUnitNed[0]
+                seen[1] = pipeline.rangeUnitNed[1]
+                seen[2] = pipeline.rangeUnitNed[2]
+                seen[3] = pipeline.rangeDistance
+                seen[4] = pipeline.rangeVariance
+                false
+            },
+            null
+        )
+
+        assertEquals(1.0, seen[0], TOLERANCE)
+        assertEquals(0.0, seen[1], TOLERANCE)
+        assertEquals(0.0, seen[2], TOLERANCE)
+        assertEquals(2.0, seen[3], TOLERANCE)
+        // sigma^2 + u' Sigma u, the point has 0.04 m^2 along the unit vector
+        assertEquals(0.01 + 0.04, seen[4], TOLERANCE)
+    }
+
+    @Test
     fun process_measurementAfterTheLastKeptState_isInterpolatedUpToTheLastSample() {
         // 100 ms between kept states and a sample every 10 ms: most samples are decimated
         val settings = ExternalMeasurementSettings(historyMinIntervalSeconds = 0.1)

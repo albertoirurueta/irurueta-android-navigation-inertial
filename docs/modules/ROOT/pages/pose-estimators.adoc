@@ -613,7 +613,7 @@ rendered scene turns visibly at each fix. Smoothing it is not done.
   nothing more is claimed. A filter fault (`filterFaultCount`) restores the initial covariance and adds again the
   uncertainty the alignment had when it was written (or given): the reported yaw standard deviation stays honest, but
   what the fixes had learnt since then is lost.
-* *The gate of the fixes is weak against outliers of a few sigma* (a 20 m outlier is rejected in 1 of 10 runs in simulation, see xref:pose-error-state-filter.adoc#position-fix-gate[the gate section]); no range update (#60), no floor constraint (#61).
+* *The gate of the fixes is weak against outliers of a few sigma* (a 20 m outlier is rejected in 1 of 10 runs in simulation, see xref:pose-error-state-filter.adoc#position-fix-gate[the gate section]); the range update (#60) is optional and off by default (`rangeUpdateMode`), and there is no floor constraint (#61).
 * *One scenario.* One walk, one fix quality (4 m, 3 s, latency 0.5 s), white fix errors. Other paths, fix rates and
   correlated fix errors were not run.
 * *Distance marks.* The fixes correct the current position and not the position clones of the distance marks, so a
@@ -901,7 +901,7 @@ accurate in the long term but slow or noisy (Wi-Fi or Bluetooth indoor positioni
 gives a smooth, high-rate displacement that is accurate for a few seconds; the external source bounds the drift. For
 position fixes in a map frame the library has a minimal fusion: the queue, the time alignment and the innovation of
 xref:external-measurements.adoc[External measurements] and, with <<heading-aiding>>, a position update of the filter
-(gated, see xref:pose-error-state-filter.adoc#position-fix-gate[the gate section]; the range update is #60). For any other case it provides the inertial side
+(gated, see xref:pose-error-state-filter.adoc#position-fix-gate[the gate section]; the range update of #60 is selected with `rangeUpdateMode`, see xref:pose-error-state-filter.adoc#range-update[the range section]). For any other case it provides the inertial side
 in a frame the other source can use, and the caller does the fusion:
 
 . Create the estimator with the first external fix as `initialLocation`.

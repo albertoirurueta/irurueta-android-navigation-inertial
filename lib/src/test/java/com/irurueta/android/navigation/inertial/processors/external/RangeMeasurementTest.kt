@@ -33,7 +33,45 @@ class RangeMeasurementTest {
         assertEquals(0, m.sourceId)
         assertTrue(m.is2D)
         assertArrayEquals(DoubleArray(9), m.pointCovariance.toArray(false), 0.0)
+        assertEquals(0, m.numAttemptedMeasurements)
+        assertEquals(0, m.numSuccessfulMeasurements)
         assertFalse(m.isValid())
+    }
+
+    @Test
+    fun setQuality_storesValues_andCopyFromKeepsThem() {
+        val a = range()
+        a.setQuality(8, 6)
+        assertEquals(8, a.numAttemptedMeasurements)
+        assertEquals(6, a.numSuccessfulMeasurements)
+
+        val b = RangeMeasurement()
+        b.copyFrom(a)
+
+        assertEquals(8, b.numAttemptedMeasurements)
+        assertEquals(6, b.numSuccessfulMeasurements)
+    }
+
+    @Test
+    fun set_resetsQualityToUnknown() {
+        val m = range()
+        m.setQuality(8, 6)
+
+        m.set(2L, 1, 2.0, 0.1, 0.0, 0.0)
+
+        assertEquals(0, m.numAttemptedMeasurements)
+        assertEquals(0, m.numSuccessfulMeasurements)
+    }
+
+    @Test
+    fun setQuality_whenInvalid_throwsIllegalArgumentException() {
+        val m = range()
+        assertThrows(IllegalArgumentException::class.java) { m.setQuality(-1, 0) }
+        assertThrows(IllegalArgumentException::class.java) { m.setQuality(4, -1) }
+        assertThrows(IllegalArgumentException::class.java) { m.setQuality(4, 5) }
+        // unknown attempted count accepts any successful count
+        m.setQuality(0, 5)
+        assertEquals(5, m.numSuccessfulMeasurements)
     }
 
     @Test

@@ -28,9 +28,30 @@ import com.irurueta.algebra.Matrix
  * the map axes, in m², zeros when the position is exact; the upper-left 2x2 block is used in
  * 2D). The class is mutable and reusable: nothing is allocated by [set] or [copyFrom].
  *
+ * ## How the filter uses a range
+ *
+ * With `a` the located point converted to NED, `p̂(t_m)` the position at the time of the range (the
+ * pipeline aligns it in time) and `u = (p̂ − a) / ‖p̂ − a‖`, the innovation is `δz = r − ‖p̂ − a‖`
+ * and the noise variance `R = σ² + uᵀ Σ_ap u`, with `σ` = [rangeStandardDeviation] and `Σ_ap` =
+ * [pointCovariance] in NED. The pose filter observes it with `H = (0 0 −uᵀ 0 0)` (error =
+ * estimate − truth, `δp = p̂ − p`); see `PoseErrorStateKalmanFilter.updateRange`. A point without
+ * [height] gives a horizontal range (zero down component of `u`).
+ *
+ * ## Limits
+ *
+ * - A range needs the map alignment, so the built-in updater ignores it while the heading aiding is
+ *   unaligned, and uses it only when `PoseFilterSettings.rangeUpdateMode` is not `FIXES`.
+ * - The reported [rangeStandardDeviation] does not include the offset of the access point or the
+ *   non-line-of-sight bias; those are handled by the offset states and the asymmetric gate.
+ * - The quality fields (attempted and successful measurements) are carried for future callers; the
+ *   filter does not use them yet.
+ * - Reference: Groves, *Principles of GNSS, Inertial, and Multisensor Integrated Navigation
+ *   Systems*, 2nd ed., sections 14.1.3 and 16.3.2 (ranging measurements, tightly coupled).
+ *
  * @property timestampNs time of the range, in nanoseconds, on the clock of the inertial
  * sensors.
- * @property sourceId identifier of the located point.
+ * @property sourceId identifier of the located point. It is also the key of the range offset state of the access
+ * point (see `PoseFilterSettings.rangeOffsetModel`); `Int.MIN_VALUE` is reserved and means no offset state.
  * @property rangeMeters measured distance, in meters.
  * @property rangeStandardDeviation standard deviation of the measured distance, in meters.
  * @property x first map-axis coordinate of the located point, in meters.
@@ -38,6 +59,10 @@ import com.irurueta.algebra.Matrix
  * @property height height of the located point in meters, `NaN` for 2D.
  * @property pointCovariance 3x3 covariance of the located point position in the map axes
  * `(x, y, height)`, in m². Use [set] or write to its elements; do not resize it.
+ * @property numAttemptedMeasurements optional quality field: number of measurements attempted by the ranging
+ * source for this range (for example Android RTT); 0 means unknown. Set with [setQuality].
+ * @property numSuccessfulMeasurements optional quality field: number of those measurements that succeeded; 0 means
+ * unknown. Set with [setQuality].
  */
 class RangeMeasurement : ExternalMeasurement {
 
@@ -63,6 +88,12 @@ class RangeMeasurement : ExternalMeasurement {
         private set
 
     val pointCovariance: Matrix = Matrix(CovarianceChecks.ROWS, CovarianceChecks.ROWS)
+
+    var numAttemptedMeasurements: Int = 0
+        private set
+
+    var numSuccessfulMeasurements: Int = 0
+        private set
 
     /**
      * True when the located point has no height, that is, when [height] is `NaN`.
@@ -108,6 +139,26 @@ class RangeMeasurement : ExternalMeasurement {
         this.x = x
         this.y = y
         this.height = height
+        numAttemptedMeasurements = 0
+        numSuccessfulMeasurements = 0
+    }
+
+    /**
+     * Sets the optional quality fields of the range. [set] resets them to 0 (unknown), so call this after it.
+     *
+     * @param numAttemptedMeasurements number of measurements attempted, 0 if unknown.
+     * @param numSuccessfulMeasurements number of successful measurements, 0 if unknown.
+     * @throws IllegalArgumentException if a value is negative or the successful count exceeds a known attempted
+     * count.
+     */
+    fun setQuality(numAttemptedMeasurements: Int, numSuccessfulMeasurements: Int) {
+        require(numAttemptedMeasurements >= 0) { "numAttemptedMeasurements must not be negative" }
+        require(numSuccessfulMeasurements >= 0) { "numSuccessfulMeasurements must not be negative" }
+        require(numAttemptedMeasurements == 0 || numSuccessfulMeasurements <= numAttemptedMeasurements) {
+            "numSuccessfulMeasurements must not exceed numAttemptedMeasurements"
+        }
+        this.numAttemptedMeasurements = numAttemptedMeasurements
+        this.numSuccessfulMeasurements = numSuccessfulMeasurements
     }
 
     /**
@@ -123,6 +174,8 @@ class RangeMeasurement : ExternalMeasurement {
         x = other.x
         y = other.y
         height = other.height
+        numAttemptedMeasurements = other.numAttemptedMeasurements
+        numSuccessfulMeasurements = other.numSuccessfulMeasurements
         pointCovariance.copyFrom(other.pointCovariance)
     }
 

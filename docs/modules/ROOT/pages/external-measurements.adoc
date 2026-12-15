@@ -6,9 +6,9 @@ NOTE: This documentation was generated with the assistance of AI. Please report 
 WARNING: This page describes the plumbing: the measurements are handed over, aligned in time and compared with the
 state the device had when they were taken. By themselves they do *not* correct the filter. The only built-in correction
 is the optional heading aiding (#58), which estimates the alignment between the map and the start frame and applies a
-minimal position update for the position fixes (see <<updaters>> and
-xref:pose-estimators.adoc#heading-aiding[Heading aiding and the map alignment]). The remaining Kalman updates are the
-follow-up issues #60 (range) and #61 (floor); the gating of position fixes (#59) is described in xref:pose-error-state-filter.adoc#position-fix-gate[the filter page]. Every figure on this page comes from
+position update for the position fixes and, since #60, a scalar update for the ranges (see <<updaters>> and
+xref:pose-estimators.adoc#heading-aiding[Heading aiding and the map alignment]). The remaining Kalman update is the
+follow-up issue #61 (floor); the gating of position fixes (#59) is described in xref:pose-error-state-filter.adoc#position-fix-gate[the filter page] and the range update (#60) in xref:pose-error-state-filter.adoc#range-update[the range section]. Every figure on this page comes from
 simulated sensor streams; nothing has been measured on a device.
 
 `LocalPoseEstimator` (and `LocalPoseProcessor`) can receive measurements that do not come from their own sensors:
@@ -272,7 +272,7 @@ The innovation of each measurement is, in the local NED frame:
 * *range*: stem:[\delta z = r - \lVert \hat p(t_m) - a \rVert], where stem:[a] is the located point converted to NED. A
   located point without height (2D) gives a *horizontal* range: the down component is left out of the distance and of
   stem:[u], so the height of the device does not enter the innovation. The unit vector stem:[u = (\hat p - a)/\lVert \hat p - a \rVert] is the Jacobian row
-  stem:[H = u^T] that the update of #60 will use, and the variance is stem:[\sigma_r^2 + u^T C_a u].
+  stem:[H = -u^T] (error = estimate - truth) that the range update of #60 uses (xref:pose-error-state-filter.adoc#range-update[range section]), and the variance is stem:[\sigma_r^2 + u^T C_a u].
 
 and its *normalised innovation squared* is
 
@@ -355,8 +355,13 @@ All values must be finite and positive. They are unvalidated orders of magnitude
 
 == Limits
 
-* *No correction without heading aiding.* The updater hook is the contract for #59 and #60. The built-in updater of
-  the heading aiding applies position fixes only, gated as described in xref:pose-error-state-filter.adoc#position-fix-gate[the filter page]; ranges change nothing (#60) and there is no floor constraint (#61).
+* *No correction without heading aiding.* The updater hook is the contract for #59, #60 and #61. The built-in updater of
+  the heading aiding applies position fixes (gated, see xref:pose-error-state-filter.adoc#position-fix-gate[the filter page])
+  and, since #60, ranges (`PoseFilterSettings.rangeUpdateMode` other than the default `FIXES`; gated per range, optional offset
+  states per access point, see xref:pose-error-state-filter.adoc#range-update[the range section]); there is no floor constraint (#61).
+* *Ranges are applied only while the aiding is `ALIGNED`.* A range needs the map alignment, so while `UNALIGNED` it is ignored
+  (`ignoredRangeCount`) and the fixes feed the alignment fit. In mode `RANGES` the fixes are still used for that fit and then
+  not applied; `BOTH` counts the information twice when the fixes are computed from the same ranges.
 * *The alignment is an input* unless the heading aiding estimates it, and then it is only as good as that estimation
   (see xref:pose-estimators.adoc#heading-limits[its limits]).
 * *Geo-reference:* a map whose x axis is not along true north is covered by one unit test only (see <<map-frame>>).
@@ -425,6 +430,58 @@ estimator.externalMeasurementListener = OnExternalMeasurementProcessedListener {
 `DEFAULT_RANGE_STD` is a value of the caller (for example the one reported by the RTT API). The 2D access point has no
 height, so it is submitted with `height = NaN` (the default) and its range is compared with the horizontal distance. A
 range measured to an access point at another height is a slant range: give the height of the access point then.
+
+To fuse the ranges instead of the fixes, or as well, set the mode and, for access points that have not been calibrated,
+the offset states. Any access point type with a position works the same way: the `RadioSourceLocated<P>` interface of
+`irurueta-navigation-indoor` (`getPosition()`, `getPositionCovariance()`) is all the adapter needs, and the stable integer
+of the access point is the `sourceId` that keys its offset state.
+
+[source,kotlin]
+----
+val settings = PoseFilterSettings(
+    rangeUpdateMode = RangeUpdateMode.RANGES,
+    // optional: estimate a range offset per access point (use inflations of 2, see the filter page)
+    rangeOffsetModel = RangeOffsetModel.GAUSS_MARKOV,
+    positiveRangeInnovationInflation = 2.0
+)
+// pass it as the poseFilterSettings of the estimator; ranges are applied only with the heading aiding
+// (headingAidingSettings), once ALIGNED
+
+// The offset of an access point known from a calibration (for example made by a Wi-Fi library).
+val prior = RangeOffsetPrior()
+prior.set(sourceId = apId, offsetMeters = 0.8, offsetStandardDeviation = 0.2)
+estimator.setRangeOffsetPrior(prior)
+
+// Adapter for any located access point of irurueta-navigation-indoor.
+fun <P : Point<*>> submitRange(
+    ap: RadioSourceLocated<P>,
+    distance: Double,
+    distanceStd: Double,
+    timestampNs: Long,
+    apId: Int
+): Boolean {
+    val p = ap.position
+    return estimator.submitRange(
+        timestampNs = timestampNs,
+        rangeMeters = distance,
+        rangeStandardDeviation = distanceStd,
+        x = p.inhomX,
+        y = p.inhomY,
+        locatedPointCovariance = ap.positionCovariance,
+        sourceId = apId
+    )
+}
+
+// Later: the estimated offset of one access point (nothing is allocated; false when it has no slot).
+val estimate = RangeOffsetEstimate()
+if (estimator.getRangeOffsetEstimate(apId, estimate)) {
+    Log.d(TAG, "offset=${estimate.offsetMeters} sd=${estimate.offsetStandardDeviation}")
+}
+----
+
+The counters `rejectedRangeCount`, `inflatedRangeCount` and `ignoredRangeCount` of the estimator show what the built-in updater
+did with the ranges. `RangeMeasurement` also carries optional quality fields (`setQuality(numAttempted, numSuccessful)`, for
+example from Android RTT) that the filter does not use yet.
 
 == References
 

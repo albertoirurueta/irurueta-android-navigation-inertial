@@ -91,10 +91,24 @@ import kotlin.math.sqrt
  * mean velocity error that explains the position error (0 disables it). Only fixes applied by the built-in
  * updater of `LocalPoseProcessor` are gated.
  *
+ * **Range updates.** Ranges to access points of known position (issue #60) are scalar
+ * measurements `δz = r − ‖p̂ − a‖` with `H = (0 0 −uᵀ 0 0)` and `R = σ² + uᵀ Σ_ap u`, where `u` is the unit
+ * vector from the access point to the device. [rangeUpdateMode] selects whether the built-in updater of
+ * `LocalPoseProcessor` uses position fixes ([RangeUpdateMode.FIXES], the default and the behaviour before ranges
+ * existed), ranges ([RangeUpdateMode.RANGES]) or both ([RangeUpdateMode.BOTH], which counts the information
+ * twice when the fixes are computed from the same ranges). `R` is multiplied by [rangeNoiseInflation] and, for a
+ * positive innovation (measured longer than predicted, typical of non-line-of-sight propagation), also by
+ * [positiveRangeInnovationInflation]. The innovation is then gated with `d² = δz² / S` against the chi-square
+ * quantile of [rangeGateConfidence] with one degree of freedom, and a range that fails is dropped or applied
+ * with an inflated `R` according to [rangeGateAction]. Ranges closer than [minRangeDistanceMeters] have no
+ * usable direction and are ignored. The offset settings ([maxRangeOffsetSlots], [rangeOffsetModel],
+ * [rangeOffsetInitialSd], [rangeOffsetProcessNoise], [rangeOffsetTimeConstantSeconds]) describe the optional
+ * per-access-point range offset states. All of them are unvalidated orders of magnitude and simulation only.
+ *
  * References: Groves, *Principles of GNSS, Inertial, and Multisensor Integrated Navigation
  * Systems*, 2nd ed., section 3.4.3 (correlated measurement errors), 14.3.1 (measurement update
  * of the error-state Kalman filter), 16.3.1 (loosely coupled position aiding) and 17.3.1
- * (innovation filtering and covariance scaling).
+ * (innovation filtering and covariance scaling), and 14.1.3 and 16.3.2 (tightly coupled ranging).
  *
  * [positionFixNoiseInflation] and [minPositionFixIntervalSeconds] were chosen by a sweep over
  * simulated walks with a persistent non-line-of-sight bias (`PositionFixScenariosTest`, see their
@@ -194,12 +208,38 @@ import kotlin.math.sqrt
  * nominal period of the source with some margin, or the timing jitter of the source skips fixes
  * that should have been applied. Simulation only, see [DEFAULT_MIN_POSITION_FIX_INTERVAL_SECONDS].
  * Default [DEFAULT_MIN_POSITION_FIX_INTERVAL_SECONDS].
+ * @property rangeUpdateMode which external measurements the built-in updater applies to the filter. Default
+ * [DEFAULT_RANGE_UPDATE_MODE] (fixes only, as before ranges existed).
+ * @property rangeGateConfidence confidence level of the chi-square gate (one degree of freedom) applied to ranges,
+ * unitless, strictly between 0 and 1. Default [DEFAULT_RANGE_GATE_CONFIDENCE].
+ * @property rangeGateAction what to do with a range that fails the gate. Default [DEFAULT_RANGE_GATE_ACTION].
+ * @property positiveRangeInnovationInflation factor, unitless and at least 1, that multiplies the noise variance of a
+ * range whose innovation is positive (measured longer than predicted, typical of non-line-of-sight). 1 treats
+ * both signs equally. Placeholder until chosen by simulation. Default
+ * [DEFAULT_POSITIVE_RANGE_INNOVATION_INFLATION].
+ * @property minRangeDistanceMeters smallest predicted distance to the access point, in meters and not negative, for
+ * which a range is used; below it the unit vector is ill-defined. Default [DEFAULT_MIN_RANGE_DISTANCE_METERS].
+ * @property rangeNoiseInflation factor, unitless and at least 1, that multiplies the noise variance of every range,
+ * to account for errors correlated between ranges. Default [DEFAULT_RANGE_NOISE_INFLATION].
+ * @property maxRangeOffsetSlots maximum number of access points whose range offset is estimated at the same time,
+ * not negative; 0 disables the offset states. Default [DEFAULT_MAX_RANGE_OFFSET_SLOTS].
+ * @property rangeOffsetModel model of each range offset state. Default [DEFAULT_RANGE_OFFSET_MODEL] (not
+ * estimated).
+ * @property rangeOffsetInitialSd initial standard deviation of a range offset, in meters, strictly positive.
+ * Default [DEFAULT_RANGE_OFFSET_INITIAL_SD].
+ * @property rangeOffsetProcessNoise power spectral density of the noise that drives a range offset, in m²/s, not
+ * negative. Default [DEFAULT_RANGE_OFFSET_PROCESS_NOISE].
+ * @property rangeOffsetTimeConstantSeconds correlation time of a [RangeOffsetModel.GAUSS_MARKOV] offset, in
+ * seconds, strictly positive; ignored by the other models. Default [DEFAULT_RANGE_OFFSET_TIME_CONSTANT_SECONDS].
  * @throws IllegalArgumentException if any PSD or initial standard deviation is negative or not
  * finite, if any measurement noise standard deviation is not strictly positive or not finite, if
  * [minZeroVelocityNoiseStandardDeviation] is greater than
  * [maxZeroVelocityNoiseStandardDeviation], if [positionFixGateConfidence] is not strictly between
  * 0 and 1, if [positionFixReinitialisationCount] is negative, if [positionFixNoiseInflation] is
- * less than 1 or not finite, or if [minPositionFixIntervalSeconds] is negative or not finite.
+ * less than 1 or not finite, if [minPositionFixIntervalSeconds] is negative or not finite, if [rangeGateConfidence] is not strictly between 0
+ * and 1, if [positiveRangeInnovationInflation] or [rangeNoiseInflation] is less than 1 or not finite, if
+ * [minRangeDistanceMeters], [rangeOffsetProcessNoise] is negative or not finite, if [maxRangeOffsetSlots] is
+ * negative, or if [rangeOffsetInitialSd] or [rangeOffsetTimeConstantSeconds] is not strictly positive or not finite.
  * @see PoseErrorStateKalmanFilter
  * @see LocalPoseProcessor
  * @see "Pose error-state Kalman filter" page (pose-error-state-filter.adoc, section "Parameters and
@@ -231,7 +271,18 @@ data class PoseFilterSettings(
     val positionFixGateAction: PositionFixGateAction = DEFAULT_POSITION_FIX_GATE_ACTION,
     val positionFixReinitialisationCount: Int = DEFAULT_POSITION_FIX_REINITIALISATION_COUNT,
     val positionFixNoiseInflation: Double = DEFAULT_POSITION_FIX_NOISE_INFLATION,
-    val minPositionFixIntervalSeconds: Double = DEFAULT_MIN_POSITION_FIX_INTERVAL_SECONDS
+    val minPositionFixIntervalSeconds: Double = DEFAULT_MIN_POSITION_FIX_INTERVAL_SECONDS,
+    val rangeUpdateMode: RangeUpdateMode = DEFAULT_RANGE_UPDATE_MODE,
+    val rangeGateConfidence: Double = DEFAULT_RANGE_GATE_CONFIDENCE,
+    val rangeGateAction: PositionFixGateAction = DEFAULT_RANGE_GATE_ACTION,
+    val positiveRangeInnovationInflation: Double = DEFAULT_POSITIVE_RANGE_INNOVATION_INFLATION,
+    val minRangeDistanceMeters: Double = DEFAULT_MIN_RANGE_DISTANCE_METERS,
+    val rangeNoiseInflation: Double = DEFAULT_RANGE_NOISE_INFLATION,
+    val maxRangeOffsetSlots: Int = DEFAULT_MAX_RANGE_OFFSET_SLOTS,
+    val rangeOffsetModel: RangeOffsetModel = DEFAULT_RANGE_OFFSET_MODEL,
+    val rangeOffsetInitialSd: Double = DEFAULT_RANGE_OFFSET_INITIAL_SD,
+    val rangeOffsetProcessNoise: Double = DEFAULT_RANGE_OFFSET_PROCESS_NOISE,
+    val rangeOffsetTimeConstantSeconds: Double = DEFAULT_RANGE_OFFSET_TIME_CONSTANT_SECONDS
 ) {
     init {
         requireNonNegative(gyroscopeNoisePsd, "gyroscopeNoisePsd")
@@ -274,6 +325,25 @@ data class PoseFilterSettings(
                     "$positionFixNoiseInflation"
         }
         requireNonNegative(minPositionFixIntervalSeconds, "minPositionFixIntervalSeconds")
+        require(rangeGateConfidence > 0.0 && rangeGateConfidence < 1.0) {
+            "rangeGateConfidence must be in (0, 1), but was $rangeGateConfidence"
+        }
+        require(
+            positiveRangeInnovationInflation.isFinite() && positiveRangeInnovationInflation >= 1.0
+        ) {
+            "positiveRangeInnovationInflation must be finite and at least 1, but was " +
+                    "$positiveRangeInnovationInflation"
+        }
+        requireNonNegative(minRangeDistanceMeters, "minRangeDistanceMeters")
+        require(rangeNoiseInflation.isFinite() && rangeNoiseInflation >= 1.0) {
+            "rangeNoiseInflation must be finite and at least 1, but was $rangeNoiseInflation"
+        }
+        require(maxRangeOffsetSlots >= 0) {
+            "maxRangeOffsetSlots must not be negative, but was $maxRangeOffsetSlots"
+        }
+        requirePositive(rangeOffsetInitialSd, "rangeOffsetInitialSd")
+        requireNonNegative(rangeOffsetProcessNoise, "rangeOffsetProcessNoise")
+        requirePositive(rangeOffsetTimeConstantSeconds, "rangeOffsetTimeConstantSeconds")
         require(minZeroVelocityNoiseStandardDeviation <= maxZeroVelocityNoiseStandardDeviation) {
             "minZeroVelocityNoiseStandardDeviation ($minZeroVelocityNoiseStandardDeviation) " +
                     "must not be greater than maxZeroVelocityNoiseStandardDeviation " +
@@ -481,6 +551,115 @@ data class PoseFilterSettings(
          * measured on a device.
          */
         const val DEFAULT_MIN_POSITION_FIX_INTERVAL_SECONDS = 2.5
+
+        /**
+         * Default value of [rangeUpdateMode]: [RangeUpdateMode.FIXES], the behaviour before ranges existed.
+         */
+        val DEFAULT_RANGE_UPDATE_MODE = RangeUpdateMode.FIXES
+
+        /**
+         * Default confidence of the range gate: 0.999 (about 3.29 sigma for one degree of freedom).
+         *
+         * Chosen with [DEFAULT_POSITIVE_RANGE_INNOVATION_INFLATION], [DEFAULT_RANGE_NOISE_INFLATION] and
+         * [DEFAULT_RANGE_GATE_ACTION] in one sweep (`RangeScenariosTest`, 96 cells over ranges with drawn offsets,
+         * an obstruction, both, outliers and clean ranges, 10 seeds): the lowest mean fused horizontal RMS
+         * (0.944 m) among the cells that are not over-confident in any scenario and whose largest NEES reaches
+         * 90 % of the lower 95 % bound. With these inflations the gate rejects outliers (10.5 of 290 ranges per
+         * run with 5 % outliers of 5 to 20 m) and none of the other scenarios. The sweep is flat: the best cell
+         * that is merely not over-confident is 0.935 m. Unvalidated on a device.
+         */
+        const val DEFAULT_RANGE_GATE_CONFIDENCE = 0.999
+
+        /**
+         * Default action for a range that fails the gate: reject it.
+         */
+        val DEFAULT_RANGE_GATE_ACTION = PositionFixGateAction.REJECT
+
+        /**
+         * Default value of [positiveRangeInnovationInflation]: 9 (a standard deviation 3 times larger). A range
+         * longer than predicted is more likely to come from a reflected path, and an uncalibrated access point
+         * adds an offset of 0.5 to 2 m to every range, which the reported standard deviation (0.75 m) does not
+         * include.
+         *
+         * Chosen by the sweep of [DEFAULT_RANGE_GATE_CONFIDENCE], for ranges whose offsets are not estimated
+         * ([DEFAULT_RANGE_OFFSET_MODEL]). With a smaller value and no noise inflation the persistent bias of an
+         * obstructed path is rejected until the gate rejects almost every range, nothing re-initialises the
+         * position after that and it drifts (with 1 or 2 the fused RMS of the obstruction scenario is 8.8 to 14.7
+         * m at 50 Hz and up to 42.6 m at 200 Hz, against 4.0 m of the inertial sensors alone). With the offset
+         * states the sweep chooses 2 (see [DEFAULT_RANGE_OFFSET_MODEL]).
+         */
+        const val DEFAULT_POSITIVE_RANGE_INNOVATION_INFLATION = 9.0
+
+        /**
+         * Default value of [minRangeDistanceMeters]: 0.05 m, the same bound the external measurement
+         * pipeline uses to reject ranges.
+         */
+        const val DEFAULT_MIN_RANGE_DISTANCE_METERS = 0.05
+
+        /**
+         * Default value of [rangeNoiseInflation]: 2 (a standard deviation 1.41 times larger than the reported one).
+         *
+         * Chosen by the sweep of [DEFAULT_RANGE_GATE_CONFIDENCE]: with the reported standard deviation the
+         * covariance of ranges with an unmodelled offset is over-confident (NEES 3.6 against the upper bound
+         * of 2.26 with drawn offsets and a positive inflation of 2); with 2 it is conservative (0.80) and the
+         * fused RMS is 0.84 m against 1.07 m. With the offset states the sweep also chooses 2.
+         */
+        const val DEFAULT_RANGE_NOISE_INFLATION = 2.0
+
+        /**
+         * Default value of [maxRangeOffsetSlots]: 8 access points.
+         *
+         * With fewer slots than access points in range the least recently used offset is recycled and has to
+         * be learnt again: with 5 access points and 4 slots the fused RMS is 1.29 m against 0.65 m with 8. Each
+         * slot adds one row to the joint covariance.
+         */
+        const val DEFAULT_MAX_RANGE_OFFSET_SLOTS = 8
+
+        /**
+         * Default value of [rangeOffsetModel]: [RangeOffsetModel.NONE] (offsets are not estimated, so that nothing
+         * changes for a caller that does not ask for it).
+         *
+         * The sweep of [DEFAULT_RANGE_OFFSET_INITIAL_SD] prefers [RangeOffsetModel.GAUSS_MARKOV] over
+         * [RangeOffsetModel.RANDOM_CONSTANT] (mean fused RMS 0.738 to 0.743 against 0.746 to 0.748 m, offset error
+         * 0.22 to 0.25 against 0.30 m rms): enable it for access points that have not been calibrated, together with
+         * `positiveRangeInnovationInflation = 2`, `rangeNoiseInflation = 2` and at least as many slots as access
+         * points in range. Then 1.5 m of offset in one access point is estimated with an error of 0.22 to
+         * 0.23 m rms after 60 s (9 of 10 runs within 0.3 m, the largest 0.56 m) and the fused RMS falls from
+         * 0.92 to 0.64 m.
+         */
+        val DEFAULT_RANGE_OFFSET_MODEL = RangeOffsetModel.NONE
+
+        /**
+         * Default value of [rangeOffsetInitialSd]: 4 m, a weak prior (the offsets of the simulation are in
+         * 0.5 to 2 m).
+         *
+         * Chosen with [DEFAULT_RANGE_OFFSET_PROCESS_NOISE] and [DEFAULT_RANGE_OFFSET_TIME_CONSTANT_SECONDS] in a
+         * sweep (`RangeScenariosTest`, 48 cells over six scenarios with offsets, an obstruction and outliers, with
+         * the inflations of 2 recommended with the offset states, 10 seeds): the lowest mean fused RMS (0.738 m)
+         * among the cells that are not over-confident and whose largest NEES reaches 90 % of the lower bound.
+         * The sweep is flat between 3 and 6 m (0.740 to 0.742 m); 2 m is 4.6 % worse (0.772 m) and the placeholder
+         * before the sweep, 1 m, was outside of the grid.
+         */
+        const val DEFAULT_RANGE_OFFSET_INITIAL_SD = 4.0
+
+        /**
+         * Default value of [rangeOffsetProcessNoise]: 0.01 m²/s (an offset that wanders by about 10 cm in 1 s).
+         *
+         * Chosen in the sweep of [DEFAULT_RANGE_OFFSET_INITIAL_SD]. With 1e-8 (a constant offset) the obstruction
+         * scenario with offsets is over-confident (NEES 2.7 against the upper bound of 2.26) and no cell is
+         * consistent; with 0.1 the covariance is far too large (NEES 0.3 to 1.1) and the offset error grows to
+         * 0.37 to 0.41 m rms. Not measured on a device.
+         */
+        const val DEFAULT_RANGE_OFFSET_PROCESS_NOISE = 1e-2
+
+        /**
+         * Default value of [rangeOffsetTimeConstantSeconds]: 300 s.
+         *
+         * Chosen in the sweep of [DEFAULT_RANGE_OFFSET_INITIAL_SD] among 300, 600 and 1200 s: the mean fused RMS is
+         * 0.738, 0.743 and 0.745 m and the offset error 0.225, 0.252 and 0.270 m rms. 300 s is the lowest value of
+         * the grid. Used by [RangeOffsetModel.GAUSS_MARKOV] only. Not measured on a device.
+         */
+        const val DEFAULT_RANGE_OFFSET_TIME_CONSTANT_SECONDS = 300.0
 
         /**
          * Number of axes of a sensor triad.
@@ -693,4 +872,45 @@ enum class PositionFixGateAction {
      * is applied at the edge of the gate (covariance scaling, Groves 17.3.1).
      */
     INFLATE
+}
+
+/**
+ * Which external measurements the built-in updater of `LocalPoseProcessor` applies to the pose filter.
+ */
+enum class RangeUpdateMode {
+    /**
+     * Only position fixes are applied; ranges are ignored.
+     */
+    FIXES,
+
+    /**
+     * Only ranges are applied; position fixes are still used by the alignment fit but not applied.
+     */
+    RANGES,
+
+    /**
+     * Both are applied. The information is counted twice when the fixes are computed from the same ranges.
+     */
+    BOTH
+}
+
+/**
+ * Model of the offset (systematic range error) of one access point estimated by the pose filter.
+ */
+enum class RangeOffsetModel {
+    /**
+     * The offset is not estimated.
+     */
+    NONE,
+
+    /**
+     * The offset is constant in time, driven only by [PoseFilterSettings.rangeOffsetProcessNoise].
+     */
+    RANDOM_CONSTANT,
+
+    /**
+     * The offset is a first-order Gauss-Markov process with time constant
+     * [PoseFilterSettings.rangeOffsetTimeConstantSeconds].
+     */
+    GAUSS_MARKOV
 }
