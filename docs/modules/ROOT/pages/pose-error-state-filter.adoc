@@ -461,8 +461,8 @@ not gated.
 . It is ignored (`ignoredRangeCount`) while the aiding is `UNALIGNED` (the fixes feed the alignment fit, a range needs the
   alignment), when `rangeUpdateMode` is `FIXES`, when the predicted distance is below `minRangeDistanceMeters`, or when the
   innovation or variance is not usable. Ranges count for the aiding timeout.
-. stem:[R] is multiplied by `rangeNoiseInflation`, and by `positiveRangeInnovationInflation` when the innovation is positive
-  (measured longer than predicted: the typical sign of non-line-of-sight propagation, whose bias is always positive).
+. stem:[R] is multiplied by `rangeNoiseInflation`, and by `positiveRangeInnovationInflation` when the innovation, without the
+  estimated offset of the access point, is positive (measured longer than predicted: the typical sign of non-line-of-sight propagation, whose bias is always positive).
 . stem:[d^2] is compared with the chi-square quantile of `rangeGateConfidence` with one degree of freedom, stem:[k^2].
   Inside, the range is applied. Outside, `REJECT` (default) drops it (`rejectedRangeCount`) and `INFLATE` applies it with
   stem:[R] multiplied by stem:[d^2 / k^2] (`inflatedRangeCount`).
@@ -515,11 +515,11 @@ reduced update in the tests.
 
 The first four were chosen by a sweep of 96 cells over ranges with drawn offsets, an obstruction, both, outliers and clean
 ranges (10 seeds): the lowest mean fused RMS (0.944 m) among the cells that are not over-confident in any scenario and
-whose largest NEES reaches 90% of the lower 95% bound. The offset settings come from a sweep of 48 cells (0.738 m); with
-offset states the sweep chooses `positiveRangeInnovationInflation` 2 and `rangeNoiseInflation` 2, so enable the states
+whose largest NEES reaches 90% of the lower 95% bound. The offset settings come from a sweep of 48 cells (0.716 m); with
+offset states the sweep chooses `positiveRangeInnovationInflation` 2 and `rangeNoiseInflation` 3, so enable the states
 together with those values (the test constants `STATES_POSITIVE_INFLATION` and `STATES_NOISE_INFLATION`; they are not the
-defaults of the settings). Gauss-Markov was preferred over a random constant (mean fused RMS 0.738 to 0.743 against 0.746 to
-0.748 m). They are unvalidated orders of magnitude, not measured on a device.
+defaults of the settings). Gauss-Markov was preferred over a random constant (mean fused RMS 0.716 to 0.725 against
+0.728 m). They are unvalidated orders of magnitude, not measured on a device.
 
 ==== Figures in simulation
 
@@ -548,26 +548,37 @@ is against the 95% bounds [1.76, 2.26], so below 1.76 is conservative.
   as the mean (worst of 10 runs), 11.2 (11.4) m with the inertial sensors alone, 7.1 (13.4) m with fixes (unavailable with
   fewer than 3 access points), 1.88 (3.92) m with one range source visible and 1.73 (2.64) m with two.
 * *Offsets.* With 1.5 m on every access point: fixes 11.4 m (NEES 12.6), ranges 0.907 m (0.90), ranges with offset states
-  0.647 m (0.52). With 1.5 m on one access point only: fixes 1.513 m (NEES 2.94), ranges 0.916 m (1.63), with states 0.644 m
-  (0.58). The offset error is 0.218 to 0.225 m rms and at most 0.54 to 0.56 m, within 0.3 m in 9 of 10 runs, with a reported
-  standard deviation of 0.47 m: criterion 3 holds as rms, not in every run. With 5 access points and 4 slots (the old
-  default) the fused RMS is 1.293 m against 0.647 m with 8.
-* *Obstruction with offset states* is slightly over-confident (RMS 1.199 m, NEES 2.38 to 2.41); latency of 1.0 s as well
-  (NEES 2.49).
+  0.624 m (0.47). With 1.5 m on one access point only: fixes 1.513 m (NEES 2.94), ranges 0.916 m (1.63), with states 0.611 m
+  (0.45). The offset error is 0.185 to 0.189 m rms and at most 0.41 to 0.44 m, within 0.3 m in 9 of 10 runs, with a reported
+  standard deviation of 0.49 m: criterion 3 holds as rms, not in every run. With 5 access points and 4 slots (the old
+  default) the fused RMS is 1.296 m against 0.618 m with 8.
+* *Obstruction with offset states*: RMS 1.180 to 1.187 m, NEES 1.86 to 1.89, inside the bounds. A latency of 1.0 s is slightly
+  over-confident (NEES 2.49).
+* *Estimated attitude.* All the figures above use the true attitude and a known map alignment, which a device does not have.
+  With the alignment estimated from the fixes of the same ranges and the true attitude, the ranges keep their accuracy
+  (0.699 m, NEES 0.85, against 1.139 m with the fixes). With the Kalman attitude and a known alignment they give 16.9 / 0.893
+  / 1.235 m at 50 / 200 / 500 Hz (NEES 128 / 1.61 / 3.80), against 20.1 / 1.736 / 4.361 m with the fixes, and 11.3 / 1.455 /
+  1.308 m with an estimated alignment: at 50 Hz the ranges lock out in some runs. With the complementary attitude they lock
+  out at every rate (15 to 17 m, and 90 to 94 m with an estimated alignment), because that filter reads the acceleration of
+  the walk as tilt.
+* *Next to an access point.* With three more access points at the height of the device and 10 cm beside the path, the fused
+  RMS is 0.68 m (0.73 m with an estimated alignment) whether `minRangeDistanceMeters` is 0.05, 0.5, 1 or 2 m.
 * *Without inflation* (positive 1, noise 1, confidence 0.99) the persistent bias of an obstructed path locks the ranges out
   (14.7 m at 50 Hz and 42.6 m at 200 and 500 Hz) and nothing re-initialises the position after that.
 
-The correct behaviours that do not hold are recorded as 5 `@Ignore`d tests in `RangeScenariosTest` (of 22): the NEES below
-the lower bound for ranges, the offset estimate within 0.3 m in every run, the over-confidence with offset states and an
-obstruction, the over-confidence with a latency of 1.0 s, and the lock-out without inflation.
+The correct behaviours that do not hold are recorded as 6 `@Ignore`d tests in `RangeScenariosTest` (of 27): the NEES below
+the lower bound for ranges, the offset estimate within 0.3 m in every run, the over-confidence with a latency of 1.0 s, the lock-out
+without inflation, and the error with the Kalman and the complementary attitude.
 
 ==== Limits and what remains
 
 * The offset of an access point is unobservable at rest with a single access point: it needs a calibrated prior, or access
   points on both sides, or walking with turns.
 * The distance clones of the augmented states keep no correlation with the offsets (first-order approximation).
+* With an estimated attitude the ranges can lock out: do not use them with the complementary attitude source, nor with the
+  Kalman one at 50 Hz.
 * Nothing re-initialises the position after a range lock-out (fixes have `positionFixReinitialisationCount`).
-* The NEES of ranges with the defaults is conservative (0.5 to 1.2); with offset states, an obstruction and 1 s of latency it
+* The NEES of ranges with the defaults is conservative (0.5 to 1.2); with 1 s of latency it
   is slightly over-confident.
 * Ranges are applied only while `ALIGNED`; a range does not help the alignment itself.
 * `BOTH` counts the information twice when the fixes come from the same ranges.

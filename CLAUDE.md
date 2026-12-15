@@ -222,23 +222,25 @@ before changing an area.
     a range is a scalar update (`PoseErrorStateKalmanFilter.updateRange`, `H = (0 0 -uᵀ 0 0)` with `δp = p̂ − p`, `R = σ² + uᵀ Σ_ap u`),
     applied only while the aiding is `ALIGNED` and only with `rangeUpdateMode` `RANGES` or `BOTH` (default `FIXES`, so nothing
     changes; `BOTH` counts the information twice when the fixes come from the same ranges). `R` is multiplied by `rangeNoiseInflation`
-    (2) and, for a positive innovation, by `positiveRangeInnovationInflation` (9); gate `d² = δz²/S` against `rangeGateConfidence`
+    (2) and, for a positive innovation (without the estimated offset), by `positiveRangeInnovationInflation` (9); gate `d² = δz²/S` against `rangeGateConfidence`
     (0.999, one degree of freedom, `REJECT` default or `INFLATE`); no re-initialisation after a lock-out. Optional offset
     states per access point (`rangeOffsetModel` `NONE` default, `RANDOM_CONSTANT` or `GAUSS_MARKOV`, up to 8 slots recycled by
     `sourceId`, joint covariance with the 15 states, priors with `setRangeOffsetPrior`, estimate with `getRangeOffsetEstimate`);
-    with them the sweep prefers inflations of 2 and 2. No dependency on `irurueta-navigation-indoor` (the docs show the adapter).
-    In simulation (`RangeScenariosTest`, `WalkingWifiScenario.standard`, seeds 1 to 10, horizontal RMS) with 3 / 5 / 8 access
+    with them the sweep prefers inflations of 2 (positive) and 3 (noise). No dependency on `irurueta-navigation-indoor` (the docs show the adapter).
+    In simulation (`RangeScenariosTest`, `WalkingWifiScenario.standard`, seeds 1 to 10, true attitude and known alignment unless stated,
+    horizontal RMS) with 3 / 5 / 8 access
     points ranges give 1.114 / 0.687 / 0.633 m (NEES 0.84 / 0.84 / 1.19, conservative) against 1.894 / 1.279 / 1.105 m fused with
     the fixes of the same ranges, and with drawn offsets of 0.5 to 2 m 1.371 / 0.839 / 0.748 m against 34.5 / 2.88 / 12.2 m (the #59
     pipeline is over-confident on ranges with unmodelled offsets, NEES up to 72); with only one or two access points visible from
     20 to 40 s the largest error is 1.88 and 1.73 m (11.2 m with the inertial sensors alone; fixes are unavailable with fewer than
-    3); 1.5 m of offset on one access point is estimated with 0.218 to 0.225 m rms after 60 s (9 of 10 runs within 0.3 m, largest
-    0.54 to 0.56 m). Known limits (5 `@Ignore`d tests in `RangeScenariosTest`): the NEES of ranges is below the lower bound
-    (conservative); the offset is not within 0.3 m in every run; offset states are slightly over-confident with an obstruction
-    (NEES 2.38 to 2.41) and with 1.0 s of latency (2.49); without inflation (positive 1, noise 1, 0.99) an obstruction locks the
+    3); 1.5 m of offset on one access point is estimated with 0.185 to 0.189 m rms after 60 s (9 of 10 runs within 0.3 m, largest
+    0.41 to 0.44 m); an estimated alignment changes little (0.699 m). Known limits (6 `@Ignore`d tests in `RangeScenariosTest`): the NEES of ranges is below the lower bound
+    (conservative); the offset is not within 0.3 m in every run; with the Kalman attitude ranges
+    give 16.9 / 0.893 / 1.235 m at 50 / 200 / 500 Hz (better than the fixes, but locked out at 50 Hz) and with the complementary
+    one they lock out at every rate (15 to 17 m); slightly over-confident with 1.0 s of latency (NEES 2.49); without inflation (positive 1, noise 1, 0.99) an obstruction locks the
     ranges out (14.7 m at 50 Hz, 42.6 m at 200 and 500 Hz) and nothing re-initialises the position; the offset of an access point
     is unobservable at rest with a single one; the distance clones keep no correlation with the offsets; with fewer slots than
-    visible access points the offsets are learnt again (5 access points and 4 slots: 1.293 m against 0.647 m with 8). Defaults
+    visible access points the offsets are learnt again (5 access points and 4 slots: 1.296 m against 0.618 m with 8). Defaults
     chosen by sweeps of 96 and 48 cells; unvalidated, not measured on a device. #61 (floor) remains.
   The filter is to be replaced by the upstream one (#35). The device figures of #17 are still
   to be measured (slot in `docs/modules/ROOT/pages/stationarity-zero-updates.adoc`).

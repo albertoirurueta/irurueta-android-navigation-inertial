@@ -1397,6 +1397,18 @@ class PoseErrorStateKalmanFilter(
     internal fun getAugmentedVariance(): Double = augmentation?.getPathVariance() ?: Double.NaN
 
     /**
+     * Offset [updateRange] subtracts from the innovation of a range of an access point: the
+     * estimated one or, when the access point has no slot yet, its prior.
+     *
+     * Nothing of the filter is modified and no slot is assigned.
+     *
+     * @param sourceId identifier of the access point, or [RangeOffsetStates.NO_SOURCE].
+     * @return the offset `ô`, in m; zero without [rangeOffsets] or without identifier.
+     */
+    internal fun rangeOffsetOf(sourceId: Int): Double =
+        if (sourceId == RangeOffsetStates.NO_SOURCE) 0.0 else rangeOffsets?.offsetOf(sourceId) ?: 0.0
+
+    /**
      * Copies the transition matrix `Φ` built by the last propagation that had a non-zero
      * interval. It exists for tests, so that a reference implementation (for example a dense
      * filter with augmented states) uses exactly the same `Φ` instead of re-deriving it. Before

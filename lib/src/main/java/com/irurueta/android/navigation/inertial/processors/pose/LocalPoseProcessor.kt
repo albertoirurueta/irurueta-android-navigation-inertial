@@ -309,8 +309,8 @@ import kotlin.math.sqrt
  * the built-in updater applies each range (enqueued with [enqueue]) with
  * [PoseErrorStateKalmanFilter.updateRange]: `δz = r − ‖p̂(t) − a‖`, `H = (0 0 −uᵀ 0 0)` and
  * `R = σ² + uᵀ Σ_ap u` (computed by the pipeline), multiplied by
- * [PoseFilterSettings.rangeNoiseInflation] and, when `δz > 0` (the measured range is longer than
- * predicted, as in non-line-of-sight), by [PoseFilterSettings.positiveRangeInnovationInflation].
+ * [PoseFilterSettings.rangeNoiseInflation] and, when the innovation without the estimated offset of
+ * the access point is positive (the measured range is longer than predicted, as in non-line-of-sight), by [PoseFilterSettings.positiveRangeInnovationInflation].
  * A range needs the map alignment, so it is used only while [headingAidingState] is not
  * [HeadingAidingState.UNALIGNED]; without heading aiding it is always ignored
  * ([ignoredRangeCount]). Per-range gate: `d² = δz² / S ≤ ConfidenceFactor.joint(rangeGateConfidence, 1)²`,
@@ -3085,8 +3085,8 @@ class LocalPoseProcessor(
      * [PoseFilterSettings.minRangeDistanceMeters] or when its innovation or variance is not
      * usable. Otherwise `R` (given by the pipeline, `σ² + uᵀ Σ_ap u`) is multiplied by
      * [PoseFilterSettings.rangeNoiseInflation], and by
-     * [PoseFilterSettings.positiveRangeInnovationInflation] when the innovation is positive
-     * (measured longer than predicted). The statistic `d² = δz² / S` is compared with the
+     * [PoseFilterSettings.positiveRangeInnovationInflation] when the innovation, without the
+     * estimated offset of the access point, is positive (measured longer than predicted). The statistic `d² = δz² / S` is compared with the
      * chi-squared quantile of [PoseFilterSettings.rangeGateConfidence] for one degree of freedom:
      * a failure is dropped ([rejectedRangeCount]) or applied with `R` multiplied by
      * `d² / k²` ([inflatedRangeCount]) according to [PoseFilterSettings.rangeGateAction].
@@ -3122,7 +3122,9 @@ class LocalPoseProcessor(
             return false
         }
         variance *= settings.rangeNoiseInflation
-        if (delta > 0.0) {
+        // the sign that matters is the one of the innovation the filter applies, without the
+        // estimated offset of the access point
+        if (delta - filter.rangeOffsetOf(range.sourceId) > 0.0) {
             variance *= settings.positiveRangeInnovationInflation
         }
 

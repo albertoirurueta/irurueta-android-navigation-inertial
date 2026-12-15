@@ -29,6 +29,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.abs
 
 /**
  * Range offset states of [LocalPoseProcessor]: prior, estimate getter, convergence of a constant
@@ -113,6 +114,22 @@ class LocalPoseProcessorRangeOffsetTest {
     }
 
     @Test
+    fun range_shorterThanPredictedWithItsPositiveOffset_isNotInflated() {
+        // the raw innovation is +1.2 m and the one without the offset -0.3 m
+        val expected = northWithPrior(1.5, 1.2, positiveInflation = 1.0)
+        assertTrue(abs(expected) > 0.1)
+        assertEquals(expected, northWithPrior(1.5, 1.2, positiveInflation = 9.0), 0.0)
+    }
+
+    @Test
+    fun range_longerThanPredictedWithItsNegativeOffset_isInflated() {
+        // the raw innovation is -1.2 m and the one without the offset +0.3 m
+        val reference = northWithPrior(-1.5, -1.2, positiveInflation = 1.0)
+        assertTrue(abs(reference) > 0.1)
+        assertTrue(abs(northWithPrior(-1.5, -1.2, positiveInflation = 9.0)) < 0.8 * abs(reference))
+    }
+
+    @Test
     fun reset_emptiesTheSlotsButKeepsThePrior() {
         val processor = processor(RangeOffsetModel.GAUSS_MARKOV)
         val prior = RangeOffsetPrior()
@@ -133,7 +150,8 @@ class LocalPoseProcessorRangeOffsetTest {
     private fun processor(
         model: RangeOffsetModel,
         positionSd: Double = 1.0,
-        offsetSd: Double = 1.0
+        offsetSd: Double = 1.0,
+        positiveInflation: Double = 1.0
     ) = LocalPoseProcessor(
         filterSettings = PoseFilterSettings(
             initialPositionStandardDeviation = positionSd,
@@ -141,7 +159,7 @@ class LocalPoseProcessorRangeOffsetTest {
             minPositionFixIntervalSeconds = 0.0,
             rangeUpdateMode = RangeUpdateMode.RANGES,
             rangeNoiseInflation = 1.0,
-            positiveRangeInnovationInflation = 1.0,
+            positiveRangeInnovationInflation = positiveInflation,
             rangeGateConfidence = 0.9999,
             rangeOffsetModel = model,
             maxRangeOffsetSlots = 2,
@@ -191,6 +209,19 @@ class LocalPoseProcessorRangeOffsetTest {
             }
             processor.process(attitude, accelerometer, timestamp(index))
         }
+    }
+
+    /**
+     * North displacement after one range [error] metres longer than the true distance to an access
+     * point whose offset has a tight prior of [offset].
+     */
+    private fun northWithPrior(offset: Double, error: Double, positiveInflation: Double): Double {
+        val processor = processor(RangeOffsetModel.RANDOM_CONSTANT, positiveInflation = positiveInflation)
+        val prior = RangeOffsetPrior()
+        prior.set(SOURCE, offset, 0.01)
+        assertTrue(processor.setRangeOffsetPrior(prior))
+        run(processor, 60, 50, error)
+        return north(processor)
     }
 
     private fun north(processor: LocalPoseProcessor): Double {

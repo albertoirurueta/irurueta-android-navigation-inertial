@@ -24,14 +24,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   `rejectedRangeCount`, `inflatedRangeCount`, `ignoredRangeCount`). Ranges are applied only while the heading aiding is
   `ALIGNED`; a range applied by the caller's updater is not gated. There is no dependency on `irurueta-navigation-indoor`:
   the docs show the adapter for `RadioSourceLocated`.
-  Measured in simulation only (walking scenario, `RangeScenariosTest`, seeds 1 to 10, horizontal RMS): with 3, 5 and 8 access
+  Measured in simulation only (walking scenario, `RangeScenariosTest`, seeds 1 to 10, true attitude and known map alignment
+  unless stated, horizontal RMS): with 3, 5 and 8 access
   points ranges give 1.114, 0.687 and 0.633 m (NEES 0.84, 0.84, 1.19) against 1.894, 1.279 and 1.105 m fused with the fixes of the
   same ranges, and with drawn offsets of 0.5 to 2 m 1.371, 0.839 and 0.748 m against 34.5, 2.88 and 12.2 m (the #59 pipeline is
   over-confident on ranges with unmodelled offsets, NEES up to 72); with only one or two access points visible for 20 s the
   largest error is 1.88 and 1.73 m (11.2 m with the inertial sensors alone); 1.5 m of offset on one access point is estimated
-  with 0.22 m rms after 60 s, within 0.3 m in 9 of 10 runs. Known limits, recorded as 5 `@Ignore`d tests of `RangeScenariosTest`:
-  the NEES of ranges is conservative (below the lower bound), the offset estimate is not within 0.3 m in every run, the offset
-  states are slightly over-confident with an obstruction (NEES 2.38 to 2.41) and with 1.0 s of latency (2.49), and without
+  with 0.19 m rms after 60 s, within 0.3 m in 9 of 10 runs. With the Kalman attitude ranges give 16.9, 0.893 and 1.235 m at
+  50, 200 and 500 Hz (20.1, 1.736 and 4.361 m with the fixes), and with the complementary attitude they lock out at every rate
+  (15 to 17 m). Known limits, recorded as 6 `@Ignore`d tests of `RangeScenariosTest`:
+  the NEES of ranges is conservative (below the lower bound), the offset estimate is not within 0.3 m in every run, the
+  covariance is slightly over-confident with 1.0 s of latency (NEES 2.49), the error with an estimated attitude, and without
   inflation an obstruction locks the ranges out (14.7 to 42.6 m) because nothing re-initialises the position after a range
   lock-out. The offset of an access point is unobservable at rest with one access point, the distance clones keep no
   correlation with the offsets, and the defaults were chosen by sweeps (96 and 48 cells). Not measured on a device. The floor

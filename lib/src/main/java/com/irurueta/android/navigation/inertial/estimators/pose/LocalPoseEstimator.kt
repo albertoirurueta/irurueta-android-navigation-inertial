@@ -56,6 +56,7 @@ import com.irurueta.android.navigation.inertial.processors.external.RangeOffsetP
 import com.irurueta.android.navigation.inertial.processors.pose.LocalPoseProcessor
 import com.irurueta.android.navigation.inertial.processors.pose.PoseFilterSettings
 import com.irurueta.android.navigation.inertial.processors.pose.PositionFixGateAction
+import com.irurueta.android.navigation.inertial.processors.pose.RangeOffsetModel
 import com.irurueta.android.navigation.inertial.processors.pose.RangeUpdateMode
 import com.irurueta.android.navigation.inertial.processors.pose.TiltCorrectionPause
 import com.irurueta.android.navigation.inertial.processors.pose.zupt.StationarityDetector

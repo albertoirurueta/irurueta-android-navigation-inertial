@@ -17,6 +17,7 @@ package com.irurueta.android.navigation.inertial.simulation.scenarios
 
 import com.irurueta.android.navigation.inertial.processors.external.ExternalMeasurementSettings
 import com.irurueta.android.navigation.inertial.processors.external.HeadingAidingSettings
+import com.irurueta.android.navigation.inertial.processors.external.HeadingAidingState
 import com.irurueta.android.navigation.inertial.processors.external.MapFrame
 import com.irurueta.android.navigation.inertial.processors.external.PositionFixMeasurement
 import com.irurueta.android.navigation.inertial.processors.external.RangeMeasurement
@@ -63,7 +64,7 @@ import kotlin.math.sqrt
 
 /**
  * Range updates (#60) on the walking scenario of [WalkingWifiScenario]: a [LocalPoseProcessor]
- * with the true attitude and the known alignment of the map receives the simulated inertial
+ * with the true attitude and the known alignment of the map (unless the test says otherwise) receives the simulated inertial
  * samples ([TYPICAL_PHONE][com.irurueta.android.navigation.inertial.simulation.ImuErrorModel.TYPICAL_PHONE],
  * 50, 200 and 500 Hz) and the Wi-Fi RTT ranges of [RttRangeSimulator] to 3, 5 or 8 access points,
  * applied one by one as scalar updates ([RangeUpdateMode.RANGES]). It is compared with the same
@@ -294,7 +295,7 @@ class RangeScenariosTest {
 
     @Ignore(
         "the offset of one access point is within 0.3 m in 9 of 10 runs, not in all: the rms error is " +
-                "0.22 to 0.23 m but the largest is 0.54 to 0.56 m (the reported sigma is about 0.47 m)"
+                "0.19 m but the largest is 0.41 to 0.44 m (the reported sigma is about 0.49 m)"
     )
     @Test
     fun offsets_oneAndAHalfMetersOnOneAccessPoint_theEstimateIsWithinThirtyCentimetersInEveryRun() {
@@ -362,10 +363,6 @@ class RangeScenariosTest {
         assertNone("non-line-of-sight", failures)
     }
 
-    @Ignore(
-        "with the offset states and an obstruction without offsets the NEES is 2.38 to 2.41 against the upper bound of " +
-                "2.26: the states take part of the obstruction bias as an offset, which the filter then trusts"
-    )
     @Test
     fun nonLineOfSight_withOffsetStates_neesIsNotOverConfident() {
         val scenarios = listOf(Scenario("nlos|ranges+states", Input.RANGES, errors = nlos(), settings = withStates()))
@@ -549,6 +546,71 @@ class RangeScenariosTest {
     }
 
     @Test
+    fun nearAccessPoints_tenCentimetersBesideThePath_aLargerMinimumDistanceBringsNoBenefit() {
+        val scenarios = ArrayList<Scenario>()
+        for (align in listOf(false, true)) {
+            for (minimum in NEAR_MINIMUM_DISTANCES) {
+                scenarios.add(
+                    Scenario(
+                        "near|estimated alignment=$align|min=$minimum m", Input.RANGES, near = true, estimateAlignment = align,
+                        settings = PoseFilterSettings(rangeUpdateMode = RangeUpdateMode.RANGES, minRangeDistanceMeters = minimum)
+                    )
+                )
+            }
+        }
+        val results = campaign(RATES, SEEDS, scenarios)
+        println(HEADER)
+        val failures = ArrayList<String>()
+        for (rate in RATES) {
+            for (group in scenarios.chunked(NEAR_MINIMUM_DISTANCES.size)) {
+                val default = results.summary(rate, group[0])
+                for (scenario in group) {
+                    val summary = results.summary(rate, scenario)
+                    println(summary.line(scenario.label, rate))
+                    if (!(default.fusedRms <= NEAR_MARGIN * summary.fusedRms)) {
+                        failures.add("better than the default minimum: ${summary.line(scenario.label, rate)}")
+                    }
+                }
+                if (default.nees > default.neesUpper) {
+                    failures.add("over-confident: ${default.line(group[0].label, rate)}")
+                }
+            }
+        }
+        assertNone("ranges next to an access point", failures)
+    }
+
+    @Test
+    fun estimatedAlignment_trueAttitude_rangesAreNotWorseThanTheFixesOfTheSameRangesAndNotOverConfident() {
+        val scenarios = attitudeScenarios(Source.TRUE, estimateAlignment = true)
+        assertRangesNotWorseThanFixes("estimated alignment", scenarios, checkConfidence = true)
+    }
+
+    @Test
+    fun kalmanAttitude_knownAlignment_rangesAreNotWorseThanTheFixesOfTheSameRanges() {
+        val scenarios = attitudeScenarios(Source.KALMAN, estimateAlignment = false)
+        assertRangesNotWorseThanFixes("Kalman attitude", scenarios, checkConfidence = false)
+    }
+
+    @Ignore(
+        "with the Kalman attitude the fused RMS is 16.9 m at 50 Hz, where the ranges lock out, and 0.89 and 1.24 m at 200 " +
+                "and 500 Hz with a NEES of 1.6 and 3.8 (11.3, 1.46 and 1.31 m with an estimated alignment): the attitude " +
+                "filter takes part of the acceleration as tilt and the covariance does not include it"
+    )
+    @Test
+    fun kalmanAttitude_rangesStayBoundedAndNotOverConfident() {
+        assertBounded("Kalman attitude", Source.KALMAN)
+    }
+
+    @Ignore(
+        "with the complementary attitude the ranges lock out at every rate (fused RMS of 15 to 17 m, 90 to 94 m with an " +
+                "estimated alignment): that filter reads the acceleration of the walk as tilt"
+    )
+    @Test
+    fun complementaryAttitude_rangesStayBoundedAndNotOverConfident() {
+        assertBounded("complementary attitude", Source.COMPLEMENTARY)
+    }
+
+    @Test
     fun sweep_gateDefaultsAreTheConsistentCellWithTheLowestRms() {
         val cells = gateSweep()
         println(HEADER)
@@ -609,6 +671,50 @@ class RangeScenariosTest {
         assertTrue("some cell is consistent", chosen != null)
         assertEquals(STATES_POSITIVE_INFLATION, chosen!!.positiveInflation, 0.0)
         assertEquals(STATES_NOISE_INFLATION, chosen.noiseInflation, 0.0)
+    }
+
+    /** The fixes and the ranges of the same access points with an attitude source. */
+    private fun attitudeScenarios(source: Source, estimateAlignment: Boolean): List<Scenario> {
+        val label = "attitude ${source.label}|estimated alignment=$estimateAlignment"
+        return listOf(
+            Scenario("$label|fixes", Input.RANGE_FIXES, source = source, estimateAlignment = estimateAlignment),
+            Scenario("$label|ranges", Input.RANGES, source = source, estimateAlignment = estimateAlignment)
+        )
+    }
+
+    /** Requires the second scenario (ranges) not to be worse than the first one (fixes) at any rate. */
+    private fun assertRangesNotWorseThanFixes(what: String, scenarios: List<Scenario>, checkConfidence: Boolean) {
+        val results = campaign(RATES, SEEDS, scenarios)
+        println(HEADER)
+        val failures = ArrayList<String>()
+        for (rate in RATES) {
+            val fixes = results.summary(rate, scenarios[0])
+            val ranges = results.summary(rate, scenarios[1])
+            println(fixes.line(scenarios[0].label, rate))
+            println(ranges.line(scenarios[1].label, rate))
+            if (!(ranges.fusedRms <= fixes.fusedRms) || (checkConfidence && ranges.nees > ranges.neesUpper)) {
+                failures.add(ranges.line(scenarios[1].label, rate))
+            }
+        }
+        assertNone(what, failures)
+    }
+
+    /** Requires a bounded error and no over-confidence of the ranges with an attitude source, at every rate. */
+    private fun assertBounded(what: String, source: Source) {
+        val scenarios = listOf(false, true).map { attitudeScenarios(source, it)[1] }
+        val results = campaign(RATES, SEEDS, scenarios)
+        println(HEADER)
+        val failures = ArrayList<String>()
+        for (rate in RATES) {
+            for (scenario in scenarios) {
+                val summary = results.summary(rate, scenario)
+                println(summary.line(scenario.label, rate))
+                if (!(summary.fusedRms < ATTITUDE_BOUND_METERS) || summary.nees > summary.neesUpper) {
+                    failures.add(summary.line(scenario.label, rate))
+                }
+            }
+        }
+        assertNone(what, failures)
     }
 
     /** The scenarios of one access point with an offset: fixes, ranges and ranges with offset states. */
@@ -772,7 +878,7 @@ class RangeScenariosTest {
             val dy = fix.positionMap[1] - fix.truePositionMap[1]
             result.fixSumSquares += dx * dx + dy * dy
             result.fixCount++
-            if (scenario.input.fixes) {
+            if (scenario.input.fixes || scenario.estimateAlignment) {
                 pending.add(Pending(fix.deliveryTimestampNs, fixOf(fix), null))
             }
         }
@@ -784,14 +890,14 @@ class RangeScenariosTest {
         }
         pending.sortBy { it.deliveryNs }
 
-        val attitudes = streams.attitudes(Source.TRUE)
+        val attitudes = streams.attitudes(scenario.source)
         val processor = LocalPoseProcessor(
             initialVelocity = NEDVelocity(
                 streams.startVelocityNed[0], streams.startVelocityNed[1], streams.startVelocityNed[2]
             ),
             filterSettings = scenario.settings,
             externalSettings = ExternalMeasurementSettings(),
-            headingAidingSettings = HeadingAidingSettings(alignmentKnown = true)
+            headingAidingSettings = HeadingAidingSettings(alignmentKnown = !scenario.estimateAlignment)
         )
         processor.mapFrame = MapFrame()
         processor.mapAlignment.set(
@@ -806,7 +912,7 @@ class RangeScenariosTest {
         var next = 0
         var nextEpoch = EPOCH_SECONDS
         for (i in attitudes.indices) {
-            val attitude = checkNotNull(attitudes[i])
+            val attitude = attitudes[i] ?: continue
             while (next < pending.size && pending[next].deliveryNs <= streams.timestamps[i]) {
                 val item = pending[next]
                 val queued = item.fix?.let { processor.enqueue(it) } ?: processor.enqueue(checkNotNull(item.range))
@@ -817,6 +923,9 @@ class RangeScenariosTest {
             processor.process(injected, streams.accelerometer[i], streams.gyroscope[i], streams.timestamps[i])
 
             processor.getMapPosition(position)
+            if (processor.headingAidingState == HeadingAidingState.UNALIGNED) {
+                continue
+            }
             error[0] = position[0] - streams.trueMapX[i]
             error[1] = position[1] - streams.trueMapY[i]
             val distance = hypot(error[0], error[1])
@@ -911,6 +1020,10 @@ class RangeScenariosTest {
      * @property windowToSeconds end of the window of the largest error, in seconds.
      * @property offsetApId access point whose estimated offset is read at the end, if any.
      * @property settings settings of the filter.
+     * @property near whether the plan is [nearPlan], with access points next to the path.
+     * @property source attitude given to the processor.
+     * @property estimateAlignment whether the alignment of the map is estimated from the fixes of the ranges, which are
+     * then enqueued too, instead of known. The metrics start when there is an alignment.
      */
     private class Scenario(
         val label: String,
@@ -921,13 +1034,17 @@ class RangeScenariosTest {
         val windowFromSeconds: Double = 0.0,
         val windowToSeconds: Double = 0.0,
         val offsetApId: String? = null,
-        val settings: PoseFilterSettings = PoseFilterSettings(rangeUpdateMode = input.mode)
+        val settings: PoseFilterSettings = PoseFilterSettings(rangeUpdateMode = input.mode),
+        val near: Boolean = false,
+        val source: Source = Source.TRUE,
+        val estimateAlignment: Boolean = false
     ) {
-        fun plan() = planOf(accessPoints)
+        fun plan() = if (near) nearPlan(accessPoints) else planOf(accessPoints)
 
         /** The same scenario with other settings (and label). */
         fun with(settings: PoseFilterSettings, label: String) = Scenario(
-            label, input, accessPoints, errors, visible, windowFromSeconds, windowToSeconds, offsetApId, settings
+            label, input, accessPoints, errors, visible, windowFromSeconds, windowToSeconds, offsetApId, settings,
+            near, source, estimateAlignment
         )
     }
 
@@ -1040,6 +1157,19 @@ class RangeScenariosTest {
 
         const val MAX_THREADS = 4
 
+        /** Height of the access points next to the path, that of the device, in meters. */
+        const val NEAR_HEIGHT_METERS = 1.2
+
+        /** Minimum distances compared next to the access points, in meters; the first one is the default. */
+        val NEAR_MINIMUM_DISTANCES =
+            doubleArrayOf(PoseFilterSettings.DEFAULT_MIN_RANGE_DISTANCE_METERS, 0.5, 1.0, 2.0)
+
+        /** Largest ratio accepted between the RMS with the default minimum distance and with a larger one. */
+        const val NEAR_MARGIN = 1.05
+
+        /** Largest fused RMS accepted with an estimated attitude, in meters. */
+        const val ATTITUDE_BOUND_METERS = 2.0
+
         const val CLEAN = "clean"
 
         const val DRAWN = "drawn offsets"
@@ -1075,7 +1205,7 @@ class RangeScenariosTest {
         const val STATES_POSITIVE_INFLATION = 2.0
 
         /** Noise inflation recommended with the offset states, chosen by [statesGateSweep]. */
-        const val STATES_NOISE_INFLATION = 2.0
+        const val STATES_NOISE_INFLATION = 3.0
 
         /** Gate confidence used with the offset states, the same as the default. */
         const val STATES_CONFIDENCE = PoseFilterSettings.DEFAULT_RANGE_GATE_CONFIDENCE
@@ -1154,6 +1284,20 @@ class RangeScenariosTest {
                 else -> throw IllegalArgumentException("unsupported number of access points: $count")
             }
             return FloorPlan(office.frame, all.filter { it.id in chosen })
+        }
+
+        /**
+         * The [count] access points of [planOf] and three more at the height of the device, 10 cm beside the path of
+         * the walk.
+         */
+        fun nearPlan(count: Int): FloorPlan {
+            val office = FloorPlans.office()
+            val near = listOf(
+                AccessPoint("ap-11", doubleArrayOf(9.0, 2.1, NEAR_HEIGHT_METERS)),
+                AccessPoint("ap-12", doubleArrayOf(17.9, 8.0, NEAR_HEIGHT_METERS)),
+                AccessPoint("ap-13", doubleArrayOf(10.0, 12.9, NEAR_HEIGHT_METERS))
+            )
+            return FloorPlan(office.frame, near + planOf(count).accessPoints)
         }
 
         fun seconds(range: SimulatedRange) =
