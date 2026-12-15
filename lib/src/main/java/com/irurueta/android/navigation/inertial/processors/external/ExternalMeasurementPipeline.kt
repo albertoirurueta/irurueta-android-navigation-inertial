@@ -134,6 +134,31 @@ internal class ExternalMeasurementPipeline(val settings: ExternalMeasurementSett
     val result = ExternalMeasurementResult()
 
     /**
+     * Unit vector, in NED, from the located point of the last processed range to the estimated
+     * position (the transposed Jacobian of the range, `u`). It is valid, only on the thread that
+     * processes measurements and for the duration of the updater call, after a range that was
+     * not rejected as invalid; a horizontal range (point without height) has a zero down
+     * component. Do not modify it.
+     */
+    val rangeUnitNed: DoubleArray
+        get() = unit
+
+    /**
+     * Predicted distance, in meters, from the located point to the estimated position of the last
+     * processed range (horizontal for a point without height). Valid as [rangeUnitNed].
+     */
+    var rangeDistance: Double = Double.NaN
+        private set
+
+    /**
+     * Variance `R = σ² + uᵀ Σ_ap u` of the last processed range, in m², with `Σ_ap` the
+     * covariance of the located point in NED. `NaN` when the pipeline has no covariance source
+     * (no filter). Valid as [rangeUnitNed].
+     */
+    var rangeVariance: Double = Double.NaN
+        private set
+
+    /**
      * History of the nominal states, filled by the sensor thread.
      */
     val history = StateHistory(
@@ -485,12 +510,21 @@ internal class ExternalMeasurementPipeline(val settings: ExternalMeasurementSett
             for (i in 0 until COMPONENTS) {
                 unit[i] /= distance
             }
+            rangeDistance = distance
+            rangeVariance = Double.NaN
             result.innovation[0] = range.rangeMeters - distance
             if (haveCovariance) {
                 mapFrame.rotateCovarianceMapToNed(
                     range.pointCovariance, alignment, measurementCovariance
                 )
                 val variance = range.rangeStandardDeviation * range.rangeStandardDeviation
+                var pointVariance = 0.0
+                for (i in 0 until COMPONENTS) {
+                    for (j in 0 until COMPONENTS) {
+                        pointVariance += unit[i] * unit[j] * measurementCovariance.getElementAt(i, j)
+                    }
+                }
+                rangeVariance = variance + pointVariance
                 nis = normalisedInnovation(size, unit, variance)
             }
         }

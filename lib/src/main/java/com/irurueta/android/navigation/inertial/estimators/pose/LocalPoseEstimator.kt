@@ -51,8 +51,13 @@ import com.irurueta.android.navigation.inertial.processors.external.MapFrame
 import com.irurueta.android.navigation.inertial.processors.external.OnExternalMeasurementProcessedListener
 import com.irurueta.android.navigation.inertial.processors.external.PositionFixMeasurement
 import com.irurueta.android.navigation.inertial.processors.external.RangeMeasurement
+import com.irurueta.android.navigation.inertial.processors.external.RangeOffsetEstimate
+import com.irurueta.android.navigation.inertial.processors.external.RangeOffsetPrior
 import com.irurueta.android.navigation.inertial.processors.pose.LocalPoseProcessor
 import com.irurueta.android.navigation.inertial.processors.pose.PoseFilterSettings
+import com.irurueta.android.navigation.inertial.processors.pose.PositionFixGateAction
+import com.irurueta.android.navigation.inertial.processors.pose.RangeOffsetModel
+import com.irurueta.android.navigation.inertial.processors.pose.RangeUpdateMode
 import com.irurueta.android.navigation.inertial.processors.pose.TiltCorrectionPause
 import com.irurueta.android.navigation.inertial.processors.pose.zupt.StationarityDetector
 import com.irurueta.android.navigation.inertial.processors.pose.zupt.StationarityDetectorSettings
@@ -764,6 +769,38 @@ class LocalPoseEstimator(
         get() = synchronized(lock) { poseProcessor.inflatedFixCount }
 
     /**
+     * Number of ranges, since the last reset, dropped by the gate
+     * ([PoseFilterSettings.rangeGateAction] equal to [PositionFixGateAction.REJECT]). The gate
+     * applies only to ranges handled by the built-in updater, not to a caller-supplied updater.
+     */
+    val rejectedRangeCount: Int
+        get() = synchronized(lock) { poseProcessor.rejectedRangeCount }
+
+    /**
+     * Number of ranges, since the last reset, that failed the gate and were applied with an
+     * inflated noise ([PositionFixGateAction.INFLATE]).
+     */
+    val inflatedRangeCount: Int
+        get() = synchronized(lock) { poseProcessor.inflatedRangeCount }
+
+    /**
+     * Number of ranges, since the last reset, that the built-in updater did not use: received
+     * while the heading aiding is [HeadingAidingState.UNALIGNED] (always without heading aiding),
+     * with [PoseFilterSettings.rangeUpdateMode] equal to [RangeUpdateMode.FIXES], too close to
+     * the located point or with an unusable innovation or variance.
+     */
+    val ignoredRangeCount: Int
+        get() = synchronized(lock) { poseProcessor.ignoredRangeCount }
+
+    /**
+     * Number of times, since the last reset, that the covariance of the filter was made large
+     * again because the gate dropped ranges of several access points
+     * ([PoseFilterSettings.rangeReinitialisationCount]).
+     */
+    val rangeReinitialisationCount: Int
+        get() = synchronized(lock) { poseProcessor.rangeReinitialisationCount }
+
+    /**
      * Number of position fixes, since the last reset, skipped because their timestamp is closer
      * than [PoseFilterSettings.minPositionFixIntervalSeconds] to that of the last applied fix of
      * the same source.
@@ -1235,6 +1272,28 @@ class LocalPoseEstimator(
      * @return `true` if queued.
      */
     fun submitRange(measurement: RangeMeasurement): Boolean = poseProcessor.enqueue(measurement)
+
+    /**
+     * Sets the prior of the range offset of an access point, see
+     * [LocalPoseProcessor.setRangeOffsetPrior]. It has effect only when
+     * [PoseFilterSettings.rangeOffsetModel] is not [RangeOffsetModel.NONE].
+     *
+     * @param prior prior to store (copied).
+     * @return `true` if stored.
+     */
+    fun setRangeOffsetPrior(prior: RangeOffsetPrior): Boolean =
+        synchronized(lock) { poseProcessor.setRangeOffsetPrior(prior) }
+
+    /**
+     * Fills the current estimate of the range offset of an access point, see
+     * [LocalPoseProcessor.getRangeOffsetEstimate].
+     *
+     * @param sourceId identifier of the access point.
+     * @param result receives the estimate; `active = false` when the access point has no slot.
+     * @return `true` if the access point holds a slot.
+     */
+    fun getRangeOffsetEstimate(sourceId: Int, result: RangeOffsetEstimate): Boolean =
+        synchronized(lock) { poseProcessor.getRangeOffsetEstimate(sourceId, result) }
 
     /**
      * Gets the current position of the device in the map frame `(x, y, height above the floor)`.

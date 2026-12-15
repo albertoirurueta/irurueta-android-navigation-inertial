@@ -886,6 +886,38 @@ test is `@Ignore`d because it records a known limit: below 500 Hz the window is 
 timestamp. `ExternalMeasurementConcurrencyTest` checks the submission from several threads. See
 xref:external-measurements.adoc#time-base[External measurements].
 
+[#range-scenarios]
+=== Range updates (#60)
+
+`RangeScenariosTest` (package `simulation.scenarios`, 31 tests of which 3 are `@Ignore`d, about 150 s) feeds a
+`LocalPoseProcessor` whose built-in updater applies *ranges* (`PoseFilterSettings.rangeUpdateMode = RANGES`) on
+`WalkingWifiScenario.standard`, with the true attitude, a known map alignment (unless stated) and `ImuErrorModel.TYPICAL_PHONE`. Seeds 1 to 10 (the fix seeds
+are `HeadingAidingFixture.INDEPENDENT_FIX_SEEDS`), 50, 200 and 500 Hz (within 3% of each other; the sweeps run at 50 Hz).
+The ranges come from `RttRangeSimulator` with plans of 3, 5 and 8 access points. Each scenario is compared with the fixes of
+`PositionFixSimulator.fromRanges` of the same ranges (the #59 pipeline), with the inertial sensors alone and with the
+synthetic fixes of the standard scenario. Metrics: horizontal RMS, the NEES against the 95% bounds [1.76, 2.26] and, with
+offset states, the error of the estimated offset.
+
+The scenarios are: geometry with 3, 5 and 8 access points, with and without drawn offsets of 0.5 to 2 m; only one or two
+access points visible from 20 to 40 s; 1.5 m of offset on every access point or on one, with and without offset states;
+obstruction (non-line-of-sight, 23% of the time, 2 m plus a 1 m Gauss-Markov bias); 5% outliers of 5 to 20 m; latency of
+0.1, 0.5 and 1.0 s; slot recycling (5 access points with 4 slots against 8);
+access points 10 cm beside the path with several minimum distances; the Kalman and complementary attitudes and an
+estimated map alignment instead of the true ones; and the lock-outs: a start 15 m away from the truth, with and without the
+re-initialisation, 20 s without any range with every attitude, and the usual errors, which must not re-initialise. Two sweeps
+choose the defaults of the settings (96 cells for the gate, the inflations and the confidence; 48 for the offset model, initial
+standard deviation, process noise and time constant, plus 24 for the inflations with offset states), over scenarios that
+include the estimated attitudes: a cell is consistent when no scenario is above the upper NEES bound and the largest NEES is at
+least 90% of the lower bound; the chosen one has the lowest mean RMS among those whose clean ranges are better than the fixes.
+The figures, the chosen values and the limits are in xref:pose-error-state-filter.adoc#range-update[the range section of the
+filter page]; the three `@Ignore`d tests record the correct behaviour that does not hold (NEES below the lower bound, the offset estimate
+within 0.3 m in every run, and half of the error of the fixes with one access point visible).
+
+Other test classes of #60: `PoseErrorStateKalmanFilterRangeTest` and `PoseErrorStateKalmanFilterRangeOffsetTest` (the scalar
+update against `updatePosition`, the batch, a dense Joseph reference and the allocation check), `RangeOffsetStatesTest`,
+`LocalPoseProcessorRangeUpdateTest`, `LocalPoseProcessorRangeOffsetTest` and the range cases of
+`LocalPoseEstimatorExternalMeasurementsTest`.
+
 [#heading-aiding]
 === Heading aiding (unknown start yaw)
 
@@ -1344,6 +1376,9 @@ scenario of #56, so that their figures are comparable:
 * Record a behaviour that is wrong as an `@Ignore`d test that asserts the correct one, as elsewhere in the fixture.
 * *Seeds*: do not use consecutive scenario seeds as independent realisations of the fixes; use
   `HeadingAidingFixture.INDEPENDENT_FIX_SEEDS` (see <<heading-aiding>>).
+* *Range baseline* (#60): the figures of `RangeScenariosTest` (for example 0.684 m fused RMS with 5 access points and no
+  offsets, 1.064 m with drawn offsets, NEES 0.4 to 1.1) on the same scenario, against the 5.745 m of the synthetic fixes of #59
+  alone; a threshold of a later issue should state which of them it improves.
 * *Heading baseline* (#58): the yaw information bound (9.77° at 30 s, 7.50° at 60 s) and the measured yaw error with the
   true attitude (19.4° to 19.8° and 15.5° to 15.9° rms), below which a heading or position threshold of a later issue
   should not be set without a change of the heading estimation.

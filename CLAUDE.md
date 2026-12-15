@@ -217,7 +217,33 @@ before changing an area.
     and biases: 2 to 32 m at the end from 30 m, 7 to 189 m from 80 m); the #58 heading scenarios run with the gate open, and
     with the default gate the true attitude keeps its figures but the Kalman one is worse (18.4 to 33.3 degrees at 60 s); the fused error at the stop of a walk is worse than without
     fixes (0.45 to 3.1 m against 0.08 to 0.93 m). Defaults chosen by a sweep over a persistent non-line-of-sight bias;
-    unvalidated, not measured on a device. #60 (range) and #61 (floor) remain.
+    unvalidated, not measured on a device.
+  - range updates to located access points (#60, `PoseFilterSettings`, `RangeOffsetStates`, applies to the built-in updater only):
+    a range is a scalar update (`PoseErrorStateKalmanFilter.updateRange`, `H = (0 0 -uᵀ 0 0)` with `δp = p̂ − p`, `R = σ² + uᵀ Σ_ap u`),
+    applied only while the aiding is `ALIGNED` and only with `rangeUpdateMode` `RANGES` or `BOTH` (default `FIXES`, so nothing
+    changes; `BOTH` counts the information twice when the fixes come from the same ranges). `R` is multiplied by `rangeNoiseInflation`
+    (2.5) and, for a positive innovation (without the estimated offset), by `positiveRangeInnovationInflation` (3); gate `d² = δz²/S` against `rangeGateConfidence`
+    (0.999, one degree of freedom, `REJECT` default or `INFLATE`). Lock-outs (the attitude filter takes acceleration as tilt, the
+    velocity drifts and good ranges are dropped) are avoided with `rangeAccelerationNoisePsd` (0.4 m²/s³, added while ranges are
+    used and the device moves) and recovered with `rangeReinitialisationCount` (4 net rejections of at least two access points make
+    the horizontal position, velocity and tilt covariance large again). Optional offset
+    states per access point (`rangeOffsetModel` `NONE` default, `RANDOM_CONSTANT` or `GAUSS_MARKOV`, up to 8 slots recycled by
+    `sourceId`, joint covariance with the 15 states, priors with `setRangeOffsetPrior`, estimate with `getRangeOffsetEstimate`);
+    with them the sweep prefers inflations of 2 and 2. No dependency on `irurueta-navigation-indoor` (the docs show the adapter).
+    In simulation (`RangeScenariosTest`, `WalkingWifiScenario.standard`, seeds 1 to 10, true attitude and known alignment unless stated,
+    horizontal RMS) with 3 / 5 / 8 access
+    points ranges give 1.056 / 0.684 / 0.600 m (NEES 0.4, conservative) against 1.894 / 1.279 / 1.105 m fused with
+    the fixes of the same ranges, and with drawn offsets of 0.5 to 2 m 1.492 / 1.064 / 0.980 m against 34.5 / 2.88 / 12.2 m; with the
+    Kalman attitude 1.340 / 0.706 / 0.732 m at 50 / 200 / 500 Hz (fixes 20.1 / 1.736 / 4.361) and with the complementary one 0.92 m; an
+    estimated alignment gives 0.87 to 1.78 m; with only one or two access points visible from 20 to 40 s the largest error is 3.9 and
+    2.7 m (11.2 m with the inertial sensors alone); a start 15 m away gives 2.6 to 2.9 m (6.9 to 11.0 without re-initialisation); 1.5 m
+    of offset on one access point is estimated with 0.22 m rms after 60 s (9 of 10 runs within 0.3 m, largest 0.47 m). Known limits
+    (3 `@Ignore`d tests in `RangeScenariosTest`): the NEES of ranges is below the lower bound (conservative); the offset is not within
+    0.3 m in every run; with one access point visible and the true attitude the error is not half of that of the fixes (the added
+    noise costs 1.8 to 3.9 m there, and 0.54 to 0.68 m with clean ranges). Also: a lock-out with a single access point is not
+    re-initialised; position fixes do not have these mechanisms and still lock out with an estimated attitude; the offset of an
+    access point is unobservable at rest with a single one; the distance clones keep no correlation with the offsets. Defaults chosen
+    by sweeps of 96 and 48 cells that include the estimated attitudes; unvalidated, not measured on a device. #61 (floor) remains.
   The filter is to be replaced by the upstream one (#35). The device figures of #17 are still
   to be measured (slot in `docs/modules/ROOT/pages/stationarity-zero-updates.adoc`).
 - **Calibration.** Calibrators were fixed (#18): atomic `start()`, `calibrate()` valid when ready, the solve runs on

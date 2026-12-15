@@ -43,6 +43,8 @@ import com.irurueta.android.navigation.inertial.processors.external.OnExternalMe
 import com.irurueta.android.navigation.inertial.processors.external.PositionCovarianceSource
 import com.irurueta.android.navigation.inertial.processors.external.PositionFixMeasurement
 import com.irurueta.android.navigation.inertial.processors.external.RangeMeasurement
+import com.irurueta.android.navigation.inertial.processors.external.RangeOffsetEstimate
+import com.irurueta.android.navigation.inertial.processors.external.RangeOffsetPrior
 import com.irurueta.android.navigation.inertial.processors.pose.zupt.StationarityDetector
 import com.irurueta.android.navigation.inertial.processors.pose.zupt.StationarityDetectorSettings
 import com.irurueta.android.navigation.inertial.processors.uncertainty.AttitudeCovariance
@@ -72,6 +74,7 @@ import kotlin.math.atan2
 import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlin.math.max
 import kotlin.math.sqrt
 
 /**
@@ -226,7 +229,7 @@ import kotlin.math.sqrt
  * **States** ([headingAidingState], see [HeadingAidingState]). The position fixes accepted by
  * the pipeline of external measurements ([enqueue]) are first offered to
  * [externalMeasurementUpdater]; those it does not apply go to a built-in updater. Ranges are
- * ignored by it.
+ * scalar updates of the filter (see "Range updates" below).
  *
  * - `UNALIGNED`: each fix is stored with the horizontal position the processor had at its time
  *   and with the weight `1/σ²`, `σ²` the mean of its two horizontal variances. A closed-form
@@ -302,6 +305,28 @@ import kotlin.math.sqrt
  * update is gated (see "Position fix gating" below), but only for the fixes the built-in updater
  * applies: a fix applied by [externalMeasurementUpdater] is not gated, the caller owns that
  * policy.
+ *
+ * **Range updates.** With [PoseFilterSettings.rangeUpdateMode] other than [RangeUpdateMode.FIXES]
+ * the built-in updater applies each range (enqueued with [enqueue]) with
+ * [PoseErrorStateKalmanFilter.updateRange]: `δz = r − ‖p̂(t) − a‖`, `H = (0 0 −uᵀ 0 0)` and
+ * `R = σ² + uᵀ Σ_ap u` (computed by the pipeline), multiplied by
+ * [PoseFilterSettings.rangeNoiseInflation] and, when the innovation without the estimated offset of
+ * the access point is positive (the measured range is longer than predicted, as in non-line-of-sight), by [PoseFilterSettings.positiveRangeInnovationInflation].
+ * A range needs the map alignment, so it is used only while [headingAidingState] is not
+ * [HeadingAidingState.UNALIGNED]; without heading aiding it is always ignored
+ * ([ignoredRangeCount]). Per-range gate: `d² = δz² / S ≤ ConfidenceFactor.joint(rangeGateConfidence, 1)²`,
+ * otherwise dropped ([rejectedRangeCount]) or applied with `R` multiplied by `d² / k²`
+ * ([inflatedRangeCount]) depending on [PoseFilterSettings.rangeGateAction]; ranges are not
+ * rate-limited. When ranges of several access points are dropped the covariance is made large
+ * again ([PoseFilterSettings.rangeReinitialisationCount], [rangeReinitialisationCount]), and while
+ * ranges are used and the device moves the propagation adds
+ * [PoseFilterSettings.rangeAccelerationNoisePsd] for the error of the attitude source. A range applied counts for the timeout of the
+ * aiding, like a fix. A range applied by [externalMeasurementUpdater] is not gated.
+ *
+ * Mixed use: with [RangeUpdateMode.RANGES] the built-in updater ignores the position fixes for the
+ * filter update, but while [HeadingAidingState.UNALIGNED] they still feed the estimation of the
+ * alignment; with [RangeUpdateMode.BOTH] both are applied, which counts the same information
+ * twice if the fixes are computed from the same ranges (the filter then becomes over-confident).
  *
  * **Position fix gating.** While the aiding is not [HeadingAidingState.UNALIGNED] (before the
  * alignment exists the fixes only feed its estimation and are never gated), each fix is checked
@@ -656,6 +681,40 @@ class LocalPoseProcessor(
      * filter fault ([filterFaultCount]) was not applied and is not counted.
      */
     var inflatedFixCount = 0
+        private set
+
+    /**
+     * Number of ranges, since the last [reset], dropped by the gate
+     * ([PositionFixGateAction.REJECT] in [PoseFilterSettings.rangeGateAction]). Only ranges of the
+     * built-in updater are gated.
+     */
+    var rejectedRangeCount = 0
+        private set
+
+    /**
+     * Number of ranges, since the last [reset], that failed the gate and were applied with an
+     * inflated noise ([PositionFixGateAction.INFLATE]). A range whose update ended in a filter
+     * fault ([filterFaultCount]) was not applied and is not counted.
+     */
+    var inflatedRangeCount = 0
+        private set
+
+    /**
+     * Number of ranges, since the last [reset], that the built-in updater did not use: received
+     * while [headingAidingState] is [HeadingAidingState.UNALIGNED] (which includes a processor
+     * without heading aiding), with [PoseFilterSettings.rangeUpdateMode] equal to
+     * [RangeUpdateMode.FIXES], closer than [PoseFilterSettings.minRangeDistanceMeters] to the
+     * located point, or without a usable (finite and positive) variance or innovation.
+     */
+    var ignoredRangeCount = 0
+        private set
+
+    /**
+     * Number of times, since the last [reset], that the covariance was made large again because
+     * the gate dropped ranges of several access points, see
+     * [PoseFilterSettings.rangeReinitialisationCount].
+     */
+    var rangeReinitialisationCount = 0
         private set
 
     /**
@@ -1064,6 +1123,12 @@ class LocalPoseProcessor(
     private val distanceAugmentation: FilterAugmentation? = createDistanceAugmentation()
 
     /**
+     * Range offset states of the filter, or `null` when [PoseFilterSettings.rangeOffsetModel] is
+     * [RangeOffsetModel.NONE], there are no slots or there is no filter.
+     */
+    private val rangeOffsetStates: RangeOffsetStates? = createRangeOffsetStates()
+
+    /**
      * Whether the distance estimation is configured (some quantity is enabled).
      */
     private val distanceEnabled: Boolean =
@@ -1196,7 +1261,7 @@ class LocalPoseProcessor(
         ExternalMeasurementUpdater { innovation, measurement, state, transform ->
             val caller = externalMeasurementUpdater
             if (caller != null && caller.update(innovation, measurement, state, transform)) {
-                if (measurement is PositionFixMeasurement &&
+                if ((measurement is PositionFixMeasurement || measurement is RangeMeasurement) &&
                     headingAidingState != HeadingAidingState.UNALIGNED
                 ) {
                     acceptFix(measurement.timestampNs)
@@ -1232,6 +1297,33 @@ class LocalPoseProcessor(
      * [consecutiveGateFailures] is not zero. The down component is zero for a 2D fix.
      */
     private val firstGateFailureInnovation = DoubleArray(COMPONENTS)
+
+    /**
+     * Score of the current run of ranges dropped by the gate: 1 is added by each dropped range and
+     * [ACCEPTED_RANGE_SCORE] subtracted by each applied one, never below zero. A run starts when a
+     * range is dropped with a score of zero.
+     */
+    private var rangeRejectionScore = 0.0
+
+    /**
+     * Number of ranges dropped in the current run.
+     */
+    private var rejectedRunCount = 0
+
+    /**
+     * Sum of the squared innovations of the ranges dropped in the current run, in m².
+     */
+    private var rejectedRunSumSquares = 0.0
+
+    /**
+     * Access point of the first range dropped in the current run.
+     */
+    private var rejectedRunSourceId = 0
+
+    /**
+     * Whether the current run has dropped ranges of more than one access point.
+     */
+    private var rejectedRunHasSeveralSources = false
 
     /**
      * Identifiers of the sources whose last applied fix is remembered for the rate limit: the
@@ -1499,6 +1591,43 @@ class LocalPoseProcessor(
      */
     fun enqueue(measurement: RangeMeasurement): Boolean =
         externalPipeline?.enqueue(measurement) ?: false
+
+    /**
+     * Sets the prior of the range offset of an access point, for example from an offset
+     * calibration made by a Wi-Fi library. The prior initialises the offset state of that access
+     * point when it gets a slot, and re-initialises the state if it has one already. It only has
+     * effect when [PoseFilterSettings.rangeOffsetModel] is not [RangeOffsetModel.NONE] and
+     * [PoseFilterSettings.maxRangeOffsetSlots] is positive. Priors survive [reset]. Thread that
+     * processes the samples only.
+     *
+     * @param prior prior to store (copied); its [RangeOffsetPrior.sourceId] must be the one of the
+     * ranges of that access point.
+     * @return `true` if stored, `false` when the offset states are not enabled, the prior is not
+     * valid or the table of [RangeOffsetStates.MAX_PRIORS] priors is full.
+     */
+    fun setRangeOffsetPrior(prior: RangeOffsetPrior): Boolean {
+        val states = rangeOffsetStates ?: return false
+        return prior.isValid() &&
+                states.setPrior(prior.sourceId, prior.offsetMeters, prior.offsetStandardDeviation)
+    }
+
+    /**
+     * Fills the current estimate of the range offset of an access point. Nothing is allocated.
+     * Thread that processes the samples only.
+     *
+     * @param sourceId identifier of the access point.
+     * @param result receives the estimate; when the access point has no slot (or the offset
+     * states are not enabled) it is set to zero with `active = false`.
+     * @return `true` if the access point holds a slot.
+     */
+    fun getRangeOffsetEstimate(sourceId: Int, result: RangeOffsetEstimate): Boolean {
+        val states = rangeOffsetStates
+        if (states == null) {
+            result.set(sourceId, 0.0, 0.0, 0, false)
+            return false
+        }
+        return states.getEstimate(sourceId, result)
+    }
 
     /**
      * Processes the queued external measurements whose timestamp is not after [timestampNs]. It
@@ -2419,6 +2548,7 @@ class LocalPoseProcessor(
             .coerceIn(1.0, MAX_PROPAGATION_STEPS.toDouble()).toInt()
         val step = dt / steps
         val augmentation = distanceAugmentation
+        filter.additionalAccelerationNoisePsd = additionalAccelerationNoisePsd()
         repeat(steps) {
             if (augmentation != null) {
                 if (pathStepActive) {
@@ -2526,6 +2656,28 @@ class LocalPoseProcessor(
         )
         filter.augmentation = augmentation
         return augmentation
+    }
+
+    /**
+     * Creates the range offset states of the filter and hands them to it.
+     *
+     * @return the states, or `null` when they are not enabled or there is no filter.
+     */
+    private fun createRangeOffsetStates(): RangeOffsetStates? {
+        val drift = driftFilter ?: return null
+        val settings = drift.settings
+        if (settings.rangeOffsetModel == RangeOffsetModel.NONE || settings.maxRangeOffsetSlots < 1) {
+            return null
+        }
+        val states = RangeOffsetStates(
+            settings.maxRangeOffsetSlots,
+            settings.rangeOffsetModel,
+            settings.rangeOffsetInitialSd,
+            settings.rangeOffsetProcessNoise,
+            settings.rangeOffsetTimeConstantSeconds
+        )
+        drift.filter.rangeOffsets = states
+        return states
     }
 
     /**
@@ -2885,6 +3037,7 @@ class LocalPoseProcessor(
         filter.reset()
         filterFaultCount++
         consecutiveGateFailures = 0
+        rangeRejectionScore = 0.0
         val aiding = headingAiding
         if (aiding != null && headingAidingState != HeadingAidingState.UNALIGNED) {
             addAlignmentUncertainty(aiding, filter)
@@ -2897,6 +3050,11 @@ class LocalPoseProcessor(
     private fun resetFixGate() {
         rejectedFixCount = 0
         inflatedFixCount = 0
+        rejectedRangeCount = 0
+        inflatedRangeCount = 0
+        ignoredRangeCount = 0
+        rangeReinitialisationCount = 0
+        rangeRejectionScore = 0.0
         skippedFixCount = 0
         reinitialisationCount = 0
         consecutiveGateFailures = 0
@@ -2943,13 +3101,190 @@ class LocalPoseProcessor(
         measurement: ExternalMeasurement,
         state: ExternalHistoricState
     ): Boolean {
-        val fix = measurement as? PositionFixMeasurement ?: return false
         val filter = driftFilter?.filter ?: return false
+        if (measurement is RangeMeasurement) {
+            return updateRangeWithRange(aiding, filter, measurement, innovation)
+        }
+        val fix = measurement as? PositionFixMeasurement ?: return false
         if (headingAidingState == HeadingAidingState.UNALIGNED) {
             initializeAlignment(aiding, filter, fix, state)
             return false
         }
+        if (driftFilter?.settings?.rangeUpdateMode == RangeUpdateMode.RANGES) {
+            // the alignment above used the fix, but the update of the filter uses ranges only
+            return false
+        }
         return updatePositionWithFix(aiding, filter, fix, innovation)
+    }
+
+    /**
+     * Applies a range to a located point as a scalar update of the filter and feeds its
+     * corrections back, with the heading gain only while [HeadingAidingState.ALIGNED]. The
+     * position held for the zero position-displacement update is moved like in
+     * [updatePositionWithFix].
+     *
+     * The range is ignored ([ignoredRangeCount]) while [HeadingAidingState.UNALIGNED], with
+     * [RangeUpdateMode.FIXES], when the predicted distance is below
+     * [PoseFilterSettings.minRangeDistanceMeters] or when its innovation or variance is not
+     * usable. Otherwise `R` (given by the pipeline, `σ² + uᵀ Σ_ap u`) is multiplied by
+     * [PoseFilterSettings.rangeNoiseInflation], and by
+     * [PoseFilterSettings.positiveRangeInnovationInflation] when the innovation, without the
+     * estimated offset of the access point, is positive (measured longer than predicted). The statistic `d² = δz² / S` is compared with the
+     * chi-squared quantile of [PoseFilterSettings.rangeGateConfidence] for one degree of freedom:
+     * a failure is dropped ([rejectedRangeCount]) or applied with `R` multiplied by
+     * `d² / k²` ([inflatedRangeCount]) according to [PoseFilterSettings.rangeGateAction].
+     * A covariance that is no longer positive definite is handled as in [applyZeroUpdates].
+     *
+     * @param aiding heading aiding of this processor.
+     * @param filter filter to update.
+     * @param range range measurement.
+     * @param innovation innovation of the pipeline in NED, its first element is `δz`.
+     * @return `true` if the update was applied, `false` if the range was dropped.
+     */
+    private fun updateRangeWithRange(
+        aiding: HeadingAiding,
+        filter: PoseErrorStateKalmanFilter,
+        range: RangeMeasurement,
+        innovation: DoubleArray
+    ): Boolean {
+        val settings = driftFilter?.settings ?: return false
+        val pipeline = externalPipeline ?: return false
+        if (headingAidingState == HeadingAidingState.UNALIGNED ||
+            settings.rangeUpdateMode == RangeUpdateMode.FIXES
+        ) {
+            ignoredRangeCount++
+            return false
+        }
+
+        val delta = innovation[0]
+        var variance = pipeline.rangeVariance
+        if (!(pipeline.rangeDistance >= settings.minRangeDistanceMeters) ||
+            !delta.isFinite() || !(variance.isFinite() && variance > 0.0)
+        ) {
+            ignoredRangeCount++
+            return false
+        }
+        variance *= settings.rangeNoiseInflation
+        // the sign that matters is the one of the innovation the filter applies, without the
+        // estimated offset of the access point
+        if (delta - filter.rangeOffsetOf(range.sourceId) > 0.0) {
+            variance *= settings.positiveRangeInnovationInflation
+        }
+
+        val unit = pipeline.rangeUnitNed
+        try {
+            val nis = filter.rangeInnovationStatistic(delta, unit, variance, range.sourceId)
+            var inflated = false
+            // a NaN statistic fails this comparison: it is a rejection
+            if (!(nis <= aiding.gateThresholdRange)) {
+                if (settings.rangeGateAction != PositionFixGateAction.INFLATE || nis.isNaN()) {
+                    rejectedRangeCount++
+                    recordRejectedRange(
+                        filter,
+                        range.sourceId,
+                        delta - filter.rangeOffsetOf(range.sourceId),
+                        settings.rangeReinitialisationCount
+                    )
+                    return false
+                }
+                variance *= nis / aiding.gateThresholdRange
+                inflated = true
+            }
+
+            val errors = filter.updateRange(
+                delta,
+                unit,
+                variance,
+                headingAidingState == HeadingAidingState.ALIGNED,
+                range.sourceId
+            )
+            if (inflated) {
+                inflatedRangeCount++
+            }
+            rangeRejectionScore = max(0.0, rangeRejectionScore - ACCEPTED_RANGE_SCORE)
+            feedBack(errors)
+            if (positionHeld) {
+                val position = PoseErrorStateKalmanFilter.POSITION_INDEX
+                for (i in 0 until COMPONENTS) {
+                    heldDisplacement[i] -= errors[position + i]
+                }
+            }
+        } catch (_: IllegalStateException) {
+            recoverFromFilterFault(filter)
+            return false
+        }
+
+        computeAcceleration()
+        previousAn = an
+        previousAe = ae
+        previousAd = ad
+
+        acceptFix(range.timestampNs)
+        return true
+    }
+
+    /**
+     * Records a range dropped by the gate and, when the run of dropped ranges shows that it is the
+     * state that is wrong, makes the covariance large again so that the next ranges correct it
+     * ([PoseErrorStateKalmanFilter.reinitialiseHorizontalCovariance]).
+     *
+     * The run must reach a score of [limit] ([rangeRejectionScore]) with ranges of at least two
+     * access points: a single obstructed or badly located access point never triggers it. The
+     * standard deviation of the position is the root mean square of the dropped innovations; those
+     * of the velocity and the tilt are [REINITIALISED_VELOCITY_STANDARD_DEVIATION] and
+     * [REINITIALISED_TILT_STANDARD_DEVIATION]. The nominal state does not change.
+     *
+     * @param filter filter to re-initialise.
+     * @param sourceId access point of the range.
+     * @param innovation innovation of the range without the estimated offset, in m.
+     * @param limit [PoseFilterSettings.rangeReinitialisationCount]; 0 disables it.
+     */
+    private fun recordRejectedRange(
+        filter: PoseErrorStateKalmanFilter,
+        sourceId: Int,
+        innovation: Double,
+        limit: Int
+    ) {
+        if (rangeRejectionScore <= 0.0) {
+            rejectedRunCount = 0
+            rejectedRunSumSquares = 0.0
+            rejectedRunSourceId = sourceId
+            rejectedRunHasSeveralSources = false
+        }
+        rangeRejectionScore += 1.0
+        rejectedRunCount++
+        rejectedRunSumSquares += innovation * innovation
+        if (sourceId != rejectedRunSourceId) {
+            rejectedRunHasSeveralSources = true
+        }
+        if (limit <= 0 || rangeRejectionScore < limit || !rejectedRunHasSeveralSources) {
+            return
+        }
+        filter.reinitialiseHorizontalCovariance(
+            sqrt(rejectedRunSumSquares / rejectedRunCount),
+            REINITIALISED_VELOCITY_STANDARD_DEVIATION,
+            REINITIALISED_TILT_STANDARD_DEVIATION
+        )
+        rangeRejectionScore = 0.0
+        rangeReinitialisationCount++
+    }
+
+    /**
+     * PSD of the acceleration error of the attitude source for the next propagation, see
+     * [PoseFilterSettings.rangeAccelerationNoisePsd]: only while ranges are applied and the device
+     * is not stationary (at rest there is no acceleration for the attitude filter to take as tilt).
+     *
+     * @return the PSD, in m²/s³.
+     */
+    private fun additionalAccelerationNoisePsd(): Double {
+        val settings = driftFilter?.settings ?: return 0.0
+        return if (settings.rangeUpdateMode == RangeUpdateMode.FIXES || isStationary ||
+            headingAidingState == HeadingAidingState.UNALIGNED
+        ) {
+            0.0
+        } else {
+            settings.rangeAccelerationNoisePsd
+        }
     }
 
     /**
@@ -3419,6 +3754,14 @@ class LocalPoseProcessor(
         ).let { it * it }
 
         /**
+         * Gate threshold `ConfidenceFactor.joint(confidence, 1)²` of a range.
+         */
+        val gateThresholdRange: Double = ConfidenceFactor.joint(
+            filterSettings.rangeGateConfidence,
+            1
+        ).let { it * it }
+
+        /**
          * Gate threshold `ConfidenceFactor.joint(confidence, 3)²` of a 3D fix.
          */
         val gateThreshold3D: Double = ConfidenceFactor.joint(
@@ -3615,6 +3958,25 @@ class LocalPoseProcessor(
          * Standard gravity in m/s², used when no initial location is available.
          */
         const val STANDARD_GRAVITY = 9.80665
+
+        /**
+         * Amount subtracted from [rangeRejectionScore] by each applied range. With 0.5 the score
+         * grows when more than a third of the ranges is dropped.
+         */
+        private const val ACCEPTED_RANGE_SCORE = 0.5
+
+        /**
+         * Standard deviation given to the horizontal velocity when ranges re-initialise the
+         * covariance, in m/s: the velocity error seen in the simulated lock-outs is 2 to 4 m/s.
+         */
+        private const val REINITIALISED_VELOCITY_STANDARD_DEVIATION = 3.0
+
+        /**
+         * Standard deviation given to the tilt when ranges re-initialise the covariance, in rad
+         * (about 3 degrees): the same as the one of a start.
+         */
+        private const val REINITIALISED_TILT_STANDARD_DEVIATION =
+            PoseFilterSettings.DEFAULT_INITIAL_ATTITUDE_STANDARD_DEVIATION
 
         /**
          * Number of components of a 3D vector.

@@ -35,7 +35,11 @@ import com.irurueta.android.navigation.inertial.processors.external.MeasurementS
 import com.irurueta.android.navigation.inertial.processors.external.OnExternalMeasurementProcessedListener
 import com.irurueta.android.navigation.inertial.processors.external.PositionFixMeasurement
 import com.irurueta.android.navigation.inertial.processors.external.RangeMeasurement
+import com.irurueta.android.navigation.inertial.processors.external.RangeOffsetEstimate
+import com.irurueta.android.navigation.inertial.processors.external.RangeOffsetPrior
 import com.irurueta.android.navigation.inertial.processors.pose.LocalPoseProcessor
+import com.irurueta.android.navigation.inertial.processors.pose.PoseFilterSettings
+import com.irurueta.android.navigation.inertial.processors.pose.RangeOffsetModel
 import com.irurueta.android.navigation.inertial.processors.uncertainty.PositionCovariance
 import com.irurueta.android.navigation.inertial.processors.uncertainty.PositionFrame
 import com.irurueta.android.navigation.inertial.releaseMocks
@@ -339,6 +343,81 @@ class LocalPoseEstimatorExternalMeasurementsTest {
         assertEquals(0, estimator.inflatedFixCount)
         assertEquals(0, estimator.skippedFixCount)
         assertEquals(0, estimator.reinitialisationCount)
+    }
+
+    @Test
+    fun rangeCounters_byDefault_areZero() {
+        val estimator = LocalPoseEstimator(context)
+
+        assertEquals(0, estimator.rejectedRangeCount)
+        assertEquals(0, estimator.inflatedRangeCount)
+        assertEquals(0, estimator.ignoredRangeCount)
+        assertEquals(0, estimator.rangeReinitialisationCount)
+    }
+
+    @Test
+    fun rangeCounters_delegateToTheProcessor() {
+        val estimator = LocalPoseEstimator(context)
+        val processor: LocalPoseProcessor =
+            requireNotNull(estimator.getPrivateProperty("poseProcessor"))
+        setCounter(processor, "rejectedRangeCount", 1)
+        setCounter(processor, "inflatedRangeCount", 2)
+        setCounter(processor, "ignoredRangeCount", 3)
+        setCounter(processor, "rangeReinitialisationCount", 4)
+
+        assertEquals(1, estimator.rejectedRangeCount)
+        assertEquals(2, estimator.inflatedRangeCount)
+        assertEquals(3, estimator.ignoredRangeCount)
+        assertEquals(4, estimator.rangeReinitialisationCount)
+    }
+
+    @Test
+    fun rangeCounters_afterReset_areZero() {
+        val estimator = LocalPoseEstimator(context)
+        val processor: LocalPoseProcessor =
+            requireNotNull(estimator.getPrivateProperty("poseProcessor"))
+        setCounter(processor, "rejectedRangeCount", 1)
+        setCounter(processor, "inflatedRangeCount", 2)
+        setCounter(processor, "ignoredRangeCount", 3)
+        setCounter(processor, "rangeReinitialisationCount", 4)
+
+        val method = LocalPoseEstimator::class.java.getDeclaredMethod("reset")
+        method.isAccessible = true
+        method.invoke(estimator)
+
+        assertEquals(0, estimator.rejectedRangeCount)
+        assertEquals(0, estimator.inflatedRangeCount)
+        assertEquals(0, estimator.ignoredRangeCount)
+        assertEquals(0, estimator.rangeReinitialisationCount)
+    }
+
+    @Test
+    fun rangeOffsets_byDefault_areNotEstimated() {
+        val estimator = LocalPoseEstimator(context)
+        val prior = RangeOffsetPrior()
+        prior.set(3, 1.0, 0.5)
+        val estimate = RangeOffsetEstimate()
+
+        assertFalse(estimator.setRangeOffsetPrior(prior))
+        assertFalse(estimator.getRangeOffsetEstimate(3, estimate))
+        assertFalse(estimate.active)
+    }
+
+    @Test
+    fun rangeOffsets_withOffsetStates_storePriorsAndReportThemOnceAssigned() {
+        val estimator = LocalPoseEstimator(
+            context,
+            poseFilterSettings = PoseFilterSettings(rangeOffsetModel = RangeOffsetModel.RANDOM_CONSTANT)
+        )
+        val prior = RangeOffsetPrior()
+        prior.set(3, 1.0, 0.5)
+        val estimate = RangeOffsetEstimate()
+
+        assertTrue(estimator.setRangeOffsetPrior(prior))
+
+        // no range has been applied, so the access point holds no slot yet
+        assertFalse(estimator.getRangeOffsetEstimate(3, estimate))
+        assertFalse(estimate.active)
     }
 
     @Test

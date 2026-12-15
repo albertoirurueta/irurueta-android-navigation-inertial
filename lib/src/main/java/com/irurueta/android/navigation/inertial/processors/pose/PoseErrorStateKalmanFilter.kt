@@ -19,6 +19,7 @@ package com.irurueta.android.navigation.inertial.processors.pose
 import com.irurueta.algebra.Matrix
 import com.irurueta.android.navigation.inertial.processors.external.CovarianceChecks
 import com.irurueta.geometry.Quaternion
+import kotlin.math.max
 import kotlin.math.sqrt
 
 /**
@@ -469,6 +470,27 @@ class PoseErrorStateKalmanFilter(
      */
     internal val augmentedCorrections = DoubleArray(FilterAugmentation.MAX_COLUMNS)
 
+    /**
+     * Range offsets of the access points estimated together with the 15 states, or `null`
+     * (default) for none. When set it is propagated and updated together with `P`, and the ranges
+     * that name their access point (`sourceId` of [updateRange]) are corrected with the estimated
+     * offset. Reset empties it, see [RangeOffsetStates].
+     */
+    internal var rangeOffsets: RangeOffsetStates? = null
+
+    /**
+     * PSD added by [predict] to the one of the accelerometer noise, in m²/s³, finite and not
+     * negative. It stands for the acceleration error left by an attitude source whose tilt error
+     * is larger than the tilt states account for (a tilt error `δθ` leaves `g δθ`). 0 (the
+     * default) adds nothing. It is a setting of the caller, so [reset] keeps it.
+     */
+    internal var additionalAccelerationNoisePsd = 0.0
+
+    /**
+     * Term `g_x = P Hᵀ + C e_s` of the range update with an offset state, 15 elements.
+     */
+    private val rangeGainTerm = DoubleArray(STATE_SIZE)
+
     init {
         requireNonNegative(gyroscopeNoisePsd, "gyroscopeNoisePsd")
         requireNonNegative(accelerometerNoisePsd, "accelerometerNoisePsd")
@@ -502,6 +524,7 @@ class PoseErrorStateKalmanFilter(
         corrections.fill(0.0)
         augmentedCorrections.fill(0.0)
         augmentation?.invalidate()
+        rangeOffsets?.invalidate()
     }
 
     /**
@@ -535,9 +558,11 @@ class PoseErrorStateKalmanFilter(
         }
 
         buildTransition(dt, bodyToNav, specificForceBody)
+        rangeOffsets?.propagate(phi, dt)
 
         val halfGyroscopeNoise = 0.5 * gyroscopeNoisePsd * dt
-        val halfAccelerometerNoise = 0.5 * accelerometerNoisePsd * dt
+        val halfAccelerometerNoise =
+                0.5 * (accelerometerNoisePsd + additionalAccelerationNoisePsd) * dt
         val halfAccelerometerBias = 0.5 * accelerometerBiasPsd * dt
         val halfGyroscopeBias = 0.5 * gyroscopeBiasPsd * dt
 
@@ -790,6 +815,7 @@ class PoseErrorStateKalmanFilter(
             innovation,
             augmentedCorrections
         )
+        rangeOffsets?.updateBlock(offset, size, covariance, inverse, innovation)
 
         // scratch = (I − K H) P, with −K H = K on the columns of the block
         for (i in 0 until STATE_SIZE) {
@@ -868,6 +894,184 @@ class PoseErrorStateKalmanFilter(
     }
 
     /**
+     * Range update: a distance to a located point (for example a Wi-Fi RTT access point), already
+     * compared with the nominal state, observes the position error along the line of sight.
+     *
+     * With the convention error = estimate − truth (`δp = p̂ − p`), the point `a` and the unit
+     * vector `u = (p̂ − a) / ‖p̂ − a‖` from the point to the device, the predicted range is
+     * `ĥ = ‖p̂ − a‖` and the true one is `‖p − a‖ ≈ ĥ − uᵀ δp`. The innovation `δz = r − ĥ` therefore
+     * equals `−uᵀ δp + noise`, hence the 1×15 observation matrix
+     *
+     * `H = (0 0 −uᵀ 0 0)`
+     *
+     * (the same sign as [updatePosition], with `−uᵀ` instead of `−I`). The update is scalar, so no
+     * matrix is inverted:
+     *
+     * ```
+     * S = uᵀ P[δp, δp] u + R                 (scalar)
+     * K = P Hᵀ / S                           (15×1, K = −P[:, δp] u / S)
+     * K[heading] = 0                         unless applyHeadingGain
+     * x̂ = K δz                               (returned)
+     * P ← (I − K H) P (I − K H)ᵀ + R K Kᵀ    (Joseph form, then re-symmetrised)
+     * ```
+     *
+     * Several ranges of the same epoch applied one after the other give the same result as the
+     * batch update with a diagonal `R`. [applyHeadingGain] has the meaning it has in
+     * [updatePosition]. Active augmented states ([augmentation]) are updated with the same gain.
+     *
+     * Nothing is allocated. Nothing is modified when an argument is rejected.
+     *
+     * @param innovation innovation `δz = r − ĥ`, in m: finite.
+     * @param unitNed unit vector `u` from the located point to the estimated position, in the NED
+     * frame: at least 3 finite elements, of which the first 3 are used; it is expected to have unit
+     * norm. Not modified.
+     * @param variance variance `R` of the range noise (including the uncertainty of the point
+     * projected on `u`), in m²: finite and positive.
+     * @param applyHeadingGain `true` to keep the heading row of the gain, so the update corrects
+     * the heading; `false` to zero it (heading as a consider state).
+     * @param sourceId identifier of the access point, or [RangeOffsetStates.NO_SOURCE] (default)
+     * for none. With a [rangeOffsets] set and an identifier, [innovation] is corrected with the
+     * estimated offset of the access point (`δz − ô`, a slot is assigned if it has none, see
+     * [RangeOffsetStates.acquire]) and the update is the joint one of the 15 states and the
+     * offsets: with `g_x = P Hᵀ + C e_s`, `S = H P Hᵀ + 2 H C_s + Σ_ss + R`, the gain is
+     * `K = g_x / S` and `P ← P − K g_xᵀ − g_x Kᵀ + S K Kᵀ` (Joseph form with the heading row of
+     * `K` possibly zeroed). The distance clones of the [augmentation] receive the gain of the
+     * filter but keep no correlation with the offsets (first-order approximation).
+     * @return the 15 estimated errors `[δψ, δv, δp, b_a, b_g]` (error = estimate − truth) to feed
+     * back: subtract `δψ`, `δv`, `δp` from the nominal state and add the bias elements to the
+     * bias estimates (see the class documentation). The array is owned by the filter and
+     * overwritten by the next update or [reset].
+     * @throws IllegalArgumentException if [innovation] is not finite, [unitNed] has fewer than 3
+     * elements or one of the used ones is not finite, or [variance] is not finite and positive.
+     * @throws IllegalStateException if the innovation variance is not positive, which means the
+     * covariance is no longer positive semi-definite. Nothing is modified.
+     */
+    fun updateRange(
+        innovation: Double,
+        unitNed: DoubleArray,
+        variance: Double,
+        applyHeadingGain: Boolean,
+        sourceId: Int = RangeOffsetStates.NO_SOURCE
+    ): DoubleArray {
+        requireRange(innovation, unitNed, variance)
+        val offsets = rangeOffsets
+        if (offsets != null && sourceId != RangeOffsetStates.NO_SOURCE) {
+            return updateRangeWithOffset(
+                offsets,
+                sourceId,
+                innovation,
+                unitNed,
+                variance,
+                applyHeadingGain
+            )
+        }
+        val s = rangeInnovationVariance(unitNed, variance)
+        check(s > 0.0 && s.isFinite()) { "innovation covariance is not positive definite" }
+
+        val offset = POSITION_INDEX
+        val u0 = unitNed[0]
+        val u1 = unitNed[1]
+        val u2 = unitNed[2]
+
+        // K = P Hᵀ / S = −P[:, δp] u / S in column 0 of gain, w = H P in column 1
+        for (i in 0 until STATE_SIZE) {
+            val base = i * STATE_SIZE + offset
+            gain[i * MEASUREMENT_SIZE] =
+                -(p[base] * u0 + p[base + 1] * u1 + p[base + 2] * u2) / s
+            gain[i * MEASUREMENT_SIZE + 1] = -(
+                    u0 * p[offset * STATE_SIZE + i] +
+                            u1 * p[(offset + 1) * STATE_SIZE + i] +
+                            u2 * p[(offset + 2) * STATE_SIZE + i]
+                    )
+        }
+        if (!applyHeadingGain) {
+            gain[HEADING_INDEX * MEASUREMENT_SIZE] = 0.0
+        }
+
+        for (i in 0 until STATE_SIZE) {
+            corrections[i] = gain[i * MEASUREMENT_SIZE] * innovation
+        }
+
+        // the augmented states use P and the gain actually applied, before P is overwritten
+        augmentation?.updateRange(
+            offset,
+            unitNed,
+            covariance,
+            gain,
+            s,
+            variance,
+            innovation,
+            augmentedCorrections
+        )
+
+        // scratch = (I − K H) P = P − K w
+        for (i in 0 until STATE_SIZE) {
+            val k = gain[i * MEASUREMENT_SIZE]
+            for (j in 0 until STATE_SIZE) {
+                scratch[i * STATE_SIZE + j] =
+                    p[i * STATE_SIZE + j] - k * gain[j * MEASUREMENT_SIZE + 1]
+            }
+        }
+        // P = scratch (I − K H)ᵀ + R K Kᵀ = scratch − (scratch Hᵀ) Kᵀ + R K Kᵀ
+        for (i in 0 until STATE_SIZE) {
+            val scratchH = -(
+                    scratch[i * STATE_SIZE + offset] * u0 +
+                            scratch[i * STATE_SIZE + offset + 1] * u1 +
+                            scratch[i * STATE_SIZE + offset + 2] * u2
+                    )
+            val k = gain[i * MEASUREMENT_SIZE]
+            for (j in 0 until STATE_SIZE) {
+                val kj = gain[j * MEASUREMENT_SIZE]
+                p[i * STATE_SIZE + j] =
+                    scratch[i * STATE_SIZE + j] - scratchH * kj + variance * k * kj
+            }
+        }
+
+        symmetrise()
+        return corrections
+    }
+
+    /**
+     * Computes the normalised innovation squared (NIS) of a range, `d² = δz² / S` with
+     * `S = uᵀ P[δp, δp] u + R`, the statistic that [updateRange] would use as its innovation
+     * covariance. Under the filter model it follows a chi-squared distribution with one degree of
+     * freedom, so it is the quantity to compare with a gate before accepting a range (Groves 14.3.1
+     * and 17.3.1).
+     *
+     * Nothing of the filter is modified. Nothing is allocated.
+     *
+     * @param innovation innovation `δz = r − ĥ`, in m: finite.
+     * @param unitNed unit vector `u` from the located point to the estimated position, in the NED
+     * frame: at least 3 finite elements. Not modified.
+     * @param variance variance `R` of the range noise, in m²: finite and positive.
+     * @param sourceId identifier of the access point, or [RangeOffsetStates.NO_SOURCE] (default);
+     * with [rangeOffsets] set the innovation is corrected with the estimated offset and `S`
+     * includes its variance and its covariance with the position (see [updateRange]). No slot is
+     * assigned.
+     * @return the statistic, unitless, or [Double.NaN] when `S` is not positive.
+     * @throws IllegalArgumentException if [innovation] is not finite, [unitNed] has fewer than 3
+     * elements or one of the used ones is not finite, or [variance] is not finite and positive.
+     */
+    fun rangeInnovationStatistic(
+        innovation: Double,
+        unitNed: DoubleArray,
+        variance: Double,
+        sourceId: Int = RangeOffsetStates.NO_SOURCE
+    ): Double {
+        requireRange(innovation, unitNed, variance)
+        val offsets = rangeOffsets
+        if (offsets != null && sourceId != RangeOffsetStates.NO_SOURCE) {
+            val slot = offsets.findSlot(sourceId)
+            val s = rangeInnovationVariance(unitNed, variance) +
+                    2.0 * offsets.rangeCross(slot, unitNed) + offsets.varianceOf(sourceId)
+            val delta = innovation - offsets.offsetOf(sourceId)
+            return if (s > 0.0 && s.isFinite()) delta * delta / s else Double.NaN
+        }
+        val s = rangeInnovationVariance(unitNed, variance)
+        return if (s > 0.0 && s.isFinite()) innovation * innovation / s else Double.NaN
+    }
+
+    /**
      * Re-initialises the position error with an independent measurement: the filter has just
      * replaced the position of the nominal state by a fix, so the position error is now that of
      * the fix, `R`, and is uncorrelated with the rest of the state. Use it to recover from a
@@ -937,6 +1141,7 @@ class PoseErrorStateKalmanFilter(
             p[(VELOCITY_INDEX + m) * STATE_SIZE + VELOCITY_INDEX + m] += velocityVariance
         }
         augmentation?.clearCrossRows(first, size)
+        rangeOffsets?.clearCrossRows(first, size)
         symmetrise()
     }
 
@@ -1202,6 +1407,52 @@ class PoseErrorStateKalmanFilter(
     internal fun getAugmentedVariance(): Double = augmentation?.getPathVariance() ?: Double.NaN
 
     /**
+     * Makes the covariance of the horizontal position, the horizontal velocity and the tilt large
+     * and independent, keeping the nominal state: used when many measurements of several sources
+     * disagree with the state, which shows that the covariance does not describe its error. The
+     * next measurements then correct those states with a large gain, as after a start.
+     *
+     * For the north and east elements of each block the variance becomes the largest of the
+     * current one and the square of the given standard deviation, and their covariance with every
+     * other state, including the augmented ones ([augmentation], [rangeOffsets]), is zeroed. The
+     * down position and velocity, the heading and the biases keep their variances and mutual
+     * correlations, so `P` stays symmetric and positive semi-definite. Nothing is allocated.
+     *
+     * @param positionStandardDeviation standard deviation of the north and east positions, in m,
+     * finite and not negative.
+     * @param velocityStandardDeviation standard deviation of the north and east velocities, in
+     * m/s, finite and not negative.
+     * @param tiltStandardDeviation standard deviation of the two tilt errors, in rad, finite and
+     * not negative.
+     * @throws IllegalArgumentException if an argument is negative or not finite. Nothing is
+     * modified.
+     */
+    internal fun reinitialiseHorizontalCovariance(
+        positionStandardDeviation: Double,
+        velocityStandardDeviation: Double,
+        tiltStandardDeviation: Double
+    ) {
+        requireNonNegative(positionStandardDeviation, "positionStandardDeviation")
+        requireNonNegative(velocityStandardDeviation, "velocityStandardDeviation")
+        requireNonNegative(tiltStandardDeviation, "tiltStandardDeviation")
+        reinitialiseHorizontalBlock(POSITION_INDEX, positionStandardDeviation)
+        reinitialiseHorizontalBlock(VELOCITY_INDEX, velocityStandardDeviation)
+        reinitialiseHorizontalBlock(ATTITUDE_INDEX, tiltStandardDeviation)
+    }
+
+    /**
+     * Offset [updateRange] subtracts from the innovation of a range of an access point: the
+     * estimated one or, when the access point has no slot yet, its prior.
+     *
+     * Nothing of the filter is modified and no slot is assigned.
+     *
+     * @param sourceId identifier of the access point, or [RangeOffsetStates.NO_SOURCE].
+     * @return the offset `ô`, in m; zero without [rangeOffsets] or without identifier.
+     */
+    internal fun rangeOffsetOf(sourceId: Int): Double =
+        if (sourceId == RangeOffsetStates.NO_SOURCE) 0.0 else rangeOffsets?.offsetOf(sourceId) ?: 0.0
+
+    /**
      * Copies the transition matrix `Φ` built by the last propagation that had a non-zero
      * interval. It exists for tests, so that a reference implementation (for example a dense
      * filter with augmented states) uses exactly the same `Φ` instead of re-deriving it. Before
@@ -1316,6 +1567,119 @@ class PoseErrorStateKalmanFilter(
     }
 
     /**
+     * Joint range update of the 15 states and the range offsets, see [updateRange].
+     *
+     * @param offsets offset states of the filter.
+     * @param sourceId identifier of the access point.
+     * @param rawInnovation innovation `r − ĥ` without the offset.
+     * @param unitNed unit vector, at least 3 finite elements.
+     * @param variance noise variance `R`, finite and positive.
+     * @param applyHeadingGain whether the heading row of the gain is kept.
+     * @return the 15 estimated errors, owned by the filter.
+     * @throws IllegalStateException if the innovation variance is not positive. Nothing is
+     * modified.
+     */
+    private fun updateRangeWithOffset(
+        offsets: RangeOffsetStates,
+        sourceId: Int,
+        rawInnovation: Double,
+        unitNed: DoubleArray,
+        variance: Double,
+        applyHeadingGain: Boolean
+    ): DoubleArray {
+        val position = POSITION_INDEX
+        val u0 = unitNed[0]
+        val u1 = unitNed[1]
+        val u2 = unitNed[2]
+        val delta = rawInnovation - offsets.offsetOf(sourceId)
+        val s = rangeInnovationVariance(unitNed, variance) +
+                2.0 * offsets.rangeCross(offsets.findSlot(sourceId), unitNed) +
+                offsets.varianceOf(sourceId)
+        check(s > 0.0 && s.isFinite()) { "innovation covariance is not positive definite" }
+
+        // from here the slot of the access point exists (a new one starts uncorrelated, as assumed)
+        val slot = offsets.acquire(sourceId)
+
+        // g_x = P Hᵀ + C e_s, with H = −uᵀ on the position states
+        for (i in 0 until STATE_SIZE) {
+            val base = i * STATE_SIZE + position
+            rangeGainTerm[i] = -(p[base] * u0 + p[base + 1] * u1 + p[base + 2] * u2) +
+                    offsets.getCross(i, slot)
+        }
+        for (i in 0 until STATE_SIZE) {
+            gain[i * MEASUREMENT_SIZE] = rangeGainTerm[i] / s
+        }
+        if (!applyHeadingGain) {
+            gain[HEADING_INDEX * MEASUREMENT_SIZE] = 0.0
+        }
+        for (i in 0 until STATE_SIZE) {
+            corrections[i] = gain[i * MEASUREMENT_SIZE] * delta
+        }
+
+        augmentation?.updateRange(
+            position,
+            unitNed,
+            covariance,
+            gain,
+            s,
+            variance,
+            delta,
+            augmentedCorrections
+        )
+        offsets.updateRange(slot, unitNed, rangeGainTerm, s, delta)
+
+        // P = P − K g_xᵀ − g_x Kᵀ + S K Kᵀ
+        for (i in 0 until STATE_SIZE) {
+            val ki = gain[i * MEASUREMENT_SIZE]
+            val gi = rangeGainTerm[i]
+            for (j in 0 until STATE_SIZE) {
+                val kj = gain[j * MEASUREMENT_SIZE]
+                p[i * STATE_SIZE + j] += -ki * rangeGainTerm[j] - gi * kj + s * ki * kj
+            }
+        }
+
+        symmetrise()
+        return corrections
+    }
+
+    /**
+     * Innovation variance of a range, `S = uᵀ P[δp, δp] u + R`.
+     *
+     * @param unitNed unit vector, at least 3 elements.
+     * @param variance noise variance `R`, in m².
+     * @return the variance, in m².
+     */
+    private fun rangeInnovationVariance(unitNed: DoubleArray, variance: Double): Double {
+        val o = POSITION_INDEX
+        var sum = 0.0
+        for (a in 0 until MEASUREMENT_SIZE) {
+            var row = 0.0
+            for (b in 0 until MEASUREMENT_SIZE) {
+                row += p[(o + a) * STATE_SIZE + o + b] * unitNed[b]
+            }
+            sum += unitNed[a] * row
+        }
+        return sum + variance
+    }
+
+    /**
+     * Checks the arguments of a range update.
+     *
+     * @param innovation innovation, must be finite.
+     * @param unitNed unit vector, at least 3 finite elements.
+     * @param variance noise variance, finite and positive.
+     * @throws IllegalArgumentException if an argument is rejected.
+     */
+    private fun requireRange(innovation: Double, unitNed: DoubleArray, variance: Double) {
+        require(innovation.isFinite()) { "innovation must be finite" }
+        require(unitNed.size >= MEASUREMENT_SIZE) { "unitNed must have at least 3 elements" }
+        for (i in 0 until MEASUREMENT_SIZE) {
+            require(unitNed[i].isFinite()) { "unitNed must be finite" }
+        }
+        require(variance.isFinite() && variance > 0.0) { "variance must be finite and positive" }
+    }
+
+    /**
      * Measurement update for `H = −I` on the 3-element block that starts at [offset], with the
      * innovation already stored in [innovation] and `R = noiseSd² I`.
      *
@@ -1368,6 +1732,7 @@ class PoseErrorStateKalmanFilter(
             innovation,
             augmentedCorrections
         )
+        rangeOffsets?.updateBlock(offset, MEASUREMENT_SIZE, covariance, inverse, innovation)
 
         // scratch = (I − K H) P, with −K H = K on the columns of the block
         for (i in 0 until STATE_SIZE) {
@@ -1600,6 +1965,26 @@ class PoseErrorStateKalmanFilter(
         for (i in offset until offset + MEASUREMENT_SIZE) {
             p[i * STATE_SIZE + i] = variance
         }
+    }
+
+    /**
+     * Makes the first two states of a block independent of every other state, with at least the
+     * given standard deviation, see [reinitialiseHorizontalCovariance].
+     *
+     * @param offset first state of the block.
+     * @param standardDeviation smallest standard deviation of the two states.
+     */
+    private fun reinitialiseHorizontalBlock(offset: Int, standardDeviation: Double) {
+        for (i in offset until offset + HORIZONTAL_SIZE) {
+            val variance = max(p[i * STATE_SIZE + i], standardDeviation * standardDeviation)
+            for (j in 0 until STATE_SIZE) {
+                p[i * STATE_SIZE + j] = 0.0
+                p[j * STATE_SIZE + i] = 0.0
+            }
+            p[i * STATE_SIZE + i] = variance
+        }
+        augmentation?.clearCrossRows(offset, HORIZONTAL_SIZE)
+        rangeOffsets?.clearCrossRows(offset, HORIZONTAL_SIZE)
     }
 
     /**

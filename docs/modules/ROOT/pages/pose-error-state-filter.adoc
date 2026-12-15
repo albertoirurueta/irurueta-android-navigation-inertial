@@ -414,7 +414,197 @@ attitude).
 * The correlated-error policy (inflation and minimum interval) is tuned in simulation; the gate does not model the
   correlation, and the fixes still move the current position and not the distance marks.
 * Not measured on a device.
-* Remaining: the range update (#60), the floor constraint (#61) and #62.
+* Remaining: the floor constraint (#61) and #62 (the range update of #60 is in <<range-update>>).
+
+[#range-update]
+=== Range updates to located access points
+
+Since #60 the filter also accepts *ranges*: the distance to a point of known position in the map frame (for example a
+Wi-Fi RTT access point), as a tightly coupled measurement (Groves 14.1.3, 16.3.2). A range observes the position error
+only along the line of sight, one scalar per range, so with fewer than three access points visible, where a position fix
+cannot be computed, the error stays bounded in one or two directions. Units and frames are those of
+xref:external-measurements.adoc[External measurements]: the pipeline aligns the range in time, converts the point from the
+map frame to NED and reports the innovation, the unit vector and the variance; this section describes what the filter does
+with them.
+
+*Model.* With the point stem:[a] in NED, the estimated position stem:[\hat p] (at the time of the range), the unit vector
+from the point to the device and the error convention of this page, stem:[\delta p = \hat p - p]:
+
+[stem]
+++++
+u = \frac{\hat p - a}{\lVert \hat p - a \rVert}, \qquad
+\delta z = r - \lVert \hat p - a \rVert \approx -u^T \delta p + \text{noise}, \qquad
+H = (0 \;\; 0 \;\; {-u^T} \;\; 0 \;\; 0), \qquad R = \sigma^2 + u^T \Sigma_{ap}\, u
+++++
+
+stem:[\Sigma_{ap}] is the covariance of the point in NED. The sign is the one of <<position-update>> (stem:[-u^T] where the
+position update has stem:[-I]): if the device is further from the point than estimated, stem:[\hat p] is on the far side,
+stem:[\delta z] is negative and the correction moves the position back toward the point. A point without height gives a
+horizontal range (zero down component of stem:[u]). `PoseErrorStateKalmanFilter.updateRange` is scalar, so no matrix is
+inverted and nothing is allocated:
+
+[stem]
+++++
+S = u^T P_{pp}\, u + R, \qquad K = P H^T / S, \qquad \hat x = K\,\delta z, \qquad
+P \leftarrow (I - K H)\,P\,(I - K H)^T + R\,K K^T
+++++
+
+The heading row of stem:[K] is zeroed unless the heading gain is on (only while the aiding is `ALIGNED`, as for
+`updatePosition`; the alignment uncertainty is already in stem:[P]). Several ranges of one epoch applied one after the other
+equal the batch update with a diagonal stem:[R] (a unit test checks it, and that one range equals `updatePosition` on a 1-D
+geometry). `rangeInnovationStatistic` returns stem:[d^2 = \delta z^2 / S] without changing the filter.
+
+*Built-in updater and gate.* In `LocalPoseProcessor` (`updateRangeWithRange`, the same place as the fix gate of
+<<position-fix-gate>>) a range is applied as follows. A range applied by the `externalMeasurementUpdater` of the caller is
+not gated.
+
+. It is ignored (`ignoredRangeCount`) while the aiding is `UNALIGNED` (the fixes feed the alignment fit, a range needs the
+  alignment), when `rangeUpdateMode` is `FIXES`, when the predicted distance is below `minRangeDistanceMeters`, or when the
+  innovation or variance is not usable. Ranges count for the aiding timeout.
+. stem:[R] is multiplied by `rangeNoiseInflation`, and by `positiveRangeInnovationInflation` when the innovation, without the
+  estimated offset of the access point, is positive (measured longer than predicted: the typical sign of non-line-of-sight propagation, whose bias is always positive).
+. stem:[d^2] is compared with the chi-square quantile of `rangeGateConfidence` with one degree of freedom, stem:[k^2].
+  Inside, the range is applied. Outside, `REJECT` (default) drops it (`rejectedRangeCount`) and `INFLATE` applies it with
+  stem:[R] multiplied by stem:[d^2 / k^2] (`inflatedRangeCount`).
+
+Unlike a position fix there is no minimum interval.
+
+[#range-lock-out]
+*Lock-out.* An attitude filter takes part of the acceleration of a walk as tilt. The velocity then drifts by 2 to 3 m/s
+while the filter, after the zero updates of a stop, trusts it to about 0.2 m/s: good ranges are dropped, nothing corrects the
+position and the error grows without bound. Two mechanisms avoid it:
+
+* _Prevention._ While ranges are used (`RANGES` or `BOTH`), the map is aligned and the device is not stationary, the
+  propagation adds `rangeAccelerationNoisePsd` (stem:[S_a]) to the PSD of the accelerometer on the three velocity states,
+  stem:[P_{vv} \leftarrow P_{vv} + S_a\,dt\,I], which stands for the acceleration error stem:[g\,\delta\theta] of the
+  attitude source. At rest there is no acceleration to take as tilt, so nothing is added.
+* _Recovery._ Each dropped range adds 1 to a score and each applied one subtracts 0.5, never below zero. When the score
+  reaches `rangeReinitialisationCount` with ranges of at least two access points, the horizontal position, the horizontal
+  velocity and the tilt become independent of the other states with at least these standard deviations: the root mean square
+  of the dropped innovations, 3 m/s and 0.05 rad (`PoseErrorStateKalmanFilter.reinitialiseHorizontalCovariance`). The
+  nominal state, the heading, the biases and the range offsets are kept, and the next ranges correct the state with a large
+  gain. `rangeReinitialisationCount` of the processor counts them. A single obstructed or badly located access point never
+  triggers it, so with one access point visible only the prevention works.
+
+*Mixed use.* `rangeUpdateMode` selects what the built-in updater applies: `FIXES` (default, the behaviour before ranges),
+`RANGES` (fixes are still used for the alignment fit, then ignored), or `BOTH`. With `BOTH` the information is counted
+twice when the fixes are computed from the same ranges.
+
+*Range offsets.* An access point has a systematic error (for example the delay of its radio chain), so the measured range
+is stem:[r = \lVert p - a \rVert + o + \text{noise}]. When `rangeOffsetModel` is `RANDOM_CONSTANT` or `GAUSS_MARKOV`, one
+offset state per access point (key `sourceId`) is carried in `RangeOffsetStates`, at most `maxRangeOffsetSlots`, with the
+least recently used slot recycled. The offset error is defined as stem:[\delta o = o - \hat o] so that its observation is
++1, and the innovation is stem:[\delta z = r - (\hat h + \hat o)]. The joint covariance is stored as the cross covariance
+stem:[C] (15 × n) and the offset covariance stem:[\Sigma] (n × n), with stem:[P] belonging to the filter:
+
+[stem]
+++++
+g_x = P H^T + C e_s, \quad S = H P H^T + 2 H C_s + \Sigma_{ss} + R, \quad
+C \leftarrow C - g_x K_o^T, \quad \Sigma \leftarrow \Sigma - K_o\, g_o^T, \quad \hat o \leftarrow \hat o + K_o\,\delta z
+++++
+
+Propagation: random constant stem:[\Sigma \leftarrow \Sigma + S_o\,dt]; Gauss-Markov stem:[o \leftarrow e^{-dt/\tau} o]
+with stem:[\Sigma \leftarrow e^{-2dt/\tau}\Sigma + S_o\,\tau (1 - e^{-2dt/\tau}) / 2]. Updates that do not observe the offsets
+(zero velocity, zero position displacement, position) keep their correlation with the other states. An offset can be given a
+prior (`LocalPoseProcessor.setRangeOffsetPrior` with a `RangeOffsetPrior`, for example from a calibration made by a Wi-Fi
+library) and read back (`getRangeOffsetEstimate` fills a `RangeOffsetEstimate`). A dense Joseph-form reference checks the
+reduced update in the tests.
+
+==== Parameters and their effect
+
+[cols="2,1,4"]
+|===
+|Setting |Default |Effect
+
+|`rangeUpdateMode` |`FIXES` |Which external measurements the built-in updater applies. Ranges do nothing unless `RANGES` or `BOTH`.
+|`rangeGateConfidence` |0.999 |Confidence of the one-degree-of-freedom chi-square gate (about 3.29 sigma).
+|`rangeGateAction` |`REJECT` |Drop a range outside the gate or apply it scaled.
+|`positiveRangeInnovationInflation` |3 |Factor on stem:[R] when the measured range is longer than predicted.
+|`rangeNoiseInflation` |2.5 |Factor on stem:[R] of every range, for errors that are not modelled (offsets, correlated errors).
+|`minRangeDistanceMeters` |0.05 m |Below it the direction is ill-defined and the range is ignored.
+|`maxRangeOffsetSlots` |8 |Access points whose offset is estimated at once; fewer than the visible ones recycles slots, which have to be learnt again.
+|`rangeOffsetModel` |`NONE` |`RANDOM_CONSTANT`, `GAUSS_MARKOV` or not estimated.
+|`rangeOffsetInitialSd` |3 m |Standard deviation of an offset without prior.
+|`rangeOffsetProcessNoise` |0.01 m²/s |Power spectral density of the noise driving an offset.
+|`rangeOffsetTimeConstantSeconds` |300 s |Correlation time of the Gauss-Markov model.
+|`rangeReinitialisationCount` |4 |Score of dropped ranges that makes the covariance large again; 0 disables it. Smaller recovers sooner but reacts to a few outliers.
+|`rangeAccelerationNoisePsd` |0.4 m²/s³ |Acceleration error of the attitude source while moving. Larger follows the ranges more and the inertial sensors less; use 0 with an attitude known to be accurate.
+|===
+
+The gate and the inflations were chosen by a sweep of 96 cells over nine scenarios: ranges with drawn offsets, an
+obstruction, both, outliers and clean ranges with the true attitude, and the Kalman and complementary attitudes with and
+without offsets (10 seeds). The chosen cell has the lowest mean fused RMS (1.229 m) among those that are not over-confident in
+any scenario, whose largest NEES reaches 90% of the lower 95% bound and whose clean ranges are better than the fixes alone.
+The offset settings come from a sweep of 48 cells over ten scenarios (0.994 m); with offset states the sweep chooses
+`positiveRangeInnovationInflation` 2 and `rangeNoiseInflation` 2, so enable the states together with those values (the test
+constants `STATES_POSITIVE_INFLATION` and `STATES_NOISE_INFLATION`; they are not the defaults of the settings). The sweep of the
+offsets is flat: Gauss-Markov is preferred over a random constant by 0.994 against 0.998 m. `rangeAccelerationNoisePsd` was
+chosen by hand in a region (0.3 to 0.4 m²/s³) where every scenario of the lock-outs meets its bounds at 50, 200 and 500 Hz. They are
+unvalidated orders of magnitude, not measured on a device.
+
+==== Figures in simulation
+
+All from `RangeScenariosTest` (walking scenario `WalkingWifiScenario.standard`, ranges simulated by `RttRangeSimulator`,
+seeds 1 to 10, 50, 200 and 500 Hz within 3% of each other unless stated; the sweeps at 50 Hz; true attitude and known map
+alignment unless stated). Horizontal RMS in m; the NEES is against the 95% bounds [1.76, 2.26], so below 1.76 is conservative.
+
+[cols="3,1,1,1"]
+|===
+|Scenario |Fused with fixes of the same ranges (#59) |Inertial alone (fused RMS) |Fused with ranges
+
+|3 / 5 / 8 access points, no offsets (fixes alone 1.084 / 0.696 / 0.555) |1.894 / 1.279 / 1.105 |-- |1.056 / 0.684 / 0.600 (NEES 0.44 / 0.39 / 0.45)
+|3 / 5 / 8 access points, offsets of 0.5 to 2 m (fixes alone 2.188 / 1.645 / 1.615) |34.5 / 2.88 / 12.2 (NEES 26.8 / 8.6 / 12.6) |-- |1.492 / 1.064 / 0.980 (NEES 0.90 / 0.80 / 1.10)
+|Only one or two access points visible from 20 to 40 s (one / two) |1.996 |3.998 |1.221 / 0.962 (NEES 0.35 / 0.37)
+|Outliers, 5% of 5 to 20 m |42.0 (NEES 85.8) |-- |0.822 (NEES 0.54), 14.5 ranges rejected of 290 per run
+|Obstruction (23% of the time, 2 m + 1 m Gauss-Markov) |20.0 (NEES 11.8) |3.998 |1.167 (NEES 0.94)
+|Obstruction with drawn offsets |40.0 (NEES 72.0) |-- |1.678 (NEES 1.89)
+|Latency 0.1 / 0.5 / 1.0 s |1.279 / 1.871 / 5.013 |-- |0.684 / 0.777 / 1.114 (NEES 0.39 / 0.49 / 0.96)
+|Kalman attitude at 50 / 200 / 500 Hz |20.1 / 1.736 / 4.361 |-- |1.340 / 0.706 / 0.732 (NEES 1.11 / 0.40 / 0.43)
+|Kalman attitude, estimated alignment, at 50 / 200 / 500 Hz |-- |-- |1.666 / 0.961 / 0.873 (NEES 1.21 / 0.46 / 0.38)
+|Complementary attitude, known / estimated alignment |-- |-- |0.917 / 1.762 (NEES 0.62 / 1.71)
+|True attitude, estimated alignment |1.139 |-- |0.701 (NEES 0.30)
+|===
+
+* *Criterion 1 (ranges not worse than the fixes of the same ranges, consistent covariance).* The first part holds. The covariance
+  is never over-confident but it is conservative (NEES below the lower bound).
+* *Criterion 2 (only two access points visible for 20 s, error stays bounded): holds.* The largest error from 20 to 43 s is,
+  as the mean (worst of 10 runs), 11.2 (11.4) m with the inertial sensors alone, 7.1 (13.4) m with fixes (unavailable with
+  fewer than 3 access points), 3.9 (5.5) m with one range source visible and 2.7 (5.0) m with two. With the Kalman attitude and one
+  source it is 4.3 to 5.7 m, against 8.3 to 33 m with the fixes.
+* *Lock-outs.* Without `rangeAccelerationNoisePsd` the Kalman attitude at 50 Hz gives 5.6 m and the complementary one 2.8 m, and
+  without either mechanism 16.9 m and 15 to 17 m. After a start 15 m away from the truth the fused RMS of 60 s is 2.6 to 2.9 m
+  with the re-initialisation and 6.9 to 11.0 m without it. After 20 s without any range the position comes back with every
+  attitude (worst error at the end below 5 m). Without inflation (positive 1, noise 1, confidence 0.99) an obstruction gave
+  14.7 m at 50 Hz and 42.6 m at 200 and 500 Hz; it now gives 1.63 m.
+* *The price of the prevention.* With the true attitude the clean ranges go from 0.539 to 0.684 m, and the largest error with a
+  single access point visible from 1.8 to 3.9 m.
+* *Offsets.* With 1.5 m on every access point: fixes 11.4 m (NEES 12.6), ranges 0.984 m (0.65), ranges with offset states
+  0.827 m (0.54). With 1.5 m on one access point only: fixes 1.513 m (NEES 2.94), ranges 0.963 m (0.80), with states 0.767 m
+  (0.47). The offset error is 0.212 to 0.224 m rms and at most 0.47 m, within 0.3 m in 9 of 10 runs, with a reported
+  standard deviation of 0.48 m: criterion 3 holds as rms, not in every run. With 5 access points and 4 slots the fused RMS is
+  1.109 m against 0.815 m with 8. With an obstruction the states give 1.372 m (NEES 1.52).
+* *Next to an access point.* With three more access points at the height of the device and 10 cm beside the path, the fused
+  RMS is 0.62 m (0.64 m with an estimated alignment) whether `minRangeDistanceMeters` is 0.05, 0.5, 1 or 2 m.
+
+The correct behaviours that do not hold are recorded as 3 `@Ignore`d tests in `RangeScenariosTest` (of 31): the NEES below
+the lower bound, the offset estimate within 0.3 m in every run, and half of the error of the fixes with a single access point
+visible and the true attitude.
+
+==== Limits and what remains
+
+* The offset of an access point is unobservable at rest with a single access point: it needs a calibrated prior, or access
+  points on both sides, or walking with turns.
+* The distance clones of the augmented states keep no correlation with the offsets (first-order approximation).
+* With a single access point visible a lock-out is not recovered: the re-initialisation needs two. The added acceleration noise
+  still lets the covariance grow until the ranges are accepted again.
+* The two mechanisms act on ranges only: position fixes keep their own gate and re-initialisation, and still lock out with an
+  estimated attitude (20.1 m with the Kalman one at 50 Hz).
+* The NEES of ranges with the defaults is conservative (0.3 to 1.9).
+* Ranges are applied only while `ALIGNED`; a range does not help the alignment itself.
+* `BOTH` counts the information twice when the fixes come from the same ranges.
+* Unit tests on the processor and simulation only; not measured on a device. A stable integer `sourceId` per access point is
+  the responsibility of the caller.
+* Remaining: the floor constraint (#61) and #62.
 
 [#heading]
 === Heading: consider state for zero updates, corrected by absolute position updates
@@ -743,9 +933,9 @@ No method of the filter allocates. The class is not thread-safe.
 
 [NOTE]
 ====
-Of the external measurements, only position fixes update the filter, and only with the heading aiding of
-`LocalPoseProcessor` (`updatePosition`, gated by the built-in updater, see <<position-fix-gate>>). Ranges
-(#60) and the floor constraint (#61) have no update yet. `LocalPoseProcessor` aligns every measurement in time, computes
+Of the external measurements, position fixes (`updatePosition`, gated by the built-in updater, see <<position-fix-gate>>)
+and ranges (`updateRange`, <<range-update>>, only with `rangeUpdateMode` other than `FIXES`) update the filter, and only
+with the heading aiding of `LocalPoseProcessor`. The floor constraint (#61) has no update yet. `LocalPoseProcessor` aligns every measurement in time, computes
 the innovation and the normalised innovation against the position block of this filter, and offers it first to the
 `ExternalMeasurementUpdater` of the caller. See xref:external-measurements.adoc[External measurements].
 ====
@@ -803,7 +993,7 @@ xref:distance-estimation.adoc[Distance and path length].
   (covariance propagation), section 14.2.4 (system model in the local navigation frame, eq. 14.63 to 14.73),
   section 14.2.6 (system noise, eq. 14.79 to 14.84), section 14.3.4 (observability of the attitude and the biases
   from position measurements), section 14.4.4 (large heading errors), section 15.2.2 (position-displacement measurement,
-  eq. 15.26 to 15.30), section 15.3 (zero updates, eq. 15.31 to 15.36), section 16.3.1 and eq. 16.70 (position fixes of
+  eq. 15.26 to 15.30), section 15.3 (zero updates, eq. 15.31 to 15.36), section 14.1.3 and 16.3.2 (ranges, tightly coupled), section 16.3.1 and eq. 16.70 (position fixes of
   other sources) and section 3.4.5 (multiple-hypothesis filtering).
 * xref:pose-estimators.adoc[Pose estimators], xref:stationarity-zero-updates.adoc[Stationarity detection and zero
   updates] and xref:simulation-tests.adoc[Simulation tests].
