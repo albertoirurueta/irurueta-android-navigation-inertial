@@ -85,7 +85,7 @@ class LocalPoseProcessorHeadingAidingTest {
     fun constructor_withHeadingAidingButMissingRequiredSettings_throws() {
         assertThrows(IllegalArgumentException::class.java) {
             LocalPoseProcessor(
-                filterSettings = PoseFilterSettings(),
+                filterSettings = FIX_SETTINGS,
                 headingAidingSettings = HeadingAidingSettings()
             )
         }
@@ -117,12 +117,12 @@ class LocalPoseProcessorHeadingAidingTest {
         val alignment = MapAlignment().set(TRUE_X, TRUE_Y, 0.0, Math.toRadians(-135.0))
         val without = LocalPoseProcessor(
             initialVelocity = NEDVelocity(SPEED, 0.0, 0.0),
-            filterSettings = PoseFilterSettings(),
+            filterSettings = FIX_SETTINGS,
             externalSettings = ExternalMeasurementSettings()
         )
         val withNull = LocalPoseProcessor(
             initialVelocity = NEDVelocity(SPEED, 0.0, 0.0),
-            filterSettings = PoseFilterSettings(),
+            filterSettings = FIX_SETTINGS,
             externalSettings = ExternalMeasurementSettings(),
             headingAidingSettings = null
         )
@@ -458,7 +458,7 @@ class LocalPoseProcessorHeadingAidingTest {
             // would turn it at the first zero update
             val processor = LocalPoseProcessor(
                 initialVelocity = NEDVelocity(0.0, 0.05, 0.0),
-                filterSettings = PoseFilterSettings(),
+                filterSettings = FIX_SETTINGS,
                 externalSettings = ExternalMeasurementSettings(),
                 headingAidingSettings = settings
             )
@@ -998,7 +998,7 @@ class LocalPoseProcessorHeadingAidingTest {
         )
         val processor = LocalPoseProcessor(
             initialVelocity = NEDVelocity(1.0, 0.0, 0.0),
-            filterSettings = PoseFilterSettings(),
+            filterSettings = FIX_SETTINGS,
             externalSettings = ExternalMeasurementSettings(),
             headingAidingSettings = settings
         )
@@ -1088,7 +1088,7 @@ class LocalPoseProcessorHeadingAidingTest {
         settings: HeadingAidingSettings = HeadingAidingSettings()
     ) = LocalPoseProcessor(
         initialVelocity = NEDVelocity(SPEED, 0.0, 0.0),
-        filterSettings = PoseFilterSettings(),
+        filterSettings = FIX_SETTINGS,
         externalSettings = ExternalMeasurementSettings(),
         headingAidingSettings = settings
     )
@@ -1319,6 +1319,14 @@ class LocalPoseProcessorHeadingAidingTest {
     )
 
     private companion object {
+        /**
+         * Filter settings of these tests: the noise inflation and the rate limit of the position
+         * fixes are disabled, so that every fix is applied with the covariance it reports (their
+         * defaults are chosen for the walking scenarios of `PositionFixScenariosTest`).
+         */
+        val FIX_SETTINGS =
+            PoseFilterSettings(positionFixNoiseInflation = 1.0, minPositionFixIntervalSeconds = 0.0)
+
         /** Gravity of the accelerometer samples, in m/s²: the standard gravity of the processor. */
         const val G = LocalPoseProcessor.STANDARD_GRAVITY
 

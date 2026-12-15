@@ -256,7 +256,165 @@ P \leftarrow (I - K H)\,P\,(I - K H)^T + K R K^T
 * With augmented states (see <<augmented>>) the cross covariance and stem:[\Sigma] are updated with the same full
   stem:[R] (terms stem:[K_a R K_a^T] and stem:[K_x R K_a^T]); the 15 states are identical with and without them.
 
-Nothing is allocated. The method has no gating and no outlier rejection: those belong to issue #59.
+Nothing is allocated. The method itself does not gate: the gate, the inflation and the re-initialisation of the built-in updater are in <<position-fix-gate>>.
+
+[#position-fix-gate]
+=== Absolute position fixes: gate, inflation and re-initialisation
+
+A position fix of a real source (Wi-Fi, GNSS, a landmark) can be wrong, and the fixes of one source are not independent
+of each other (Groves 3.4.3: errors that are correlated in time, such as a persistent non-line-of-sight bias, are not
+white noise). Since #59 the *built-in updater* of `LocalPoseProcessor` (`updatePositionWithFix`, active with
+`headingAidingSettings`, possibly with `alignmentKnown = true`) checks every fix before applying the update of
+<<position-update>>. Four settings of `PoseFilterSettings` drive it. A fix applied by the `externalMeasurementUpdater`
+of the caller is *not* gated (the caller owns that policy), and neither is a fix received while the aiding is
+`UNALIGNED` (it only feeds the alignment fit). `ExternalMeasurementPipeline` stays a pure time-alignment and
+innovation reporter: the gate lives in the processor because it has to change the filter and the nominal state.
+
+*Statistic.* With the innovation stem:[\delta z = p_{fix} - \hat p] taken at the time of the fix (see
+xref:external-measurements.adoc[External measurements]), stem:[R_{eff} = f\,R] (stem:[f] =
+`positionFixNoiseInflation`, stem:[R] the fix covariance rotated to NED, including the yaw uncertainty of the alignment
+that `addAlignmentUncertainty` put in stem:[P]):
+
+[stem]
+++++
+S = P_{bb} + R_{eff}, \qquad d^2 = \delta z^T S^{-1} \delta z, \qquad d^2 \sim \chi^2_n \ \text{under the model}
+++++
+
+stem:[n] is 2 (horizontal fix) or 3. `PoseErrorStateKalmanFilter.positionInnovationStatistic` returns stem:[d^2] with the
+same closed-form inverse as the update, without changing the filter and without allocating (`NaN` when stem:[S] is not
+positive definite, treated as a rejection; positive definite means every leading principal minor is positive, because a
+positive determinant alone also accepts a 3×3 matrix with two negative eigenvalues, whose statistic would be negative and
+pass any gate). The threshold is stem:[k^2] with stem:[k] =
+`ConfidenceFactor.joint(positionFixGateConfidence, n)`, the standard-deviation factor of the joint region (default
+confidence 0.99).
+
+* stem:[d^2 \le k^2]: the fix is applied and the consecutive-rejection counter is cleared.
+* stem:[d^2 > k^2] with `REJECT` (default): the fix is dropped (`rejectedFixCount`).
+* stem:[d^2 > k^2] with `INFLATE`: stem:[R_{eff}] is multiplied by stem:[d^2 / k^2] and the fix is applied at the edge of the
+  gate (covariance scaling, Groves 17.3.1). `inflatedFixCount` increases once the update has been applied, so a fix whose
+  update ends in a filter fault is not counted. An applied fix clears the consecutive-rejection counter: a source whose
+  fixes are applied is not locked out, so with `INFLATE` only a `NaN` statistic counts toward the re-initialisation.
+* After `positionFixReinitialisationCount` consecutive rejections (default 5, 0 disables) the position is replaced by the
+  fix: the nominal position is set, the position block of stem:[P] becomes stem:[R_{eff}], its cross covariance with every
+  other state (and with the clones and the path state of the augmentation) is cleared
+  (`PoseErrorStateKalmanFilter.reinitialisePosition`), and `reinitialisationCount` increases. Tilt, heading and the biases
+  keep their estimates and variances and are not corrected by that fix. The velocity keeps its estimate, because a position
+  fix does not measure it, but the variance of its replaced axes grows by
++
+[stem]
+++++
+\sigma_v^2 = \left( \frac{\lVert \delta z_{last} - \delta z_{first} \rVert}{t_{last} - t_{first}} \right)^2
+++++
++
+with the innovations and times of the first and the last fix of the run of rejections. No fix corrected the position
+during the run, so that quotient is the velocity error (plus the noise of two fixes): small when the position was off by a
+constant (a wrong start, a source that jumped), where the velocity is right and stays trusted, and the error of the
+velocity when that is what carried the position away. The propagation turns that variance into a correlation between
+position and velocity, which is what lets the next fixes correct the velocity. With a count of 1 nothing is added.
+* A fix closer in time than `minPositionFixIntervalSeconds` (default 2.5 s) to the last applied fix *of the same source*
+  (`sourceId`) is skipped (`skippedFixCount`); it is not a rejection. Sources that interleave do not skip each other. The
+  distance is absolute, so a fix delivered late (older than the last applied one of its source) is skipped only when it is
+  closer than the interval to it, and with an interval of 0 every fix is applied. The last applied time is kept for 8
+  sources; a further one takes the place of the source applied longest ago.
+
+[mermaid]
+....
+flowchart TD
+  A[Fix aligned in time, innovation and R in NED] --> B{Aiding UNALIGNED?}
+  B -- yes --> C[Stored for the alignment fit, not gated]
+  B -- no --> D{Closer than the minimum interval to the last applied fix of its source?}
+  D -- yes --> E[Skipped: skippedFixCount]
+  D -- no --> F[R times positionFixNoiseInflation]
+  F --> G[d2 = innovation S-inverse innovation]
+  G --> H{d2 <= k2?}
+  H -- yes --> I[Apply update, clear the consecutive counter]
+  H -- no --> L{Action}
+  L -- INFLATE --> N[R times d2 / k2, apply, clear the consecutive counter: inflatedFixCount]
+  L -- REJECT, or d2 is NaN --> J{Consecutive rejections reach the count?}
+  J -- yes --> K[Replace the position by the fix, P block = R, widen the velocity variance: reinitialisationCount]
+  J -- no --> M[Dropped: rejectedFixCount]
+....
+
+The counters (`rejectedFixCount`, `inflatedFixCount`, `skippedFixCount`, `reinitialisationCount`) are exposed by
+`LocalPoseProcessor` and `LocalPoseEstimator` and reset with them.
+
+==== Parameters and their effect
+
+[cols="2,1,4"]
+|===
+|Setting |Default |Effect
+
+|`positionFixGateConfidence` |0.99 |Confidence of the chi-square region. Higher accepts more fixes (0.99 rejects about 1% of consistent fixes).
+|`positionFixGateAction` |`REJECT` |What to do with a fix outside the gate: drop it or apply it scaled.
+|`positionFixReinitialisationCount` |5 |Consecutive rejections before the position is replaced by the fix; 0 disables it. Fixes applied with `INFLATE` do not count.
+|`positionFixNoiseInflation` |1.5 |Factor on stem:[R] of every fix, for errors that are correlated between fixes and not modelled.
+|`minPositionFixIntervalSeconds` |2.5 s |Fixes closer than this to the last applied one of the same source are skipped. It must be below the period of the source with margin, or the jitter skips fixes that should be applied.
+|===
+
+The last two were chosen by a sweep in simulation over a walk with a persistent non-line-of-sight bias (5 m for 9 s):
+inflation 1, 1.25, 1.5, 2, 3, 4 by interval 0, 2, 2.5, 3, 4 s; only inflation 1.5 with 2.5 or 3 s is consistent (NEES 1.64
+to 1.70 with white fixes and 2.13 to 2.15 with correlated ones, bounds 1.76 to 2.26). With 1 the filter is over-confident
+(NEES 2.6 to 2.7 and 3.3 to 8.2); with 4 the gate accepts every 20 m outlier tried. They are unvalidated orders of
+magnitude, not measured on a device.
+
+==== Figures in simulation
+
+All from `PositionFixScenariosTest` (walking scenario `WalkingWifiScenario.standard`, fixes of stem:[\sigma] = 4 m per
+axis, true attitude, known alignment, 50, 200 and 500 Hz, seeds 1 to 10, simulation only).
+
+[cols="1,1,1"]
+|===
+|Fix period |Horizontal RMS, fixes alone (m) |Horizontal RMS, fused (m)
+
+|1 s |5.812 |about 5.28
+|3 s |5.745 |about 5.0
+|5 s |6.021 |about 7.2 (worse than the fixes alone)
+|===
+
+* *Consistency.* The NEES of clean fixes is 1.05 to 1.26, below the lower 95% bound (1.76): the covariance is conservative,
+  not over-confident. With the persistent NLOS bias it is 1.64 to 1.70 (also slightly below the bound).
+* *Latency.* With an extra delay of 0, 0.5 and 1.0 s the fused RMS is 4.66, 5.0 and 5.75 m: the history of
+  `ExternalMeasurementPipeline` keeps the fused solution below the fixes alone up to 0.5 s, and at 1.0 s it is no better
+  (5.73 to 5.75 m against 5.745 m).
+* *Outlier.* A 20 m outlier is only about 2 stem:[\sigma] against the innovation covariance (the position uncertainty and
+  the inflated stem:[R] are large), so it is rejected in only 1 of 10 runs. The acceptance criterion of #59 (rejected, at
+  most 0.5 m of movement) is *not met*.
+* *Burst.* A burst of 5 outliers at 20 m is absorbed by the filter and does not re-initialise.
+* *Wrong start.* A start 30 m away is not recovered reliably with the default count of 5: the covariance grows until a
+  far fix passes the gate before the count is reached, and its huge innovation is taken as velocity, tilt and bias errors.
+  The re-initialisation that follows widens the velocity variance, which recovers the velocity but not the tilt and the
+  biases: the end error is 2 to 32 m from 30 m (3 of 10 runs above 12 m) and 7 to 189 m from 80 m (it was 214 to 262 m
+  when the velocity variance was kept). With a count of 2 it is recovered (1 to 7 m), and without re-initialisation the
+  source stays locked out in most runs. A burst of 5 outliers at 80 m re-initialises twice (out and back) and ends 1 to
+  9 m off.
+* *Heading aiding with the default gate.* The heading scenarios of #58 open the gate; run with the default settings
+  (`HeadingAidingScenariosTest`), the true attitude gives the same figures (19.1 to 19.4° rms at 30 s, 15.1 to 15.6° at
+  60 s, covered by the reported sigma), and the Kalman attitude is worse at 50 and 200 Hz (18.4 to 33.3° at 60 s against
+  19.5 to 29.0°, mean position error 6.7 to 53.9 m against 4.6 to 34.6 m): its inertial track is wrong by metres per
+  second, so correct fixes fall outside the gate.
+* *Zero updates.* Zero-velocity updates at rest and fixes are applied in the same run, and the heading is still never
+  changed by a zero update, but the fused error at the stop is worse than without fixes (0.45 to 3.1 m against 0.08 to
+  0.93 m). The scenarios of #17 (`PoseDriftScenariosTest`, `PoseScenariosTest`, `DistanceScenariosTest`,
+  `UncertaintyScenariosTest`) pass unchanged when fixes are off. A test also checks the frame chain: with a yaw
+  uncertainty added with `addAlignmentUncertainty` the statistic is smaller than without it (stem:[S] grows with the lever
+  arm).
+
+The correct behaviours that do not hold are recorded as `@Ignore`d tests: 11 in `PositionFixScenariosTest` (of 23), 1 in
+`LocalPoseProcessorPositionFixInteractionTest` and 1 in `HeadingAidingScenariosTest` (the default gate with the Kalman
+attitude).
+
+==== Limits and what remains
+
+* The gate is a chi-square test on a covariance that is already large: it protects against gross outliers only, not
+  against outliers of a few sigma, and the criterion of a 20 m outlier is not met.
+* Re-initialisation replaces the position and widens the velocity variance; the velocity estimate, the tilt and the
+  biases are kept, so a state that a far fix corrupted before the count was reached is not fully recovered.
+* The rate limit remembers only the last applied fix of each source (8 sources): a late fix is compared with that one,
+  not with every earlier applied fix.
+* The correlated-error policy (inflation and minimum interval) is tuned in simulation; the gate does not model the
+  correlation, and the fixes still move the current position and not the distance marks.
+* Not measured on a device.
+* Remaining: the range update (#60), the floor constraint (#61) and #62.
 
 [#heading]
 === Heading: consider state for zero updates, corrected by absolute position updates
@@ -586,7 +744,7 @@ No method of the filter allocates. The class is not thread-safe.
 [NOTE]
 ====
 Of the external measurements, only position fixes update the filter, and only with the heading aiding of
-`LocalPoseProcessor` (`updatePosition`, a minimal update without gating or outlier rejection, which are #59). Ranges
+`LocalPoseProcessor` (`updatePosition`, gated by the built-in updater, see <<position-fix-gate>>). Ranges
 (#60) and the floor constraint (#61) have no update yet. `LocalPoseProcessor` aligns every measurement in time, computes
 the innovation and the normalised innovation against the position block of this filter, and offers it first to the
 `ExternalMeasurementUpdater` of the caller. See xref:external-measurements.adoc[External measurements].
@@ -617,7 +775,7 @@ xref:distance-estimation.adoc[Distance and path length].
 * *Heading from position fixes converges slowly and only while moving.* With the true attitude the yaw error is about
   twice the information bound of the fixes (15.5 to 15.9° rms after 60 s of walking with fixes of 4 m every 3 s), the
   5° of issue #58 is not met, and with the Kalman attitude the reported standard deviation does not cover the error
-  (see <<large-heading>>). The position update has no gating: one wrong fix is applied as it is (#59).
+  (see <<large-heading>>). The position update of the built-in updater is gated (<<position-fix-gate>>), but the gate does not reject outliers of a few sigma.
 * *A filter fault forgets what the fixes learnt.* `reset()` restores the diagonal initial covariance, which does not
   carry the rank-one term of `addAlignmentUncertainty`; `LocalPoseProcessor` calls it again after a fault with the
   values the alignment had when it was written, so the yaw standard deviation is not over-confident, but the

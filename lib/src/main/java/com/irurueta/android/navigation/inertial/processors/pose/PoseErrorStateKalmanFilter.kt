@@ -736,25 +736,8 @@ class PoseErrorStateKalmanFilter(
         noiseCovarianceNed: Matrix,
         applyHeadingGain: Boolean
     ): DoubleArray {
-        require(size == HORIZONTAL_SIZE || size == MEASUREMENT_SIZE) { "size must be 2 or 3" }
-        require(innovationNed.size >= size) { "innovationNed must have at least $size elements" }
-        for (i in 0 until size) {
-            require(innovationNed[i].isFinite()) { "innovationNed must be finite" }
-        }
-        require(CovarianceChecks.isValid(noiseCovarianceNed, size, false)) {
-            "noiseCovarianceNed must be 3x3 with a finite, symmetric and positive " +
-                    "semi-definite leading block"
-        }
-
-        // R, symmetrised so that K R Kᵀ is symmetric up to rounding
-        for (m in 0 until size) {
-            for (n in 0 until size) {
-                noise[m * MEASUREMENT_SIZE + n] = 0.5 * (
-                        noiseCovarianceNed.getElementAt(m, n) +
-                                noiseCovarianceNed.getElementAt(n, m)
-                        )
-            }
-        }
+        requirePositionMeasurement(innovationNed, size, noiseCovarianceNed)
+        loadNoise(noiseCovarianceNed, size)
 
         invertPositionInnovationCovariance(size)
 
@@ -833,6 +816,128 @@ class PoseErrorStateKalmanFilter(
 
         symmetrise()
         return corrections
+    }
+
+    /**
+     * Computes the normalised innovation squared (NIS) of a position fix,
+     * `d² = δzᵀ S⁻¹ δz` with `S = P[b, b] + R` (`b` the first [size] position states), the
+     * statistic that [updatePosition] would use as its innovation covariance. Under the filter
+     * model it follows a chi-squared distribution with [size] degrees of freedom, so it is the
+     * quantity to compare with a gate before accepting a fix (threshold `k²`, `k` the standard
+     * deviation factor of the joint region of the chosen confidence; Groves 14.3.1 and 17.3.1).
+     *
+     * `S⁻¹` is computed with the same closed form (2×2 or 3×3) as [updatePosition]. Nothing of
+     * the filter is modified (neither `P`, nor the augmentation, nor the arrays returned by the
+     * updates); only scratch buffers that every update rebuilds before use are overwritten. Nothing
+     * is allocated, not even to report a failure.
+     *
+     * @param innovationNed innovation `δz = p_fix − p̂` in the NED frame, in m: at least [size]
+     * elements, of which the first [size] are used. Not modified.
+     * @param size number of measured components: 2 (north and east) or 3 (north, east, down).
+     * @param noiseCovarianceNed 3×3 covariance of the measurement noise in the NED frame, in m².
+     * Only its leading [size]×[size] block is read, which must be finite, symmetric and positive
+     * semi-definite. Not modified.
+     * @return the statistic, in the unit of a squared number of standard deviations, or
+     * [Double.NaN] when `S` is not positive definite.
+     * @throws IllegalArgumentException if [size] is not 2 or 3, [innovationNed] has fewer than
+     * [size] elements or one of the used ones is not finite, or [noiseCovarianceNed] is not 3×3
+     * or its leading block is not a finite, symmetric, positive semi-definite matrix.
+     */
+    fun positionInnovationStatistic(
+        innovationNed: DoubleArray,
+        size: Int,
+        noiseCovarianceNed: Matrix
+    ): Double {
+        requirePositionMeasurement(innovationNed, size, noiseCovarianceNed)
+        loadNoise(noiseCovarianceNed, size)
+
+        if (!tryInvertPositionInnovationCovariance(size)) {
+            return Double.NaN
+        }
+
+        val inverse = innovationCovarianceInverse
+        var statistic = 0.0
+        for (m in 0 until size) {
+            var sum = 0.0
+            for (n in 0 until size) {
+                sum += inverse[m * MEASUREMENT_SIZE + n] * innovationNed[n]
+            }
+            statistic += innovationNed[m] * sum
+        }
+        return statistic
+    }
+
+    /**
+     * Re-initialises the position error with an independent measurement: the filter has just
+     * replaced the position of the nominal state by a fix, so the position error is now that of
+     * the fix, `R`, and is uncorrelated with the rest of the state. Use it to recover from a
+     * position that no longer agrees with the fixes (for example after rejecting many of them),
+     * instead of applying a huge innovation (Groves 16.3.1 and 17.3.1).
+     *
+     * On the covariance `P`:
+     * - the leading [size]×[size] block of the position covariance becomes the symmetrised `R`;
+     * - the covariance between those position states and every other state, including the
+     *   remaining position state of a 2-component fix (the down position), is zeroed;
+     * - [velocityStandardDeviation]² is added to the variance of the velocity states of the
+     *   replaced axes. A position that left the gate was carried there by a velocity error the
+     *   covariance did not cover, and the fix says nothing about the velocity: the added variance
+     *   is what lets the next fixes correct it through the correlation the propagation builds
+     *   again (`P_pv ≈ P_vv t`). Adding a non-negative diagonal keeps `P` positive semi-definite;
+     * - every other element keeps its value, so tilt, heading and the biases keep their
+     *   variances and mutual correlations; `P` stays symmetric and, being block diagonal in the
+     *   replaced states, positive semi-definite if it was.
+     *
+     * Augmented states ([augmentation]): the clones and the path state are separate states that
+     * were correlated with the replaced position error. Their covariance and estimates are kept,
+     * but their cross covariance with the replaced states is cleared (`FilterAugmentation.clearCrossRows`),
+     * so the joint covariance stays consistent and a distance in progress is not invalidated.
+     * The distance estimate itself (the clone estimates) is not touched: the caller decides
+     * whether a re-initialised position still belongs to the same track.
+     *
+     * Nothing is allocated. Nothing is modified when an argument is rejected.
+     *
+     * @param noiseCovarianceNed 3×3 covariance of the fix in the NED frame, in m². Only its
+     * leading [size]×[size] block is read, which must be finite, symmetric and positive
+     * semi-definite. Not modified.
+     * @param size number of replaced components: 2 (north and east) or 3 (north, east, down).
+     * @param velocityStandardDeviation standard deviation, in m/s, of the velocity error the
+     * position error is attributed to; its square is added to the variance of the first [size]
+     * velocity states. 0 (the default) leaves the velocity covariance untouched.
+     * @throws IllegalArgumentException if [size] is not 2 or 3, [noiseCovarianceNed] is not 3×3
+     * or its leading block is not a finite, symmetric, positive semi-definite matrix, or
+     * [velocityStandardDeviation] is negative or not finite.
+     */
+    fun reinitialisePosition(
+        noiseCovarianceNed: Matrix,
+        size: Int,
+        velocityStandardDeviation: Double = 0.0
+    ) {
+        requirePositionSize(size)
+        requirePositionNoise(noiseCovarianceNed, size)
+        requireNonNegative(velocityStandardDeviation, "velocityStandardDeviation")
+
+        val first = POSITION_INDEX
+        val end = POSITION_INDEX + size
+        for (i in first until end) {
+            for (j in 0 until STATE_SIZE) {
+                p[i * STATE_SIZE + j] = 0.0
+                p[j * STATE_SIZE + i] = 0.0
+            }
+        }
+        for (m in 0 until size) {
+            for (n in 0 until size) {
+                p[(first + m) * STATE_SIZE + first + n] = 0.5 * (
+                        noiseCovarianceNed.getElementAt(m, n) +
+                                noiseCovarianceNed.getElementAt(n, m)
+                        )
+            }
+        }
+        val velocityVariance = velocityStandardDeviation * velocityStandardDeviation
+        for (m in 0 until size) {
+            p[(VELOCITY_INDEX + m) * STATE_SIZE + VELOCITY_INDEX + m] += velocityVariance
+        }
+        augmentation?.clearCrossRows(first, size)
+        symmetrise()
     }
 
     /**
@@ -1323,6 +1428,84 @@ class PoseErrorStateKalmanFilter(
      * @throws IllegalStateException if the innovation covariance is not positive definite.
      */
     private fun invertPositionInnovationCovariance(size: Int) {
+        check(tryInvertPositionInnovationCovariance(size)) {
+            "innovation covariance is not positive definite"
+        }
+    }
+
+    /**
+     * Requires a position measurement size of 2 or 3.
+     *
+     * @param size number of measured components.
+     * @throws IllegalArgumentException if [size] is not 2 or 3.
+     */
+    private fun requirePositionSize(size: Int) {
+        require(size == HORIZONTAL_SIZE || size == MEASUREMENT_SIZE) { "size must be 2 or 3" }
+    }
+
+    /**
+     * Requires a valid noise covariance for a position measurement.
+     *
+     * @param noiseCovarianceNed 3×3 noise covariance.
+     * @param size number of measured components, 2 or 3.
+     * @throws IllegalArgumentException if it is not 3×3 or its leading block is not a finite,
+     * symmetric, positive semi-definite matrix.
+     */
+    private fun requirePositionNoise(noiseCovarianceNed: Matrix, size: Int) {
+        require(CovarianceChecks.isValid(noiseCovarianceNed, size, false)) {
+            "noiseCovarianceNed must be 3x3 with a finite, symmetric and positive " +
+                    "semi-definite leading block"
+        }
+    }
+
+    /**
+     * Requires a valid position measurement: size, innovation and noise covariance.
+     *
+     * @param innovationNed innovation, at least [size] finite elements.
+     * @param size number of measured components, 2 or 3.
+     * @param noiseCovarianceNed 3×3 noise covariance.
+     * @throws IllegalArgumentException if any of them is invalid.
+     */
+    private fun requirePositionMeasurement(
+        innovationNed: DoubleArray,
+        size: Int,
+        noiseCovarianceNed: Matrix
+    ) {
+        requirePositionSize(size)
+        require(innovationNed.size >= size) { "innovationNed must have at least $size elements" }
+        for (i in 0 until size) {
+            require(innovationNed[i].isFinite()) { "innovationNed must be finite" }
+        }
+        requirePositionNoise(noiseCovarianceNed, size)
+    }
+
+    /**
+     * Copies the leading block of a noise covariance into [noise], symmetrised so that `K R Kᵀ`
+     * is symmetric up to rounding.
+     *
+     * @param noiseCovarianceNed 3×3 noise covariance, already validated.
+     * @param size number of measured components, 2 or 3.
+     */
+    private fun loadNoise(noiseCovarianceNed: Matrix, size: Int) {
+        for (m in 0 until size) {
+            for (n in 0 until size) {
+                noise[m * MEASUREMENT_SIZE + n] = 0.5 * (
+                        noiseCovarianceNed.getElementAt(m, n) +
+                                noiseCovarianceNed.getElementAt(n, m)
+                        )
+            }
+        }
+    }
+
+    /**
+     * Same as [invertPositionInnovationCovariance] but reports a covariance that is not positive
+     * definite instead of throwing, so that it allocates nothing in that case.
+     *
+     * @param size number of measured components, 2 or 3.
+     * @return `true` when [innovationCovarianceInverse] holds the inverse, `false` when `S` is
+     * not positive definite (the inverse is then not meaningful).
+     */
+    private fun tryInvertPositionInnovationCovariance(size: Int): Boolean {
         val offset = POSITION_INDEX
         val s = innovationCovariance
         for (m in 0 until size) {
@@ -1332,8 +1515,7 @@ class PoseErrorStateKalmanFilter(
             }
         }
         if (size == MEASUREMENT_SIZE) {
-            invertInnovationCovariance()
-            return
+            return tryInvertInnovationCovariance()
         }
 
         val s00 = s[0]
@@ -1342,23 +1524,36 @@ class PoseErrorStateKalmanFilter(
         val s11 = s[MEASUREMENT_SIZE + 1]
         val determinant = s00 * s11 - s01 * s10
         // a positive determinant alone would also accept a negative definite matrix
-        check(determinant.isFinite() && determinant > 0.0 && s00 > 0.0) {
-            "innovation covariance is not positive definite"
+        if (!(determinant.isFinite() && determinant > 0.0 && s00 > 0.0)) {
+            return false
         }
         val inverse = innovationCovarianceInverse
         inverse[0] = s11 / determinant
         inverse[1] = -s01 / determinant
         inverse[MEASUREMENT_SIZE] = -s10 / determinant
         inverse[MEASUREMENT_SIZE + 1] = s00 / determinant
+        return true
     }
 
     /**
      * Inverts the 3×3 matrix held in [innovationCovariance] in closed form (adjugate over
      * determinant) into [innovationCovarianceInverse].
      *
-     * @throws IllegalStateException if the determinant is not finite and positive.
+     * @throws IllegalStateException if the matrix is not positive definite.
      */
     private fun invertInnovationCovariance() {
+        check(tryInvertInnovationCovariance()) { "innovation covariance is not positive definite" }
+    }
+
+    /**
+     * Same as [invertInnovationCovariance] but reports a matrix that is not positive definite
+     * (a leading principal minor, the determinant included, that is not finite and positive)
+     * instead of throwing.
+     *
+     * @return `true` when [innovationCovarianceInverse] holds the inverse, `false` otherwise (it
+     * is then left untouched).
+     */
+    private fun tryInvertInnovationCovariance(): Boolean {
         val s00 = innovationCovariance[0]
         val s01 = innovationCovariance[1]
         val s02 = innovationCovariance[2]
@@ -1373,8 +1568,12 @@ class PoseErrorStateKalmanFilter(
         val c01 = s12 * s20 - s10 * s22
         val c02 = s10 * s21 - s11 * s20
         val determinant = s00 * c00 + s01 * c01 + s02 * c02
-        check(determinant.isFinite() && determinant > 0.0) {
-            "innovation covariance is not positive definite"
+        // Sylvester's criterion: a positive determinant alone would also accept a matrix with two
+        // negative eigenvalues, so the leading minors of order 1 and 2 must be positive too
+        if (!(determinant.isFinite() && determinant > 0.0 && s00 > 0.0 &&
+                    s00 * s11 - s01 * s10 > 0.0)
+        ) {
+            return false
         }
 
         val inverse = innovationCovarianceInverse
@@ -1387,6 +1586,7 @@ class PoseErrorStateKalmanFilter(
         inverse[6] = c02 / determinant
         inverse[7] = (s01 * s20 - s00 * s21) / determinant
         inverse[8] = (s00 * s11 - s01 * s10) / determinant
+        return true
     }
 
     /**

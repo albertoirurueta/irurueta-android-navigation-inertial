@@ -339,6 +339,25 @@ internal class FilterAugmentation {
     }
 
     /**
+     * Clears the cross covariance `C` between some of the 15 error states and every augmented
+     * state. It keeps the joint covariance consistent when the filter replaces those states by an
+     * independent estimate (see `PoseErrorStateKalmanFilter.reinitialisePosition`): the new
+     * values are uncorrelated with the clones and with the path state, which keep their own
+     * covariance `Σ` and estimates.
+     *
+     * @param firstRow index of the first error state whose cross covariance is cleared.
+     * @param count number of consecutive error states to clear.
+     */
+    fun clearCrossRows(firstRow: Int, count: Int) {
+        val m = columnCount
+        for (i in firstRow until firstRow + count) {
+            for (c in 0 until m) {
+                cross[i * m + c] = 0.0
+            }
+        }
+    }
+
+    /**
      * Marks the augmented covariance as lost and clears every slot. To be called when the
      * covariance `P` of the filter is rebuilt (reset), since the cross covariances cannot be
      * recovered. [valid] stays `false` until a slot is cloned again.

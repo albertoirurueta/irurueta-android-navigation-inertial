@@ -748,6 +748,41 @@ class LocalPoseEstimator(
         get() = synchronized(lock) { poseProcessor.externalProcessedCount }
 
     /**
+     * Number of position fixes, since the last reset, dropped by the gate
+     * ([PositionFixGateAction.REJECT]). The gate applies only to fixes handled by the built-in
+     * updater, not to a caller-supplied updater.
+     */
+    val rejectedFixCount: Int
+        get() = synchronized(lock) { poseProcessor.rejectedFixCount }
+
+    /**
+     * Number of position fixes, since the last reset, that failed the gate and were applied with
+     * an inflated noise ([PositionFixGateAction.INFLATE]). Only fixes handled by the built-in
+     * updater are gated, not those of a caller-supplied updater.
+     */
+    val inflatedFixCount: Int
+        get() = synchronized(lock) { poseProcessor.inflatedFixCount }
+
+    /**
+     * Number of position fixes, since the last reset, skipped because their timestamp is closer
+     * than [PoseFilterSettings.minPositionFixIntervalSeconds] to that of the last applied fix of
+     * the same source.
+     * Only fixes handled by the built-in updater are counted, not those of a caller-supplied
+     * updater.
+     */
+    val skippedFixCount: Int
+        get() = synchronized(lock) { poseProcessor.skippedFixCount }
+
+    /**
+     * Number of times, since the last reset, the position was replaced by a fix after
+     * [PoseFilterSettings.positionFixReinitialisationCount] consecutive rejections of the gate.
+     * Only fixes handled by the built-in updater are gated, not those of a caller-supplied
+     * updater.
+     */
+    val reinitialisationCount: Int
+        get() = synchronized(lock) { poseProcessor.reinitialisationCount }
+
+    /**
      * Listener notified of every processed external measurement, accepted or rejected. It is
      * called on the sensor thread, with a reused result, while samples are being processed.
      */

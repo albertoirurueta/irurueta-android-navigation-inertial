@@ -33,7 +33,7 @@ jobs:
     steps:
       - name: Check out code
         uses: actions/checkout@v7
-      - name: Set up JDK 17
+      - name: Set up JDK 21
         uses: actions/setup-java@v6
         with:
           distribution: temurin
@@ -43,6 +43,10 @@ jobs:
         with:
           languages: java-kotlin
           build-mode: autobuild
+          # The autobuild resolves every Gradle plugin and dependency again in each run; a
+          # repository that answers "not found" for a moment fails the whole analysis. Restoring
+          # the dependencies of the last successful run keeps the build off the network.
+          dependency-caching: true
       - name: Perform CodeQL analysis
         uses: github/codeql-action/analyze@v4
 

@@ -77,6 +77,30 @@ import kotlin.math.sqrt
  * than a millimetre, and with a fused attitude it increased the error after a move (4 to 5 cm
  * instead of 0.5 to 4 cm, measured before the heading became a consider state).
  *
+ * **Position fix gating.** Position fixes in a map frame (issue #59) are compared with the state
+ * before they are applied. The noise covariance `R` of a fix is first multiplied by
+ * [positionFixNoiseInflation] (every fix, to account for errors that are correlated between fixes
+ * and not modelled), and fixes closer in time than [minPositionFixIntervalSeconds] to the last
+ * applied one of the same source are skipped for the same reason. The innovation `ν = z − H x̂` has covariance
+ * `S = H P Hᵀ + R` and its normalised squared distance `d² = νᵀ S⁻¹ ν` is compared with the
+ * chi-square quantile of [positionFixGateConfidence] for the dimension of the fix
+ * (`ConfidenceFactor.joint`). A fix that fails the gate is dropped
+ * ([PositionFixGateAction.REJECT]) or applied with `R` multiplied by `d² / k²`
+ * ([PositionFixGateAction.INFLATE]). After [positionFixReinitialisationCount] consecutive dropped
+ * fixes the position is reinitialised from the fix and the variance of the velocity grows by the
+ * mean velocity error that explains the position error (0 disables it). Only fixes applied by the built-in
+ * updater of `LocalPoseProcessor` are gated.
+ *
+ * References: Groves, *Principles of GNSS, Inertial, and Multisensor Integrated Navigation
+ * Systems*, 2nd ed., section 3.4.3 (correlated measurement errors), 14.3.1 (measurement update
+ * of the error-state Kalman filter), 16.3.1 (loosely coupled position aiding) and 17.3.1
+ * (innovation filtering and covariance scaling).
+ *
+ * [positionFixNoiseInflation] and [minPositionFixIntervalSeconds] were chosen by a sweep over
+ * simulated walks with a persistent non-line-of-sight bias (`PositionFixScenariosTest`, see their
+ * documentation); a looser gate or a smaller inflation makes the filter over-confident when the
+ * errors of the fixes are correlated, and a larger one makes it ignore the fixes.
+ *
  * **Defaults.** The default values are orders of magnitude for a consumer-grade phone IMU, chosen
  * to overbound rather than to match a specific device. None of them has been validated on a
  * device; they are a starting point for tuning. Prefer measured noise through
@@ -146,10 +170,36 @@ import kotlin.math.sqrt
  * 13 mm) and reduced the error after the move from 1.1–3.3 cm to 0.7–1.4 cm with a Kalman attitude; it
  * has not been tried on a device. A rest that is detected by mistake while the device moves
  * slowly pulls the position back to where that rest began.
+ * @property positionFixGateConfidence confidence level of the chi-square gate applied to position
+ * fixes, unitless, strictly between 0 and 1. Higher values accept more fixes. Unvalidated order of
+ * magnitude: 0.99 rejects about 1% of consistent fixes. Default
+ * [DEFAULT_POSITION_FIX_GATE_CONFIDENCE].
+ * @property positionFixGateAction what to do with a fix that fails the gate. Default
+ * [DEFAULT_POSITION_FIX_GATE_ACTION] (drop it, the safest choice against outliers).
+ * @property positionFixReinitialisationCount number of consecutive fixes dropped by the gate
+ * after which the position is reinitialised from the fix that reaches the count; 0 disables it.
+ * A fix applied with an inflated noise ([PositionFixGateAction.INFLATE]) is not a dropped fix: it
+ * ends the run, so with that action only fixes whose statistic cannot be computed count.
+ * Unvalidated order of magnitude. Default [DEFAULT_POSITION_FIX_REINITIALISATION_COUNT].
+ * @property positionFixNoiseInflation factor, unitless and at least 1, that multiplies the noise
+ * covariance of every position fix before the gate (so its standard deviation grows by the square
+ * root of it); 1 applies the covariance reported by the source. Larger values weigh the fixes
+ * less and keep the filter consistent when their errors are correlated between fixes, at the cost
+ * of a looser gate (a larger innovation covariance) and slower convergence. Simulation only, see
+ * [DEFAULT_POSITION_FIX_NOISE_INFLATION]. Default [DEFAULT_POSITION_FIX_NOISE_INFLATION].
+ * @property minPositionFixIntervalSeconds minimum time between the measurement timestamps of two
+ * applied position fixes of the same source, in seconds, not negative; a fix closer than that
+ * (before or after) to the last applied one of its source is skipped (it is not an error), and 0
+ * applies every fix. Fixes of different sources do not limit each other. It must be below the
+ * nominal period of the source with some margin, or the timing jitter of the source skips fixes
+ * that should have been applied. Simulation only, see [DEFAULT_MIN_POSITION_FIX_INTERVAL_SECONDS].
+ * Default [DEFAULT_MIN_POSITION_FIX_INTERVAL_SECONDS].
  * @throws IllegalArgumentException if any PSD or initial standard deviation is negative or not
  * finite, if any measurement noise standard deviation is not strictly positive or not finite, if
  * [minZeroVelocityNoiseStandardDeviation] is greater than
- * [maxZeroVelocityNoiseStandardDeviation].
+ * [maxZeroVelocityNoiseStandardDeviation], if [positionFixGateConfidence] is not strictly between
+ * 0 and 1, if [positionFixReinitialisationCount] is negative, if [positionFixNoiseInflation] is
+ * less than 1 or not finite, or if [minPositionFixIntervalSeconds] is negative or not finite.
  * @see PoseErrorStateKalmanFilter
  * @see LocalPoseProcessor
  * @see "Pose error-state Kalman filter" page (pose-error-state-filter.adoc, section "Parameters and
@@ -176,7 +226,12 @@ data class PoseFilterSettings(
     val zeroPositionDisplacementNoiseStandardDeviation: Double =
         DEFAULT_ZERO_POSITION_DISPLACEMENT_NOISE_STANDARD_DEVIATION,
     val zeroPositionDisplacementUpdateEnabled: Boolean = false,
-    val zeroUpdateReferenceInterval: Double = DEFAULT_ZERO_UPDATE_REFERENCE_INTERVAL
+    val zeroUpdateReferenceInterval: Double = DEFAULT_ZERO_UPDATE_REFERENCE_INTERVAL,
+    val positionFixGateConfidence: Double = DEFAULT_POSITION_FIX_GATE_CONFIDENCE,
+    val positionFixGateAction: PositionFixGateAction = DEFAULT_POSITION_FIX_GATE_ACTION,
+    val positionFixReinitialisationCount: Int = DEFAULT_POSITION_FIX_REINITIALISATION_COUNT,
+    val positionFixNoiseInflation: Double = DEFAULT_POSITION_FIX_NOISE_INFLATION,
+    val minPositionFixIntervalSeconds: Double = DEFAULT_MIN_POSITION_FIX_INTERVAL_SECONDS
 ) {
     init {
         requireNonNegative(gyroscopeNoisePsd, "gyroscopeNoisePsd")
@@ -207,6 +262,18 @@ data class PoseFilterSettings(
             "zeroPositionDisplacementNoiseStandardDeviation"
         )
         requirePositive(zeroUpdateReferenceInterval, "zeroUpdateReferenceInterval")
+        require(positionFixGateConfidence > 0.0 && positionFixGateConfidence < 1.0) {
+            "positionFixGateConfidence must be in (0, 1), but was $positionFixGateConfidence"
+        }
+        require(positionFixReinitialisationCount >= 0) {
+            "positionFixReinitialisationCount must not be negative, but was " +
+                    "$positionFixReinitialisationCount"
+        }
+        require(positionFixNoiseInflation.isFinite() && positionFixNoiseInflation >= 1.0) {
+            "positionFixNoiseInflation must be finite and at least 1, but was " +
+                    "$positionFixNoiseInflation"
+        }
+        requireNonNegative(minPositionFixIntervalSeconds, "minPositionFixIntervalSeconds")
         require(minZeroVelocityNoiseStandardDeviation <= maxZeroVelocityNoiseStandardDeviation) {
             "minZeroVelocityNoiseStandardDeviation ($minZeroVelocityNoiseStandardDeviation) " +
                     "must not be greater than maxZeroVelocityNoiseStandardDeviation " +
@@ -359,6 +426,61 @@ data class PoseFilterSettings(
          * 5 ms (200 Hz), the rate the other defaults were chosen at.
          */
         const val DEFAULT_ZERO_UPDATE_REFERENCE_INTERVAL = 0.005
+
+        /**
+         * Default confidence of the position fix gate: 0.99, an unvalidated order of magnitude.
+         */
+        const val DEFAULT_POSITION_FIX_GATE_CONFIDENCE = 0.99
+
+        /**
+         * Default action for a position fix that fails the gate: reject it.
+         */
+        val DEFAULT_POSITION_FIX_GATE_ACTION = PositionFixGateAction.REJECT
+
+        /**
+         * Default number of consecutive gate failures that triggers a reinitialisation of the
+         * position: 5, an unvalidated order of magnitude (0 disables it).
+         */
+        const val DEFAULT_POSITION_FIX_REINITIALISATION_COUNT = 5
+
+        /**
+         * Default value of [positionFixNoiseInflation]: 1.5 (the standard deviation of every
+         * position fix is multiplied by about 1.22).
+         *
+         * Chosen in simulation (`PositionFixScenariosTest`, sweep, December 2026): walking scenario
+         * with true attitude and known alignment, fixes of 4 m per axis with a persistent
+         * non-line-of-sight bias of 5 m (4 m east, 3 m north plus a correlated part of 1 m
+         * and 3 s) for 9 s, seeds 1 to 10 at 50 and 200 Hz, in two cases: fixes every 3 s with
+         * white error and fixes every 1 s with an error correlated over 3 s. The grid was
+         * inflation 1, 1.25, 1.5, 2, 3, 4 by interval 0, 2, 2.5, 3, 4 s. A cell is consistent
+         * when the mean NEES (2 degrees of freedom, every 2.3 s) of every case is not above the
+         * upper 95 % bound and not below 0.9 of the lower one; among those the lowest mean RMS is
+         * kept. Only inflation 1.5 with an interval of 2.5 or 3 s is consistent (NEES 1.64 to 1.70
+         * with white fixes, 2.13 to 2.15 with correlated ones, bounds 1.76 to 2.26; mean RMS 5.94
+         * m). With inflation 1 the NEES is 2.6 to 2.7 (white) and 3.3 to 8.2 (correlated), over
+         * confident; with 2 or more it falls to 1.0 to 1.6 and below, conservative, and the RMS keeps
+         * falling only because the heading and the velocity learn less from noisy fixes (not
+         * because the position is better known), which is not a reason to adopt it: with 4 the
+         * gate accepts every 20 m outlier tried. The effect on clean fixes is that the NEES is
+         * 1.1 to 1.2 (conservative) and the fused RMS 5.0 m against 5.7 m of the fixes alone
+         * every 3 s. Not measured on a device.
+         */
+        const val DEFAULT_POSITION_FIX_NOISE_INFLATION = 1.5
+
+        /**
+         * Default value of [minPositionFixIntervalSeconds], in seconds: 2.5.
+         *
+         * Chosen with [DEFAULT_POSITION_FIX_NOISE_INFLATION] in the same sweep. Fixes whose error
+         * is correlated over 3 s and arrive every 1 s are applied every third one, which with
+         * the inflation of 1.5 brings their NEES from 5.6 (not skipping) to 2.1 (inside the 95 %
+         * bounds); 2.5 and 3 s give identical results, and 2.5 leaves 0.5 s of margin for a
+         * source of one fix every 3 s, which an interval of 3 s would skip at random when its
+         * timestamps jitter. An interval above the period of the source throws fixes away
+         * (4 s over fixes every 3 s halves them and the RMS grows from 5.9 to 7.2 m); it is
+         * only meaningful for sources that deliver faster than their errors decorrelate. Not
+         * measured on a device.
+         */
+        const val DEFAULT_MIN_POSITION_FIX_INTERVAL_SECONDS = 2.5
 
         /**
          * Number of axes of a sensor triad.
@@ -554,4 +676,21 @@ data class PoseFilterSettings(
             }
         }
     }
+}
+
+/**
+ * Action taken on a position fix that fails the chi-square gate of [PoseFilterSettings].
+ */
+enum class PositionFixGateAction {
+    /**
+     * The fix is dropped and the filter state is not modified.
+     */
+    REJECT,
+
+    /**
+     * The fix is applied with its noise covariance `R` multiplied by `d² / k²`, where `d²` is the
+     * normalised innovation squared of the fix and `k²` the squared gate threshold, so the update
+     * is applied at the edge of the gate (covariance scaling, Groves 17.3.1).
+     */
+    INFLATE
 }

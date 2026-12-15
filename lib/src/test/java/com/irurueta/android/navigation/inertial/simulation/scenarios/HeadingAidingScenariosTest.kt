@@ -128,6 +128,13 @@ import kotlin.math.sqrt
  *   2.5e-4 rad (0.014°) during the stop: not exactly zero, the second-order twist of tilt
  *   corrections that do not commute. After the timeout the state is `LOST`, the sigma only grows
  *   (0.12 to 0.21°/s) and the next fix returns to `ALIGNED`.
+ * - **Default gate of the position fixes (#59).** Every scenario above opens the gate of #59
+ *   (confidence 0.999999999, no noise inflation, rate limit or re-initialisation), because its
+ *   defaults were chosen for another scenario. The convergence is also run with the default
+ *   [PoseFilterSettings]: with the true attitude nothing changes (19.1 to 19.4° rms at 30 s,
+ *   15.1 to 15.6° at 60 s, covered, mean position error 3.3 to 3.5 m); with the Kalman attitude it
+ *   is worse at 50 and 200 Hz (18.4 to 33.3° at 60 s against 19.5 to 29.0°, mean position error
+ *   6.7 to 53.9 m against 4.6 to 34.6 m), an `@Ignore`d test.
  * - **Complementary attitude and geo-reference (Task 9.6).** With the complementary attitude the
  *   yaw does not converge (known limit). With a geo-referenced map the NED frame is valid once
  *   aligned and its heading error is minus the map yaw error.
@@ -235,6 +242,46 @@ class HeadingAidingScenariosTest {
             assertNone(convergence(source, noise = FixNoise.FIXTURE).notAligned)
         }
         assertNone(convergence(Source.TRUE, idealSensors = true, noise = FixNoise.FIXTURE).notAligned)
+    }
+
+    /**
+     * The same runs with the default gate of the position fixes of #59 (99 % gate, noise
+     * inflation, rate limit per source and re-initialisation), which every other scenario of this
+     * class opens: the default configuration of a processor with heading aiding. With the true
+     * attitude what holds with the open gate holds too (19.1 to 19.4 degrees rms at 30 s and 15.1 to
+     * 15.6 at 60 s, against 19.4 to 19.8 and 15.5 to 15.9).
+     */
+    @Test
+    fun convergence_defaultGateOfTheFixes_trueAttitude_alignsBefore30sAndIsConsistentWithTheReportedSigma() {
+        val verdict = convergence(Source.TRUE, defaultGate = true)
+
+        assertNone(verdict.notAligned)
+        assertNone(verdict.inconsistent)
+        assertNone(verdict.rmsAboveBound)
+        assertNone(verdict.notImproving)
+    }
+
+    @Test
+    fun convergence_defaultGateOfTheFixes_kalmanAttitude_alignsBefore30s() {
+        assertNone(convergence(Source.KALMAN, defaultGate = true).notAligned)
+    }
+
+    @Ignore(
+        "Known limit (#59 on top of #58): with the Kalman attitude and the default gate of the " +
+                "fixes the yaw error is 27.0 to 36.9 degrees rms at 30 s and 18.4 to 33.3 at 60 s " +
+                "(27.5 to 36.0 and 19.5 to 29.0 with the gate open), above 3 times the information " +
+                "bound at 50 and 200 Hz and not covered by the reported sigma (0.5 to 0.8 of the " +
+                "seeds within 2 sigma at 60 s), and the mean position error at 60 s is 6.7 to " +
+                "53.9 m (4.6 to 34.6 m with the gate open). The inertial track of this source is " +
+                "wrong by metres per second (the attitude filter takes the accelerations of the " +
+                "walk as tilt), so correct fixes fall outside the gate and are dropped."
+    )
+    @Test
+    fun convergence_defaultGateOfTheFixes_kalmanAttitude_yawErrorIsBelowThreeTimesTheInformationBoundAndConsistent() {
+        val verdict = convergence(Source.KALMAN, defaultGate = true)
+
+        assertNone(verdict.rmsAboveBound)
+        assertNone(verdict.inconsistent)
     }
 
     @Test
@@ -624,7 +671,8 @@ class HeadingAidingScenariosTest {
     private fun convergence(
         source: Source,
         idealSensors: Boolean = false,
-        noise: FixNoise = FixNoise.INDEPENDENT
+        noise: FixNoise = FixNoise.INDEPENDENT,
+        defaultGate: Boolean = false
     ): Verdict {
         println(HEADER)
         val bound30 = bound(CHECKPOINT_SECONDS)
@@ -633,14 +681,18 @@ class HeadingAidingScenariosTest {
             ("HEADING|bound|information bound of the yaw (1 sigma): 30 s=%.4f rad (%.2f deg)|" +
                     "60 s=%.4f rad (%.2f deg)").format(bound30, deg(bound30), bound60, deg(bound60))
         )
-        val sensors = (if (idealSensors) "ideal sensors" else "TYPICAL_PHONE") + "|" + noise.label
+        val sensors = (if (idealSensors) "ideal sensors" else "TYPICAL_PHONE") + "|" + noise.label +
+                if (defaultGate) "|default gate of the fixes" else ""
         val verdict = Verdict()
         var withinFive = 0
         var total = 0
         for (yaw in if (idealSensors) doubleArrayOf(IDEAL_START_YAW_DEG) else START_YAWS_DEG) {
             for (rate in ScenarioSupport.RATES_HZ) {
                 val runs =
-                    results(rate, Config(source, yaw, idealSensors = idealSensors, fixNoise = noise))
+                    results(
+                        rate,
+                        Config(source, yaw, idealSensors = idealSensors, fixNoise = noise, defaultGate = defaultGate)
+                    )
                 val label = "${source.label}, $sensors, start yaw $yaw, $rate Hz"
                 println(
                     line("convergence", "%s|%s|start yaw=%.0f deg".format(sensors, source.label, yaw), rate, runs)
@@ -822,6 +874,13 @@ class HeadingAidingScenariosTest {
         )
         LOSS_CASES.forEach { configs.add(it.config) }
 
+        // the convergence runs also with the default gate of the position fixes
+        for (source in IDEAL_SOURCES) {
+            for (yaw in START_YAWS_DEG) {
+                configs.add(Config(source, yaw, defaultGate = true))
+            }
+        }
+
         for (source in IDEAL_SOURCES) {
             configs.add(Config(source, IDEAL_START_YAW_DEG, idealSensors = true))
         }
@@ -943,7 +1002,19 @@ class HeadingAidingScenariosTest {
                 vn * cos(yaw0) - ve * sin(yaw0), vn * sin(yaw0) + ve * cos(yaw0),
                 streams.startVelocityNed[2]
             ),
-            filterSettings = PoseFilterSettings(),
+            // the scenarios characterise the heading aiding without the gate of #59 (practically open, no re-initialisation,
+            // no inflation and no rate limit: the defaults of #59 are chosen for another scenario), except the ones that
+            // measure it with the default settings
+            filterSettings = if (config.defaultGate) {
+                PoseFilterSettings()
+            } else {
+                PoseFilterSettings(
+                    positionFixGateConfidence = 0.999999999,
+                    positionFixReinitialisationCount = 0,
+                    positionFixNoiseInflation = 1.0,
+                    minPositionFixIntervalSeconds = 0.0
+                )
+            },
             externalSettings = ExternalMeasurementSettings(),
             headingAidingSettings = if (config.aided) {
                 HeadingAidingSettings(
@@ -1201,6 +1272,8 @@ class HeadingAidingScenariosTest {
      * @property idealSensors `true` for inertial sensors without errors ([ImuErrorModel.NONE])
      * instead of [ImuErrorModel.TYPICAL_PHONE].
      * @property fixNoise seeds of the error of the fixes.
+     * @property defaultGate `true` to gate the position fixes with the default
+     * [PoseFilterSettings] (#59) instead of the practically open gate of the other runs.
      */
     private data class Config(
         val source: Source,
@@ -1211,7 +1284,8 @@ class HeadingAidingScenariosTest {
         val fixes: FixPolicy = FixPolicy.ALL,
         val timeoutSeconds: Double = HeadingAidingSettings.DEFAULT_AIDING_TIMEOUT_SECONDS,
         val idealSensors: Boolean = false,
-        val fixNoise: FixNoise = FixNoise.INDEPENDENT
+        val fixNoise: FixNoise = FixNoise.INDEPENDENT,
+        val defaultGate: Boolean = false
     )
 
     /**

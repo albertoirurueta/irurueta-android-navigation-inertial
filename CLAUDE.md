@@ -181,7 +181,7 @@ before changing an area.
     `LocalPoseEstimator.maxTiltCorrectionPauseSeconds` (about 1 cm, inside of the margin). The default `minimumSpeed` is 0.01 m/s. Not measured on a device (the sample app has a Measure region for it).
   - external measurements (#57, `processors.external`, optional `ExternalMeasurementSettings`): position fixes and ranges
     in a map frame (`MapFrame`, `MapAlignment`, `MapGeoReference`) are queued from any thread and compared with the state
-    at their own timestamp. Alone they do not correct the filter; the complete updates are #59 (position, gating), #60
+    at their own timestamp. Alone they do not correct the filter; the complete updates are #59 (position, gating, below), #60
     (range) and #61 (floor).
   - map alignment and heading from position fixes (#58, optional `HeadingAidingSettings`, off by default, states
     `UNALIGNED` / `ALIGNED` / `LOST`): a closed-form rigid fit (`MapYawInitializer`) writes `MapAlignment` once, then a
@@ -195,13 +195,29 @@ before changing an area.
     fixes for heading, unexplained; the coarse initialisation fails its decision rule (below 45 degrees at alignment in
     0.925 of the runs, 0.95 required) and a test-only bank of 12 yaw hypotheses is worse or no better (no production
     bank); `estimateHeadingDrift` does not help (default `false`); the heading correction moves up to 2.45e-4 rad in a
-    stop (second-order twist of tilt corrections); no gating of the fixes; the fixes move the current position and not
+    stop (second-order twist of tilt corrections); the gate is described in #59 below; the fixes move the current position and not
     the distance marks, so a distance in progress takes their error (8.7 cm in 44.7 m with 0.5 m fixes and ideal
     sensors; sharing the alignment uncertainty with the clones to first order was tried and is worse). With a geo-referenced map `getNedFrame` /
     `getEcefFrame` work without magnetometer once aligned (`MapGeoReference.trueNorthYawRad` is `+northAngleRad`; a map
     x axis off true north is covered by one unit test only). Fix seeds of consecutive fixture seeds are
     correlated: use `HeadingAidingFixture.INDEPENDENT_FIX_SEEDS`. Not measured on a device.
-
+  - robust absolute position updates (#59, `PoseFilterSettings`, applies to the built-in updater only): each fix is skipped
+    if closer (before or after) than `minPositionFixIntervalSeconds` (2.5 s) to the last applied one of its `sourceId`, has `R` multiplied by
+    `positionFixNoiseInflation` (1.5), and is gated with `d² = δzᵀ (P + R)⁻¹ δz` against `ConfidenceFactor.joint(0.99, n)²`
+    (`REJECT` default or `INFLATE`, Groves 17.3.1); `positionFixReinitialisationCount` (5) consecutive rejections (fixes applied with
+    `INFLATE` do not count) replace the position by the fix and widen the velocity variance by the growth of the innovation
+    during the run (`reinitialisePosition`; velocity estimate, tilt and biases kept). Counters on processor and estimator.
+    A fix applied by the caller's updater, or while `UNALIGNED`, is not gated. In simulation (`WalkingWifiScenario.standard`,
+    fixes of 4 m) the horizontal RMS of the fixes alone against the fused is 5.812 vs about 5.28 m every 1 s, 5.745 vs about
+    5.0 every 3 s and 6.021 vs about 7.2 every 5 s (worse); NEES 1.05 to 1.26, below the 95% bounds (conservative); latency
+    0 / 0.5 / 1.0 s gives fused RMS 4.66 / 5.0 / 5.75 m. Known limits (13 `@Ignore`d tests, 11 in `PositionFixScenariosTest`,
+    1 in the interaction test and 1 in `HeadingAidingScenariosTest`): a 20 m outlier is only about 2 sigma against the innovation covariance and is rejected in
+    1 of 10 runs (the issue's criterion is not met); a burst of 5 outliers at 20 m does not re-initialise; a start 30 m away
+    is not recovered reliably with count 5 (count 2 works; a far fix passes the widened gate first and corrupts velocity, tilt
+    and biases: 2 to 32 m at the end from 30 m, 7 to 189 m from 80 m); the #58 heading scenarios run with the gate open, and
+    with the default gate the true attitude keeps its figures but the Kalman one is worse (18.4 to 33.3 degrees at 60 s); the fused error at the stop of a walk is worse than without
+    fixes (0.45 to 3.1 m against 0.08 to 0.93 m). Defaults chosen by a sweep over a persistent non-line-of-sight bias;
+    unvalidated, not measured on a device. #60 (range) and #61 (floor) remain.
   The filter is to be replaced by the upstream one (#35). The device figures of #17 are still
   to be measured (slot in `docs/modules/ROOT/pages/stationarity-zero-updates.adoc`).
 - **Calibration.** Calibrators were fixed (#18): atomic `start()`, `calibrate()` valid when ready, the solve runs on
