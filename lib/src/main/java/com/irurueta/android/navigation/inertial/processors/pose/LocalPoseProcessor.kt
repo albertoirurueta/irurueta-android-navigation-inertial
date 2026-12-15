@@ -74,6 +74,7 @@ import kotlin.math.atan2
 import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlin.math.max
 import kotlin.math.sqrt
 
 /**
@@ -316,7 +317,10 @@ import kotlin.math.sqrt
  * ([ignoredRangeCount]). Per-range gate: `d² = δz² / S ≤ ConfidenceFactor.joint(rangeGateConfidence, 1)²`,
  * otherwise dropped ([rejectedRangeCount]) or applied with `R` multiplied by `d² / k²`
  * ([inflatedRangeCount]) depending on [PoseFilterSettings.rangeGateAction]; ranges are not
- * rate-limited and do not re-initialise the position. A range applied counts for the timeout of the
+ * rate-limited. When ranges of several access points are dropped the covariance is made large
+ * again ([PoseFilterSettings.rangeReinitialisationCount], [rangeReinitialisationCount]), and while
+ * ranges are used and the device moves the propagation adds
+ * [PoseFilterSettings.rangeAccelerationNoisePsd] for the error of the attitude source. A range applied counts for the timeout of the
  * aiding, like a fix. A range applied by [externalMeasurementUpdater] is not gated.
  *
  * Mixed use: with [RangeUpdateMode.RANGES] the built-in updater ignores the position fixes for the
@@ -703,6 +707,14 @@ class LocalPoseProcessor(
      * located point, or without a usable (finite and positive) variance or innovation.
      */
     var ignoredRangeCount = 0
+        private set
+
+    /**
+     * Number of times, since the last [reset], that the covariance was made large again because
+     * the gate dropped ranges of several access points, see
+     * [PoseFilterSettings.rangeReinitialisationCount].
+     */
+    var rangeReinitialisationCount = 0
         private set
 
     /**
@@ -1285,6 +1297,33 @@ class LocalPoseProcessor(
      * [consecutiveGateFailures] is not zero. The down component is zero for a 2D fix.
      */
     private val firstGateFailureInnovation = DoubleArray(COMPONENTS)
+
+    /**
+     * Score of the current run of ranges dropped by the gate: 1 is added by each dropped range and
+     * [ACCEPTED_RANGE_SCORE] subtracted by each applied one, never below zero. A run starts when a
+     * range is dropped with a score of zero.
+     */
+    private var rangeRejectionScore = 0.0
+
+    /**
+     * Number of ranges dropped in the current run.
+     */
+    private var rejectedRunCount = 0
+
+    /**
+     * Sum of the squared innovations of the ranges dropped in the current run, in m².
+     */
+    private var rejectedRunSumSquares = 0.0
+
+    /**
+     * Access point of the first range dropped in the current run.
+     */
+    private var rejectedRunSourceId = 0
+
+    /**
+     * Whether the current run has dropped ranges of more than one access point.
+     */
+    private var rejectedRunHasSeveralSources = false
 
     /**
      * Identifiers of the sources whose last applied fix is remembered for the rate limit: the
@@ -2509,6 +2548,7 @@ class LocalPoseProcessor(
             .coerceIn(1.0, MAX_PROPAGATION_STEPS.toDouble()).toInt()
         val step = dt / steps
         val augmentation = distanceAugmentation
+        filter.additionalAccelerationNoisePsd = additionalAccelerationNoisePsd()
         repeat(steps) {
             if (augmentation != null) {
                 if (pathStepActive) {
@@ -2997,6 +3037,7 @@ class LocalPoseProcessor(
         filter.reset()
         filterFaultCount++
         consecutiveGateFailures = 0
+        rangeRejectionScore = 0.0
         val aiding = headingAiding
         if (aiding != null && headingAidingState != HeadingAidingState.UNALIGNED) {
             addAlignmentUncertainty(aiding, filter)
@@ -3012,6 +3053,8 @@ class LocalPoseProcessor(
         rejectedRangeCount = 0
         inflatedRangeCount = 0
         ignoredRangeCount = 0
+        rangeReinitialisationCount = 0
+        rangeRejectionScore = 0.0
         skippedFixCount = 0
         reinitialisationCount = 0
         consecutiveGateFailures = 0
@@ -3136,6 +3179,12 @@ class LocalPoseProcessor(
             if (!(nis <= aiding.gateThresholdRange)) {
                 if (settings.rangeGateAction != PositionFixGateAction.INFLATE || nis.isNaN()) {
                     rejectedRangeCount++
+                    recordRejectedRange(
+                        filter,
+                        range.sourceId,
+                        delta - filter.rangeOffsetOf(range.sourceId),
+                        settings.rangeReinitialisationCount
+                    )
                     return false
                 }
                 variance *= nis / aiding.gateThresholdRange
@@ -3152,6 +3201,7 @@ class LocalPoseProcessor(
             if (inflated) {
                 inflatedRangeCount++
             }
+            rangeRejectionScore = max(0.0, rangeRejectionScore - ACCEPTED_RANGE_SCORE)
             feedBack(errors)
             if (positionHeld) {
                 val position = PoseErrorStateKalmanFilter.POSITION_INDEX
@@ -3171,6 +3221,70 @@ class LocalPoseProcessor(
 
         acceptFix(range.timestampNs)
         return true
+    }
+
+    /**
+     * Records a range dropped by the gate and, when the run of dropped ranges shows that it is the
+     * state that is wrong, makes the covariance large again so that the next ranges correct it
+     * ([PoseErrorStateKalmanFilter.reinitialiseHorizontalCovariance]).
+     *
+     * The run must reach a score of [limit] ([rangeRejectionScore]) with ranges of at least two
+     * access points: a single obstructed or badly located access point never triggers it. The
+     * standard deviation of the position is the root mean square of the dropped innovations; those
+     * of the velocity and the tilt are [REINITIALISED_VELOCITY_STANDARD_DEVIATION] and
+     * [REINITIALISED_TILT_STANDARD_DEVIATION]. The nominal state does not change.
+     *
+     * @param filter filter to re-initialise.
+     * @param sourceId access point of the range.
+     * @param innovation innovation of the range without the estimated offset, in m.
+     * @param limit [PoseFilterSettings.rangeReinitialisationCount]; 0 disables it.
+     */
+    private fun recordRejectedRange(
+        filter: PoseErrorStateKalmanFilter,
+        sourceId: Int,
+        innovation: Double,
+        limit: Int
+    ) {
+        if (rangeRejectionScore <= 0.0) {
+            rejectedRunCount = 0
+            rejectedRunSumSquares = 0.0
+            rejectedRunSourceId = sourceId
+            rejectedRunHasSeveralSources = false
+        }
+        rangeRejectionScore += 1.0
+        rejectedRunCount++
+        rejectedRunSumSquares += innovation * innovation
+        if (sourceId != rejectedRunSourceId) {
+            rejectedRunHasSeveralSources = true
+        }
+        if (limit <= 0 || rangeRejectionScore < limit || !rejectedRunHasSeveralSources) {
+            return
+        }
+        filter.reinitialiseHorizontalCovariance(
+            sqrt(rejectedRunSumSquares / rejectedRunCount),
+            REINITIALISED_VELOCITY_STANDARD_DEVIATION,
+            REINITIALISED_TILT_STANDARD_DEVIATION
+        )
+        rangeRejectionScore = 0.0
+        rangeReinitialisationCount++
+    }
+
+    /**
+     * PSD of the acceleration error of the attitude source for the next propagation, see
+     * [PoseFilterSettings.rangeAccelerationNoisePsd]: only while ranges are applied and the device
+     * is not stationary (at rest there is no acceleration for the attitude filter to take as tilt).
+     *
+     * @return the PSD, in m²/s³.
+     */
+    private fun additionalAccelerationNoisePsd(): Double {
+        val settings = driftFilter?.settings ?: return 0.0
+        return if (settings.rangeUpdateMode == RangeUpdateMode.FIXES || isStationary ||
+            headingAidingState == HeadingAidingState.UNALIGNED
+        ) {
+            0.0
+        } else {
+            settings.rangeAccelerationNoisePsd
+        }
     }
 
     /**
@@ -3844,6 +3958,25 @@ class LocalPoseProcessor(
          * Standard gravity in m/s², used when no initial location is available.
          */
         const val STANDARD_GRAVITY = 9.80665
+
+        /**
+         * Amount subtracted from [rangeRejectionScore] by each applied range. With 0.5 the score
+         * grows when more than a third of the ranges is dropped.
+         */
+        private const val ACCEPTED_RANGE_SCORE = 0.5
+
+        /**
+         * Standard deviation given to the horizontal velocity when ranges re-initialise the
+         * covariance, in m/s: the velocity error seen in the simulated lock-outs is 2 to 4 m/s.
+         */
+        private const val REINITIALISED_VELOCITY_STANDARD_DEVIATION = 3.0
+
+        /**
+         * Standard deviation given to the tilt when ranges re-initialise the covariance, in rad
+         * (about 3 degrees): the same as the one of a start.
+         */
+        private const val REINITIALISED_TILT_STANDARD_DEVIATION =
+            PoseFilterSettings.DEFAULT_INITIAL_ATTITUDE_STANDARD_DEVIATION
 
         /**
          * Number of components of a 3D vector.

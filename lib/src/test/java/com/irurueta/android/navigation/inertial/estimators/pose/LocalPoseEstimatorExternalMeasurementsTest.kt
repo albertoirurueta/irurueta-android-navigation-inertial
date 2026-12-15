@@ -352,6 +352,7 @@ class LocalPoseEstimatorExternalMeasurementsTest {
         assertEquals(0, estimator.rejectedRangeCount)
         assertEquals(0, estimator.inflatedRangeCount)
         assertEquals(0, estimator.ignoredRangeCount)
+        assertEquals(0, estimator.rangeReinitialisationCount)
     }
 
     @Test
@@ -362,10 +363,12 @@ class LocalPoseEstimatorExternalMeasurementsTest {
         setCounter(processor, "rejectedRangeCount", 1)
         setCounter(processor, "inflatedRangeCount", 2)
         setCounter(processor, "ignoredRangeCount", 3)
+        setCounter(processor, "rangeReinitialisationCount", 4)
 
         assertEquals(1, estimator.rejectedRangeCount)
         assertEquals(2, estimator.inflatedRangeCount)
         assertEquals(3, estimator.ignoredRangeCount)
+        assertEquals(4, estimator.rangeReinitialisationCount)
     }
 
     @Test
@@ -376,6 +379,7 @@ class LocalPoseEstimatorExternalMeasurementsTest {
         setCounter(processor, "rejectedRangeCount", 1)
         setCounter(processor, "inflatedRangeCount", 2)
         setCounter(processor, "ignoredRangeCount", 3)
+        setCounter(processor, "rangeReinitialisationCount", 4)
 
         val method = LocalPoseEstimator::class.java.getDeclaredMethod("reset")
         method.isAccessible = true
@@ -384,6 +388,7 @@ class LocalPoseEstimatorExternalMeasurementsTest {
         assertEquals(0, estimator.rejectedRangeCount)
         assertEquals(0, estimator.inflatedRangeCount)
         assertEquals(0, estimator.ignoredRangeCount)
+        assertEquals(0, estimator.rangeReinitialisationCount)
     }
 
     @Test

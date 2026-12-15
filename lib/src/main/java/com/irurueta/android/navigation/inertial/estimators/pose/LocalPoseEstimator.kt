@@ -793,6 +793,14 @@ class LocalPoseEstimator(
         get() = synchronized(lock) { poseProcessor.ignoredRangeCount }
 
     /**
+     * Number of times, since the last reset, that the covariance of the filter was made large
+     * again because the gate dropped ranges of several access points
+     * ([PoseFilterSettings.rangeReinitialisationCount]).
+     */
+    val rangeReinitialisationCount: Int
+        get() = synchronized(lock) { poseProcessor.rangeReinitialisationCount }
+
+    /**
      * Number of position fixes, since the last reset, skipped because their timestamp is closer
      * than [PoseFilterSettings.minPositionFixIntervalSeconds] to that of the last applied fix of
      * the same source.

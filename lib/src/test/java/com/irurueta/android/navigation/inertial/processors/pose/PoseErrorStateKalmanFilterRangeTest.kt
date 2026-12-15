@@ -308,6 +308,82 @@ class PoseErrorStateKalmanFilterRangeTest {
         assertTrue(sink.isFinite())
     }
 
+    @Test
+    fun additionalAccelerationNoisePsd_addsToTheOneOfTheAccelerometerAndSurvivesReset() {
+        val expected = PoseErrorStateKalmanFilter(
+            S_RG, S_RA + 0.3, S_BAD, S_BGD,
+            SD_ATTITUDE, SD_VELOCITY, SD_POSITION, SD_ACCELEROMETER_BIAS, SD_GYROSCOPE_BIAS
+        )
+        val filter = createFilter()
+        filter.additionalAccelerationNoisePsd = 0.3
+        filter.reset()
+        val force = doubleArrayOf(3.0, -2.0, -9.8)
+
+        repeat(50) {
+            expected.predict(0.01, Quaternion(), force)
+            filter.predict(0.01, Quaternion(), force)
+        }
+
+        assertArrayEquals(covariance(expected), covariance(filter), 1e-12)
+    }
+
+    @Test
+    fun reinitialiseHorizontalCovariance_makesThoseStatesLargeAndIndependentAndKeepsTheRest() {
+        val filter = createAugmentedFilter()
+        val before = covariance(filter)
+
+        filter.reinitialiseHorizontalCovariance(4.0, 3.0, 0.05)
+
+        val after = covariance(filter)
+        // north and east of attitude (0), velocity (3) and position (6)
+        val replaced = mapOf(0 to 0.05, 1 to 0.05, 3 to 3.0, 4 to 3.0, 6 to 4.0, 7 to 4.0)
+        for (i in 0 until 15) {
+            for (j in 0 until 15) {
+                val sd = replaced[i]
+                val expected = when {
+                    i == j && sd != null -> maxOf(before[i * 15 + i], sd * sd)
+                    sd != null || j in replaced -> 0.0
+                    else -> before[i * 15 + j]
+                }
+                assertEquals("$i, $j", expected, after[i * 15 + j], 1e-15)
+            }
+        }
+        assertSymmetric(filter)
+        assertPositiveSemiDefinite(filter)
+    }
+
+    @Test
+    fun reinitialiseHorizontalCovariance_neverReducesAVariance() {
+        val filter = createCoupledFilter()
+        val before = covariance(filter)
+
+        filter.reinitialiseHorizontalCovariance(0.0, 0.0, 0.0)
+
+        val after = covariance(filter)
+        for (i in 0 until 15) {
+            assertEquals(before[i * 16], after[i * 16], 1e-15)
+        }
+    }
+
+    @Test
+    fun reinitialiseHorizontalCovariance_whenInvalid_throwsAndKeepsTheCovariance() {
+        val filter = createCoupledFilter()
+        val before = covariance(filter)
+
+        for (invalid in doubleArrayOf(-1.0, Double.NaN, Double.POSITIVE_INFINITY)) {
+            assertThrows(IllegalArgumentException::class.java) {
+                filter.reinitialiseHorizontalCovariance(invalid, 1.0, 1.0)
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                filter.reinitialiseHorizontalCovariance(1.0, invalid, 1.0)
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                filter.reinitialiseHorizontalCovariance(1.0, 1.0, invalid)
+            }
+        }
+        assertArrayEquals(before, covariance(filter), 0.0)
+    }
+
     private fun createFilter() = PoseErrorStateKalmanFilter(
         S_RG, S_RA, S_BAD, S_BGD,
         SD_ATTITUDE, SD_VELOCITY, SD_POSITION, SD_ACCELEROMETER_BIAS, SD_GYROSCOPE_BIAS

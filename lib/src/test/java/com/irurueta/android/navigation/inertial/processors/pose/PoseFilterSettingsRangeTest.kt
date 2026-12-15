@@ -32,14 +32,16 @@ class PoseFilterSettingsRangeTest {
         assertEquals(RangeUpdateMode.FIXES, settings.rangeUpdateMode)
         assertEquals(0.999, settings.rangeGateConfidence, 0.0)
         assertEquals(PositionFixGateAction.REJECT, settings.rangeGateAction)
-        assertEquals(9.0, settings.positiveRangeInnovationInflation, 0.0)
+        assertEquals(3.0, settings.positiveRangeInnovationInflation, 0.0)
         assertEquals(0.05, settings.minRangeDistanceMeters, 0.0)
-        assertEquals(2.0, settings.rangeNoiseInflation, 0.0)
+        assertEquals(2.5, settings.rangeNoiseInflation, 0.0)
         assertEquals(8, settings.maxRangeOffsetSlots)
         assertEquals(RangeOffsetModel.NONE, settings.rangeOffsetModel)
-        assertEquals(4.0, settings.rangeOffsetInitialSd, 0.0)
+        assertEquals(3.0, settings.rangeOffsetInitialSd, 0.0)
         assertEquals(1e-2, settings.rangeOffsetProcessNoise, 0.0)
         assertEquals(300.0, settings.rangeOffsetTimeConstantSeconds, 0.0)
+        assertEquals(4, settings.rangeReinitialisationCount)
+        assertEquals(0.4, settings.rangeAccelerationNoisePsd, 0.0)
     }
 
     @Test
@@ -55,7 +57,9 @@ class PoseFilterSettingsRangeTest {
             rangeOffsetModel = RangeOffsetModel.GAUSS_MARKOV,
             rangeOffsetInitialSd = 2.0,
             rangeOffsetProcessNoise = 0.0,
-            rangeOffsetTimeConstantSeconds = 10.0
+            rangeOffsetTimeConstantSeconds = 10.0,
+            rangeReinitialisationCount = 0,
+            rangeAccelerationNoisePsd = 0.0
         )
 
         val copy = settings.copy(gyroscopeNoisePsd = 2e-7)
@@ -71,6 +75,8 @@ class PoseFilterSettingsRangeTest {
         assertEquals(2.0, copy.rangeOffsetInitialSd, 0.0)
         assertEquals(0.0, copy.rangeOffsetProcessNoise, 0.0)
         assertEquals(10.0, copy.rangeOffsetTimeConstantSeconds, 0.0)
+        assertEquals(0, copy.rangeReinitialisationCount)
+        assertEquals(0.0, copy.rangeAccelerationNoisePsd, 0.0)
     }
 
     @Test
@@ -103,6 +109,9 @@ class PoseFilterSettingsRangeTest {
             assertThrows(IllegalArgumentException::class.java) {
                 PoseFilterSettings(rangeOffsetProcessNoise = invalid)
             }
+            assertThrows(IllegalArgumentException::class.java) {
+                PoseFilterSettings(rangeAccelerationNoisePsd = invalid)
+            }
         }
     }
 
@@ -122,6 +131,13 @@ class PoseFilterSettingsRangeTest {
     fun constructor_whenNegativeSlotCount_throwsIllegalArgumentException() {
         assertThrows(IllegalArgumentException::class.java) {
             PoseFilterSettings(maxRangeOffsetSlots = -1)
+        }
+    }
+
+    @Test
+    fun constructor_whenNegativeReinitialisationCount_throwsIllegalArgumentException() {
+        assertThrows(IllegalArgumentException::class.java) {
+            PoseFilterSettings(rangeReinitialisationCount = -1)
         }
     }
 }

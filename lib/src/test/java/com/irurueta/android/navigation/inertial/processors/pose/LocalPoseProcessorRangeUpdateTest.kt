@@ -31,6 +31,7 @@ import com.irurueta.geometry.Quaternion
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.abs
 
 /**
  * Built-in updater of ranges of [LocalPoseProcessor]: application, gate, asymmetric inflation,
@@ -211,13 +212,77 @@ class LocalPoseProcessorRangeUpdateTest {
         assertEquals(0, inflating.inflatedRangeCount)
     }
 
+    @Test
+    fun rejectedRanges_ofTwoAccessPoints_reinitialiseAndThePositionRecovers() {
+        val recovering = processor()
+        val keeping = processor(reinitialisationCount = 0)
+
+        run(recovering, 100, displacedRanges(51..60))
+        run(keeping, 100, displacedRanges(51..60))
+
+        assertEquals(1, recovering.rangeReinitialisationCount)
+        assertEquals(4, recovering.rejectedRangeCount)
+        assertEquals(FAR, north(recovering), 1.0)
+        assertEquals(0, keeping.rangeReinitialisationCount)
+        assertEquals(10, keeping.rejectedRangeCount)
+        assertEquals(0.0, north(keeping), 1e-9)
+    }
+
+    @Test
+    fun rejectedRanges_ofASingleAccessPoint_neverReinitialise() {
+        val processor = processor()
+
+        run(processor, 100, (51..70).associateWith { Range(20.0) })
+
+        assertEquals(20, processor.rejectedRangeCount)
+        assertEquals(0, processor.rangeReinitialisationCount)
+        assertEquals(0.0, north(processor), 1e-9)
+    }
+
+    @Test
+    fun rejectedRanges_amongAcceptedOnes_doNotReinitialise() {
+        val processor = processor()
+
+        // two applied ranges after each dropped one, of alternating access points
+        run(processor, 100, (51..80).associateWith {
+            val error = if (it % 3 == 0) 20.0 else 0.0
+            if (it % 2 == 0) Range(error) else Range(error, -AP, SOURCE_SOUTH)
+        })
+
+        assertEquals(10, processor.rejectedRangeCount)
+        assertEquals(0, processor.rangeReinitialisationCount)
+    }
+
+    @Test
+    fun reset_clearsTheReinitialisationsAndTheRunOfRejections() {
+        val processor = processor()
+        run(processor, 100, displacedRanges(51..60))
+        assertEquals(1, processor.rangeReinitialisationCount)
+
+        processor.reset()
+        assertEquals(0, processor.rangeReinitialisationCount)
+
+        run(processor, 100, displacedRanges(51..53))
+        assertEquals(3, processor.rejectedRangeCount)
+        processor.reset()
+        run(processor, 100, displacedRanges(51..51))
+        assertEquals(1, processor.rejectedRangeCount)
+        assertEquals(0, processor.rangeReinitialisationCount)
+    }
+
+    /** Ranges of two access points measured [FAR] metres north of where the processor starts. */
+    private fun displacedRanges(samples: IntRange) = samples.associateWith {
+        if (it % 2 == 0) Range(-FAR) else Range(FAR, -AP, SOURCE_SOUTH)
+    }
+
     private fun processor(
         mode: RangeUpdateMode = RangeUpdateMode.RANGES,
         action: PositionFixGateAction = PositionFixGateAction.REJECT,
         positiveInflation: Double = 1.0,
         minDistance: Double = 0.0,
         headingAiding: HeadingAidingSettings? = HeadingAidingSettings(alignmentKnown = true),
-        updater: ExternalMeasurementUpdater? = null
+        updater: ExternalMeasurementUpdater? = null,
+        reinitialisationCount: Int = 4
     ) = LocalPoseProcessor(
         filterSettings = PoseFilterSettings(
             initialPositionStandardDeviation = 1.0,
@@ -227,7 +292,8 @@ class LocalPoseProcessorRangeUpdateTest {
             rangeGateAction = action,
             positiveRangeInnovationInflation = positiveInflation,
             rangeNoiseInflation = 1.0,
-            minRangeDistanceMeters = minDistance
+            minRangeDistanceMeters = minDistance,
+            rangeReinitialisationCount = reinitialisationCount
         ),
         externalSettings = ExternalMeasurementSettings(),
         headingAidingSettings = headingAiding
@@ -276,7 +342,7 @@ class LocalPoseProcessorRangeUpdateTest {
                 mapFrame.localNedToMap(range.accessPoint, 0.0, 0.0, processor.mapAlignment, position)
                 val measurement = RangeMeasurement()
                 measurement.set(
-                    time, SOURCE, range.accessPoint + range.error, SIGMA, position[0], position[1]
+                    time, range.sourceId, abs(range.accessPoint) + range.error, SIGMA, position[0], position[1]
                 )
                 assertTrue(processor.enqueue(measurement))
             }
@@ -297,13 +363,16 @@ class LocalPoseProcessorRangeUpdateTest {
      *
      * @property error metres by which the measured range exceeds the distance to the point.
      * @property accessPoint metres north of the origin of the located point.
+     * @property sourceId identifier of the located point.
      */
-    private class Range(val error: Double, val accessPoint: Double = AP)
+    private class Range(val error: Double, val accessPoint: Double = AP, val sourceId: Int = SOURCE)
 
     private companion object {
         const val START = 1_000_000_000L
         const val INTERVAL = 20_000_000L
         const val SOURCE = 7
+        const val SOURCE_SOUTH = 8
+        const val FAR = 20.0
         const val AP = 30.0
         const val SIGMA = 0.5
         const val POINT_VARIANCE = 0.25

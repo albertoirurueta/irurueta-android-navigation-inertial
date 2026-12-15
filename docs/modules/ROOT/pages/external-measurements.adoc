@@ -440,7 +440,7 @@ of the access point is the `sourceId` that keys its offset state.
 ----
 val settings = PoseFilterSettings(
     rangeUpdateMode = RangeUpdateMode.RANGES,
-    // optional: estimate a range offset per access point (use inflations of 2 and 3, see the filter page)
+    // optional: estimate a range offset per access point (use inflations of 2 and 2, see the filter page)
     rangeOffsetModel = RangeOffsetModel.GAUSS_MARKOV,
     positiveRangeInnovationInflation = 2.0
 )

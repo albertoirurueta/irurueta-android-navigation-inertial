@@ -19,6 +19,7 @@ package com.irurueta.android.navigation.inertial.processors.pose
 import com.irurueta.algebra.Matrix
 import com.irurueta.android.navigation.inertial.processors.external.CovarianceChecks
 import com.irurueta.geometry.Quaternion
+import kotlin.math.max
 import kotlin.math.sqrt
 
 /**
@@ -478,6 +479,14 @@ class PoseErrorStateKalmanFilter(
     internal var rangeOffsets: RangeOffsetStates? = null
 
     /**
+     * PSD added by [predict] to the one of the accelerometer noise, in m²/s³, finite and not
+     * negative. It stands for the acceleration error left by an attitude source whose tilt error
+     * is larger than the tilt states account for (a tilt error `δθ` leaves `g δθ`). 0 (the
+     * default) adds nothing. It is a setting of the caller, so [reset] keeps it.
+     */
+    internal var additionalAccelerationNoisePsd = 0.0
+
+    /**
      * Term `g_x = P Hᵀ + C e_s` of the range update with an offset state, 15 elements.
      */
     private val rangeGainTerm = DoubleArray(STATE_SIZE)
@@ -552,7 +561,8 @@ class PoseErrorStateKalmanFilter(
         rangeOffsets?.propagate(phi, dt)
 
         val halfGyroscopeNoise = 0.5 * gyroscopeNoisePsd * dt
-        val halfAccelerometerNoise = 0.5 * accelerometerNoisePsd * dt
+        val halfAccelerometerNoise =
+                0.5 * (accelerometerNoisePsd + additionalAccelerationNoisePsd) * dt
         val halfAccelerometerBias = 0.5 * accelerometerBiasPsd * dt
         val halfGyroscopeBias = 0.5 * gyroscopeBiasPsd * dt
 
@@ -1397,6 +1407,40 @@ class PoseErrorStateKalmanFilter(
     internal fun getAugmentedVariance(): Double = augmentation?.getPathVariance() ?: Double.NaN
 
     /**
+     * Makes the covariance of the horizontal position, the horizontal velocity and the tilt large
+     * and independent, keeping the nominal state: used when many measurements of several sources
+     * disagree with the state, which shows that the covariance does not describe its error. The
+     * next measurements then correct those states with a large gain, as after a start.
+     *
+     * For the north and east elements of each block the variance becomes the largest of the
+     * current one and the square of the given standard deviation, and their covariance with every
+     * other state, including the augmented ones ([augmentation], [rangeOffsets]), is zeroed. The
+     * down position and velocity, the heading and the biases keep their variances and mutual
+     * correlations, so `P` stays symmetric and positive semi-definite. Nothing is allocated.
+     *
+     * @param positionStandardDeviation standard deviation of the north and east positions, in m,
+     * finite and not negative.
+     * @param velocityStandardDeviation standard deviation of the north and east velocities, in
+     * m/s, finite and not negative.
+     * @param tiltStandardDeviation standard deviation of the two tilt errors, in rad, finite and
+     * not negative.
+     * @throws IllegalArgumentException if an argument is negative or not finite. Nothing is
+     * modified.
+     */
+    internal fun reinitialiseHorizontalCovariance(
+        positionStandardDeviation: Double,
+        velocityStandardDeviation: Double,
+        tiltStandardDeviation: Double
+    ) {
+        requireNonNegative(positionStandardDeviation, "positionStandardDeviation")
+        requireNonNegative(velocityStandardDeviation, "velocityStandardDeviation")
+        requireNonNegative(tiltStandardDeviation, "tiltStandardDeviation")
+        reinitialiseHorizontalBlock(POSITION_INDEX, positionStandardDeviation)
+        reinitialiseHorizontalBlock(VELOCITY_INDEX, velocityStandardDeviation)
+        reinitialiseHorizontalBlock(ATTITUDE_INDEX, tiltStandardDeviation)
+    }
+
+    /**
      * Offset [updateRange] subtracts from the innovation of a range of an access point: the
      * estimated one or, when the access point has no slot yet, its prior.
      *
@@ -1921,6 +1965,26 @@ class PoseErrorStateKalmanFilter(
         for (i in offset until offset + MEASUREMENT_SIZE) {
             p[i * STATE_SIZE + i] = variance
         }
+    }
+
+    /**
+     * Makes the first two states of a block independent of every other state, with at least the
+     * given standard deviation, see [reinitialiseHorizontalCovariance].
+     *
+     * @param offset first state of the block.
+     * @param standardDeviation smallest standard deviation of the two states.
+     */
+    private fun reinitialiseHorizontalBlock(offset: Int, standardDeviation: Double) {
+        for (i in offset until offset + HORIZONTAL_SIZE) {
+            val variance = max(p[i * STATE_SIZE + i], standardDeviation * standardDeviation)
+            for (j in 0 until STATE_SIZE) {
+                p[i * STATE_SIZE + j] = 0.0
+                p[j * STATE_SIZE + i] = 0.0
+            }
+            p[i * STATE_SIZE + i] = variance
+        }
+        augmentation?.clearCrossRows(offset, HORIZONTAL_SIZE)
+        rangeOffsets?.clearCrossRows(offset, HORIZONTAL_SIZE)
     }
 
     /**
