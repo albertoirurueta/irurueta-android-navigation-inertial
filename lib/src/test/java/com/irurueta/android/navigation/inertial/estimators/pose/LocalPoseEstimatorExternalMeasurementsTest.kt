@@ -296,6 +296,52 @@ class LocalPoseEstimatorExternalMeasurementsTest {
     }
 
     @Test
+    fun fixGateCounters_byDefault_areZero() {
+        val estimator = LocalPoseEstimator(context)
+
+        assertEquals(0, estimator.rejectedFixCount)
+        assertEquals(0, estimator.inflatedFixCount)
+        assertEquals(0, estimator.skippedFixCount)
+        assertEquals(0, estimator.reinitialisationCount)
+    }
+
+    @Test
+    fun fixGateCounters_delegateToTheProcessor() {
+        val estimator = LocalPoseEstimator(context)
+        val processor: LocalPoseProcessor =
+            requireNotNull(estimator.getPrivateProperty("poseProcessor"))
+        setCounter(processor, "rejectedFixCount", 1)
+        setCounter(processor, "inflatedFixCount", 2)
+        setCounter(processor, "skippedFixCount", 3)
+        setCounter(processor, "reinitialisationCount", 4)
+
+        assertEquals(1, estimator.rejectedFixCount)
+        assertEquals(2, estimator.inflatedFixCount)
+        assertEquals(3, estimator.skippedFixCount)
+        assertEquals(4, estimator.reinitialisationCount)
+    }
+
+    @Test
+    fun fixGateCounters_afterReset_areZero() {
+        val estimator = LocalPoseEstimator(context)
+        val processor: LocalPoseProcessor =
+            requireNotNull(estimator.getPrivateProperty("poseProcessor"))
+        setCounter(processor, "rejectedFixCount", 1)
+        setCounter(processor, "inflatedFixCount", 2)
+        setCounter(processor, "skippedFixCount", 3)
+        setCounter(processor, "reinitialisationCount", 4)
+
+        val method = LocalPoseEstimator::class.java.getDeclaredMethod("reset")
+        method.isAccessible = true
+        method.invoke(estimator)
+
+        assertEquals(0, estimator.rejectedFixCount)
+        assertEquals(0, estimator.inflatedFixCount)
+        assertEquals(0, estimator.skippedFixCount)
+        assertEquals(0, estimator.reinitialisationCount)
+    }
+
+    @Test
     fun calibrationChange_keepsMapFrameAlignmentAndHooks() {
         val estimator = LocalPoseEstimator(context, externalSettings = ExternalMeasurementSettings())
         val frame = MapFrame(yDown = true)
@@ -346,6 +392,12 @@ class LocalPoseEstimatorExternalMeasurementsTest {
         assertEquals(2, notified)
         assertEquals(2L, estimator.externalProcessedCount)
         assertEquals(0L, estimator.externalStaleCount)
+    }
+
+    private fun setCounter(processor: LocalPoseProcessor, name: String, value: Int) {
+        val field = LocalPoseProcessor::class.java.getDeclaredField(name)
+        field.isAccessible = true
+        field.setInt(processor, value)
     }
 
     private fun fixObject(timestampNs: Long): PositionFixMeasurement {

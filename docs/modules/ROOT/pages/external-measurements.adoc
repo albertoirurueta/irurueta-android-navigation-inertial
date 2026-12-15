@@ -7,8 +7,8 @@ WARNING: This page describes the plumbing: the measurements are handed over, ali
 state the device had when they were taken. By themselves they do *not* correct the filter. The only built-in correction
 is the optional heading aiding (#58), which estimates the alignment between the map and the start frame and applies a
 minimal position update for the position fixes (see <<updaters>> and
-xref:pose-estimators.adoc#heading-aiding[Heading aiding and the map alignment]). The complete Kalman updates are the
-follow-up issues #59 (position fix, with gating), #60 (range) and #61 (floor). Every figure on this page comes from
+xref:pose-estimators.adoc#heading-aiding[Heading aiding and the map alignment]). The remaining Kalman updates are the
+follow-up issues #60 (range) and #61 (floor); the gating of position fixes (#59) is described in xref:pose-error-state-filter.adoc#position-fix-gate[the filter page]. Every figure on this page comes from
 simulated sensor streams; nothing has been measured on a device.
 
 `LocalPoseEstimator` (and `LocalPoseProcessor`) can receive measurements that do not come from their own sensors:
@@ -320,7 +320,7 @@ An accepted measurement can be applied by two updaters, in this order:
   (or everything, when it is `null`). It handles *position fixes only* and returns `false` for ranges. While
   `UNALIGNED` it stores the fix for the coarse initialisation and applies nothing (`updateApplied = false`); once
   aligned it applies `PoseErrorStateKalmanFilter.updatePosition` with the innovation and the covariance of the fix
-  rotated to NED, and feeds the errors back (`updateApplied = true`). It has no gating and no outlier rejection.
+  rotated to NED, and feeds the errors back (`updateApplied = true`). It gates the fixes (skip, chi-square gate, inflation, re-initialisation), see xref:pose-error-state-filter.adoc#position-fix-gate[Absolute position fixes: gate, inflation and re-initialisation]; a fix applied by the updater of the caller is not gated.
 
 Without heading aiding and without a user updater no measurement changes the state: the listener still reports the
 innovation of each one. A user updater that applies position fixes while the heading aiding is on hides them from the
@@ -356,7 +356,7 @@ All values must be finite and positive. They are unvalidated orders of magnitude
 == Limits
 
 * *No correction without heading aiding.* The updater hook is the contract for #59 and #60. The built-in updater of
-  the heading aiding applies position fixes only, without gating; ranges change nothing.
+  the heading aiding applies position fixes only, gated as described in xref:pose-error-state-filter.adoc#position-fix-gate[the filter page]; ranges change nothing (#60) and there is no floor constraint (#61).
 * *The alignment is an input* unless the heading aiding estimates it, and then it is only as good as that estimation
   (see xref:pose-estimators.adoc#heading-limits[its limits]).
 * *Geo-reference:* a map whose x axis is not along true north is covered by one unit test only (see <<map-frame>>).

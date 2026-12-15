@@ -943,7 +943,14 @@ class HeadingAidingScenariosTest {
                 vn * cos(yaw0) - ve * sin(yaw0), vn * sin(yaw0) + ve * cos(yaw0),
                 streams.startVelocityNed[2]
             ),
-            filterSettings = PoseFilterSettings(),
+            // the scenarios characterise the heading aiding without the gate of #59 (practically open, no re-initialisation,
+            // no inflation and no rate limit: the defaults of #59 are chosen for another scenario)
+            filterSettings = PoseFilterSettings(
+                positionFixGateConfidence = 0.999999999,
+                positionFixReinitialisationCount = 0,
+                positionFixNoiseInflation = 1.0,
+                minPositionFixIntervalSeconds = 0.0
+            ),
             externalSettings = ExternalMeasurementSettings(),
             headingAidingSettings = if (config.aided) {
                 HeadingAidingSettings(

@@ -18,6 +18,7 @@ package com.irurueta.android.navigation.inertial.processors.pose
 
 import com.irurueta.algebra.Matrix
 import com.irurueta.algebra.Utils
+import com.irurueta.android.navigation.inertial.processors.external.minAllocatedBytes
 import com.irurueta.android.navigation.inertial.simulation.ImuErrorModel
 import com.irurueta.android.navigation.inertial.simulation.SensorStreamSimulator
 import com.irurueta.android.navigation.inertial.simulation.Trajectories
@@ -1099,6 +1100,297 @@ class PoseErrorStateKalmanFilterTest {
     }
 
     @Test
+    fun positionInnovationStatistic_whenTwoComponentsAndCorrelatedNoise_equalsHandComputedValue() {
+        val filter = createCoupledFilter()
+        val noise = correlatedNoise()
+        val innovation = doubleArrayOf(0.3, -0.2, 99.0)
+
+        // S = P[0:2, 0:2] + R, d² = δzᵀ S⁻¹ δz written with the 2×2 adjugate
+        val s00 = positionBlock(filter, 0, 0) + noise.getElementAt(0, 0)
+        val s01 = positionBlock(filter, 0, 1) + noise.getElementAt(0, 1)
+        val s11 = positionBlock(filter, 1, 1) + noise.getElementAt(1, 1)
+        val determinant = s00 * s11 - s01 * s01
+        val expected = (s11 * 0.3 * 0.3 - 2.0 * s01 * 0.3 * -0.2 + s00 * 0.2 * 0.2) / determinant
+
+        val statistic = filter.positionInnovationStatistic(innovation, 2, noise)
+
+        assertEquals(expected, statistic, 1e-9 * expected)
+    }
+
+    @Test
+    fun positionInnovationStatistic_whenThreeComponentsAndCorrelatedNoise_equalsHandComputedValue() {
+        val filter = createCoupledFilter()
+        val noise = correlatedNoise()
+        val innovation = doubleArrayOf(0.3, -0.2, 0.1)
+
+        val s = Matrix(3, 3)
+        for (m in 0 until 3) {
+            for (n in 0 until 3) {
+                s.setElementAt(m, n, positionBlock(filter, m, n) + noise.getElementAt(m, n))
+            }
+        }
+        val inverse = Utils.inverse(s)
+        var expected = 0.0
+        for (m in 0 until 3) {
+            for (n in 0 until 3) {
+                expected += innovation[m] * inverse.getElementAt(m, n) * innovation[n]
+            }
+        }
+
+        val statistic = filter.positionInnovationStatistic(innovation, 3, noise)
+
+        assertEquals(expected, statistic, 1e-9 * expected)
+    }
+
+    @Test
+    fun positionInnovationStatistic_whenAlreadyUpdated_leavesFilterBitIdentical() {
+        val reference = createCoupledFilter()
+        val filter = createCoupledFilter()
+        val augmentation = FilterAugmentation()
+        augmentation.configure(startEnd = true, rolling = true, path = true)
+        filter.augmentation = augmentation
+        filter.markClone(FilterAugmentation.START)
+        val before = covariance(filter)
+        val crossBefore = DoubleArray(15 * augmentation.columnCount)
+        augmentation.copyCrossCovarianceTo(crossBefore)
+        val noise = correlatedNoise()
+        val innovation = doubleArrayOf(0.3, -0.2, 0.1)
+
+        for (size in 2..3) {
+            filter.positionInnovationStatistic(innovation, size, noise)
+        }
+
+        assertArrayEquals(before, covariance(filter), 0.0)
+        val crossAfter = DoubleArray(15 * augmentation.columnCount)
+        augmentation.copyCrossCovarianceTo(crossAfter)
+        assertArrayEquals(crossBefore, crossAfter, 0.0)
+        // the next update is the one of a filter that never computed the statistic
+        val expected = reference.updatePosition(innovation, 3, noise, true)
+        val actual = filter.updatePosition(innovation, 3, noise, true)
+        assertArrayEquals(expected, actual, 0.0)
+        assertArrayEquals(covariance(reference), covariance(filter), 0.0)
+    }
+
+    @Test
+    fun positionInnovationStatistic_whenInnovationCovarianceIsNotPositiveDefinite_returnsNaN() {
+        for (size in 2..3) {
+            val filter = createFilter(positionSd = 0.0)
+            val before = covariance(filter)
+
+            val statistic = filter.positionInnovationStatistic(DoubleArray(3), size, Matrix(3, 3))
+
+            assertTrue(statistic.isNaN())
+            assertArrayEquals(before, covariance(filter), 0.0)
+        }
+    }
+
+    @Test
+    fun positionInnovationStatistic_whenInvalidArguments_throwsIllegalArgumentException() {
+        val filter = createCoupledFilter()
+        val before = covariance(filter)
+        val innovation = doubleArrayOf(0.1, 0.2, 0.3)
+        val noise = isotropicNoise(0.1)
+
+        for (size in listOf(-1, 0, 1, 4)) {
+            assertThrows(IllegalArgumentException::class.java) {
+                filter.positionInnovationStatistic(innovation, size, noise)
+            }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            filter.positionInnovationStatistic(DoubleArray(2), 3, noise)
+        }
+        for (invalid in listOf(Double.NaN, Double.POSITIVE_INFINITY)) {
+            assertThrows(IllegalArgumentException::class.java) {
+                filter.positionInnovationStatistic(doubleArrayOf(0.1, invalid, 0.3), 3, noise)
+            }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            filter.positionInnovationStatistic(innovation, 2, Matrix(2, 2))
+        }
+        val notSymmetric = isotropicNoise(0.1).also { it.setElementAt(0, 1, 0.005) }
+        val negative = isotropicNoise(0.1).also { it.setElementAt(0, 0, -0.01) }
+        for (invalid in listOf(notSymmetric, negative)) {
+            assertThrows(IllegalArgumentException::class.java) {
+                filter.positionInnovationStatistic(innovation, 3, invalid)
+            }
+        }
+        assertArrayEquals(before, covariance(filter), 0.0)
+    }
+
+    @Test
+    fun positionInnovationStatistic_whenCalled_doesNotAllocate() {
+        val filter = createCoupledFilter()
+        val noise = correlatedNoise()
+        val innovation = doubleArrayOf(0.3, -0.2, 0.1)
+        val singular = createFilter(positionSd = 0.0)
+        val zero = Matrix(3, 3)
+        var sink = 0.0
+
+        val reference = minAllocatedBytes { sink += 1.0 }
+        val allocated = minAllocatedBytes {
+            sink += filter.positionInnovationStatistic(innovation, 2, noise)
+            sink += filter.positionInnovationStatistic(innovation, 3, noise)
+            if (singular.positionInnovationStatistic(innovation, 2, zero).isNaN()) sink += 1.0
+            if (singular.positionInnovationStatistic(innovation, 3, zero).isNaN()) sink += 1.0
+        }
+
+        assertEquals(reference, allocated)
+        assertTrue(sink.isFinite())
+    }
+
+    @Test
+    fun reinitialisePosition_whenThreeComponents_setsBlockAndClearsCrossTerms() {
+        val filter = createCoupledFilter()
+        val before = covariance(filter)
+        val noise = correlatedNoise()
+        // the position block is correlated with the rest before the call
+        assertTrue(abs(before[6 * 15 + 3]) > 0.0)
+
+        filter.reinitialisePosition(noise, 3)
+
+        val after = covariance(filter)
+        for (i in 0 until 15) {
+            for (j in 0 until 15) {
+                val inBlockI = i in 6..8
+                val inBlockJ = j in 6..8
+                val expected = when {
+                    inBlockI && inBlockJ -> noise.getElementAt(i - 6, j - 6)
+                    inBlockI || inBlockJ -> 0.0
+                    else -> before[i * 15 + j]
+                }
+                assertEquals("($i, $j)", expected, after[i * 15 + j], 0.0)
+            }
+        }
+        assertSymmetric(filter)
+        assertPositiveSemiDefinite(filter)
+    }
+
+    @Test
+    fun reinitialisePosition_whenTwoComponents_keepsDownVarianceAndClearsItsCorrelations() {
+        val filter = createCoupledFilter()
+        val before = covariance(filter)
+        val noise = correlatedNoise()
+
+        filter.reinitialisePosition(noise, 2)
+
+        val after = covariance(filter)
+        assertEquals(noise.getElementAt(0, 0), after[6 * 15 + 6], 0.0)
+        assertEquals(noise.getElementAt(0, 1), after[6 * 15 + 7], 0.0)
+        assertEquals(noise.getElementAt(1, 1), after[7 * 15 + 7], 0.0)
+        // the down position keeps its variance and its correlations with the states that were
+        // not replaced, but loses the ones with the replaced north and east positions
+        assertEquals(before[8 * 15 + 8], after[8 * 15 + 8], 0.0)
+        for (j in 6..7) {
+            assertEquals(0.0, after[8 * 15 + j], 0.0)
+            assertEquals(0.0, after[j * 15 + 8], 0.0)
+        }
+        // untouched elsewhere
+        for (i in 0 until 15) {
+            for (j in 0 until 15) {
+                if (i !in 6..8 && j !in 6..8) {
+                    assertEquals(before[i * 15 + j], after[i * 15 + j], 0.0)
+                }
+            }
+        }
+        assertSymmetric(filter)
+        assertPositiveSemiDefinite(filter)
+    }
+
+    @Test
+    fun reinitialisePosition_whenAugmented_clearsCrossCovarianceOfReplacedStatesOnly() {
+        val filter = createCoupledFilter()
+        val augmentation = FilterAugmentation()
+        augmentation.configure(startEnd = true, rolling = true, path = true)
+        filter.augmentation = augmentation
+        augmentation.setPathStep(DoubleArray(15) { 0.01 * (it + 1) })
+        filter.markClone(FilterAugmentation.START)
+        filter.markClone(FilterAugmentation.PATH)
+        repeat(50) {
+            filter.predict(0.01, Quaternion(), doubleArrayOf(3.0, -2.0, -9.8))
+        }
+        val columns = augmentation.columnCount
+        val crossBefore = DoubleArray(15 * columns)
+        augmentation.copyCrossCovarianceTo(crossBefore)
+        val sigmaBefore = DoubleArray(columns * columns)
+        augmentation.copyCovarianceTo(sigmaBefore)
+        assertTrue(crossBefore.any { it != 0.0 })
+
+        filter.reinitialisePosition(correlatedNoise(), 2)
+
+        val crossAfter = DoubleArray(15 * columns)
+        augmentation.copyCrossCovarianceTo(crossAfter)
+        val sigmaAfter = DoubleArray(columns * columns)
+        augmentation.copyCovarianceTo(sigmaAfter)
+        for (row in 0 until 15) {
+            for (c in 0 until columns) {
+                val expected = if (row == 6 || row == 7) 0.0 else crossBefore[row * columns + c]
+                assertEquals(expected, crossAfter[row * columns + c], 0.0)
+            }
+        }
+        // the distance in progress stays valid
+        assertArrayEquals(sigmaBefore, sigmaAfter, 0.0)
+        assertTrue(filter.getAugmentedVariance().isFinite())
+    }
+
+    @Test
+    fun reinitialisePosition_thenStatistic_usesNewPositionVariance() {
+        val filter = createCoupledFilter()
+        val noise = isotropicNoise(0.5)
+        filter.reinitialisePosition(noise, 3)
+
+        // S = 2 R, so d² = |δz|² / (2 · 0.25)
+        val statistic = filter.positionInnovationStatistic(doubleArrayOf(1.0, 0.0, 0.0), 3, noise)
+
+        assertEquals(2.0, statistic, 1e-12)
+    }
+
+    @Test
+    fun reinitialisePosition_whenInvalidArguments_throwsAndLeavesCovarianceUntouched() {
+        val filter = createCoupledFilter()
+        val before = covariance(filter)
+        val noise = isotropicNoise(0.1)
+
+        for (size in listOf(-1, 0, 1, 4)) {
+            assertThrows(IllegalArgumentException::class.java) {
+                filter.reinitialisePosition(noise, size)
+            }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            filter.reinitialisePosition(Matrix(2, 2), 2)
+        }
+        val invalidNoises = listOf(
+            isotropicNoise(0.1).also { it.setElementAt(1, 1, Double.NaN) },
+            isotropicNoise(0.1).also { it.setElementAt(0, 1, 0.005) },
+            isotropicNoise(0.1).also { it.setElementAt(0, 0, -0.01) }
+        )
+        for (invalid in invalidNoises) {
+            assertThrows(IllegalArgumentException::class.java) {
+                filter.reinitialisePosition(invalid, 3)
+            }
+        }
+        assertArrayEquals(before, covariance(filter), 0.0)
+    }
+
+    @Test
+    fun reinitialisePosition_whenCalled_doesNotAllocate() {
+        val filter = createCoupledFilter()
+        val augmentation = FilterAugmentation()
+        augmentation.configure(startEnd = true, rolling = true, path = true)
+        filter.augmentation = augmentation
+        val noise = correlatedNoise()
+        var sink = 0.0
+
+        val reference = minAllocatedBytes { sink += 1.0 }
+        val allocated = minAllocatedBytes {
+            filter.reinitialisePosition(noise, 2)
+            filter.reinitialisePosition(noise, 3)
+        }
+
+        assertEquals(reference, allocated)
+        assertTrue(sink > 0.0)
+    }
+
+    @Test
     fun addAlignmentUncertainty_whenTrackIsIntegratedWithHeadingError_matchesSignsOfSensitivity() {
         // a track integrated with the true attitude C and with Ĉ = (I + [δψ∧]) C, δψ = (0, 0, ε)
         val epsilon = 1e-4
@@ -1454,6 +1746,12 @@ class PoseErrorStateKalmanFilterTest {
         S_RG, S_RA, S_BAD, S_BGD,
         SD_ATTITUDE, SD_VELOCITY, positionSd, SD_ACCELEROMETER_BIAS, SD_GYROSCOPE_BIAS
     )
+
+    private fun positionBlock(filter: PoseErrorStateKalmanFilter, row: Int, column: Int) =
+        filter.getCovarianceAt(
+            PoseErrorStateKalmanFilter.POSITION_INDEX + row,
+            PoseErrorStateKalmanFilter.POSITION_INDEX + column
+        )
 
     private fun covariance(filter: PoseErrorStateKalmanFilter): DoubleArray {
         val result = DoubleArray(15 * 15)

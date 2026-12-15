@@ -22,6 +22,7 @@ import com.irurueta.android.navigation.inertial.processors.external.HeadingAidin
 import com.irurueta.android.navigation.inertial.processors.external.OnExternalMeasurementProcessedListener
 import com.irurueta.android.navigation.inertial.processors.pose.LocalPoseProcessor
 import com.irurueta.android.navigation.inertial.processors.pose.PoseFilterSettings
+import com.irurueta.android.navigation.inertial.processors.pose.PositionFixGateAction
 import com.irurueta.android.navigation.inertial.processors.uncertainty.PositionCovariance
 import com.irurueta.android.navigation.inertial.processors.uncertainty.PositionFrame
 import com.irurueta.android.navigation.inertial.simulation.HeadingOffsets
@@ -624,7 +625,14 @@ class HeadingHypothesisBankScenariosTest {
                 vn * cos(startYaw) - ve * sin(startYaw), vn * sin(startYaw) + ve * cos(startYaw),
                 streams.startVelocityNed[2]
             ),
-            filterSettings = PoseFilterSettings(),
+            // a wrong hypothesis is a gross outlier for the gate of #59: INFLATE keeps applying every fix, as these
+            // scenarios did before the gate existed, and without re-initialisation
+            filterSettings = PoseFilterSettings(
+                positionFixGateAction = PositionFixGateAction.INFLATE,
+                positionFixReinitialisationCount = 0,
+                positionFixNoiseInflation = 1.0,
+                minPositionFixIntervalSeconds = 0.0
+            ),
             externalSettings = ExternalMeasurementSettings(),
             headingAidingSettings = settings
         )

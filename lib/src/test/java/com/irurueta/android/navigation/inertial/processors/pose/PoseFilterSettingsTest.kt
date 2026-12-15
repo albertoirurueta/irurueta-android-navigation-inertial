@@ -270,6 +270,126 @@ class PoseFilterSettingsTest {
     }
 
     @Test
+    fun constructor_whenDefaultValues_positionFixGatingDefaults() {
+        val settings = PoseFilterSettings()
+
+        assertEquals(0.99, settings.positionFixGateConfidence, 0.0)
+        assertEquals(PositionFixGateAction.REJECT, settings.positionFixGateAction)
+        assertEquals(5, settings.positionFixReinitialisationCount)
+        assertEquals(1.5, settings.positionFixNoiseInflation, 0.0)
+        assertEquals(2.5, settings.minPositionFixIntervalSeconds, 0.0)
+        assertEquals(
+            PoseFilterSettings.DEFAULT_POSITION_FIX_GATE_CONFIDENCE,
+            settings.positionFixGateConfidence,
+            0.0
+        )
+        assertEquals(
+            PoseFilterSettings.DEFAULT_POSITION_FIX_GATE_ACTION,
+            settings.positionFixGateAction
+        )
+        assertEquals(
+            PoseFilterSettings.DEFAULT_POSITION_FIX_REINITIALISATION_COUNT,
+            settings.positionFixReinitialisationCount
+        )
+        assertEquals(
+            PoseFilterSettings.DEFAULT_POSITION_FIX_NOISE_INFLATION,
+            settings.positionFixNoiseInflation,
+            0.0
+        )
+        assertEquals(
+            PoseFilterSettings.DEFAULT_MIN_POSITION_FIX_INTERVAL_SECONDS,
+            settings.minPositionFixIntervalSeconds,
+            0.0
+        )
+    }
+
+    @Test
+    fun constructor_whenCustomPositionFixGating_setsValuesAndCopyKeepsThem() {
+        val settings = PoseFilterSettings(
+            positionFixGateConfidence = 0.95,
+            positionFixGateAction = PositionFixGateAction.INFLATE,
+            positionFixReinitialisationCount = 0,
+            positionFixNoiseInflation = 4.0,
+            minPositionFixIntervalSeconds = 1.5
+        )
+
+        assertEquals(0.95, settings.positionFixGateConfidence, 0.0)
+        assertEquals(PositionFixGateAction.INFLATE, settings.positionFixGateAction)
+        assertEquals(0, settings.positionFixReinitialisationCount)
+        assertEquals(4.0, settings.positionFixNoiseInflation, 0.0)
+        assertEquals(1.5, settings.minPositionFixIntervalSeconds, 0.0)
+
+        val copy = settings.copy(gyroscopeNoisePsd = 2.0)
+
+        assertEquals(2.0, copy.gyroscopeNoisePsd, 0.0)
+        assertEquals(0.95, copy.positionFixGateConfidence, 0.0)
+        assertEquals(PositionFixGateAction.INFLATE, copy.positionFixGateAction)
+        assertEquals(0, copy.positionFixReinitialisationCount)
+        assertEquals(4.0, copy.positionFixNoiseInflation, 0.0)
+        assertEquals(1.5, copy.minPositionFixIntervalSeconds, 0.0)
+    }
+
+    @Test
+    fun constructor_whenPositionFixGatingInvalid_throwsIllegalArgumentException() {
+        val invalidConfidences = doubleArrayOf(
+            0.0, 1.0, -0.1, 1.1, Double.NaN, Double.POSITIVE_INFINITY
+        )
+        for (value in invalidConfidences) {
+            assertThrows(IllegalArgumentException::class.java) {
+                PoseFilterSettings(positionFixGateConfidence = value)
+            }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            PoseFilterSettings(positionFixReinitialisationCount = -1)
+        }
+        val invalidInflations = doubleArrayOf(
+            0.99, 0.0, -1.0, Double.NaN, Double.POSITIVE_INFINITY
+        )
+        for (value in invalidInflations) {
+            assertThrows(IllegalArgumentException::class.java) {
+                PoseFilterSettings(positionFixNoiseInflation = value)
+            }
+        }
+        val invalidIntervals = doubleArrayOf(-0.001, Double.NaN, Double.POSITIVE_INFINITY)
+        for (value in invalidIntervals) {
+            assertThrows(IllegalArgumentException::class.java) {
+                PoseFilterSettings(minPositionFixIntervalSeconds = value)
+            }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            PoseFilterSettings().copy(positionFixGateConfidence = 1.0)
+        }
+    }
+
+    @Test
+    fun constructor_whenPositionFixGatingAtLimits_isAccepted() {
+        val settings = PoseFilterSettings(
+            positionFixNoiseInflation = 1.0,
+            minPositionFixIntervalSeconds = 0.0,
+            positionFixReinitialisationCount = 0,
+            positionFixGateConfidence = 0.5
+        )
+
+        assertEquals(1.0, settings.positionFixNoiseInflation, 0.0)
+    }
+
+    @Test
+    fun derivedSettings_keepPositionFixGatingAtDefaults() {
+        val settings = PoseFilterSettings.fromNoiseStandardDeviations(
+            accelerometerNoiseStandardDeviation = 0.03,
+            accelerometerTimeInterval = 0.005,
+            gyroscopeNoiseStandardDeviation = 0.002,
+            gyroscopeTimeInterval = 0.0025
+        )
+
+        assertEquals(0.99, settings.positionFixGateConfidence, 0.0)
+        assertEquals(PositionFixGateAction.REJECT, settings.positionFixGateAction)
+        assertEquals(5, settings.positionFixReinitialisationCount)
+        assertEquals(1.5, settings.positionFixNoiseInflation, 0.0)
+        assertEquals(2.5, settings.minPositionFixIntervalSeconds, 0.0)
+    }
+
+    @Test
     fun zeroVelocityNoiseStandardDeviation_whenConfidenceInRange_interpolatesBetweenBounds() {
         val settings = PoseFilterSettings(
             minZeroVelocityNoiseStandardDeviation = 0.01,

@@ -1,0 +1,293 @@
+/*
+ * Copyright (C) 2026 Alberto Irurueta Carro (alberto@irurueta.com)
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *         http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.irurueta.android.navigation.inertial.processors.pose
+
+import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorMeasurement
+import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorType
+import com.irurueta.android.navigation.inertial.collectors.measurements.SensorCoordinateSystem
+import com.irurueta.android.navigation.inertial.processors.external.ExternalMeasurementSettings
+import com.irurueta.android.navigation.inertial.processors.external.ExternalMeasurementUpdater
+import com.irurueta.android.navigation.inertial.processors.external.HeadingAidingSettings
+import com.irurueta.android.navigation.inertial.processors.external.HeadingAidingState
+import com.irurueta.android.navigation.inertial.processors.external.MapFrame
+import com.irurueta.android.navigation.inertial.processors.external.PositionFixMeasurement
+import com.irurueta.android.navigation.inertial.processors.external.covarianceMatrix
+import com.irurueta.android.navigation.inertial.processors.uncertainty.PositionCovariance
+import com.irurueta.android.navigation.inertial.processors.uncertainty.PositionFrame
+import com.irurueta.geometry.Quaternion
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Gate, inflation, rate limit and re-initialisation of the position fixes applied by the
+ * built-in updater of [LocalPoseProcessor].
+ *
+ * The device is at rest at the origin of the start frame with a known identity alignment (no
+ * gyroscope is given, so the zero updates do not run): the true position is always zero, and a
+ * fix at `n` metres north is an outlier of `n` metres. The position has a standard deviation of
+ * 1 m and the fixes 0.5 m per axis, so the 99% gate of 2 degrees of freedom (`d² ≤ 9.21`) accepts
+ * an offset of up to about 3 m.
+ */
+class LocalPoseProcessorPositionFixGatingTest {
+
+    @Test
+    fun fix_insideTheGate_isApplied() {
+        val processor = processor()
+
+        run(processor, 60, mapOf(51 to 0.5))
+
+        assertEquals(0, processor.rejectedFixCount)
+        assertEquals(0, processor.inflatedFixCount)
+        assertEquals(0, processor.skippedFixCount)
+        assertEquals(0, processor.reinitialisationCount)
+        assertTrue(north(processor) > 0.1)
+        assertTrue(north(processor) < 0.5)
+    }
+
+    @Test
+    fun fix_20MetresAway_isRejectedAndTheStateIsKept() {
+        val processor = processor()
+
+        run(processor, 200, mapOf(51 to 20.0))
+
+        assertEquals(1, processor.rejectedFixCount)
+        assertEquals(0, processor.inflatedFixCount)
+        assertEquals(0, processor.reinitialisationCount)
+        assertEquals(0.0, north(processor), 1e-9)
+    }
+
+    @Test
+    fun inflateAction_appliesTheOutlierWithASmallerCorrectionThanThePlainUpdate() {
+        val processor = processor(PositionFixGateAction.INFLATE)
+        run(processor, 50, emptyMap())
+        val covariance = PositionCovariance()
+        assertTrue(processor.getPositionCovariance(covariance, PositionFrame.LOCAL_NED))
+        val variance = covariance.covariance[0]
+        val plainCorrection = OUTLIER * variance / (variance + FIX_VARIANCE)
+
+        run(processor, 60, mapOf(51 to OUTLIER), from = 50)
+
+        assertEquals(1, processor.inflatedFixCount)
+        assertEquals(0, processor.rejectedFixCount)
+        assertTrue(north(processor) > 0.0)
+        assertTrue(north(processor) < 0.5 * plainCorrection)
+    }
+
+    @Test
+    fun minimumInterval_skipsACloseFixAndCountsIt() {
+        val processor = processor(minInterval = 5.0)
+
+        // applied at 1 s, skipped 1 s later, applied 6 s after the first one
+        run(processor, 400, mapOf(51 to 0.1, 101 to 0.1, 351 to 0.1))
+
+        assertEquals(1, processor.skippedFixCount)
+        assertEquals(0, processor.rejectedFixCount)
+        assertEquals(0, processor.reinitialisationCount)
+        assertTrue(north(processor) > 0.0)
+    }
+
+    @Test
+    fun minimumInterval_ofAFixThatWasSkipped_doesNotMoveThePosition() {
+        val processor = processor(minInterval = 5.0)
+        run(processor, 60, mapOf(51 to 0.1))
+        val applied = north(processor)
+
+        run(processor, 110, mapOf(101 to 0.1), from = 60)
+
+        // the position follows the velocity the first fix gave it; the skipped one adds nothing
+        val velocity = DoubleArray(3)
+        processor.getVelocity(velocity)
+        assertEquals(1, processor.skippedFixCount)
+        assertEquals(applied + velocity[0] * 1.0, north(processor), 0.02)
+    }
+
+    @Test
+    fun consecutiveOutliers_reinitialiseThePositionFromTheFix() {
+        val processor = processor(reinitialisationCount = 3)
+        val covariance = PositionCovariance()
+
+        run(processor, 156, mapOf(51 to OUTLIER, 101 to OUTLIER, 151 to OUTLIER))
+
+        assertEquals(2, processor.rejectedFixCount)
+        assertEquals(1, processor.reinitialisationCount)
+        assertEquals(OUTLIER, north(processor), 1e-6)
+        assertTrue(processor.getPositionCovariance(covariance, PositionFrame.LOCAL_NED))
+        // the position block is the noise of the fix: 0.25 m² plus a few samples of process noise
+        assertEquals(FIX_VARIANCE, covariance.covariance[0], 0.05)
+        assertEquals(FIX_VARIANCE, covariance.covariance[4], 0.05)
+        assertEquals(0.0, covariance.covariance[1], 1e-6)
+    }
+
+    @Test
+    fun consecutiveOutliers_withCountZero_neverReinitialise() {
+        val processor = processor(reinitialisationCount = 0)
+        val fixes = HashMap<Int, Double>()
+        for (i in 1..5) {
+            // far enough to stay outside the gate while the covariance grows without fixes
+            fixes[50 * i + 1] = 5 * OUTLIER
+        }
+
+        run(processor, 300, fixes)
+
+        assertEquals(5, processor.rejectedFixCount)
+        assertEquals(0, processor.reinitialisationCount)
+        assertEquals(0.0, north(processor), 1e-9)
+    }
+
+    @Test
+    fun fixInsideTheGate_resetsTheConsecutiveCount() {
+        val processor = processor(reinitialisationCount = 3)
+
+        run(
+            processor, 300,
+            mapOf(51 to OUTLIER, 101 to OUTLIER, 151 to 0.0, 201 to OUTLIER, 251 to OUTLIER)
+        )
+
+        assertEquals(4, processor.rejectedFixCount)
+        assertEquals(0, processor.reinitialisationCount)
+    }
+
+    @Test
+    fun fixWhileUnaligned_isNeverGated() {
+        val processor = processor(
+            minInterval = 5.0,
+            reinitialisationCount = 1,
+            headingAiding = HeadingAidingSettings()
+        )
+
+        run(processor, 200, mapOf(51 to OUTLIER, 101 to OUTLIER))
+
+        assertEquals(HeadingAidingState.UNALIGNED, processor.headingAidingState)
+        assertEquals(0, processor.rejectedFixCount)
+        assertEquals(0, processor.inflatedFixCount)
+        assertEquals(0, processor.skippedFixCount)
+        assertEquals(0, processor.reinitialisationCount)
+        assertEquals(0.0, north(processor), 1e-9)
+    }
+
+    @Test
+    fun updaterOfTheCaller_isNotGated() {
+        val processor = processor(minInterval = 5.0, reinitialisationCount = 1)
+        var calls = 0
+        processor.externalMeasurementUpdater = ExternalMeasurementUpdater { _, _, _, _ ->
+            calls++
+            true
+        }
+
+        run(processor, 200, mapOf(51 to OUTLIER, 101 to OUTLIER))
+
+        assertEquals(2, calls)
+        assertEquals(0, processor.rejectedFixCount)
+        assertEquals(0, processor.inflatedFixCount)
+        assertEquals(0, processor.skippedFixCount)
+        assertEquals(0, processor.reinitialisationCount)
+    }
+
+    @Test
+    fun reset_clearsTheCountersAndTheConsecutiveCount() {
+        val processor = processor(minInterval = 0.5, reinitialisationCount = 3)
+        run(processor, 200, mapOf(51 to 0.1, 61 to 0.1, 101 to OUTLIER, 151 to OUTLIER))
+        assertEquals(2, processor.rejectedFixCount)
+        assertEquals(1, processor.skippedFixCount)
+
+        processor.reset()
+
+        assertEquals(0, processor.rejectedFixCount)
+        assertEquals(0, processor.inflatedFixCount)
+        assertEquals(0, processor.skippedFixCount)
+        assertEquals(0, processor.reinitialisationCount)
+
+        // had the consecutive count survived, the second outlier would reinitialise
+        run(processor, 200, mapOf(51 to OUTLIER, 101 to OUTLIER))
+        assertEquals(2, processor.rejectedFixCount)
+        assertEquals(0, processor.reinitialisationCount)
+    }
+
+    private fun processor(
+        action: PositionFixGateAction = PositionFixGateAction.REJECT,
+        minInterval: Double = 0.0,
+        reinitialisationCount: Int = 5,
+        headingAiding: HeadingAidingSettings = HeadingAidingSettings(alignmentKnown = true)
+    ) = LocalPoseProcessor(
+        filterSettings = PoseFilterSettings(
+            initialPositionStandardDeviation = 1.0,
+            positionFixGateAction = action,
+            positionFixReinitialisationCount = reinitialisationCount,
+            positionFixNoiseInflation = 1.0,
+            minPositionFixIntervalSeconds = minInterval
+        ),
+        externalSettings = ExternalMeasurementSettings(),
+        headingAidingSettings = headingAiding
+    )
+
+    /**
+     * Feeds the samples `from` (inclusive) to `to` (exclusive) of a device at rest. A fix of the
+     * map `fixes[i]` metres north of the origin is submitted right before sample `i` with the
+     * time of sample `i - 1`.
+     */
+    private fun run(
+        processor: LocalPoseProcessor,
+        to: Int,
+        fixes: Map<Int, Double>,
+        from: Int = 0
+    ) {
+        val attitude = Quaternion(1.0, 0.0, 0.0, 0.0)
+        val accelerometer = AccelerometerSensorMeasurement(
+            ax = 0.0f,
+            ay = 0.0f,
+            az = -LocalPoseProcessor.STANDARD_GRAVITY.toFloat(),
+            sensorType = AccelerometerSensorType.ACCELEROMETER,
+            sensorCoordinateSystem = SensorCoordinateSystem.NED
+        )
+        val mapFrame = MapFrame()
+        val covariance = covarianceMatrix(
+            FIX_VARIANCE, 0.0, 0.0,
+            0.0, FIX_VARIANCE, 0.0,
+            0.0, 0.0, 1e-4
+        )
+        val position = DoubleArray(3)
+        for (index in from until to) {
+            val offset = fixes[index]
+            if (offset != null) {
+                mapFrame.localNedToMap(offset, 0.0, 0.0, processor.mapAlignment, position)
+                val measurement = PositionFixMeasurement()
+                measurement.set(
+                    timestamp(index - 1), SOURCE, position[0], position[1], Double.NaN, covariance
+                )
+                assertTrue(processor.enqueue(measurement))
+            }
+            processor.process(attitude, accelerometer, timestamp(index))
+        }
+    }
+
+    private fun north(processor: LocalPoseProcessor): Double {
+        val displacement = DoubleArray(3)
+        processor.getNedDisplacement(displacement)
+        return displacement[0]
+    }
+
+    private fun timestamp(index: Int) = START + index * INTERVAL
+
+    private companion object {
+        const val START = 1_000_000_000L
+        const val INTERVAL = 20_000_000L
+        const val SOURCE = 7
+        const val FIX_VARIANCE = 0.25
+        const val OUTLIER = 20.0
+    }
+}

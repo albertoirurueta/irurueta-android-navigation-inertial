@@ -9,6 +9,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Robust absolute position updates in the aided 6DoF pipeline (issue #59): the built-in updater of `LocalPoseProcessor`
+  gates each position fix with the normalised innovation squared `d² = δzᵀ (P + R)⁻¹ δz` against the chi-square threshold
+  of `ConfidenceFactor.joint`, skips fixes closer than `minPositionFixIntervalSeconds` to the last applied one,
+  inflates `R` by `positionFixNoiseInflation`, rejects or inflates (`PositionFixGateAction`) the fixes outside the gate
+  and re-initialises the position after `positionFixReinitialisationCount` consecutive failures. `PoseFilterSettings`
+  gets `positionFixGateConfidence` (0.99), `positionFixGateAction` (`REJECT`), `positionFixReinitialisationCount` (5; 0
+  disables), `positionFixNoiseInflation` (1.5) and `minPositionFixIntervalSeconds` (2.5 s);
+  `PoseErrorStateKalmanFilter` gets `positionInnovationStatistic` and `reinitialisePosition`; `LocalPoseProcessor` and
+  `LocalPoseEstimator` get `rejectedFixCount`, `inflatedFixCount`, `skippedFixCount` and `reinitialisationCount`. The gate
+  applies only to the built-in updater: a fix applied by the `externalMeasurementUpdater` of the caller, and fixes while
+  the aiding is `UNALIGNED`, are not gated. The simulation fixture gets fix corruptions (`FixCorruptions`: outlier,
+  burst, non-line-of-sight bias, latency).
+  Measured in simulation only (walking scenario, fixes of 4 m): the horizontal RMS of the fixes alone against the fused
+  one is 5.812 against about 5.28 m every 1 s, 5.745 against about 5.0 m every 3 s and 6.021 against about 7.2 m every 5 s
+  (worse); the NEES is 1.05 to 1.26, below the 95% bounds (conservative); with an extra latency of 0, 0.5 and 1.0 s the
+  fused RMS is 4.66, 5.0 and 5.75 m. The defaults of the inflation and the interval come from a sweep over a persistent
+  non-line-of-sight bias. Known limits, recorded as 12 `@Ignore`d tests (11 in `PositionFixScenariosTest`, 1 in
+  `LocalPoseProcessorPositionFixInteractionTest`): a 20 m outlier is only about 2 sigma against the innovation covariance
+  and is rejected in 1 of 10 runs (the acceptance criterion is not met), a burst of 5 outliers at 20 m does not
+  re-initialise, a start 30 m away is not recovered reliably with the default count of 5 (a count of 2 works; the
+  re-initialisation resets the position only, not the velocity), and the fused error at the stop of a walk is worse than
+  without fixes (0.45 to 3.1 m against 0.08 to 0.93 m). Not measured on a device. The range update (#60) and the floor
+  constraint (#61) remain.
 - Map-frame alignment and an observable heading for the aided 6DoF pipeline (issue #58): `LocalPoseEstimator` and
   `LocalPoseProcessor` get an optional `headingAidingSettings: HeadingAidingSettings?` (off by default; it needs
   `externalSettings` and the filter), `headingAidingState` (`UNALIGNED`, `ALIGNED`, `LOST`), the map yaw standard
