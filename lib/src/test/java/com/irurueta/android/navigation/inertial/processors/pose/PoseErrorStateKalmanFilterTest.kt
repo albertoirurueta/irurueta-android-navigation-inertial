@@ -1185,6 +1185,26 @@ class PoseErrorStateKalmanFilterTest {
     }
 
     @Test
+    fun positionInnovationStatistic_whenThreeComponentsAndTwoNegativeEigenvalues_returnsNaN() {
+        // a positive determinant is not enough: two negative eigenvalues also give one, and the
+        // statistic would then be negative and pass any gate
+        for (diagonal in listOf(doubleArrayOf(-1.0, -1.0, 1.0), doubleArrayOf(1.0, -1.0, -1.0))) {
+            val filter = createFilter()
+            val field = PoseErrorStateKalmanFilter::class.java.getDeclaredField("p")
+            field.isAccessible = true
+            val p = field.get(filter) as DoubleArray
+            for (i in 0 until 3) {
+                p[(6 + i) * 15 + 6 + i] = diagonal[i]
+            }
+
+            val statistic =
+                filter.positionInnovationStatistic(doubleArrayOf(1.0, 1.0, 0.0), 3, Matrix(3, 3))
+
+            assertTrue(diagonal.contentToString(), statistic.isNaN())
+        }
+    }
+
+    @Test
     fun positionInnovationStatistic_whenInvalidArguments_throwsIllegalArgumentException() {
         val filter = createCoupledFilter()
         val before = covariance(filter)
@@ -1294,6 +1314,39 @@ class PoseErrorStateKalmanFilterTest {
         }
         assertSymmetric(filter)
         assertPositiveSemiDefinite(filter)
+    }
+
+    @Test
+    fun reinitialisePosition_whenVelocityStandardDeviation_addsItsSquareToTheReplacedVelocityAxes() {
+        for (size in 2..3) {
+            val reference = createCoupledFilter()
+            reference.reinitialisePosition(correlatedNoise(), size)
+            val expected = covariance(reference)
+            for (m in 0 until size) {
+                expected[(3 + m) * 15 + 3 + m] += 4.0
+            }
+            val filter = createCoupledFilter()
+
+            filter.reinitialisePosition(correlatedNoise(), size, 2.0)
+
+            // only the variance of the velocity of the replaced axes differs from the plain call
+            assertArrayEquals(expected, covariance(filter), 1e-12)
+            assertSymmetric(filter)
+            assertPositiveSemiDefinite(filter)
+        }
+    }
+
+    @Test
+    fun reinitialisePosition_whenInvalidVelocityStandardDeviation_throwsAndLeavesCovarianceUntouched() {
+        val filter = createCoupledFilter()
+        val before = covariance(filter)
+
+        for (invalid in listOf(-1.0, Double.NaN, Double.POSITIVE_INFINITY)) {
+            assertThrows(IllegalArgumentException::class.java) {
+                filter.reinitialisePosition(isotropicNoise(0.1), 3, invalid)
+            }
+        }
+        assertArrayEquals(before, covariance(filter), 0.0)
     }
 
     @Test

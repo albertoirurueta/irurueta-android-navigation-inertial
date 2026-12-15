@@ -81,13 +81,14 @@ import kotlin.math.sqrt
  * before they are applied. The noise covariance `R` of a fix is first multiplied by
  * [positionFixNoiseInflation] (every fix, to account for errors that are correlated between fixes
  * and not modelled), and fixes closer in time than [minPositionFixIntervalSeconds] to the last
- * applied one are skipped for the same reason. The innovation `ν = z − H x̂` has covariance
+ * applied one of the same source are skipped for the same reason. The innovation `ν = z − H x̂` has covariance
  * `S = H P Hᵀ + R` and its normalised squared distance `d² = νᵀ S⁻¹ ν` is compared with the
  * chi-square quantile of [positionFixGateConfidence] for the dimension of the fix
  * (`ConfidenceFactor.joint`). A fix that fails the gate is dropped
  * ([PositionFixGateAction.REJECT]) or applied with `R` multiplied by `d² / k²`
- * ([PositionFixGateAction.INFLATE]). After [positionFixReinitialisationCount] consecutive failures
- * the position is reinitialised from the fix (0 disables it). Only fixes applied by the built-in
+ * ([PositionFixGateAction.INFLATE]). After [positionFixReinitialisationCount] consecutive dropped
+ * fixes the position is reinitialised from the fix and the variance of the velocity grows by the
+ * mean velocity error that explains the position error (0 disables it). Only fixes applied by the built-in
  * updater of `LocalPoseProcessor` are gated.
  *
  * References: Groves, *Principles of GNSS, Inertial, and Multisensor Integrated Navigation
@@ -175,9 +176,11 @@ import kotlin.math.sqrt
  * [DEFAULT_POSITION_FIX_GATE_CONFIDENCE].
  * @property positionFixGateAction what to do with a fix that fails the gate. Default
  * [DEFAULT_POSITION_FIX_GATE_ACTION] (drop it, the safest choice against outliers).
- * @property positionFixReinitialisationCount number of consecutive fixes failing the gate after
- * which the position is reinitialised from the fixes; 0 disables it. Unvalidated order of
- * magnitude. Default [DEFAULT_POSITION_FIX_REINITIALISATION_COUNT].
+ * @property positionFixReinitialisationCount number of consecutive fixes dropped by the gate
+ * after which the position is reinitialised from the fix that reaches the count; 0 disables it.
+ * A fix applied with an inflated noise ([PositionFixGateAction.INFLATE]) is not a dropped fix: it
+ * ends the run, so with that action only fixes whose statistic cannot be computed count.
+ * Unvalidated order of magnitude. Default [DEFAULT_POSITION_FIX_REINITIALISATION_COUNT].
  * @property positionFixNoiseInflation factor, unitless and at least 1, that multiplies the noise
  * covariance of every position fix before the gate (so its standard deviation grows by the square
  * root of it); 1 applies the covariance reported by the source. Larger values weigh the fixes
@@ -185,10 +188,11 @@ import kotlin.math.sqrt
  * of a looser gate (a larger innovation covariance) and slower convergence. Simulation only, see
  * [DEFAULT_POSITION_FIX_NOISE_INFLATION]. Default [DEFAULT_POSITION_FIX_NOISE_INFLATION].
  * @property minPositionFixIntervalSeconds minimum time between the measurement timestamps of two
- * applied position fixes, in seconds, not negative; a fix closer than that to the last applied
- * one is skipped (it is not an error), and 0 applies every fix. It must be below the nominal
- * period of the source with some margin, or the timing jitter of the source skips fixes that
- * should have been applied. Simulation only, see [DEFAULT_MIN_POSITION_FIX_INTERVAL_SECONDS].
+ * applied position fixes of the same source, in seconds, not negative; a fix closer than that
+ * (before or after) to the last applied one of its source is skipped (it is not an error), and 0
+ * applies every fix. Fixes of different sources do not limit each other. It must be below the
+ * nominal period of the source with some margin, or the timing jitter of the source skips fixes
+ * that should have been applied. Simulation only, see [DEFAULT_MIN_POSITION_FIX_INTERVAL_SECONDS].
  * Default [DEFAULT_MIN_POSITION_FIX_INTERVAL_SECONDS].
  * @throws IllegalArgumentException if any PSD or initial standard deviation is negative or not
  * finite, if any measurement noise standard deviation is not strictly positive or not finite, if

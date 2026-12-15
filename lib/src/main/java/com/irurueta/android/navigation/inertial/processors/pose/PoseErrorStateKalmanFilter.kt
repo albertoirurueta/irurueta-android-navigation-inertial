@@ -878,7 +878,12 @@ class PoseErrorStateKalmanFilter(
      * - the leading [size]×[size] block of the position covariance becomes the symmetrised `R`;
      * - the covariance between those position states and every other state, including the
      *   remaining position state of a 2-component fix (the down position), is zeroed;
-     * - every other element keeps its value, so velocity, tilt, heading and the biases keep their
+     * - [velocityStandardDeviation]² is added to the variance of the velocity states of the
+     *   replaced axes. A position that left the gate was carried there by a velocity error the
+     *   covariance did not cover, and the fix says nothing about the velocity: the added variance
+     *   is what lets the next fixes correct it through the correlation the propagation builds
+     *   again (`P_pv ≈ P_vv t`). Adding a non-negative diagonal keeps `P` positive semi-definite;
+     * - every other element keeps its value, so tilt, heading and the biases keep their
      *   variances and mutual correlations; `P` stays symmetric and, being block diagonal in the
      *   replaced states, positive semi-definite if it was.
      *
@@ -895,12 +900,21 @@ class PoseErrorStateKalmanFilter(
      * leading [size]×[size] block is read, which must be finite, symmetric and positive
      * semi-definite. Not modified.
      * @param size number of replaced components: 2 (north and east) or 3 (north, east, down).
-     * @throws IllegalArgumentException if [size] is not 2 or 3, or [noiseCovarianceNed] is not 3×3
-     * or its leading block is not a finite, symmetric, positive semi-definite matrix.
+     * @param velocityStandardDeviation standard deviation, in m/s, of the velocity error the
+     * position error is attributed to; its square is added to the variance of the first [size]
+     * velocity states. 0 (the default) leaves the velocity covariance untouched.
+     * @throws IllegalArgumentException if [size] is not 2 or 3, [noiseCovarianceNed] is not 3×3
+     * or its leading block is not a finite, symmetric, positive semi-definite matrix, or
+     * [velocityStandardDeviation] is negative or not finite.
      */
-    fun reinitialisePosition(noiseCovarianceNed: Matrix, size: Int) {
+    fun reinitialisePosition(
+        noiseCovarianceNed: Matrix,
+        size: Int,
+        velocityStandardDeviation: Double = 0.0
+    ) {
         requirePositionSize(size)
         requirePositionNoise(noiseCovarianceNed, size)
+        requireNonNegative(velocityStandardDeviation, "velocityStandardDeviation")
 
         val first = POSITION_INDEX
         val end = POSITION_INDEX + size
@@ -917,6 +931,10 @@ class PoseErrorStateKalmanFilter(
                                 noiseCovarianceNed.getElementAt(n, m)
                         )
             }
+        }
+        val velocityVariance = velocityStandardDeviation * velocityStandardDeviation
+        for (m in 0 until size) {
+            p[(VELOCITY_INDEX + m) * STATE_SIZE + VELOCITY_INDEX + m] += velocityVariance
         }
         augmentation?.clearCrossRows(first, size)
         symmetrise()
@@ -1521,15 +1539,16 @@ class PoseErrorStateKalmanFilter(
      * Inverts the 3×3 matrix held in [innovationCovariance] in closed form (adjugate over
      * determinant) into [innovationCovarianceInverse].
      *
-     * @throws IllegalStateException if the determinant is not finite and positive.
+     * @throws IllegalStateException if the matrix is not positive definite.
      */
     private fun invertInnovationCovariance() {
         check(tryInvertInnovationCovariance()) { "innovation covariance is not positive definite" }
     }
 
     /**
-     * Same as [invertInnovationCovariance] but reports a determinant that is not finite and
-     * positive instead of throwing.
+     * Same as [invertInnovationCovariance] but reports a matrix that is not positive definite
+     * (a leading principal minor, the determinant included, that is not finite and positive)
+     * instead of throwing.
      *
      * @return `true` when [innovationCovarianceInverse] holds the inverse, `false` otherwise (it
      * is then left untouched).
@@ -1549,7 +1568,11 @@ class PoseErrorStateKalmanFilter(
         val c01 = s12 * s20 - s10 * s22
         val c02 = s10 * s21 - s11 * s20
         val determinant = s00 * c00 + s01 * c01 + s02 * c02
-        if (!(determinant.isFinite() && determinant > 0.0)) {
+        // Sylvester's criterion: a positive determinant alone would also accept a matrix with two
+        // negative eigenvalues, so the leading minors of order 1 and 2 must be positive too
+        if (!(determinant.isFinite() && determinant > 0.0 && s00 > 0.0 &&
+                    s00 * s11 - s01 * s10 > 0.0)
+        ) {
             return false
         }
 

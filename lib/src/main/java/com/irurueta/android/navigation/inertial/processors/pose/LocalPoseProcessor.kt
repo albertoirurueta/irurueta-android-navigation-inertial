@@ -67,6 +67,7 @@ import com.irurueta.navigation.inertial.calibration.AngularSpeedTriad
 import com.irurueta.navigation.inertial.RadiiOfCurvature
 import com.irurueta.navigation.inertial.estimators.NEDGravityEstimator
 import com.irurueta.navigation.inertial.estimators.RadiiOfCurvatureEstimator
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.ceil
 import kotlin.math.cos
@@ -306,21 +307,36 @@ import kotlin.math.sqrt
  * alignment exists the fixes only feed its estimation and are never gated), each fix is checked
  * before it is applied, with the settings of [PoseFilterSettings]:
  *
- * 1. A fix closer than [PoseFilterSettings.minPositionFixIntervalSeconds] to the last applied
- *    one is skipped ([skippedFixCount]): fixes of the same source are correlated.
+ * 1. A fix closer in time than [PoseFilterSettings.minPositionFixIntervalSeconds] to the last
+ *    applied fix of the same source ([PositionFixMeasurement.sourceId]) is skipped
+ *    ([skippedFixCount]): fixes of the same source are correlated, those of another source are
+ *    not, so sources that interleave do not skip each other. The distance in time is absolute:
+ *    a fix delivered late, older than the last applied one of its source, is skipped only if it
+ *    is closer than the interval to it, and with an interval of 0 every fix is applied. The last
+ *    applied time is kept for up to 8 sources; a further source takes the place of the one that
+ *    was applied longest ago.
  * 2. The rotated covariance `R` is multiplied by [PoseFilterSettings.positionFixNoiseInflation].
  * 3. The normalised innovation squared `d² = δzᵀ (P + R)⁻¹ δz` of the filter is compared with
  *    `k²`, where `k = ConfidenceFactor.joint(positionFixGateConfidence, n)` for a fix of `n`
  *    components (2 or 3). `d² ≤ k²` applies the fix. Otherwise, with
  *    [PositionFixGateAction.REJECT] the fix is dropped ([rejectedFixCount]) and with
  *    [PositionFixGateAction.INFLATE] `R` is multiplied by `d² / k²` and the fix is applied
- *    ([inflatedFixCount]; Groves 17.3.1). A `NaN` statistic is a rejection.
- * 4. After [PoseFilterSettings.positionFixReinitialisationCount] consecutive failures (0
+ *    ([inflatedFixCount], counted once the update has been applied; Groves 17.3.1). A `NaN`
+ *    statistic is a rejection with either action.
+ * 4. After [PoseFilterSettings.positionFixReinitialisationCount] consecutive rejections (0
  *    disables it) the position is replaced by the fix and its block of `P` by `R`
  *    ([PoseErrorStateKalmanFilter.reinitialisePosition]), so a source that is right after a
- *    large drift is not locked out ([reinitialisationCount]). Heading and tilt are not
- *    corrected by that fix. The fix that triggers it is counted as a re-initialisation and not
- *    as a rejection.
+ *    large drift is not locked out ([reinitialisationCount]). Only dropped fixes count: a fix
+ *    applied with an inflated noise ends the run of rejections like one that passes the gate,
+ *    because a source whose fixes are applied is not locked out. The velocity is not
+ *    measured by a position fix, so it is kept, but the variance of its replaced axes grows by
+ *    `(|δz_last − δz_first| / (t_last − t_first))²`, with `δz` the innovations and `t` the times
+ *    of the first and the last fix of the run of rejections: the velocity error that explains
+ *    how the disagreement with the fixes grew during the run. An offset that stays the same
+ *    (a wrong start, a source that jumps) adds little, a velocity that diverged adds its error,
+ *    which lets the next fixes correct it. With a count of 1 there is no run and nothing is
+ *    added. Heading, tilt and the biases are not corrected by that fix. The fix that triggers it
+ *    is counted as a re-initialisation and not as a rejection.
  * The geo-referenced frames with a map whose x axis is not along true north
  * ([MapGeoReference.trueNorthYawRad] other than zero) are covered by unit tests only, not by the
  * scenario tests.
@@ -636,21 +652,23 @@ class LocalPoseProcessor(
 
     /**
      * Number of position fixes, since the last [reset], that failed the gate and were applied
-     * with an inflated noise ([PositionFixGateAction.INFLATE]).
+     * with an inflated noise ([PositionFixGateAction.INFLATE]). A fix whose update ended in a
+     * filter fault ([filterFaultCount]) was not applied and is not counted.
      */
     var inflatedFixCount = 0
         private set
 
     /**
-     * Number of position fixes, since the last [reset], skipped because they arrived before
-     * [PoseFilterSettings.minPositionFixIntervalSeconds] had elapsed since the last applied one.
+     * Number of position fixes, since the last [reset], skipped because their timestamp is
+     * closer than [PoseFilterSettings.minPositionFixIntervalSeconds] to that of the last applied
+     * fix of the same source.
      */
     var skippedFixCount = 0
         private set
 
     /**
      * Number of times, since the last [reset], the position was replaced by a fix after
-     * [PoseFilterSettings.positionFixReinitialisationCount] consecutive failures of the gate.
+     * [PoseFilterSettings.positionFixReinitialisationCount] consecutive rejections of the gate.
      */
     var reinitialisationCount = 0
         private set
@@ -1198,21 +1216,38 @@ class LocalPoseProcessor(
     private var lastAcceptedFixNs = 0L
 
     /**
-     * Consecutive position fixes that failed the gate since the last one that passed, or since
-     * the last re-initialisation.
+     * Consecutive position fixes dropped by the gate since the last one that was applied, or
+     * since the last re-initialisation.
      */
     private var consecutiveGateFailures = 0
 
     /**
-     * Time of the last position fix applied by the built-in updater, in nanoseconds, valid when
-     * [hasAppliedFix] is `true`.
+     * Time of the first fix of the current run of rejections, in nanoseconds, valid while
+     * [consecutiveGateFailures] is not zero.
      */
-    private var lastAppliedFixNs = 0L
+    private var firstGateFailureNs = 0L
 
     /**
-     * Whether the built-in updater has applied a fix since the last [reset].
+     * Innovation in NED of the first fix of the current run of rejections, in m, valid while
+     * [consecutiveGateFailures] is not zero. The down component is zero for a 2D fix.
      */
-    private var hasAppliedFix = false
+    private val firstGateFailureInnovation = DoubleArray(COMPONENTS)
+
+    /**
+     * Identifiers of the sources whose last applied fix is remembered for the rate limit: the
+     * first [fixSourceCount] elements are used.
+     */
+    private val fixSourceIds = IntArray(MAX_FIX_SOURCES)
+
+    /**
+     * Latest time of an applied fix of each source of [fixSourceIds], in nanoseconds.
+     */
+    private val fixSourceTimesNs = LongArray(MAX_FIX_SOURCES)
+
+    /**
+     * Number of sources held in [fixSourceIds].
+     */
+    private var fixSourceCount = 0
 
     init {
         poseTransformation.rotation = poseRotation
@@ -2865,8 +2900,8 @@ class LocalPoseProcessor(
         skippedFixCount = 0
         reinitialisationCount = 0
         consecutiveGateFailures = 0
-        lastAppliedFixNs = 0L
-        hasAppliedFix = false
+        firstGateFailureNs = 0L
+        fixSourceCount = 0
     }
 
     /**
@@ -3059,10 +3094,12 @@ class LocalPoseProcessor(
         }
 
         val settings = driftFilter?.settings ?: return false
-        if (hasAppliedFix &&
-            (fix.timestampNs - lastAppliedFixNs) * NANOS_TO_SECONDS <
+        val source = fixSourceSlot(fix.sourceId)
+        if (source >= 0 &&
+            abs(fix.timestampNs - fixSourceTimesNs[source]) * NANOS_TO_SECONDS <
             settings.minPositionFixIntervalSeconds
         ) {
+            // correlated with the last applied fix of its source, whichever of the two is older
             skippedFixCount++
             return false
         }
@@ -3075,22 +3112,26 @@ class LocalPoseProcessor(
         try {
             val nis = filter.positionInnovationStatistic(innovation, size, aiding.fixCovariance)
             val threshold = if (fix.is2D) aiding.gateThreshold2D else aiding.gateThreshold3D
-            if (nis <= threshold) {
-                consecutiveGateFailures = 0
-            } else {
-                consecutiveGateFailures++
-                val limit = settings.positionFixReinitialisationCount
-                if (limit > 0 && consecutiveGateFailures >= limit) {
-                    reinitialisePositionFromFix(aiding, filter, fix, innovation, size)
-                    return true
-                }
-                if (settings.positionFixGateAction == PositionFixGateAction.INFLATE && !nis.isNaN()) {
-                    aiding.fixCovariance.multiplyByScalar(nis / threshold)
-                    inflatedFixCount++
-                } else {
+            var inflated = false
+            // a NaN statistic fails this comparison: it is a rejection
+            if (!(nis <= threshold)) {
+                if (settings.positionFixGateAction != PositionFixGateAction.INFLATE || nis.isNaN()) {
+                    if (consecutiveGateFailures == 0) {
+                        firstGateFailureNs = fix.timestampNs
+                        firstGateFailureInnovation.fill(0.0)
+                        innovation.copyInto(firstGateFailureInnovation, 0, 0, size)
+                    }
+                    consecutiveGateFailures++
+                    val limit = settings.positionFixReinitialisationCount
+                    if (limit > 0 && consecutiveGateFailures >= limit) {
+                        reinitialisePositionFromFix(aiding, filter, fix, innovation, size)
+                        return true
+                    }
                     rejectedFixCount++
                     return false
                 }
+                aiding.fixCovariance.multiplyByScalar(nis / threshold)
+                inflated = true
             }
 
             val errors = filter.updatePosition(
@@ -3099,6 +3140,11 @@ class LocalPoseProcessor(
                 aiding.fixCovariance,
                 headingAidingState == HeadingAidingState.ALIGNED
             )
+            // only an applied fix ends the run of rejections and counts as inflated
+            consecutiveGateFailures = 0
+            if (inflated) {
+                inflatedFixCount++
+            }
             feedBack(errors)
             if (positionHeld) {
                 val position = PoseErrorStateKalmanFilter.POSITION_INDEX
@@ -3117,15 +3163,27 @@ class LocalPoseProcessor(
         previousAe = ae
         previousAd = ad
 
-        markFixApplied(fix.timestampNs)
+        markFixApplied(fix)
         return true
     }
 
     /**
-     * Replaces the position by a position fix after repeated failures of the gate: the nominal
+     * Replaces the position by a position fix after repeated rejections of the gate: the nominal
      * position moves by the innovation (the fix minus the position at its time), the position
      * block of the covariance becomes the noise of the fix and the position held for the zero
      * position-displacement update moves by the same amount. Heading and tilt are not corrected.
+     *
+     * The velocity is kept, because a position fix does not measure it, but its variance on the
+     * replaced axes grows by the square of `|δz − δz_first| / (t − t_first)`, where `δz_first`
+     * and `t_first` are the innovation and the time of the first fix of the run of rejections
+     * that ends here. The innovations of a run are taken against a position no fix has corrected
+     * in between, so their difference over the elapsed time is the velocity error (plus the
+     * noise of two fixes): near zero when the position was off by a constant (a wrong start or a
+     * source that jumped, where the velocity is right and must stay trusted), and the error of
+     * the velocity when that is what carried the position away. The correlation between position
+     * and velocity that the propagation builds from that variance is what lets the next fixes
+     * correct the velocity. When the run has a single fix (a count of 1) or its fixes share the
+     * timestamp, nothing is added.
      *
      * @param aiding heading aiding of this processor, whose scratch covariance holds the noise of
      * the fix in NED.
@@ -3141,7 +3199,14 @@ class LocalPoseProcessor(
         innovation: DoubleArray,
         size: Int
     ) {
-        filter.reinitialisePosition(aiding.fixCovariance, size)
+        var squaredGrowth = 0.0
+        for (i in 0 until size) {
+            val growth = innovation[i] - firstGateFailureInnovation[i]
+            squaredGrowth += growth * growth
+        }
+        val elapsed = abs(fix.timestampNs - firstGateFailureNs) * NANOS_TO_SECONDS
+        val velocityStandardDeviation = if (elapsed > 0.0) sqrt(squaredGrowth) / elapsed else 0.0
+        filter.reinitialisePosition(aiding.fixCovariance, size, velocityStandardDeviation)
         dn += innovation[0]
         de += innovation[1]
         if (positionHeld) {
@@ -3161,19 +3226,53 @@ class LocalPoseProcessor(
 
         reinitialisationCount++
         consecutiveGateFailures = 0
-        markFixApplied(fix.timestampNs)
+        markFixApplied(fix)
     }
 
     /**
      * Records that the built-in updater applied a fix: the aiding is accepted and the rate limit
-     * counts from it.
+     * of its source counts from it. A fix older than the last applied one, delivered late, does
+     * not move the remembered times backwards.
      *
-     * @param timestampNs time of the fix, in nanoseconds.
+     * @param fix applied position fix.
      */
-    private fun markFixApplied(timestampNs: Long) {
+    private fun markFixApplied(fix: PositionFixMeasurement) {
+        val timestampNs = fix.timestampNs
         acceptFix(timestampNs)
-        lastAppliedFixNs = timestampNs
-        hasAppliedFix = true
+        var slot = fixSourceSlot(fix.sourceId)
+        if (slot < 0) {
+            if (fixSourceCount < MAX_FIX_SOURCES) {
+                slot = fixSourceCount++
+            } else {
+                // every slot is taken: the source applied longest ago makes room
+                slot = 0
+                for (i in 1 until MAX_FIX_SOURCES) {
+                    if (fixSourceTimesNs[i] < fixSourceTimesNs[slot]) {
+                        slot = i
+                    }
+                }
+            }
+            fixSourceIds[slot] = fix.sourceId
+            fixSourceTimesNs[slot] = timestampNs
+        } else if (timestampNs > fixSourceTimesNs[slot]) {
+            fixSourceTimesNs[slot] = timestampNs
+        }
+    }
+
+    /**
+     * Finds the slot that remembers the last applied fix of a source.
+     *
+     * @param sourceId identifier of the source.
+     * @return index in [fixSourceIds] and [fixSourceTimesNs], or -1 when no applied fix of the
+     * source is remembered.
+     */
+    private fun fixSourceSlot(sourceId: Int): Int {
+        for (i in 0 until fixSourceCount) {
+            if (fixSourceIds[i] == sourceId) {
+                return i
+            }
+        }
+        return -1
     }
 
     /**
@@ -3552,6 +3651,12 @@ class LocalPoseProcessor(
          * Largest number of steps in which the covariance propagation of one interval is split.
          */
         private const val MAX_PROPAGATION_STEPS = 100
+
+        /**
+         * Number of position fix sources whose last applied fix is remembered for the rate
+         * limit.
+         */
+        private const val MAX_FIX_SOURCES = 8
     }
 
     /**

@@ -32,10 +32,11 @@ import com.irurueta.geometry.Quaternion
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.sqrt
 
 /**
- * Gate, inflation, rate limit and re-initialisation of the position fixes applied by the
- * built-in updater of [LocalPoseProcessor].
+ * Gate, inflation, rate limit per source (also for fixes delivered late) and re-initialisation
+ * of the position fixes applied by the built-in updater of [LocalPoseProcessor].
  *
  * The device is at rest at the origin of the start frame with a known identity alignment (no
  * gyroscope is given, so the zero updates do not run): the true position is always zero, and a
@@ -114,6 +115,132 @@ class LocalPoseProcessorPositionFixGatingTest {
         processor.getVelocity(velocity)
         assertEquals(1, processor.skippedFixCount)
         assertEquals(applied + velocity[0] * 1.0, north(processor), 0.02)
+    }
+
+    @Test
+    fun minimumInterval_ofAnotherSource_doesNotSkipTheFix() {
+        val processor = processor(minInterval = 5.0)
+
+        // two sources 1 s apart are both applied; the first one again 2 s after its own is not
+        runFixes(
+            processor, 200,
+            mapOf(51 to Fix(0.1), 101 to Fix(0.1, OTHER_SOURCE), 151 to Fix(0.1))
+        )
+
+        assertEquals(1, processor.skippedFixCount)
+        assertEquals(0, processor.rejectedFixCount)
+    }
+
+    @Test
+    fun minimumInterval_withMoreSourcesThanRemembered_forgetsTheOneAppliedLongestAgo() {
+        val processor = processor(minInterval = 5.0)
+        val fixes = HashMap<Int, Fix>()
+        for (source in 0..REMEMBERED_SOURCES) {
+            fixes[51 + 5 * source] = Fix(0.0, source)
+        }
+        // the first source was forgotten when the ninth arrived, the ninth is remembered
+        fixes[111] = Fix(0.0, 0)
+        fixes[116] = Fix(0.0, REMEMBERED_SOURCES)
+
+        runFixes(processor, 150, fixes)
+
+        assertEquals(1, processor.skippedFixCount)
+        assertEquals(0, processor.rejectedFixCount)
+    }
+
+    @Test
+    fun lateFix_olderThanTheLastApplied_withNoMinimumInterval_isApplied() {
+        val processor = processor()
+
+        // the second fix is delivered 0.2 s after the first but was taken 0.8 s before it
+        runFixes(processor, 120, mapOf(101 to Fix(0.0), 111 to Fix(1.0, timestampSample = 60)))
+
+        assertEquals(0, processor.skippedFixCount)
+        assertEquals(0, processor.rejectedFixCount)
+        assertTrue(north(processor) > 0.2)
+    }
+
+    @Test
+    fun lateFix_fartherThanTheMinimumIntervalFromTheLastApplied_isApplied() {
+        val processor = processor(minInterval = 0.5)
+
+        runFixes(processor, 120, mapOf(101 to Fix(0.0), 111 to Fix(1.0, timestampSample = 60)))
+
+        assertEquals(0, processor.skippedFixCount)
+        assertTrue(north(processor) > 0.2)
+    }
+
+    @Test
+    fun lateFix_closerThanTheMinimumIntervalToTheLastApplied_isSkipped() {
+        val processor = processor(minInterval = 5.0)
+
+        runFixes(processor, 120, mapOf(101 to Fix(0.0), 111 to Fix(1.0, timestampSample = 60)))
+
+        assertEquals(1, processor.skippedFixCount)
+        assertEquals(0.0, north(processor), 0.05)
+    }
+
+    @Test
+    fun lateFix_doesNotMoveTheTimeOfTheLastAppliedOneBackwards() {
+        val processor = processor(minInterval = 1.5)
+
+        // applied at 2.0 s, then a late one of 1.2 s; 3.0 s is 1.0 s after the latest applied
+        runFixes(
+            processor, 160,
+            mapOf(101 to Fix(0.0), 111 to Fix(0.0, timestampSample = 20), 151 to Fix(0.0))
+        )
+
+        assertEquals(1, processor.skippedFixCount)
+    }
+
+    @Test
+    fun inflateAction_doesNotCountTowardTheReinitialisation() {
+        val processor = processor(PositionFixGateAction.INFLATE, reinitialisationCount = 2)
+
+        run(processor, 200, mapOf(51 to OUTLIER, 101 to 3 * OUTLIER, 151 to 6 * OUTLIER))
+
+        assertEquals(3, processor.inflatedFixCount)
+        assertEquals(0, processor.rejectedFixCount)
+        assertEquals(0, processor.reinitialisationCount)
+    }
+
+    @Test
+    fun consecutiveOutliers_atAConstantOffset_reinitialiseWithoutLosingTheVelocity() {
+        val processor = processor(reinitialisationCount = 3)
+        val before = DoubleArray(3)
+        val after = DoubleArray(3)
+
+        run(processor, 151, mapOf(51 to OUTLIER, 101 to OUTLIER))
+        assertTrue(processor.getVelocityStandardDeviations(before))
+        run(processor, 152, mapOf(151 to OUTLIER), from = 151)
+
+        // the innovation did not grow during the run: the velocity is not what moved the position,
+        // and its standard deviation only grows by the process noise of one sample
+        assertEquals(1, processor.reinitialisationCount)
+        assertTrue(processor.getVelocityStandardDeviations(after))
+        assertEquals(before[0], after[0], 0.03)
+        assertEquals(before[1], after[1], 0.03)
+    }
+
+    @Test
+    fun consecutiveOutliers_thatMoveAway_reinitialiseWithTheVelocityErrorThatExplainsThem() {
+        val processor = processor(reinitialisationCount = 3)
+        val before = DoubleArray(3)
+        val after = DoubleArray(3)
+
+        run(processor, 151, mapOf(51 to OUTLIER, 101 to 2 * OUTLIER))
+        assertTrue(processor.getVelocityStandardDeviations(before))
+        run(processor, 152, mapOf(151 to 3 * OUTLIER), from = 151)
+
+        // the innovation grew 40 m in the 2 s between the first and the last fix of the run
+        assertEquals(1, processor.reinitialisationCount)
+        assertEquals(3 * OUTLIER, north(processor), 1e-6)
+        assertTrue(processor.getVelocityStandardDeviations(after))
+        val expected = 2 * OUTLIER / 2.0
+        assertEquals(sqrt(before[0] * before[0] + expected * expected), after[0], 0.05)
+        assertEquals(sqrt(before[1] * before[1] + expected * expected), after[1], 0.05)
+        // a 2D fix does not replace the down axis
+        assertEquals(before[2], after[2], 0.03)
     }
 
     @Test
@@ -245,6 +372,17 @@ class LocalPoseProcessorPositionFixGatingTest {
         to: Int,
         fixes: Map<Int, Double>,
         from: Int = 0
+    ) = runFixes(processor, to, fixes.mapValues { Fix(it.value) }, from)
+
+    /**
+     * Same as [run] with the source of each fix and, for a fix delivered late, the sample whose
+     * time it carries.
+     */
+    private fun runFixes(
+        processor: LocalPoseProcessor,
+        to: Int,
+        fixes: Map<Int, Fix>,
+        from: Int = 0
     ) {
         val attitude = Quaternion(1.0, 0.0, 0.0, 0.0)
         val accelerometer = AccelerometerSensorMeasurement(
@@ -262,12 +400,13 @@ class LocalPoseProcessorPositionFixGatingTest {
         )
         val position = DoubleArray(3)
         for (index in from until to) {
-            val offset = fixes[index]
-            if (offset != null) {
-                mapFrame.localNedToMap(offset, 0.0, 0.0, processor.mapAlignment, position)
+            val fix = fixes[index]
+            if (fix != null) {
+                mapFrame.localNedToMap(fix.north, 0.0, 0.0, processor.mapAlignment, position)
                 val measurement = PositionFixMeasurement()
                 measurement.set(
-                    timestamp(index - 1), SOURCE, position[0], position[1], Double.NaN, covariance
+                    timestamp(fix.timestampSample ?: (index - 1)), fix.source, position[0],
+                    position[1], Double.NaN, covariance
                 )
                 assertTrue(processor.enqueue(measurement))
             }
@@ -283,10 +422,28 @@ class LocalPoseProcessorPositionFixGatingTest {
 
     private fun timestamp(index: Int) = START + index * INTERVAL
 
+    /**
+     * A fix to submit.
+     *
+     * @property north offset north of the origin, in metres.
+     * @property source identifier of its source.
+     * @property timestampSample sample whose time the fix carries, or `null` for the sample
+     * before the one it is submitted at.
+     */
+    private class Fix(
+        val north: Double,
+        val source: Int = SOURCE,
+        val timestampSample: Int? = null
+    )
+
     private companion object {
         const val START = 1_000_000_000L
         const val INTERVAL = 20_000_000L
         const val SOURCE = 7
+        const val OTHER_SOURCE = 8
+
+        /** Number of sources whose last applied fix the processor remembers. */
+        const val REMEMBERED_SOURCES = 8
         const val FIX_VARIANCE = 0.25
         const val OUTLIER = 20.0
     }

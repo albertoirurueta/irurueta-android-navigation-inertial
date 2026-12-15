@@ -764,8 +764,9 @@ class LocalPoseEstimator(
         get() = synchronized(lock) { poseProcessor.inflatedFixCount }
 
     /**
-     * Number of position fixes, since the last reset, skipped because they arrived before
-     * [PoseFilterSettings.minPositionFixIntervalSeconds] had elapsed since the last applied one.
+     * Number of position fixes, since the last reset, skipped because their timestamp is closer
+     * than [PoseFilterSettings.minPositionFixIntervalSeconds] to that of the last applied fix of
+     * the same source.
      * Only fixes handled by the built-in updater are counted, not those of a caller-supplied
      * updater.
      */
@@ -774,7 +775,7 @@ class LocalPoseEstimator(
 
     /**
      * Number of times, since the last reset, the position was replaced by a fix after
-     * [PoseFilterSettings.positionFixReinitialisationCount] consecutive failures of the gate.
+     * [PoseFilterSettings.positionFixReinitialisationCount] consecutive rejections of the gate.
      * Only fixes handled by the built-in updater are gated, not those of a caller-supplied
      * updater.
      */

@@ -314,7 +314,13 @@ class PositionFixScenariosTest {
         assertNone("wrong start", failures)
     }
 
-    @Ignore("with the default count of 5 the filter accepts a fix before the count is reached, with a huge innovation, and its velocity diverges")
+    @Ignore(
+        "with the default count of 5 the covariance grows until a fix 30 or 80 m away passes the gate before the count " +
+            "is reached; its huge innovation is taken as velocity, tilt and bias errors. The re-initialisation that " +
+            "follows widens the velocity variance by the growth of the innovation, so the velocity is recovered, but " +
+            "not the tilt and the biases: the end error is 2 to 32 m from 30 m (3 of 10 runs above 12 m) and 7 to " +
+            "189 m from 80 m (214 to 262 m before the velocity variance was widened)"
+    )
     @Test
     fun wrongStart_farBeyondTheGate_isRecoveredByReinitialisationInsteadOfLockingTheSourceOut() {
         val results = campaign(RATES, SEEDS, listOf(WRONG_START, WRONG_START_FAR))

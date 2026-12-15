@@ -202,17 +202,20 @@ before changing an area.
     x axis off true north is covered by one unit test only). Fix seeds of consecutive fixture seeds are
     correlated: use `HeadingAidingFixture.INDEPENDENT_FIX_SEEDS`. Not measured on a device.
   - robust absolute position updates (#59, `PoseFilterSettings`, applies to the built-in updater only): each fix is skipped
-    if closer than `minPositionFixIntervalSeconds` (2.5 s) to the last applied one, has `R` multiplied by
+    if closer (before or after) than `minPositionFixIntervalSeconds` (2.5 s) to the last applied one of its `sourceId`, has `R` multiplied by
     `positionFixNoiseInflation` (1.5), and is gated with `d² = δzᵀ (P + R)⁻¹ δz` against `ConfidenceFactor.joint(0.99, n)²`
-    (`REJECT` default or `INFLATE`, Groves 17.3.1); `positionFixReinitialisationCount` (5) consecutive failures replace the
-    position by the fix (`reinitialisePosition`, position only, not the velocity). Counters on processor and estimator.
+    (`REJECT` default or `INFLATE`, Groves 17.3.1); `positionFixReinitialisationCount` (5) consecutive rejections (fixes applied with
+    `INFLATE` do not count) replace the position by the fix and widen the velocity variance by the growth of the innovation
+    during the run (`reinitialisePosition`; velocity estimate, tilt and biases kept). Counters on processor and estimator.
     A fix applied by the caller's updater, or while `UNALIGNED`, is not gated. In simulation (`WalkingWifiScenario.standard`,
     fixes of 4 m) the horizontal RMS of the fixes alone against the fused is 5.812 vs about 5.28 m every 1 s, 5.745 vs about
     5.0 every 3 s and 6.021 vs about 7.2 every 5 s (worse); NEES 1.05 to 1.26, below the 95% bounds (conservative); latency
-    0 / 0.5 / 1.0 s gives fused RMS 4.66 / 5.0 / 5.75 m. Known limits (12 `@Ignore`d tests, 11 in `PositionFixScenariosTest`
-    and 1 in the interaction test): a 20 m outlier is only about 2 sigma against the innovation covariance and is rejected in
+    0 / 0.5 / 1.0 s gives fused RMS 4.66 / 5.0 / 5.75 m. Known limits (13 `@Ignore`d tests, 11 in `PositionFixScenariosTest`,
+    1 in the interaction test and 1 in `HeadingAidingScenariosTest`): a 20 m outlier is only about 2 sigma against the innovation covariance and is rejected in
     1 of 10 runs (the issue's criterion is not met); a burst of 5 outliers at 20 m does not re-initialise; a start 30 m away
-    is not recovered reliably with count 5 (count 2 works); the fused error at the stop of a walk is worse than without
+    is not recovered reliably with count 5 (count 2 works; a far fix passes the widened gate first and corrupts velocity, tilt
+    and biases: 2 to 32 m at the end from 30 m, 7 to 189 m from 80 m); the #58 heading scenarios run with the gate open, and
+    with the default gate the true attitude keeps its figures but the Kalman one is worse (18.4 to 33.3 degrees at 60 s); the fused error at the stop of a walk is worse than without
     fixes (0.45 to 3.1 m against 0.08 to 0.93 m). Defaults chosen by a sweep over a persistent non-line-of-sight bias;
     unvalidated, not measured on a device. #60 (range) and #61 (floor) remain.
   The filter is to be replaced by the upstream one (#35). The device figures of #17 are still
