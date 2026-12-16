@@ -109,13 +109,12 @@ import kotlin.math.sqrt
  *   still 29% worse (1.37 against 1.06 m).
  * - On stairs the automatic suspension triggers 0.44 s after the first 0.1 m of rise. The detector
  *   watches the inertial motion without the corrections of the constraint, and those corrections
- *   are given back when it suspends, so the error afterwards is at most 0.074 m inertial only and
- *   0.154 m with fixes (9.1 m without the constraint). The ramp (1 m) leaves 0.38 to 0.42 m.
+ *   are given back when it suspends, so the error afterwards is at most 0.22 m inertial only and
+ *   0.39 m with fixes (9.1 m without the constraint). The ramp (1 m) leaves at most 0.23 m.
  * - A height reported by the caller is always taken: at most 0.030 m after stairs, ramp and lift.
  *   Without it the lift fails (3.1 m), because the walker is at rest and the zero updates hold the
  *   height while it moves.
- * - A velocity threshold of 0.2 m/s is better in the sweep (ramp 0.085 m), but with fixes one run of
- *   the stairs then ends 4 m off, so the default stays at 0.3 m/s.
+ * - In the sweep 45 of 100 cells meet the criteria and the defaults have the best score.
  * - The Kalman attitude at 50 Hz diverges in some runs (horizontal error of tens of meters); its
  *   tilt error looks like a climb and causes false suspensions (vertical RMS 0.57 m with ranges).
  * - A barometer detector detects the stairs after 1.0 s and the lift after 1.1 s without false

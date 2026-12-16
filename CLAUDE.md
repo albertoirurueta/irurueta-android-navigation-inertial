@@ -257,13 +257,13 @@ before changing an area.
     velocity are replaced by that integration (`reinitialiseVertical`); a height given by the caller always replaces the estimate. In simulation (`WalkingWifiScenario.standard`, seeds 1 to 10, 50 / 200 / 500 Hz,
     true attitude) the vertical RMS of the flat walk goes from 2.66 to 0.018 m inertial only (1.28 to 0.018 with fixes, 2.34 to 0.022
     with ranges); the horizontal RMS is unchanged inertial only (3.998 / 3.912 / 3.906 m off, 3.999 / 3.912 / 3.907 on) and with fixes
-    (5.02 to 5.00), but 16 to 29% worse with ranges (1.06 to 1.37 m). Stairs of 3 m: 9.1 m of error without it, at most 0.074 m with automatic
-    suspension (0.154 m with fixes); a 1 m ramp 0.38 to 0.42 m. Known limits (5 `@Ignore`d tests in `FloorConstraintScenariosTest`): the
+    (5.02 to 5.00), but 16 to 29% worse with ranges (1.06 to 1.37 m). Stairs of 3 m: 9.1 m of error without it, at most 0.22 m with automatic
+    suspension (0.39 m with fixes); a 1 m ramp 0.23 m. A caller height is only valid once the device is on that floor, moves the
+    height as a correction (distance marks move too) and follows `mapAlignment.height`. Known limits (5 `@Ignore`d tests in `FloorConstraintScenariosTest`): the
     horizontal error with ranges; the height NEES is 1.18 to 1.22 with the true attitude against a bound of 1.18 and up to 4.69 with
     the Kalman one at 50 Hz; a diverging attitude looks like a climb (Kalman at 50 Hz: vertical RMS 0.25 to 0.57 m, 0.57 with ranges);
     a lift is 3.1 m off (the zero updates hold the height at constant speed) unless the caller reports the new height (0.024 m). In a
-    sweep of 100 cells the defaults meet the criteria; a velocity threshold of 0.2 m/s is better on the ramp but one stairs run in ten
-    with fixes then ends 4 m off. A test-only barometer detector (`PressureSimulator`,
+    sweep of 100 cells the defaults have the best score. A test-only barometer detector (`PressureSimulator`,
     5 Hz) detects stairs in 1.0 s, a lift in 1.1 s and a ramp in 2.8 s, but a drift of 5 hPa/h gives false suspensions in 10 of 10 flat
     runs and a 0.1 hPa door step 2 per run; no production barometer was added, follow-up decision pending. Not measured on a device.
   The filter is to be replaced by the upstream one (#35). The device figures of #17 are still

@@ -655,8 +655,11 @@ Heights above the map floor are positive up; the filter works in down displaceme
 stem:[d_{ref} = h_{map} - h], with stem:[h_{map}] = `mapAlignment.height` (height of the start position above the map floor) and
 stem:[h] the height given with `setFloorReferenceHeight(heightMeters)` (on `LocalPoseProcessor` and `LocalPoseEstimator`);
 `getFloorReferenceHeight()` returns stem:[h_{map} - d_{ref}], or NaN while there is none. Without an explicit value the reference
-is the `dd` of the first sample after a `reset()` (the device stays at the height where it started). An explicit value is kept
-by `reset()` and by the rebuild of the processor (a calibration). `setFloorReferenceHeight(null)` returns to the captured height.
+is the `dd` of the first sample after a `reset()` (the device stays at the height where it started). An explicit value moves the
+estimated height at once (when the constraint resumes, if it is suspended); it is a correction and not a motion, so a distance in
+progress does not change. If `mapAlignment.height` changes later, for example because the alignment is estimated from a fix, the
+height above the floor is the one that is kept. The last height given, also with `notifyFloorChange`, is kept by `reset()` and by
+the rebuild of the processor (a calibration) until the device leaves that floor. `setFloorReferenceHeight(null)` returns to the captured height.
 
 ==== Suspension and floor changes
 
@@ -687,12 +690,13 @@ P_{pp}(t) &= P_{pp} + 2 P_{vp} t + P_{vv} t^2 + \tfrac{1}{4}\sigma_b^2 t^4 + \tf
 * While `SUSPENDED` it resumes after `floorChangeSettleSeconds` (1 s) with the velocity, filtered with half of that time, below the
   threshold plus 0.03 m/s² times the time suspended (otherwise the drift alone would keep it suspended).
 * *On resuming* the height is again that of the integration if the change was shorter than 5 windows (10 s), because the height of
-  a Wi-Fi fix has an error of metres; then the velocity that is left is drift, and a vertical velocity update removes it together
-  with the part of the height that comes from it. The reference is set to that height, or, when the caller gave one, the
+  a Wi-Fi fix has an error of metres; then the mean velocity over the last half of the quiet time is drift, and a vertical velocity
+  update removes it together with the part of the height that comes from it. The reference is set to that height, or, when the caller gave one, the
   height is moved to it.
 * The caller reports a floor change with `notifyFloorChange(newReferenceHeightMeters = null)` from any thread: it suspends at the
-  next sample, and the optional height (above the map floor of `mapAlignment`) is the reference of the new floor. A
-  `setFloorReferenceHeight` further than the height threshold from the estimate is handled in the same way. It does nothing with the constraint disabled.
+  next sample, and the optional height (above the map floor of `mapAlignment`) is the reference of the new floor. *Give a height only
+  once the device is on the new floor*: before the climb the constraint would resume with the new height and the climb would be
+  added to it. When the change is about to start, report it without a height. It does nothing with the constraint disabled.
 * Outputs: `floorConstraintState`, `floorUpdateCount`, `rejectedFloorUpdateCount`, `suspendedSeconds` (counters reset by
   `reset()`).
 
@@ -713,15 +717,14 @@ P_{pp}(t) &= P_{pp} + 2 P_{vp} t + P_{vv} t^2 + \tfrac{1}{4}\sigma_b^2 t^4 + \tf
   0.27 with ranges (conservative), up to 4.69 with the Kalman attitude at 50 Hz: the white noise of 0.2 m does not describe the
   correlated bounce of the hand.
 * Stairs, 3 m of rise in 3.6 s: 9.1 m of height error after the climb without the constraint (4.2 m with fixes); with automatic
-  suspension (0.44 s after the first 0.1 m of rise) 0.04 m on average and 0.074 m at most inertial only, 0.05 to 0.07 m and 0.154 m
-  with fixes, with the true or the Kalman attitude. This meets the 0.5 m criterion. Reported by the caller at the start or at the end
-  of the climb: at most 0.072 m, and 0.029 m with the new height.
-* Ramp, 1 m of rise over 12 m (0.117 m/s on average): 0.38 to 0.42 m of error (9.1 m without the constraint), 0.029 m when the caller
+  suspension (0.44 s after the first 0.1 m of rise) 0.16 to 0.20 m on average and 0.22 m at most inertial only, 0.21 to 0.22 m and
+  0.39 m with fixes, with the true or the Kalman attitude. This meets the 0.5 m criterion. Reported by the caller at the start or at
+  the end of the climb: at most 0.25 m, and 0.029 m with the new height at the end.
+* Ramp, 1 m of rise over 12 m (0.117 m/s on average): 0.20 to 0.23 m of error (9.1 m without the constraint), 0.029 m when the caller
   reports the new height. Its vertical speed is below the threshold, so the constraint resumes before the end.
 * Lift, 3 m while the walker stands still: 3.1 m of error, 0.024 m when the caller reports the new height.
-* A sweep of 100 cells (noise 0.05 to 0.5 m, velocity threshold 0.15 to 0.8 m/s, height threshold 0.3 to 1.0 m): the defaults (0.2 m,
-  0.3 m/s, 0.5 m, window 2 s, settle 1 s) meet the criteria. A velocity threshold of 0.2 m/s is better on the ramp (0.085 m) but with
-  fixes one run in ten of the stairs then ends 4 m off, so it was not adopted.
+* A sweep of 100 cells (noise 0.05 to 0.5 m, velocity threshold 0.15 to 0.8 m/s, height threshold 0.3 to 1.0 m): 45 cells meet the
+  criteria and the defaults (0.2 m, 0.3 m/s, 0.5 m, window 2 s, settle 1 s) have the best score.
 
 ==== Barometer outcome
 

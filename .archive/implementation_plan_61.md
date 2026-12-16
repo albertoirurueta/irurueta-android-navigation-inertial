@@ -176,5 +176,8 @@ further than 0.5 m from the estimate. Both were fixed afterwards; figures above 
 - The detector watches the vertical motion integrated from the accelerometer alone since a checkpoint 2 to 4 s old, and the height and
   velocity are replaced by that integration on suspension and on resuming (`PoseErrorStateKalmanFilter.reinitialiseVertical`).
 - A height given with `notifyFloorChange` or `setFloorReferenceHeight` always replaces the estimate.
-- Stairs: at most 0.074 m (0.154 m with fixes); ramp 0.38 to 0.42 m; lift 3.1 m, 0.024 m with the reported height. `@Ignore`d floor
+- Stairs: at most 0.22 m (0.39 m with fixes); ramp 0.23 m; lift 3.1 m, 0.024 m with the reported height. `@Ignore`d floor
   scenarios: 5 instead of 9.
+- The review of the pull request led to: a caller height that follows `mapAlignment.height`, survives a suspension, is replaced by
+  `notifyFloorChange`, is forgotten when the device leaves the floor and does not change a distance in progress; and the drift of a
+  suspension taken from the mean velocity of the quiet time, not from a lagging filter (a 14 m climb was 0.76 m short).

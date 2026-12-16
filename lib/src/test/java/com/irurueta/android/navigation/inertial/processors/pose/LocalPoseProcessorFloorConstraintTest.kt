@@ -21,6 +21,8 @@ import com.irurueta.android.navigation.inertial.collectors.measurements.Accelero
 import com.irurueta.android.navigation.inertial.collectors.measurements.GyroscopeSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.GyroscopeSensorType
 import com.irurueta.android.navigation.inertial.collectors.measurements.SensorCoordinateSystem
+import com.irurueta.android.navigation.inertial.processors.distance.DistanceEstimate
+import com.irurueta.android.navigation.inertial.processors.distance.DistanceSettings
 import com.irurueta.android.navigation.inertial.processors.external.ExternalMeasurementSettings
 import com.irurueta.android.navigation.inertial.processors.external.ExternalMeasurementUpdater
 import com.irurueta.android.navigation.inertial.processors.external.HeadingAidingSettings
@@ -115,22 +117,16 @@ class LocalPoseProcessorFloorConstraintTest {
 
     @Test
     fun gate_rejectsAnInnovationOutsideTheRegionAndKeepsTheState() {
-        val processor = LocalPoseProcessor(
-            filterSettings = settings(
-                floorChangeHeightThresholdMeters = 1e3,
-                floorChangeVelocityThresholdMetersPerSecond = 1e3
-            )
-        )
-        val rig = Rig(processor)
-        assertTrue(processor.setFloorReferenceHeight(5.0))
+        // a gate that nothing but a null innovation passes, with a height that drifts
+        val gated = LocalPoseProcessor(filterSettings = settings(floorGateConfidence = 1e-9))
+        val off = LocalPoseProcessor(filterSettings = PoseFilterSettings())
 
-        rig.run(2.0)
+        Rig(gated).run(2.0, bias = BIAS)
+        Rig(off).run(2.0, bias = BIAS)
 
-        assertEquals(FloorConstraintState.ACTIVE, processor.floorConstraintState)
-        assertTrue(processor.rejectedFloorUpdateCount > 0)
-        assertEquals(0, processor.floorUpdateCount)
-        assertEquals(0.0, down(processor), 1e-3)
-        assertEquals(5.0, processor.getFloorReferenceHeight(), 1e-12)
+        assertEquals(FloorConstraintState.ACTIVE, gated.floorConstraintState)
+        assertTrue(gated.rejectedFloorUpdateCount > 150)
+        assertEquals(down(off), down(gated), 1e-3)
     }
 
     @Test
@@ -151,7 +147,7 @@ class LocalPoseProcessorFloorConstraintTest {
         val processor = LocalPoseProcessor(filterSettings = settings())
         val rig = Rig(processor)
         assertTrue(processor.setFloorReferenceHeight(0.3))
-        rig.run(0.5)
+        rig.run(0.5, bias = BIAS)
         assertEquals(0.3, processor.getFloorReferenceHeight(), 1e-12)
 
         assertTrue(processor.setFloorReferenceHeight(null))
@@ -321,10 +317,158 @@ class LocalPoseProcessorFloorConstraintTest {
             rig.run(8.0)
 
             assertEquals(FloorConstraintState.ACTIVE, processor.floorConstraintState)
-            // without the corrections given back the error is above 2 m; what is left is the lag of
-            // the filters that detect the climb and its end
-            assertEquals(-3.0, down(processor), 0.2)
+            // without the corrections given back the error is above 2 m
+            assertEquals(-3.0, down(processor), 0.1)
         }
+    }
+
+    @Test
+    fun explicitReference_whenTheAlignmentHeightChanges_keepsTheMapHeight() {
+        val processor = LocalPoseProcessor(filterSettings = settings())
+        val rig = Rig(processor)
+        assertTrue(processor.setFloorReferenceHeight(1.2))
+        rig.run(1.0)
+        assertEquals(1.2, mapHeight(processor), 0.01)
+
+        // as the alignment estimated from a fix with height does
+        processor.mapAlignment.height += 2.0
+        rig.run(5.0)
+
+        assertEquals(1.2, processor.getFloorReferenceHeight(), 1e-12)
+        assertEquals(1.2, mapHeight(processor), 0.01)
+        assertEquals(0.0, processor.suspendedSeconds, 0.0)
+    }
+
+    @Test
+    fun explicitReference_whileSuspended_isTakenWhenTheConstraintResumes() {
+        val processor = LocalPoseProcessor(filterSettings = settings())
+        val rig = Rig(processor)
+        rig.climbHalfway()
+        assertEquals(FloorConstraintState.SUSPENDED, processor.floorConstraintState)
+
+        // close to the height at this moment
+        val before = down(processor)
+        assertTrue(processor.setFloorReferenceHeight(-before + 0.3))
+        rig.run(0.01)
+        assertEquals(before, down(processor), 0.05)
+        rig.finishClimb()
+
+        assertEquals(FloorConstraintState.ACTIVE, processor.floorConstraintState)
+        assertEquals(-before + 0.3, processor.getFloorReferenceHeight(), 1e-12)
+        assertEquals(before - 0.3, down(processor), 0.05)
+    }
+
+    @Test
+    fun explicitReference_clearedWhileSuspended_keepsTheHeightOfTheClimb() {
+        val processor = LocalPoseProcessor(filterSettings = settings())
+        val rig = Rig(processor)
+        rig.climbHalfway()
+        assertTrue(processor.notifyFloorChange(3.0))
+        rig.run(0.1)
+
+        assertTrue(processor.setFloorReferenceHeight(null))
+        rig.finishClimb()
+
+        assertEquals(FloorConstraintState.ACTIVE, processor.floorConstraintState)
+        assertEquals(-2.85, down(processor), 0.25)
+        assertEquals(-down(processor), processor.getFloorReferenceHeight(), 0.05)
+    }
+
+    @Test
+    fun reset_afterAReportedFloorChange_keepsTheNewHeight() {
+        val processor = LocalPoseProcessor(filterSettings = settings())
+        assertTrue(processor.setFloorReferenceHeight(1.2))
+        Rig(processor).run(1.0)
+        assertTrue(processor.notifyFloorChange(4.2))
+
+        processor.mapAlignment.height = 4.2
+        processor.reset()
+        Rig(processor).run(3.0)
+
+        assertEquals(4.2, processor.getFloorReferenceHeight(), 1e-12)
+        assertEquals(0.0, down(processor), 0.05)
+    }
+
+    @Test
+    fun reset_afterLeavingTheFloorOfTheExplicitReference_capturesTheStartHeight() {
+        for (reported in listOf(true, false)) {
+            val processor = LocalPoseProcessor(filterSettings = settings())
+            assertTrue(processor.setFloorReferenceHeight(1.2))
+            val rig = Rig(processor)
+            if (reported) {
+                rig.run(1.0)
+                assertTrue(processor.notifyFloorChange())
+                rig.run(0.1)
+            } else {
+                rig.climbHalfway()
+            }
+            assertEquals(FloorConstraintState.SUSPENDED, processor.floorConstraintState)
+
+            processor.mapAlignment.height = 4.2
+            processor.reset()
+            Rig(processor).run(3.0)
+
+            assertEquals(4.2, processor.getFloorReferenceHeight(), 0.01)
+            assertEquals(0.0, down(processor), 0.05)
+        }
+    }
+
+    @Test
+    fun explicitReference_doesNotChangeADistanceInProgress() {
+        val processor = LocalPoseProcessor(
+            filterSettings = settings(), distanceSettings = DistanceSettings()
+        )
+        val rig = Rig(processor)
+        rig.run(1.0)
+        assertTrue(processor.markDistanceStart())
+        rig.run(1.0)
+
+        assertTrue(processor.setFloorReferenceHeight(1.0))
+        rig.run(5.0)
+
+        val distance = DistanceEstimate()
+        assertTrue(processor.getDistance(distance))
+        assertEquals(-1.0, down(processor), 0.05)
+        assertEquals(0.0, distance.displacement[2], 0.05)
+        assertEquals(0.0, distance.pathLength3d, 0.1)
+    }
+
+    @Test
+    fun notifyFloorChange_withHeight_completesTheClimbOfADistanceInProgress() {
+        val processor = LocalPoseProcessor(
+            filterSettings = settings(), distanceSettings = DistanceSettings()
+        )
+        val rig = Rig(processor)
+        rig.run(1.0)
+        assertTrue(processor.markDistanceStart())
+        rig.climbHalfway()
+
+        assertTrue(processor.notifyFloorChange(3.4))
+        rig.finishClimb()
+
+        val distance = DistanceEstimate()
+        assertTrue(processor.getDistance(distance))
+        assertEquals(-3.4, down(processor), 0.05)
+        assertEquals(-3.4, distance.displacement[2], 0.05)
+    }
+
+    @Test
+    fun climbLongerThanFiveWindows_resumesAtTheHeightReached() {
+        val processor = LocalPoseProcessor(filterSettings = settings())
+        val rig = Rig(processor)
+        rig.run(5.0)
+
+        // 1 m/s held for 13.5 s: 14 m
+        rig.run(0.5, upAcceleration = 2.0)
+        rig.run(13.5)
+        assertEquals(FloorConstraintState.SUSPENDED, processor.floorConstraintState)
+        assertTrue(processor.suspendedSeconds > 10.0)
+        rig.run(0.5, upAcceleration = -2.0)
+        rig.run(5.0)
+
+        assertEquals(FloorConstraintState.ACTIVE, processor.floorConstraintState)
+        assertEquals(-14.0, down(processor), 0.5)
+        assertEquals(-down(processor), processor.getFloorReferenceHeight(), 0.05)
     }
 
     @Test
@@ -341,12 +485,24 @@ class LocalPoseProcessorFloorConstraintTest {
     }
 
     @Test
-    fun reset_clearsTheStateAndKeepsTheExplicitReference() {
+    fun reset_onTheFloorOfTheExplicitReference_keepsIt() {
+        val processor = LocalPoseProcessor(filterSettings = settings())
+        assertTrue(processor.setFloorReferenceHeight(0.2))
+        Rig(processor).run(1.0)
+
+        processor.reset()
+        assertTrue(processor.getFloorReferenceHeight().isNaN())
+        Rig(processor).run(1.0)
+
+        assertEquals(FloorConstraintState.ACTIVE, processor.floorConstraintState)
+        assertEquals(0.2, processor.getFloorReferenceHeight(), 1e-12)
+    }
+
+    @Test
+    fun reset_clearsTheStateAndTheQueuedFloorChange() {
         val processor = LocalPoseProcessor(filterSettings = settings())
         val rig = Rig(processor)
-        assertTrue(processor.setFloorReferenceHeight(0.2))
         rig.run(1.0)
-        assertTrue(processor.notifyFloorChange())
         assertTrue(processor.notifyFloorChange())
         rig.run(0.5)
         assertEquals(FloorConstraintState.SUSPENDED, processor.floorConstraintState)
@@ -363,10 +519,9 @@ class LocalPoseProcessorFloorConstraintTest {
         assertEquals(0.0, processor.suspendedSeconds, 0.0)
         assertTrue(processor.getFloorReferenceHeight().isNaN())
 
-        val second = Rig(processor)
-        second.run(1.0)
+        Rig(processor).run(1.0)
         assertEquals(FloorConstraintState.ACTIVE, processor.floorConstraintState)
-        assertEquals(0.2, processor.getFloorReferenceHeight(), 1e-12)
+        assertEquals(0.0, processor.suspendedSeconds, 0.0)
     }
 
     @Test
@@ -445,6 +600,7 @@ class LocalPoseProcessorFloorConstraintTest {
     }
 
     private fun settings(
+        floorGateConfidence: Double = PoseFilterSettings.DEFAULT_FLOOR_GATE_CONFIDENCE,
         floorHeightNoiseStandardDeviation: Double =
             PoseFilterSettings.DEFAULT_FLOOR_HEIGHT_NOISE_STANDARD_DEVIATION,
         floorVerticalVelocityUpdateEnabled: Boolean = false,
@@ -456,12 +612,19 @@ class LocalPoseProcessorFloorConstraintTest {
             PoseFilterSettings.DEFAULT_FLOOR_CHANGE_HEIGHT_THRESHOLD_METERS
     ) = PoseFilterSettings(
         floorConstraintEnabled = true,
+        floorGateConfidence = floorGateConfidence,
         floorHeightNoiseStandardDeviation = floorHeightNoiseStandardDeviation,
         floorVerticalVelocityUpdateEnabled = floorVerticalVelocityUpdateEnabled,
         floorVerticalVelocityNoiseStandardDeviation = floorVerticalVelocityNoiseStandardDeviation,
         floorChangeVelocityThresholdMetersPerSecond = floorChangeVelocityThresholdMetersPerSecond,
         floorChangeHeightThresholdMeters = floorChangeHeightThresholdMeters
     )
+
+    private fun mapHeight(processor: LocalPoseProcessor): Double {
+        val position = DoubleArray(3)
+        processor.getMapPosition(position)
+        return position[2]
+    }
 
     private fun down(processor: LocalPoseProcessor): Double {
         val displacement = DoubleArray(3)
@@ -479,6 +642,20 @@ class LocalPoseProcessorFloorConstraintTest {
         private val attitude = Quaternion(1.0, 0.0, 0.0, 0.0)
 
         fun timestamp(sample: Int) = START + sample * (1_000_000_000L / rate)
+
+        /** Walks 2 s and climbs 1.5 m. */
+        fun climbHalfway() {
+            run(2.0)
+            run(0.5, upAcceleration = 2.0)
+            run(1.25)
+        }
+
+        /** Climbs 1.35 m more (2.85 m in total, with the stop) and walks on the new floor. */
+        fun finishClimb() {
+            run(1.1)
+            run(0.5, upAcceleration = -2.0)
+            run(8.0)
+        }
 
         fun run(
             seconds: Double,

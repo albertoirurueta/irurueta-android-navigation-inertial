@@ -61,9 +61,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   is unchanged inertial only (3.998, 3.912, 3.906 m off; 3.999, 3.912, 3.907 m on) and with fixes (5.02 to 5.00 m), but 16 to 29%
   worse with ranges (1.06 to 1.37 m). The unrestricted gain made the flat horizontal RMS 4 to 4.6 times worse, hence the restriction.
   The detector watches the vertical motion integrated without the corrections of the constraint, and gives them back when it
-  suspends (`PoseErrorStateKalmanFilter.reinitialiseVertical`). Stairs of 3 m: 9.1 m of error without the constraint, at most 0.074 m
-  with automatic suspension (0.154 m with fixes); a 1 m ramp leaves 0.38 to 0.42 m; a lift 3.1 m, or 0.024 m when the caller reports
-  the new height. The defaults meet the criteria in a sweep of 100 cells. Known limits, recorded as 5 `@Ignore`d tests of
+  suspends (`PoseErrorStateKalmanFilter.reinitialiseVertical`). Stairs of 3 m: 9.1 m of error without the constraint, at most 0.22 m
+  with automatic suspension (0.39 m with fixes); a 1 m ramp leaves at most 0.23 m; a lift 3.1 m, or 0.024 m when the caller reports
+  the new height. The defaults have the best score in a sweep of 100 cells. Known limits, recorded as 5 `@Ignore`d tests of
   `FloorConstraintScenariosTest`: the horizontal error with ranges, the height NEES (1.18 to 1.22 with the true attitude against a
   bound of 1.18, up to 4.69 with the Kalman one), the vertical RMS with ranges and the Kalman attitude at 50 Hz (0.57 m, the
   attitude diverges), and the lift without a reported height.

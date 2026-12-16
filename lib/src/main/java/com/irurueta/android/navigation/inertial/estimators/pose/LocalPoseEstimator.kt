@@ -882,12 +882,6 @@ class LocalPoseEstimator(
      */
     private val callerAlignment = MapAlignment()
 
-    /**
-     * Reference height of the floor constraint given by the caller, applied again to a rebuilt
-     * pose processor. Guarded by [lock].
-     */
-    private var callerFloorReferenceHeight: Double? = null
-
     /** Forwards to [externalMeasurementListener], so that it can change after construction. */
     private val externalListenerForwarder =
         OnExternalMeasurementProcessedListener { externalMeasurementListener?.onProcessed(it) }
@@ -1318,7 +1312,7 @@ class LocalPoseEstimator(
     /**
      * Sets the reference height of the floor constraint, see
      * [LocalPoseProcessor.setFloorReferenceHeight]. It is kept when the pose processor is rebuilt
-     * (for example by a calibration) and by a reset. It has effect only when
+     * (for example by a calibration) and by a reset, until the device leaves the floor. It has effect only when
      * [PoseFilterSettings.floorConstraintEnabled].
      *
      * @param heightMeters height above the map floor, in meters, or `null` to capture the current
@@ -1330,14 +1324,13 @@ class LocalPoseEstimator(
             return false
         }
         return synchronized(lock) {
-            callerFloorReferenceHeight = heightMeters
             poseProcessor.setFloorReferenceHeight(heightMeters)
         }
     }
 
     /**
      * Reports a floor change to the floor constraint, see [LocalPoseProcessor.notifyFloorChange].
-     * It can be called from any thread.
+     * It can be called from any thread. Give a height only once the device is on the new floor.
      *
      * @param newReferenceHeightMeters height above the floor of the new floor, in meters, or
      * `null` to re-anchor to the height where the device settles.
@@ -1741,7 +1734,6 @@ class LocalPoseEstimator(
             it.mapAlignment = alignment
             it.externalMeasurementListener = externalListenerForwarder
             it.externalMeasurementUpdater = externalUpdaterForwarder
-            callerFloorReferenceHeight?.let { height -> it.setFloorReferenceHeight(height) }
         }
     }
 
@@ -1788,6 +1780,7 @@ class LocalPoseEstimator(
         processor.measurementCorrector = corrector
         // same queue and counters: measurements submitted during the change are not lost
         processor.adoptExternalMeasurements(current)
+        processor.adoptFloorReference(current)
         poseProcessor = processor
         complementaryProcessor?.measurementCorrector = corrector
         kalmanProcessor?.measurementCorrector = corrector

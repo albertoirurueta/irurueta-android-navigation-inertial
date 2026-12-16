@@ -180,6 +180,9 @@ object PressureSimulator {
 
     private const val NANOS_PER_SECOND = 1.0e9
 
+    /** Tolerance, in samples, that keeps a duration of a whole number of samples. */
+    private const val EPSILON = 1e-9
+
     /**
      * Gets the pressure of the standard atmosphere at a height.
      *
@@ -244,7 +247,4 @@ object PressureSimulator {
         }
         return result
     }
-
-    /** Tolerance, in samples, that keeps a duration of a whole number of samples. */
-    private const val EPSILON = 1e-9
 }

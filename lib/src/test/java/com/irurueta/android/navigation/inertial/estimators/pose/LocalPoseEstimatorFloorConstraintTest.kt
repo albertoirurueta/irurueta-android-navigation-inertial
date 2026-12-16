@@ -116,6 +116,22 @@ class LocalPoseEstimatorFloorConstraintTest {
     }
 
     @Test
+    fun reportedFloorChange_isKeptWhenTheProcessorIsRebuiltByACalibration() {
+        val estimator = LocalPoseEstimator(
+            context,
+            poseFilterSettings = PoseFilterSettings(floorConstraintEnabled = true)
+        )
+        assertTrue(estimator.setFloorReferenceHeight(0.7))
+        feed(estimator, 0, 5)
+        assertTrue(estimator.notifyFloorChange(3.7))
+
+        estimator.calibration = CalibrationResult()
+        feed(estimator, 5, 10)
+
+        assertEquals(3.7, estimator.getFloorReferenceHeight(), 1e-12)
+    }
+
+    @Test
     fun reset_clearsTheConstraintState() {
         val estimator = LocalPoseEstimator(
             context,
