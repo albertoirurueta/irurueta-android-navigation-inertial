@@ -53,6 +53,7 @@ import com.irurueta.android.navigation.inertial.processors.external.PositionFixM
 import com.irurueta.android.navigation.inertial.processors.external.RangeMeasurement
 import com.irurueta.android.navigation.inertial.processors.external.RangeOffsetEstimate
 import com.irurueta.android.navigation.inertial.processors.external.RangeOffsetPrior
+import com.irurueta.android.navigation.inertial.processors.pose.FloorConstraintState
 import com.irurueta.android.navigation.inertial.processors.pose.LocalPoseProcessor
 import com.irurueta.android.navigation.inertial.processors.pose.PoseFilterSettings
 import com.irurueta.android.navigation.inertial.processors.pose.PositionFixGateAction
@@ -154,6 +155,15 @@ private val DEFAULT_STATIONARITY_DETECTOR_SETTINGS = StationarityDetectorSetting
  * - **Noise.** Both settings have consumer-grade defaults. Build them from a noise measurement
  *   made with the device at rest ([PoseFilterSettings.fromNoiseEstimators],
  *   [StationarityDetectorSettings.fromEstimators]) for thresholds matched to the device.
+ * - **Floor constraint.** With [PoseFilterSettings.floorConstraintEnabled] (off by default) the
+ *   height is held on one floor with a vertical position update (and optionally a zero vertical
+ *   velocity update) while the device is not stationary, with the gain restricted to the down
+ *   position and velocity (Groves 15.4.2, 15.2.2, 15.4.3). Use [setFloorReferenceHeight] for the
+ *   height above the map floor (else the height at the first sample is held), [notifyFloorChange]
+ *   when the caller knows of a floor change (stairs and ramps are detected, but the height after a
+ *   lift is only right if the caller reports it), and [floorConstraintState], [floorUpdateCount],
+ *   [rejectedFloorUpdateCount] and [suspendedSeconds] to observe it. See [LocalPoseProcessor] for the
+ *   equations and the figures. Simulation only; with ranges the horizontal error was 16 to 29% worse.
  * - **Gyroscope bias.** The gyroscope-bias state of the filter models the drift rate of the
  *   attitude injected into [LocalPoseProcessor]. Every attitude source of this estimator is fused
  *   (Android rotation vector, complementary filter, Kalman filter): its tilt is already corrected
@@ -820,6 +830,32 @@ class LocalPoseEstimator(
         get() = synchronized(lock) { poseProcessor.reinitialisationCount }
 
     /**
+     * State of the floor (constant height) constraint, see
+     * [PoseFilterSettings.floorConstraintEnabled] and [LocalPoseProcessor.floorConstraintState].
+     */
+    val floorConstraintState: FloorConstraintState
+        get() = synchronized(lock) { poseProcessor.floorConstraintState }
+
+    /**
+     * Number of vertical position updates of the floor constraint applied since the last reset.
+     */
+    val floorUpdateCount: Int
+        get() = synchronized(lock) { poseProcessor.floorUpdateCount }
+
+    /**
+     * Number of vertical position updates of the floor constraint dropped by the gate since the
+     * last reset.
+     */
+    val rejectedFloorUpdateCount: Int
+        get() = synchronized(lock) { poseProcessor.rejectedFloorUpdateCount }
+
+    /**
+     * Time, in seconds and since the last reset, that the floor constraint has been suspended.
+     */
+    val suspendedSeconds: Double
+        get() = synchronized(lock) { poseProcessor.suspendedSeconds }
+
+    /**
      * Listener notified of every processed external measurement, accepted or rejected. It is
      * called on the sensor thread, with a reused result, while samples are being processed.
      */
@@ -845,6 +881,12 @@ class LocalPoseEstimator(
      * estimate of the processor it replaces.
      */
     private val callerAlignment = MapAlignment()
+
+    /**
+     * Reference height of the floor constraint given by the caller, applied again to a rebuilt
+     * pose processor. Guarded by [lock].
+     */
+    private var callerFloorReferenceHeight: Double? = null
 
     /** Forwards to [externalMeasurementListener], so that it can change after construction. */
     private val externalListenerForwarder =
@@ -1274,6 +1316,46 @@ class LocalPoseEstimator(
     fun submitRange(measurement: RangeMeasurement): Boolean = poseProcessor.enqueue(measurement)
 
     /**
+     * Sets the reference height of the floor constraint, see
+     * [LocalPoseProcessor.setFloorReferenceHeight]. It is kept when the pose processor is rebuilt
+     * (for example by a calibration) and by a reset. It has effect only when
+     * [PoseFilterSettings.floorConstraintEnabled].
+     *
+     * @param heightMeters height above the map floor, in meters, or `null` to capture the current
+     * height.
+     * @return `true` if stored; `false` when [heightMeters] is not finite.
+     */
+    fun setFloorReferenceHeight(heightMeters: Double?): Boolean {
+        if (heightMeters != null && !heightMeters.isFinite()) {
+            return false
+        }
+        return synchronized(lock) {
+            callerFloorReferenceHeight = heightMeters
+            poseProcessor.setFloorReferenceHeight(heightMeters)
+        }
+    }
+
+    /**
+     * Reports a floor change to the floor constraint, see [LocalPoseProcessor.notifyFloorChange].
+     * It can be called from any thread.
+     *
+     * @param newReferenceHeightMeters height above the floor of the new floor, in meters, or
+     * `null` to re-anchor to the height where the device settles.
+     * @return `true` if queued; `false` when [newReferenceHeightMeters] is not finite.
+     */
+    fun notifyFloorChange(newReferenceHeightMeters: Double? = null): Boolean =
+        synchronized(lock) { poseProcessor.notifyFloorChange(newReferenceHeightMeters) }
+
+    /**
+     * Gets the reference height of the floor constraint, see
+     * [LocalPoseProcessor.getFloorReferenceHeight].
+     *
+     * @return height above the map floor in meters, or `NaN` while there is no reference.
+     */
+    fun getFloorReferenceHeight(): Double =
+        synchronized(lock) { poseProcessor.getFloorReferenceHeight() }
+
+    /**
      * Sets the prior of the range offset of an access point, see
      * [LocalPoseProcessor.setRangeOffsetPrior]. It has effect only when
      * [PoseFilterSettings.rangeOffsetModel] is not [RangeOffsetModel.NONE].
@@ -1659,6 +1741,7 @@ class LocalPoseEstimator(
             it.mapAlignment = alignment
             it.externalMeasurementListener = externalListenerForwarder
             it.externalMeasurementUpdater = externalUpdaterForwarder
+            callerFloorReferenceHeight?.let { height -> it.setFloorReferenceHeight(height) }
         }
     }
 

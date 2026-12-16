@@ -389,6 +389,11 @@ class WalkingTrajectoryTest {
             { WalkSegment.Straight(0.0) },
             { WalkSegment.Straight(-1.0) },
             { WalkSegment.Straight(Double.NaN) },
+            { WalkSegment.Climb(0.0, 1.0) },
+            { WalkSegment.Climb(-1.0, 1.0) },
+            { WalkSegment.Climb(Double.NaN, 1.0) },
+            { WalkSegment.Climb(5.0, 0.0) },
+            { WalkSegment.Climb(5.0, Double.POSITIVE_INFINITY) },
             { WalkSegment.Turn(0.0, 1.0) },
             { WalkSegment.Turn(Double.POSITIVE_INFINITY, 1.0) },
             { WalkSegment.Turn(1.0, 0.0) },
@@ -426,6 +431,148 @@ class WalkingTrajectoryTest {
         WalkingParameters(verticalAmplitudeMeters = 0.0, forwardAmplitudeMeters = 0.0)
         WalkingParameters(forwardAmplitudeMeters = 0.11)
     }
+
+    @Test
+    fun climb_heightGainedIsTheRiseAndNothingBeforeOrAfter() {
+        val traj = staircase(verticalAmplitude = 0.0)
+        val base = START_UP + CARRY_HEIGHT
+        assertEquals(base, traj.truthAt(0.0).positionEnu[2], 1e-12)
+        // 4 m of level walking take longer than the ramp, so the climb has not started at 2 s
+        assertEquals(base, traj.truthAt(2.0).positionEnu[2], 1e-12)
+        assertEquals(
+            base + STAIRS_RISE, traj.truthAt(traj.durationSeconds).positionEnu[2], 1e-5
+        )
+        // half way up the stairs the height is half of the rise (the profile is odd around it)
+        var t = 0.0
+        while (traj.distanceWalkedAt(t) < 4.0 + STAIRS_LENGTH / 2.0) {
+            t += 1e-3
+        }
+        assertEquals(base + STAIRS_RISE / 2.0, traj.truthAt(t).positionEnu[2], 1e-2)
+        // monotonic
+        var previous = base
+        t = 0.0
+        while (t <= traj.durationSeconds) {
+            val up = traj.truthAt(t).positionEnu[2]
+            assertTrue("t=$t", up >= previous - 1e-12)
+            previous = up
+            t += SAMPLE_PERIOD
+        }
+    }
+
+    @Test
+    fun climb_descendingLosesHeight() {
+        val traj = WalkingTrajectory(
+            listOf(WalkSegment.Straight(2.0), WalkSegment.Climb(6.0, -3.0)),
+            WalkingParameters(verticalAmplitudeMeters = 0.0, carryHeightMeters = 1.0)
+        )
+        assertEquals(1.0, traj.truthAt(0.0).positionEnu[2], 1e-12)
+        assertEquals(-2.0, traj.truthAt(traj.durationSeconds).positionEnu[2], 1e-5)
+    }
+
+    @Test
+    fun climb_peakVerticalSpeedIsTheSteepestSlopeTimesTheSpeed() {
+        val traj = staircase(verticalAmplitude = 0.0, forwardAmplitude = 0.0)
+        var peak = 0.0
+        var t = 0.0
+        while (t <= traj.durationSeconds) {
+            val truth = traj.truthAt(t)
+            peak = maxOf(peak, truth.velocityEnu[2])
+            t += 1e-2
+        }
+        // slope R / D = 0.5, steepest 1.875 R / D, cruise speed 1.4 m/s
+        assertEquals(1.875 * STAIRS_RISE / STAIRS_LENGTH * 1.4, peak, 2e-3)
+        // the vertical speed is zero where the climb ends
+        assertEquals(0.0, traj.truthAt(traj.durationSeconds).velocityEnu[2], 1e-9)
+    }
+
+    @Test
+    fun climb_velocityAndAccelerationMatchNumericalDerivatives() {
+        val traj = staircase(verticalAmplitude = 0.02)
+        var checked = 0
+        var maxVertical = 0.0
+        forEachSmoothTime(traj) { t ->
+            val before = traj.truthAt(t - FD_STEP)
+            val after = traj.truthAt(t + FD_STEP)
+            val truth = traj.truthAt(t)
+            val acceleration = traj.accelerationEnu(t)
+            for (i in 0..2) {
+                assertEquals(
+                    "velocity t=$t axis=$i",
+                    (after.positionEnu[i] - before.positionEnu[i]) / (2.0 * FD_STEP),
+                    truth.velocityEnu[i], VELOCITY_TOLERANCE
+                )
+                assertEquals(
+                    "acceleration t=$t axis=$i",
+                    (after.velocityEnu[i] - before.velocityEnu[i]) / (2.0 * FD_STEP),
+                    acceleration[i], ACCELERATION_TOLERANCE
+                )
+            }
+            maxVertical = maxOf(maxVertical, abs(truth.velocityEnu[2]))
+            checked++
+        }
+        assertTrue(checked > MIN_CHECKED_SAMPLES / 2)
+        assertTrue(maxVertical > 1.0)
+    }
+
+    @Test
+    fun climb_doesNotChangeHorizontalMotionNorAttitude() {
+        val parameters = WalkingParameters(startHeadingRad = 0.4)
+        val flat = WalkingTrajectory(
+            listOf(WalkSegment.Straight(4.0), WalkSegment.Straight(STAIRS_LENGTH), WalkSegment.Straight(4.0)),
+            parameters
+        )
+        val stairs = WalkingTrajectory(
+            listOf(
+                WalkSegment.Straight(4.0), WalkSegment.Climb(STAIRS_LENGTH, STAIRS_RISE),
+                WalkSegment.Straight(4.0)
+            ),
+            parameters
+        )
+        assertEquals(flat.durationSeconds, stairs.durationSeconds, 0.0)
+        var t = 0.0
+        while (t <= flat.durationSeconds) {
+            val a = flat.truthAt(t)
+            val b = stairs.truthAt(t)
+            assertEquals(a.positionEnu[0], b.positionEnu[0], 1e-12)
+            assertEquals(a.positionEnu[1], b.positionEnu[1], 1e-12)
+            assertEquals(a.velocityEnu[0], b.velocityEnu[0], 1e-12)
+            assertArrayEquals(arr(a.attitude), arr(b.attitude), 1e-12)
+            t += 0.05
+        }
+    }
+
+    @Test
+    fun noClimb_heightIsTheCarryHeightPlusTheBounce() {
+        val parameters = WalkingParameters(startPositionEnu = doubleArrayOf(0.0, 0.0, 0.5))
+        val traj = WalkingTrajectory(listOf(WalkSegment.Straight(10.0)), parameters)
+        val k = 2.0 * PI / parameters.stepLengthMeters
+        var t = 0.0
+        while (t <= traj.durationSeconds) {
+            val expected = 0.5 + parameters.carryHeightMeters +
+                parameters.verticalAmplitudeMeters * (1.0 - cos(k * traj.distanceWalkedAt(t)))
+            assertEquals(expected, traj.truthAt(t).positionEnu[2], 1e-12)
+            t += 0.1
+        }
+    }
+
+    /**
+     * Walk with a 4 m level run, a flight of stairs of [STAIRS_LENGTH] m horizontally that climbs
+     * [STAIRS_RISE] m (mean slope 0.5, about 26.6°) and a 4 m level run, all at the default
+     * cruise speed of 1.4 m/s.
+     */
+    private fun staircase(verticalAmplitude: Double, forwardAmplitude: Double = 0.01) = WalkingTrajectory(
+        listOf(
+            WalkSegment.Straight(4.0),
+            WalkSegment.Climb(STAIRS_LENGTH, STAIRS_RISE),
+            WalkSegment.Straight(4.0)
+        ),
+        WalkingParameters(
+            verticalAmplitudeMeters = verticalAmplitude,
+            forwardAmplitudeMeters = forwardAmplitude,
+            carryHeightMeters = CARRY_HEIGHT,
+            startPositionEnu = doubleArrayOf(0.0, 0.0, START_UP)
+        )
+    )
 
     /**
      * Walk with straights, arcs to both sides, stops (one of them inside a turn) and a block too
@@ -498,6 +645,18 @@ class WalkingTrajectoryTest {
     }
 
     private companion object {
+        /** Horizontal length of the flight of stairs, in meters. */
+        const val STAIRS_LENGTH = 6.0
+
+        /** Height climbed by the flight of stairs, in meters. */
+        const val STAIRS_RISE = 3.0
+
+        /** Height of the floor at the start of the stairs walk, in meters. */
+        const val START_UP = 0.3
+
+        /** Carry height of the stairs walk, in meters. */
+        const val CARRY_HEIGHT = 1.1
+
         /** Half step of the central finite differences, in seconds. */
         const val FD_STEP = 1e-4
 

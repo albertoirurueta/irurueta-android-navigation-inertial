@@ -243,7 +243,29 @@ before changing an area.
     noise costs 1.8 to 3.9 m there, and 0.54 to 0.68 m with clean ranges). Also: a lock-out with a single access point is not
     re-initialised; position fixes do not have these mechanisms and still lock out with an estimated attitude; the offset of an
     access point is unobservable at rest with a single one; the distance clones keep no correlation with the offsets. Defaults chosen
-    by sweeps of 96 and 48 cells that include the estimated attitudes; unvalidated, not measured on a device. #61 (floor) remains.
+    by sweeps of 96 and 48 cells that include the estimated attitudes; unvalidated, not measured on a device.
+  - floor (constant height) constraint (#61, `PoseFilterSettings.floorConstraintEnabled`, off by default, built-in logic of
+    `LocalPoseProcessor`; `FloorConstraintState`): a scalar vertical position update (`PoseErrorStateKalmanFilter.updateVerticalPosition`,
+    `H = -1` on the down position, Groves 15.4.2, 15.2.2) applied only while the device is not stationary, with an optional zero
+    vertical velocity update (15.4.3), `R = (σk)²` with `σ = floorHeightNoiseStandardDeviation` (0.2 m) and a gate
+    `floorGateConfidence` (0.99). The gain is restricted to the down position and down velocity (consider states): the unrestricted
+    gain made the flat horizontal RMS 4 to 4.6 times worse by reading the bounce of the hand as tilt and bias error. The reference is
+    `setFloorReferenceHeight` (a height above the map floor, `d_ref = mapAlignment.height - h`) or the filter's `dd` at the first
+    sample; a floor change is detected (filtered down velocity above 0.3 m/s with window 2 s, or a departure above 0.5 m; resumes after
+    1 s of quiet) or reported with `notifyFloorChange`. The detector watches the vertical motion integrated from the accelerometer
+    alone since a checkpoint 2 to 4 s old (the constraint hides the motion from `vd`), and on suspension and on resuming the height and
+    velocity are replaced by that integration (`reinitialiseVertical`); a height given by the caller always replaces the estimate. In simulation (`WalkingWifiScenario.standard`, seeds 1 to 10, 50 / 200 / 500 Hz,
+    true attitude) the vertical RMS of the flat walk goes from 2.66 to 0.018 m inertial only (1.28 to 0.018 with fixes, 2.34 to 0.022
+    with ranges); the horizontal RMS is unchanged inertial only (3.998 / 3.912 / 3.906 m off, 3.999 / 3.912 / 3.907 on) and with fixes
+    (5.02 to 5.00), but 16 to 29% worse with ranges (1.06 to 1.37 m). Stairs of 3 m: 9.1 m of error without it, at most 0.074 m with automatic
+    suspension (0.154 m with fixes); a 1 m ramp 0.38 to 0.42 m. Known limits (5 `@Ignore`d tests in `FloorConstraintScenariosTest`): the
+    horizontal error with ranges; the height NEES is 1.18 to 1.22 with the true attitude against a bound of 1.18 and up to 4.69 with
+    the Kalman one at 50 Hz; a diverging attitude looks like a climb (Kalman at 50 Hz: vertical RMS 0.25 to 0.57 m, 0.57 with ranges);
+    a lift is 3.1 m off (the zero updates hold the height at constant speed) unless the caller reports the new height (0.024 m). In a
+    sweep of 100 cells the defaults meet the criteria; a velocity threshold of 0.2 m/s is better on the ramp but one stairs run in ten
+    with fixes then ends 4 m off. A test-only barometer detector (`PressureSimulator`,
+    5 Hz) detects stairs in 1.0 s, a lift in 1.1 s and a ramp in 2.8 s, but a drift of 5 hPa/h gives false suspensions in 10 of 10 flat
+    runs and a 0.1 hPa door step 2 per run; no production barometer was added, follow-up decision pending. Not measured on a device.
   The filter is to be replaced by the upstream one (#35). The device figures of #17 are still
   to be measured (slot in `docs/modules/ROOT/pages/stationarity-zero-updates.adoc`).
 - **Calibration.** Calibrators were fixed (#18): atomic `start()`, `calibrate()` valid when ready, the solve runs on

@@ -240,6 +240,33 @@ import kotlin.math.sqrt
  * and the device is not stationary, in m²/s³, not negative; 0 adds nothing. It covers the acceleration error left by an
  * attitude filter that takes part of the acceleration of a walk as tilt, which the tilt states do not describe. A larger
  * value trusts the ranges more and the inertial sensors less. Default [DEFAULT_RANGE_ACCELERATION_NOISE_PSD].
+ * @property floorConstraintEnabled true to constrain the height with the floor of the map (issue #61): while the
+ * device is assumed to stay on one floor, the built-in updater of `LocalPoseProcessor` applies a scalar vertical
+ * position update towards the floor height. Off by default so nothing changes for existing callers.
+ * @property floorHeightNoiseStandardDeviation standard deviation of the vertical position measurement of the floor
+ * constraint, in m, strictly positive. It is how far the height of the device may depart from the nominal height above
+ * the floor (a hand-held phone moves up and down by tens of centimetres). Larger values pull the height less.
+ * Unvalidated order of magnitude. Default [DEFAULT_FLOOR_HEIGHT_NOISE_STANDARD_DEVIATION].
+ * @property floorVerticalVelocityUpdateEnabled true to also apply a vertical velocity update (zero down velocity)
+ * while the floor constraint is active. Off by default because a hand-held device does move vertically; it holds the
+ * velocity error that the height update only corrects through correlations.
+ * @property floorVerticalVelocityNoiseStandardDeviation standard deviation of the vertical velocity measurement, in
+ * m/s, strictly positive; the vertical speed of a hand that carries the device on one floor. Default
+ * [DEFAULT_FLOOR_VERTICAL_VELOCITY_NOISE_STANDARD_DEVIATION].
+ * @property floorGateConfidence confidence level of the chi-square gate (one degree of freedom) applied to the floor
+ * height update, unitless, strictly between 0 and 1. An innovation that fails it (for example after a floor change not
+ * yet detected) is dropped instead of dragging the height. Default [DEFAULT_FLOOR_GATE_CONFIDENCE].
+ * @property floorChangeVelocityThresholdMetersPerSecond vertical speed, in m/s and strictly positive, above which the
+ * (filtered) vertical velocity suspends the constraint because stairs, a ramp or a lift are assumed. Default
+ * [DEFAULT_FLOOR_CHANGE_VELOCITY_THRESHOLD_METERS_PER_SECOND].
+ * @property floorChangeHeightThresholdMeters departure of the height from the reference, in m and strictly positive,
+ * above which the constraint is suspended. Default [DEFAULT_FLOOR_CHANGE_HEIGHT_THRESHOLD_METERS].
+ * @property floorChangeWindowSeconds time constant of the filter of the vertical velocity used to detect a floor
+ * change, in seconds and strictly positive; the filter gain is derived from the sample interval, never fixed per
+ * sample. Default [DEFAULT_FLOOR_CHANGE_WINDOW_SECONDS].
+ * @property floorChangeSettleSeconds time without a floor-change condition, in seconds and not negative, after which a
+ * suspended constraint resumes with the reference re-anchored; 0 resumes at once. Default
+ * [DEFAULT_FLOOR_CHANGE_SETTLE_SECONDS].
  * @throws IllegalArgumentException if any PSD or initial standard deviation is negative or not
  * finite, if any measurement noise standard deviation is not strictly positive or not finite, if
  * [minZeroVelocityNoiseStandardDeviation] is greater than
@@ -249,7 +276,11 @@ import kotlin.math.sqrt
  * and 1, if [positiveRangeInnovationInflation] or [rangeNoiseInflation] is less than 1 or not finite, if
  * [minRangeDistanceMeters], [rangeOffsetProcessNoise] is negative or not finite, if [maxRangeOffsetSlots] is
  * negative, if [rangeOffsetInitialSd] or [rangeOffsetTimeConstantSeconds] is not strictly positive or not finite, if
- * [rangeReinitialisationCount] is negative, or if [rangeAccelerationNoisePsd] is negative or not finite.
+ * [rangeReinitialisationCount] is negative, if [rangeAccelerationNoisePsd] is negative or not finite, if
+ * [floorGateConfidence] is not strictly between 0 and 1, if [floorHeightNoiseStandardDeviation],
+ * [floorVerticalVelocityNoiseStandardDeviation], [floorChangeVelocityThresholdMetersPerSecond],
+ * [floorChangeHeightThresholdMeters] or [floorChangeWindowSeconds] is not strictly positive or not finite, or if
+ * [floorChangeSettleSeconds] is negative or not finite.
  * @see PoseErrorStateKalmanFilter
  * @see LocalPoseProcessor
  * @see "Pose error-state Kalman filter" page (pose-error-state-filter.adoc, section "Parameters and
@@ -294,7 +325,18 @@ data class PoseFilterSettings(
     val rangeOffsetProcessNoise: Double = DEFAULT_RANGE_OFFSET_PROCESS_NOISE,
     val rangeOffsetTimeConstantSeconds: Double = DEFAULT_RANGE_OFFSET_TIME_CONSTANT_SECONDS,
     val rangeReinitialisationCount: Int = DEFAULT_RANGE_REINITIALISATION_COUNT,
-    val rangeAccelerationNoisePsd: Double = DEFAULT_RANGE_ACCELERATION_NOISE_PSD
+    val rangeAccelerationNoisePsd: Double = DEFAULT_RANGE_ACCELERATION_NOISE_PSD,
+    val floorConstraintEnabled: Boolean = false,
+    val floorHeightNoiseStandardDeviation: Double = DEFAULT_FLOOR_HEIGHT_NOISE_STANDARD_DEVIATION,
+    val floorVerticalVelocityUpdateEnabled: Boolean = false,
+    val floorVerticalVelocityNoiseStandardDeviation: Double =
+        DEFAULT_FLOOR_VERTICAL_VELOCITY_NOISE_STANDARD_DEVIATION,
+    val floorGateConfidence: Double = DEFAULT_FLOOR_GATE_CONFIDENCE,
+    val floorChangeVelocityThresholdMetersPerSecond: Double =
+        DEFAULT_FLOOR_CHANGE_VELOCITY_THRESHOLD_METERS_PER_SECOND,
+    val floorChangeHeightThresholdMeters: Double = DEFAULT_FLOOR_CHANGE_HEIGHT_THRESHOLD_METERS,
+    val floorChangeWindowSeconds: Double = DEFAULT_FLOOR_CHANGE_WINDOW_SECONDS,
+    val floorChangeSettleSeconds: Double = DEFAULT_FLOOR_CHANGE_SETTLE_SECONDS
 ) {
     init {
         requireNonNegative(gyroscopeNoisePsd, "gyroscopeNoisePsd")
@@ -360,6 +402,21 @@ data class PoseFilterSettings(
             "rangeReinitialisationCount must not be negative, but was $rangeReinitialisationCount"
         }
         requireNonNegative(rangeAccelerationNoisePsd, "rangeAccelerationNoisePsd")
+        requirePositive(floorHeightNoiseStandardDeviation, "floorHeightNoiseStandardDeviation")
+        requirePositive(
+            floorVerticalVelocityNoiseStandardDeviation,
+            "floorVerticalVelocityNoiseStandardDeviation"
+        )
+        require(floorGateConfidence > 0.0 && floorGateConfidence < 1.0) {
+            "floorGateConfidence must be in (0, 1), but was $floorGateConfidence"
+        }
+        requirePositive(
+            floorChangeVelocityThresholdMetersPerSecond,
+            "floorChangeVelocityThresholdMetersPerSecond"
+        )
+        requirePositive(floorChangeHeightThresholdMeters, "floorChangeHeightThresholdMeters")
+        requirePositive(floorChangeWindowSeconds, "floorChangeWindowSeconds")
+        requireNonNegative(floorChangeSettleSeconds, "floorChangeSettleSeconds")
         require(minZeroVelocityNoiseStandardDeviation <= maxZeroVelocityNoiseStandardDeviation) {
             "minZeroVelocityNoiseStandardDeviation ($minZeroVelocityNoiseStandardDeviation) " +
                     "must not be greater than maxZeroVelocityNoiseStandardDeviation " +
@@ -694,6 +751,52 @@ data class PoseFilterSettings(
          * attitude is known to be accurate. Not measured on a device.
          */
         const val DEFAULT_RANGE_ACCELERATION_NOISE_PSD = 0.4
+
+        /**
+         * Default value of [floorHeightNoiseStandardDeviation]: 0.2 m, the order of the vertical excursion of a phone
+         * held in the hand while walking on one floor, so the constraint bounds the drift without fighting the real
+         * motion. Unvalidated, simulation only; not measured on a device.
+         */
+        const val DEFAULT_FLOOR_HEIGHT_NOISE_STANDARD_DEVIATION = 0.2
+
+        /**
+         * Default value of [floorVerticalVelocityNoiseStandardDeviation]: 0.05 m/s, the order of the vertical speed
+         * of a hand that carries the device on one floor (0.2 m excursion at about 0.25 Hz). Unvalidated.
+         */
+        const val DEFAULT_FLOOR_VERTICAL_VELOCITY_NOISE_STANDARD_DEVIATION = 0.05
+
+        /**
+         * Default value of [floorGateConfidence]: 0.99, the same level as the position fixes, which rejects about 1%
+         * of consistent height updates (a gate of one degree of freedom at about 2.6 sigma). Unvalidated.
+         */
+        const val DEFAULT_FLOOR_GATE_CONFIDENCE = 0.99
+
+        /**
+         * Default value of [floorChangeVelocityThresholdMetersPerSecond]: 0.3 m/s, above the vertical speed of a hand
+         * on one floor and below that of walking up stairs (about 0.2 to 0.5 m/s) and of a lift (0.5 m/s or more) when
+         * filtered over [floorChangeWindowSeconds]. Unvalidated.
+         */
+        const val DEFAULT_FLOOR_CHANGE_VELOCITY_THRESHOLD_METERS_PER_SECOND = 0.3
+
+        /**
+         * Default value of [floorChangeHeightThresholdMeters]: 0.5 m, larger than the excursion of a hand and smaller
+         * than a flight of stairs (about 3 m), so a height that departs this much from the reference is not the same
+         * floor. Unvalidated.
+         */
+        const val DEFAULT_FLOOR_CHANGE_HEIGHT_THRESHOLD_METERS = 0.5
+
+        /**
+         * Default value of [floorChangeWindowSeconds]: 2 s, longer than a hand oscillation (a few tenths of a
+         * second to a second) so it averages out, and short enough to react within the first steps of a flight of
+         * stairs. Unvalidated.
+         */
+        const val DEFAULT_FLOOR_CHANGE_WINDOW_SECONDS = 2.0
+
+        /**
+         * Default value of [floorChangeSettleSeconds]: 1 s without a floor-change condition before the constraint
+         * resumes, so a pause on a landing does not re-anchor it. Unvalidated.
+         */
+        const val DEFAULT_FLOOR_CHANGE_SETTLE_SECONDS = 1.0
 
         /**
          * Number of axes of a sensor triad.

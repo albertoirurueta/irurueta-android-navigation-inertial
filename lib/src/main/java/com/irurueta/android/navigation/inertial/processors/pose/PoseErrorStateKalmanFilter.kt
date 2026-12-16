@@ -1072,6 +1072,143 @@ class PoseErrorStateKalmanFilter(
     }
 
     /**
+     * Vertical position update: a measurement of the down coordinate of the position in the local
+     * NED frame, for example the height of a floor the device is known to stay on. With the
+     * convention error = estimate − truth, the innovation `δz = d_ref − d̂` equals `−δp_d + noise`,
+     * hence `H = (0 0 0 0 0 −1 0 0 0 0 0 0 0 0 0)`, the same sign as [updatePosition]. It is
+     * the down row of [updateZeroPositionDisplacement] and of a 3-component [updatePosition]
+     * without the horizontal rows:
+     *
+     * ```
+     * S = P[d, d] + R                        (scalar)
+     * K = −P[:, d] / S                        (15×1, optimal gain)
+     * K[i] = 0 for i ∉ {v_d, p_d}            (consider states)
+     * x̂ = K δz                              (returned)
+     * P ← (I − K H) P (I − K H)ᵀ + R K Kᵀ    (Joseph form, valid for the restricted K)
+     * ```
+     *
+     * Only the down velocity and the down position are corrected. The tilt, the biases, the
+     * horizontal position and velocity and the heading are consider states: a vertical measurement
+     * of a hand-held device (the hand bounces) is read through their correlation with the down
+     * position as their error, and the optimal gain made a flat walk 4 to 4.6 times worse
+     * horizontally. Their covariance still shrinks consistently through the Joseph form (their
+     * correlation with the down position is kept, not removed). The augmented states
+     * ([augmentation]) use the gain actually applied, and the range offsets ([rangeOffsets]),
+     * which are estimated states, keep their own optimal gain (their cross covariance with the
+     * filter is independent of the filter gain applied).
+     *
+     * Nothing is allocated. Nothing is modified when an argument is rejected.
+     *
+     * @param innovationDown innovation `δz = d_ref − d̂`, in m: finite.
+     * @param variance variance `R` of the measurement, in m²: finite and positive.
+     * @return the 15 estimated errors `[δψ, δv, δp, b_a, b_g]` (error = estimate − truth) to feed
+     * back, as in [updatePosition]. The array is owned by the filter and overwritten by the next
+     * update or [reset].
+     * @throws IllegalArgumentException if [innovationDown] is not finite or [variance] is not
+     * finite and positive.
+     * @throws IllegalStateException if the innovation variance is not positive, which means the
+     * covariance is no longer positive semi-definite. Nothing is modified.
+     */
+    fun updateVerticalPosition(innovationDown: Double, variance: Double): DoubleArray {
+        return updateScalar(POSITION_INDEX + 2, innovationDown, variance)
+    }
+
+    /**
+     * Vertical velocity update: a measurement of the down component of the velocity in the local
+     * NED frame, for example zero while the device stays on a floor. With error = estimate −
+     * truth, the innovation `δz = v_ref − v̂_d` equals `−δv_d + noise`, hence
+     * `H = (0 0 0 0 0 0 0 −1 0 0 0 0 0 0 0)` on the down velocity state. The gain, the Joseph
+     * form, the restriction of the gain to the down velocity and the down position, the augmented
+     * states and the range offsets are handled as in [updateVerticalPosition], with `S = P[v_d, v_d] + R`.
+     *
+     * Nothing is allocated. Nothing is modified when an argument is rejected.
+     *
+     * @param velocityDown innovation `δz = v_ref − v̂_d`, in m/s: finite.
+     * @param variance variance `R` of the measurement, in (m/s)²: finite and positive.
+     * @return the 15 estimated errors, owned by the filter, as in [updateVerticalPosition].
+     * @throws IllegalArgumentException if [velocityDown] is not finite or [variance] is not finite
+     * and positive.
+     * @throws IllegalStateException if the innovation variance is not positive. Nothing is
+     * modified.
+     */
+    fun updateVerticalVelocity(velocityDown: Double, variance: Double): DoubleArray {
+        return updateScalar(VELOCITY_INDEX + 2, velocityDown, variance)
+    }
+
+    /**
+     * Computes the normalised innovation squared `d² = δz² / S` of a vertical position
+     * measurement, with `S = P[d, d] + R`, the statistic that [updateVerticalPosition] would use.
+     * Under the filter model it follows a chi-squared distribution with one degree of freedom.
+     *
+     * Nothing of the filter is modified. Nothing is allocated.
+     *
+     * @param innovationDown innovation `δz = d_ref − d̂`, in m: finite.
+     * @param variance variance `R` of the measurement, in m²: finite and positive.
+     * @return the statistic, unitless, or [Double.NaN] when `S` is not positive.
+     * @throws IllegalArgumentException if [innovationDown] is not finite or [variance] is not
+     * finite and positive.
+     */
+    fun verticalPositionInnovationStatistic(innovationDown: Double, variance: Double): Double {
+        requireScalar(innovationDown, variance)
+        val down = POSITION_INDEX + 2
+        val s = p[down * STATE_SIZE + down] + variance
+        return if (s > 0.0 && s.isFinite()) innovationDown * innovationDown / s else Double.NaN
+    }
+
+    /**
+     * Re-initialises the down velocity and the down position errors: the caller has just replaced
+     * both in the nominal state by values obtained independently of the filter (for example the
+     * inertial integration since a known state, or a known height). It is the vertical counterpart
+     * of [reinitialisePosition]: the rows and the columns of both states are cleared, also in the
+     * cross covariances of the augmented states and the range offsets, and their 2×2 block becomes
+     *
+     * ```
+     * P[v_d, v_d] = velocityVariance      P[v_d, p_d] = covariance
+     * P[p_d, v_d] = covariance            P[p_d, p_d] = positionVariance
+     * ```
+     *
+     * Every other element is kept, so `P` is block diagonal in both states and stays positive
+     * semi-definite. The propagation builds the correlations with the tilt and the accelerometer
+     * bias again.
+     *
+     * Nothing is allocated. Nothing is modified when an argument is rejected.
+     *
+     * @param velocityVariance variance of the down velocity, in (m/s)²: finite, not negative.
+     * @param positionVariance variance of the down position, in m²: finite, not negative.
+     * @param covariance covariance between both, in m²/s, with
+     * `covariance² ≤ velocityVariance · positionVariance`.
+     * @throws IllegalArgumentException if a variance is negative or not finite or the block is not
+     * positive semi-definite.
+     */
+    fun reinitialiseVertical(
+        velocityVariance: Double,
+        positionVariance: Double,
+        covariance: Double
+    ) {
+        requireNonNegative(velocityVariance, "velocityVariance")
+        requireNonNegative(positionVariance, "positionVariance")
+        require(covariance * covariance <= velocityVariance * positionVariance) {
+            "the block must be positive semi-definite"
+        }
+        val v = VELOCITY_INDEX + 2
+        val d = POSITION_INDEX + 2
+        for (j in 0 until STATE_SIZE) {
+            p[v * STATE_SIZE + j] = 0.0
+            p[j * STATE_SIZE + v] = 0.0
+            p[d * STATE_SIZE + j] = 0.0
+            p[j * STATE_SIZE + d] = 0.0
+        }
+        p[v * STATE_SIZE + v] = velocityVariance
+        p[d * STATE_SIZE + d] = positionVariance
+        p[v * STATE_SIZE + d] = covariance
+        p[d * STATE_SIZE + v] = covariance
+        augmentation?.clearCrossRows(v, 1)
+        augmentation?.clearCrossRows(d, 1)
+        rangeOffsets?.clearCrossRows(v, 1)
+        rangeOffsets?.clearCrossRows(d, 1)
+    }
+
+    /**
      * Re-initialises the position error with an independent measurement: the filter has just
      * replaced the position of the nominal state by a fix, so the position error is now that of
      * the fix, `R`, and is uncorrelated with the rest of the state. Use it to recover from a
@@ -1677,6 +1814,88 @@ class PoseErrorStateKalmanFilter(
             require(unitNed[i].isFinite()) { "unitNed must be finite" }
         }
         require(variance.isFinite() && variance > 0.0) { "variance must be finite and positive" }
+    }
+
+    /**
+     * Checks the arguments of a scalar update.
+     *
+     * @param innovation innovation, must be finite.
+     * @param variance noise variance, finite and positive.
+     * @throws IllegalArgumentException if an argument is rejected.
+     */
+    private fun requireScalar(innovation: Double, variance: Double) {
+        require(innovation.isFinite()) { "innovation must be finite" }
+        require(variance.isFinite() && variance > 0.0) { "variance must be finite and positive" }
+    }
+
+    /**
+     * Scalar measurement update with `H = −1` on the single state [index] (Joseph form), with the
+     * gain restricted to the down velocity and the down position (consider-state treatment: the
+     * other rows, heading included, are zeroed). The Joseph form is valid for any gain.
+     *
+     * @param index index of the measured state.
+     * @param innovationValue innovation `δz`, finite.
+     * @param variance noise variance `R`, finite and positive.
+     * @return the estimated errors for all 15 states, owned by the filter.
+     * @throws IllegalStateException if the innovation variance is not positive. Nothing is
+     * modified.
+     */
+    private fun updateScalar(index: Int, innovationValue: Double, variance: Double): DoubleArray {
+        requireScalar(innovationValue, variance)
+        val s = p[index * STATE_SIZE + index] + variance
+        check(s > 0.0 && s.isFinite()) { "innovation covariance is not positive definite" }
+
+        // K = −P[:, index] / S in column 0 of gain
+        for (i in 0 until STATE_SIZE) {
+            gain[i * MEASUREMENT_SIZE] = -p[i * STATE_SIZE + index] / s
+        }
+        // consider-state treatment: only the down velocity and the down position are corrected
+        for (i in 0 until STATE_SIZE) {
+            if (i != VELOCITY_INDEX + 2 && i != POSITION_INDEX + 2) {
+                gain[i * MEASUREMENT_SIZE] = 0.0
+            }
+        }
+
+        for (i in 0 until STATE_SIZE) {
+            corrections[i] = gain[i * MEASUREMENT_SIZE] * innovationValue
+        }
+
+        // the augmented states and offsets use P and the gain actually applied, before P changes
+        innovation[0] = innovationValue
+        innovationCovarianceInverse[0] = 1.0 / s
+        noise[0] = variance
+        augmentation?.update(
+            index,
+            1,
+            covariance,
+            gain,
+            innovationCovarianceInverse,
+            noise,
+            innovation,
+            augmentedCorrections
+        )
+        rangeOffsets?.updateBlock(index, 1, covariance, innovationCovarianceInverse, innovation)
+
+        // scratch = (I − K H) P = P + K P[index, :]
+        for (i in 0 until STATE_SIZE) {
+            val k = gain[i * MEASUREMENT_SIZE]
+            for (j in 0 until STATE_SIZE) {
+                scratch[i * STATE_SIZE + j] = p[i * STATE_SIZE + j] + k * p[index * STATE_SIZE + j]
+            }
+        }
+        // P = scratch (I − K H)ᵀ + R K Kᵀ
+        for (i in 0 until STATE_SIZE) {
+            val k = gain[i * MEASUREMENT_SIZE]
+            val scratchIndex = scratch[i * STATE_SIZE + index]
+            for (j in 0 until STATE_SIZE) {
+                val kj = gain[j * MEASUREMENT_SIZE]
+                p[i * STATE_SIZE + j] =
+                    scratch[i * STATE_SIZE + j] + scratchIndex * kj + variance * k * kj
+            }
+        }
+
+        symmetrise()
+        return corrections
     }
 
     /**

@@ -26,7 +26,7 @@ import kotlin.math.sin
 /**
  * One piece of the path description of a [WalkingTrajectory].
  *
- * A walk is a list of segments followed in order: [Straight] and [Turn] segments make the
+ * A walk is a list of segments followed in order: [Straight], [Climb] and [Turn] segments make the
  * horizontal path (a planar curve made of lines and circular arcs, tangent to each other), and a
  * [Stop] makes the walker halt for some time at the point of the path where it appears.
  */
@@ -42,6 +42,32 @@ sealed interface WalkSegment {
         init {
             require(lengthMeters.isFinite() && lengthMeters > 0.0) {
                 "lengthMeters must be finite and positive"
+            }
+        }
+    }
+
+    /**
+     * Straight line, like [Straight], along which the device also climbs (or descends)
+     * [riseMeters]: a flight of stairs or a ramp. The height gained at the distance `d` along the
+     * line (of length `D = lengthMeters`) is `R h(d / D)`, with `R = riseMeters` and the quintic
+     * smootherstep `h(u) = 10u³ − 15u⁴ + 6u⁵`, so that the vertical speed is zero where the climb
+     * starts and ends, and the vertical acceleration has no jump. The mean slope is `R / D` and
+     * the steepest one is `1.875 R / D`, in the middle of the line. The walker keeps the speed
+     * profile of its block, so the mean vertical speed at cruise is `V R / D`. The attitude does
+     * not change with the slope.
+     *
+     * @property lengthMeters horizontal length of the line, in meters. Must be positive.
+     * @property riseMeters height gained, in meters; negative descends. Must not be zero.
+     * @throws IllegalArgumentException if [lengthMeters] is not finite and positive, or
+     * [riseMeters] is zero or not finite.
+     */
+    class Climb(val lengthMeters: Double, val riseMeters: Double) : WalkSegment {
+        init {
+            require(lengthMeters.isFinite() && lengthMeters > 0.0) {
+                "lengthMeters must be finite and positive"
+            }
+            require(riseMeters.isFinite() && riseMeters != 0.0) {
+                "riseMeters must be finite and different from zero"
             }
         }
     }
@@ -189,7 +215,7 @@ class WalkingParameters(
  * integration.
  *
  * **Nominal arc length `s(t)`.** The segments are grouped in walking blocks (consecutive
- * [WalkSegment.Straight] and [WalkSegment.Turn] segments) separated by [WalkSegment.Stop]s. In a
+ * [WalkSegment.Straight], [WalkSegment.Climb] and [WalkSegment.Turn] segments) separated by [WalkSegment.Stop]s. In a
  * block of length `D` the nominal speed goes from rest to the cruise speed `V` in
  * `T_a = accelerationSeconds`, stays at `V` through all the segments of the block, and goes back
  * to rest in `T_a`. The ramp is the quintic "smootherstep" `h(u) = 10u³ − 15u⁴ + 6u⁵`, with
@@ -229,6 +255,20 @@ class WalkingParameters(
  * v_up = A_v k ṡ sin φ               a_up = A_v k (s̈ sin φ + k ṡ² cos φ)
  * ```
  *
+ * **Climbs.** A [WalkSegment.Climb] adds a height `r(σ)` to `up`: on a climb of length `D` and rise
+ * `R` starting at `σ₀`, `r = R h(u)` with `u = (σ − σ₀) / D` clamped to `[0, 1]` and
+ * `h(u) = 10u³ − 15u⁴ + 6u⁵`; before the climb it is the rise of the earlier ones, and after it
+ * the total. With `r' = R h'(u) / D` and `r'' = R h''(u) / D²` (zero outside the climb):
+ *
+ * ```
+ * up    = up₀ + carryHeight + A_v (1 − cos φ) + r(σ)
+ * v_up  = A_v k ṡ sin φ + r' σ̇
+ * a_up  = A_v k (s̈ sin φ + k ṡ² cos φ) + r'' σ̇² + r' σ̈
+ * ```
+ *
+ * Trajectories without climbs have `r = 0` and are not changed. The rise is tied to the position
+ * along the path, so the walker slows down in the ramps of the speed profile also on the stairs.
+ *
  * `A_f k < 1` (checked by [WalkingParameters]) keeps `σ̇ ≥ 0`. At cruise the vertical acceleration
  * is `A_v (2π f)² cos(2π f t)`, with `f` the step frequency.
  *
@@ -246,6 +286,8 @@ class WalkingParameters(
  *   between the carry height and `2 A_v` above it, and the horizontal position is up to `A_f`
  *   ahead of or behind the nominal point of the path. Both are exactly the nominal ones when the
  *   distance walked is a whole number of steps.
+ * - A climb does not change the attitude (no pitch with the slope) nor the gait (the bounce and
+ *   the step frequency are those of level walking).
  * - There is no lateral sway (the device stays on the path) and no attitude oscillation (roll,
  *   pitch and yaw do not swing with the steps); the two feet are not distinguished.
  *
@@ -285,6 +327,9 @@ class WalkingTrajectory(
     /** Speed profile: walking blocks and rests in order of time. */
     private val intervals = ArrayList<Interval>()
 
+    /** Height gained along the whole path, in meters. */
+    private val totalRise: Double
+
     /** East coordinate of the end of the path, in meters. */
     private val endEast: Double
 
@@ -301,21 +346,35 @@ class WalkingTrajectory(
         var north = parameters.startPositionEnu[1]
         var heading = parameters.startHeadingRad
         var length = 0.0
+        var rise = 0.0
         var time = 0.0
         var blockStart = 0.0
         for (segment in segments) {
             when (segment) {
                 is WalkSegment.Straight -> {
-                    pieces.add(PathPiece(length, east, north, heading, 0.0))
+                    pieces.add(PathPiece(length, east, north, heading, 0.0, startRise = rise))
                     east += segment.lengthMeters * cos(heading)
                     north += segment.lengthMeters * sin(heading)
                     length += segment.lengthMeters
                 }
 
+                is WalkSegment.Climb -> {
+                    pieces.add(
+                        PathPiece(
+                            length, east, north, heading, 0.0, segment.lengthMeters, rise,
+                            segment.riseMeters
+                        )
+                    )
+                    east += segment.lengthMeters * cos(heading)
+                    north += segment.lengthMeters * sin(heading)
+                    length += segment.lengthMeters
+                    rise += segment.riseMeters
+                }
+
                 is WalkSegment.Turn -> {
                     val curvature = (if (segment.angleRad > 0.0) 1.0 else -1.0) /
                         segment.radiusMeters
-                    pieces.add(PathPiece(length, east, north, heading, curvature))
+                    pieces.add(PathPiece(length, east, north, heading, curvature, startRise = rise))
                     val newHeading = heading + segment.angleRad
                     east += (sin(newHeading) - sin(heading)) / curvature
                     north -= (cos(newHeading) - cos(heading)) / curvature
@@ -333,6 +392,7 @@ class WalkingTrajectory(
         }
         time = addBlock(time, blockStart, length)
 
+        totalRise = rise
         endEast = east
         endNorth = north
         endHeading = heading
@@ -358,12 +418,13 @@ class WalkingTrajectory(
             state.east,
             state.north,
             parameters.startPositionEnu[2] + parameters.carryHeightMeters +
-                parameters.verticalAmplitudeMeters * (1.0 - cos(state.phase))
+                parameters.verticalAmplitudeMeters * (1.0 - cos(state.phase)) + state.rise
         )
         val velocity = doubleArrayOf(
             state.sigmaRate * cosPsi,
             state.sigmaRate * sinPsi,
-            parameters.verticalAmplitudeMeters * k * state.speed * sin(state.phase)
+            parameters.verticalAmplitudeMeters * k * state.speed * sin(state.phase) +
+                state.riseRate * state.sigmaRate
         )
         return TruthState(attitude(state.heading), position, velocity)
     }
@@ -404,7 +465,8 @@ class WalkingTrajectory(
             parameters.verticalAmplitudeMeters * k * (
                 state.acceleration * sin(state.phase) +
                     k * state.speed * state.speed * cos(state.phase)
-                )
+                ) + state.riseSecondDerivative * state.sigmaRate * state.sigmaRate +
+                state.riseRate * state.sigmaAcceleration
         )
     }
 
@@ -495,6 +557,7 @@ class WalkingTrajectory(
             val d = sigma - pathLengthMeters
             state.heading = endHeading
             state.curvature = 0.0
+            state.rise = totalRise
             state.east = endEast + d * cos(endHeading)
             state.north = endNorth + d * sin(endHeading)
             return state
@@ -509,6 +572,7 @@ class WalkingTrajectory(
         }
         val d = sigma - piece.startSigma
         state.curvature = piece.curvature
+        piece.evaluateRise(d, state)
         if (piece.curvature == 0.0) {
             state.heading = piece.heading
             state.east = piece.east + d * cos(piece.heading)
@@ -555,14 +619,42 @@ class WalkingTrajectory(
      * @property north north coordinate of its start, in meters.
      * @property heading walking heading at its start, in radians.
      * @property curvature signed curvature in 1/m (positive turns left); zero for a line.
+     * @property length horizontal length of the piece in meters, only needed when [rise] is not
+     * zero.
+     * @property startRise height gained before the piece, in meters.
+     * @property rise height gained along the piece, in meters; zero except on a climb.
      */
     private class PathPiece(
         val startSigma: Double,
         val east: Double,
         val north: Double,
         val heading: Double,
-        val curvature: Double
-    )
+        val curvature: Double,
+        val length: Double = 0.0,
+        val startRise: Double = 0.0,
+        val rise: Double = 0.0
+    ) {
+        /**
+         * Writes `r`, `r'` and `r''` (see the class description of [WalkingTrajectory]) at the
+         * distance [d] from the start of the piece into [state].
+         *
+         * @param d distance from the start of the piece, in meters.
+         * @param state state to fill.
+         */
+        fun evaluateRise(d: Double, state: State) {
+            if (rise == 0.0) {
+                state.rise = startRise
+                return
+            }
+            val u = (d / length).coerceIn(0.0, 1.0)
+            state.rise = startRise + rise * (u * u * u * (10.0 + u * (-15.0 + 6.0 * u)))
+            if (d > 0.0 && d < length) {
+                state.riseRate = rise / length * 30.0 * u * u * (1.0 + u * (-2.0 + u))
+                state.riseSecondDerivative = rise / (length * length) * 60.0 * u *
+                    (1.0 + u * (-3.0 + 2.0 * u))
+            }
+        }
+    }
 
     /**
      * Piece of the speed profile: a walking block (rest, ramp, cruise, ramp, rest) or a rest
@@ -635,6 +727,9 @@ class WalkingTrajectory(
      * @property curvature signed curvature `κ` of the path, in 1/m.
      * @property east east coordinate, in meters.
      * @property north north coordinate, in meters.
+     * @property rise height gained along climbs `r`, in meters.
+     * @property riseRate `dr/dσ`, dimensionless.
+     * @property riseSecondDerivative `d²r/dσ²`, in 1/m.
      */
     private class State(
         var distance: Double = 0.0,
@@ -646,6 +741,9 @@ class WalkingTrajectory(
         var heading: Double = 0.0,
         var curvature: Double = 0.0,
         var east: Double = 0.0,
-        var north: Double = 0.0
+        var north: Double = 0.0,
+        var rise: Double = 0.0,
+        var riseRate: Double = 0.0,
+        var riseSecondDerivative: Double = 0.0
     )
 }

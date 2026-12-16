@@ -613,7 +613,7 @@ rendered scene turns visibly at each fix. Smoothing it is not done.
   nothing more is claimed. A filter fault (`filterFaultCount`) restores the initial covariance and adds again the
   uncertainty the alignment had when it was written (or given): the reported yaw standard deviation stays honest, but
   what the fixes had learnt since then is lost.
-* *The gate of the fixes is weak against outliers of a few sigma* (a 20 m outlier is rejected in 1 of 10 runs in simulation, see xref:pose-error-state-filter.adoc#position-fix-gate[the gate section]); the range update (#60) is optional and off by default (`rangeUpdateMode`), and there is no floor constraint (#61).
+* *The gate of the fixes is weak against outliers of a few sigma* (a 20 m outlier is rejected in 1 of 10 runs in simulation, see xref:pose-error-state-filter.adoc#position-fix-gate[the gate section]); the range update (#60) is optional and off by default (`rangeUpdateMode`), and the floor constraint (#61) is optional and off by default (`floorConstraintEnabled`, see xref:pose-error-state-filter.adoc#floor-constraint[the floor constraint section]).
 * *One scenario.* One walk, one fix quality (4 m, 3 s, latency 0.5 s), white fix errors. Other paths, fix rates and
   correlated fix errors were not run.
 * *Distance marks.* The fixes correct the current position and not the position clones of the distance marks, so a
@@ -744,6 +744,22 @@ called from any thread and always return the state of a complete sample; call th
 the values of the notified pose. The listener runs while that lock is held, so it must return quickly and must not wait
 for another thread that calls the estimator. `LocalPoseProcessor` itself is not thread-safe and allocates nothing per
 sample.
+
+[#floor-constraint-api]
+=== Floor constraint (optional)
+
+With `PoseFilterSettings(floorConstraintEnabled = true)` the filter holds the height on one floor while the device is not
+stationary. `LocalPoseProcessor` and `LocalPoseEstimator` offer `setFloorReferenceHeight(heightMeters: Double?)` (height above
+the map floor; without it the height of the first sample is held, and the value is kept by `reset()` and by a rebuilt processor),
+`notifyFloorChange(newReferenceHeightMeters: Double? = null)` (any thread; stairs and ramps are detected
+automatically, but the height after a lift is only right when the caller reports it),
+`getFloorReferenceHeight()`, and the read-only `floorConstraintState` (`INACTIVE`, `ACTIVE`, `SUSPENDED`), `floorUpdateCount`,
+`rejectedFloorUpdateCount` and `suspendedSeconds`. Settings: `floorHeightNoiseStandardDeviation`,
+`floorVerticalVelocityUpdateEnabled`, `floorVerticalVelocityNoiseStandardDeviation`, `floorGateConfidence`,
+`floorChangeVelocityThresholdMetersPerSecond`, `floorChangeHeightThresholdMeters`, `floorChangeWindowSeconds` and
+`floorChangeSettleSeconds`. Equations, figures and limits are in
+xref:pose-error-state-filter.adoc#floor-constraint[the filter page]: in simulation the vertical RMS of a flat walk goes from 2.66 m
+to 0.018 m, with ranges the horizontal error is 16 to 29% worse, and none of it has been measured on a device.
 
 == Usage
 

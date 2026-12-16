@@ -40,7 +40,36 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   every run, and with one access point visible and the true attitude the error is not half of the one of the fixes (the price of
   the added noise; 1.8 m without it). With a single access point visible a lock-out is not re-initialised, the offset of an
   access point is unobservable at rest with one access point, and the distance clones keep no correlation with the offsets. The
-  defaults were chosen by sweeps and are not measured on a device. The floor constraint (#61) remains.
+  defaults were chosen by sweeps and are not measured on a device.
+- Floor (constant height) constraint in the aided 6DoF pipeline (issue #61, off by default): with
+  `PoseFilterSettings.floorConstraintEnabled` the built-in logic of `LocalPoseProcessor` applies, on the samples where the device
+  is not stationary, a scalar vertical position update towards a reference height (Groves 15.4.2, 15.2.2) and optionally a zero
+  vertical velocity update (15.4.3). `PoseErrorStateKalmanFilter` gets `updateVerticalPosition`, `updateVerticalVelocity` and
+  `verticalPositionInnovationStatistic` (Joseph form, no allocation); their gain is restricted to the down position and the down
+  velocity (the other states are consider states). `PoseFilterSettings` gets `floorHeightNoiseStandardDeviation` (0.2 m),
+  `floorVerticalVelocityUpdateEnabled` (`false`), `floorVerticalVelocityNoiseStandardDeviation` (0.05 m/s),
+  `floorGateConfidence` (0.99), `floorChangeVelocityThresholdMetersPerSecond` (0.3), `floorChangeHeightThresholdMeters` (0.5),
+  `floorChangeWindowSeconds` (2) and `floorChangeSettleSeconds` (1). `LocalPoseProcessor` and `LocalPoseEstimator` get
+  `setFloorReferenceHeight` (height above the map floor, `d_ref = mapAlignment.height - h`; without it the height of the first
+  sample), `notifyFloorChange`, `getFloorReferenceHeight`, `floorConstraintState` (new `FloorConstraintState`: `INACTIVE`,
+  `ACTIVE`, `SUSPENDED`), `floorUpdateCount`, `rejectedFloorUpdateCount` and `suspendedSeconds`. A floor change is detected from
+  the low-pass filtered vertical velocity or the departure of the height, or reported by the caller. The test fixture gets
+  `WalkSegment.Climb` in `WalkingTrajectory`, `PressureSimulator` and `FloorConstraintScenariosTest`; documented in the
+  "Floor constraint" section of the filter page.
+  Measured in simulation only (`WalkingWifiScenario.standard`, seeds 1 to 10, 50, 200 and 500 Hz, true attitude): the vertical RMS of
+  a flat walk goes from 2.66 to 0.018 m inertial only (1.28 to 0.018 m with fixes, 2.34 to 0.022 m with ranges); the horizontal RMS
+  is unchanged inertial only (3.998, 3.912, 3.906 m off; 3.999, 3.912, 3.907 m on) and with fixes (5.02 to 5.00 m), but 16 to 29%
+  worse with ranges (1.06 to 1.37 m). The unrestricted gain made the flat horizontal RMS 4 to 4.6 times worse, hence the restriction.
+  The detector watches the vertical motion integrated without the corrections of the constraint, and gives them back when it
+  suspends (`PoseErrorStateKalmanFilter.reinitialiseVertical`). Stairs of 3 m: 9.1 m of error without the constraint, at most 0.074 m
+  with automatic suspension (0.154 m with fixes); a 1 m ramp leaves 0.38 to 0.42 m; a lift 3.1 m, or 0.024 m when the caller reports
+  the new height. The defaults meet the criteria in a sweep of 100 cells. Known limits, recorded as 5 `@Ignore`d tests of
+  `FloorConstraintScenariosTest`: the horizontal error with ranges, the height NEES (1.18 to 1.22 with the true attitude against a
+  bound of 1.18, up to 4.69 with the Kalman one), the vertical RMS with ranges and the Kalman attitude at 50 Hz (0.57 m, the
+  attitude diverges), and the lift without a reported height.
+  A test-only barometer detector (`PressureSimulator`, 5 Hz) detects stairs after 1.0 s, a lift after 1.1 s and a ramp after 2.8 s, but
+  a drift of 5 hPa/h and a 0.1 hPa door step cause false suspensions; no barometer input was added to the library and the decision is
+  pending a follow-up issue. Not measured on a device.
 - Robust absolute position updates in the aided 6DoF pipeline (issue #59): the built-in updater of `LocalPoseProcessor`
   gates each position fix with the normalised innovation squared `d² = δzᵀ (P + R)⁻¹ δz` against the chi-square threshold
   of `ConfidenceFactor.joint`, skips fixes closer than `minPositionFixIntervalSeconds` to the last applied one of the same source (before or after it),

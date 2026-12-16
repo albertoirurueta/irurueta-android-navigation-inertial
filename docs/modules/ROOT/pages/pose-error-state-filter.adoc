@@ -414,7 +414,7 @@ attitude).
 * The correlated-error policy (inflation and minimum interval) is tuned in simulation; the gate does not model the
   correlation, and the fixes still move the current position and not the distance marks.
 * Not measured on a device.
-* Remaining: the floor constraint (#61) and #62 (the range update of #60 is in <<range-update>>).
+* Remaining: #62 (the range update of #60 is in <<range-update>>, the floor constraint of #61 in <<floor-constraint>>).
 
 [#range-update]
 === Range updates to located access points
@@ -604,7 +604,144 @@ visible and the true attitude.
 * `BOTH` counts the information twice when the fixes come from the same ranges.
 * Unit tests on the processor and simulation only; not measured on a device. A stable integer `sourceId` per access point is
   the responsibility of the caller.
-* Remaining: the floor constraint (#61) and #62.
+* Remaining: #62. The floor constraint (#61) is in <<floor-constraint>>.
+
+[#floor-constraint]
+=== Floor constraint: vertical updates for a walk on one floor
+
+A user who walks indoors keeps the phone at a height that changes by a few tens of centimetres, but the height integrated from
+the accelerometer drifts by metres (2.66 m RMS in 60 s in simulation). With `PoseFilterSettings.floorConstraintEnabled`
+(off by default) `LocalPoseProcessor` applies, after the zero updates of every sample, a vertical position update towards the
+height of the floor. It is the vertical row of the zero position-displacement update (Groves section 15.2.2) used as a
+constant-height constraint (section 15.4.2), with the optional zero vertical velocity of section 15.4.3.
+
+==== Model
+
+The measured quantity is the down coordinate of the position in the local frame. With the convention of the filter, error =
+estimate - truth, the innovation and the observation row are
+
+[stem]
+++++
+\delta z = d_{ref} - \hat d = -\delta p_d + w, \qquad H = (0 \; 0 \; 0 \; 0 \; 0 \; -1 \; 0 \; 0 \; 0 \; 0 \; 0 \; 0 \; 0 \; 0 \; 0)
+++++
+
+the same sign as `updatePosition`. The scalar update is `PoseErrorStateKalmanFilter.updateVerticalPosition(innovationDown,
+variance)`, with stem:[S = P_{dd} + R], the Joseph form, no matrix inversion and no allocation.
+`updateVerticalVelocity(velocityDown, variance)` is the same with stem:[H = -1] on the down velocity and the innovation
+stem:[\delta z = 0 - \hat v_d]; `verticalPositionInnovationStatistic` gives stem:[\delta z^2 / S] for the gate.
+
+The noise is stem:[R = (\sigma k)^2], with stem:[\sigma] = `floorHeightNoiseStandardDeviation` (0.2 m, the vertical
+excursion of a hand-held phone) and stem:[k = \sqrt{\tau_{ref}/\Delta t}] the same scaling as the zero updates, so the
+information per second does not depend on the sample rate. The velocity update uses
+`floorVerticalVelocityNoiseStandardDeviation` (0.05 m/s) and is off by default
+(`floorVerticalVelocityUpdateEnabled`).
+
+*Gain restricted to the down position and down velocity.* Only the two states of the vertical channel are corrected; the tilt,
+the biases, the horizontal position and velocity and the heading are consider states (their covariance still shrinks through the
+Joseph form, and the augmented states and the range offsets use the gain actually applied). The reason is measured: the
+unrestricted gain read the bounce of the hand as tilt and gyroscope-bias error through the correlations of the covariance and
+made the horizontal error of a flat walk 4 to 4.6 times larger (17.2 m against 4.0 m, inertial only, true attitude).
+
+*Applied only while not stationary.* While `StationarityDetector` reports rest the zero updates already hold the position, so
+the constraint is skipped.
+
+*Gate.* The update is dropped (counted in `rejectedFloorUpdateCount`) if stem:[\delta z^2 / S] is above
+stem:[\mathrm{ConfidenceFactor.joint}(c, 1)^2], with `floorGateConfidence` c = 0.99, so a height that left the floor (a floor
+change not detected yet) is not pulled back.
+
+==== Sign convention and reference height
+
+Heights above the map floor are positive up; the filter works in down displacement `dd` in the start frame. The reference is
+stem:[d_{ref} = h_{map} - h], with stem:[h_{map}] = `mapAlignment.height` (height of the start position above the map floor) and
+stem:[h] the height given with `setFloorReferenceHeight(heightMeters)` (on `LocalPoseProcessor` and `LocalPoseEstimator`);
+`getFloorReferenceHeight()` returns stem:[h_{map} - d_{ref}], or NaN while there is none. Without an explicit value the reference
+is the `dd` of the first sample after a `reset()` (the device stays at the height where it started). An explicit value is kept
+by `reset()` and by the rebuild of the processor (a calibration). `setFloorReferenceHeight(null)` returns to the captured height.
+
+==== Suspension and floor changes
+
+On stairs, a ramp, an escalator or a lift the height really changes and the constraint would drag it back. The processor keeps
+three states (`FloorConstraintState`): `INACTIVE` (disabled, no filter or no sample yet), `ACTIVE` and `SUSPENDED`.
+
+* *What the detector watches.* The constraint holds the height and the down velocity, which is the very motion to detect. The
+  processor therefore integrates the vertical acceleration alone from two checkpoints that start again in turn every
+  `floorChangeWindowSeconds` stem:[\tau] = 2 s; the older one (2 to 4 s old) is used. A checkpoint starts at the reference height
+  with the velocity of the bounce of the steps, and removes the mean vertical acceleration observed on the floor (bias and tilt
+  error), so fixes, ranges and the constraint do not change it.
+* While `ACTIVE`, the down velocity of that integration, low-pass filtered with stem:[\alpha = 1 - e^{-\Delta t/\tau}], above
+  `floorChangeVelocityThresholdMetersPerSecond` (0.3 m/s), or its departure from stem:[d_{ref}] above
+  `floorChangeHeightThresholdMeters` (0.5 m, plus stem:[\frac{1}{2} a t^2] with a drift allowance a = 0.03 m/s²), suspends it.
+* *On suspension* the height and the down velocity become those of the integration, so the start of the climb that the
+  constraint had removed is given back. Their covariance is replaced by that of the integration
+  (`PoseErrorStateKalmanFilter.reinitialiseVertical`), with stem:[\sigma_b^2] the variance of the accelerometer bias and
+  stem:[S_a] its noise density:
++
+[stem]
+++++
+\begin{aligned}
+P_{vv}(t) &= P_{vv} + \sigma_b^2 t^2 + S_a t \\
+P_{vp}(t) &= P_{vp} + P_{vv} t + \tfrac{1}{2}\sigma_b^2 t^3 + \tfrac{1}{2} S_a t^2 \\
+P_{pp}(t) &= P_{pp} + 2 P_{vp} t + P_{vv} t^2 + \tfrac{1}{4}\sigma_b^2 t^4 + \tfrac{1}{3} S_a t^3
+\end{aligned}
+++++
+* While `SUSPENDED` it resumes after `floorChangeSettleSeconds` (1 s) with the velocity, filtered with half of that time, below the
+  threshold plus 0.03 m/s² times the time suspended (otherwise the drift alone would keep it suspended).
+* *On resuming* the height is again that of the integration if the change was shorter than 5 windows (10 s), because the height of
+  a Wi-Fi fix has an error of metres; then the velocity that is left is drift, and a vertical velocity update removes it together
+  with the part of the height that comes from it. The reference is set to that height, or, when the caller gave one, the
+  height is moved to it.
+* The caller reports a floor change with `notifyFloorChange(newReferenceHeightMeters = null)` from any thread: it suspends at the
+  next sample, and the optional height (above the map floor of `mapAlignment`) is the reference of the new floor. A
+  `setFloorReferenceHeight` further than the height threshold from the estimate is handled in the same way. It does nothing with the constraint disabled.
+* Outputs: `floorConstraintState`, `floorUpdateCount`, `rejectedFloorUpdateCount`, `suspendedSeconds` (counters reset by
+  `reset()`).
+
+==== Figures in simulation
+
+`FloorConstraintScenariosTest` (see xref:simulation-tests.adoc#floor-scenarios[Simulation tests]) on
+`WalkingWifiScenario.standard` (60 s on one floor), seeds 1 to 10, 50 / 200 / 500 Hz, `TYPICAL_PHONE`, known alignment. Simulation only; nothing has been measured on a device.
+
+[cols="3,2,2,2",options="header"]
+|===
+|Flat walk, true attitude |Vertical RMS off -> on |Horizontal RMS off |Horizontal RMS on
+|Inertial only |2.66 m -> 0.018 m |3.998 / 3.912 / 3.906 m |3.999 / 3.912 / 3.907 m
+|With position fixes |1.28 m -> 0.018 m |5.02 m |5.00 m
+|With ranges |2.34 m -> 0.022 m |1.06 m |1.37 m (29% worse)
+|===
+
+* Height NEES (95% bounds 0.83 to 1.18): 1.18 to 1.22 with the true attitude (inertial and fixes, slightly over-confident),
+  0.27 with ranges (conservative), up to 4.69 with the Kalman attitude at 50 Hz: the white noise of 0.2 m does not describe the
+  correlated bounce of the hand.
+* Stairs, 3 m of rise in 3.6 s: 9.1 m of height error after the climb without the constraint (4.2 m with fixes); with automatic
+  suspension (0.44 s after the first 0.1 m of rise) 0.04 m on average and 0.074 m at most inertial only, 0.05 to 0.07 m and 0.154 m
+  with fixes, with the true or the Kalman attitude. This meets the 0.5 m criterion. Reported by the caller at the start or at the end
+  of the climb: at most 0.072 m, and 0.029 m with the new height.
+* Ramp, 1 m of rise over 12 m (0.117 m/s on average): 0.38 to 0.42 m of error (9.1 m without the constraint), 0.029 m when the caller
+  reports the new height. Its vertical speed is below the threshold, so the constraint resumes before the end.
+* Lift, 3 m while the walker stands still: 3.1 m of error, 0.024 m when the caller reports the new height.
+* A sweep of 100 cells (noise 0.05 to 0.5 m, velocity threshold 0.15 to 0.8 m/s, height threshold 0.3 to 1.0 m): the defaults (0.2 m,
+  0.3 m/s, 0.5 m, window 2 s, settle 1 s) meet the criteria. A velocity threshold of 0.2 m/s is better on the ramp (0.085 m) but with
+  fixes one run in ten of the stairs then ends 4 m off, so it was not adopted.
+
+==== Barometer outcome
+
+A barometer detector was evaluated in the test fixture only (`PressureSimulator`, 5 Hz; no production barometer was added): it
+detects the stairs after 1.0 s, the lift after 1.1 s and the ramp after 2.8 s, with false suspensions only on the ramp track in
+2 of 10 runs with noise only. A drift of 5 hPa/h suspends it in 10 of 10 flat runs, and a door or ventilation step of 0.1 hPa for
+5 s gives 2 false suspensions per run on every track. Not measured on a device; whether to add a barometer input is pending a follow-up issue.
+
+==== Limits and what remains
+
+* Simulation only, defaults unvalidated.
+* In a lift the zero updates hold the height, because the inertial sensors cannot tell constant speed from rest: the caller must report
+  the new height. A slope slower than the velocity threshold is only partly followed.
+* An attitude source that diverges looks like a climb: with the Kalman attitude at 50 Hz there are false suspensions (3 in 10 runs with
+  fixes) and the vertical RMS of the flat walk is 0.25 to 0.57 m.
+* The vertical part of the fixes and ranges received during a short floor change is discarded.
+* With ranges the constraint adds no information (the ranges already observe the height) and the horizontal error is 16 to 29% worse.
+* The height NEES is slightly over-confident with the true attitude and up to 4.69 with the Kalman one.
+* The criteria not met are recorded as 5 `@Ignore`d tests in `FloorConstraintScenariosTest`.
+* The heading and the horizontal states are not corrected by the constraint.
 
 [#heading]
 === Heading: consider state for zero updates, corrected by absolute position updates
@@ -935,7 +1072,7 @@ No method of the filter allocates. The class is not thread-safe.
 ====
 Of the external measurements, position fixes (`updatePosition`, gated by the built-in updater, see <<position-fix-gate>>)
 and ranges (`updateRange`, <<range-update>>, only with `rangeUpdateMode` other than `FIXES`) update the filter, and only
-with the heading aiding of `LocalPoseProcessor`. The floor constraint (#61) has no update yet. `LocalPoseProcessor` aligns every measurement in time, computes
+with the heading aiding of `LocalPoseProcessor`. The floor constraint (#61) uses the vertical updates of <<floor-constraint>> through the built-in logic of `LocalPoseProcessor`. `LocalPoseProcessor` aligns every measurement in time, computes
 the innovation and the normalised innovation against the position block of this filter, and offers it first to the
 `ExternalMeasurementUpdater` of the caller. See xref:external-measurements.adoc[External measurements].
 ====
@@ -993,7 +1130,7 @@ xref:distance-estimation.adoc[Distance and path length].
   (covariance propagation), section 14.2.4 (system model in the local navigation frame, eq. 14.63 to 14.73),
   section 14.2.6 (system noise, eq. 14.79 to 14.84), section 14.3.4 (observability of the attitude and the biases
   from position measurements), section 14.4.4 (large heading errors), section 15.2.2 (position-displacement measurement,
-  eq. 15.26 to 15.30), section 15.3 (zero updates, eq. 15.31 to 15.36), section 14.1.3 and 16.3.2 (ranges, tightly coupled), section 16.3.1 and eq. 16.70 (position fixes of
+  eq. 15.26 to 15.30), sections 15.4.2 and 15.4.3 (constant height and zero vertical velocity), section 15.3 (zero updates, eq. 15.31 to 15.36), section 14.1.3 and 16.3.2 (ranges, tightly coupled), section 16.3.1 and eq. 16.70 (position fixes of
   other sources) and section 3.4.5 (multiple-hypothesis filtering).
 * xref:pose-estimators.adoc[Pose estimators], xref:stationarity-zero-updates.adoc[Stationarity detection and zero
   updates] and xref:simulation-tests.adoc[Simulation tests].

@@ -307,6 +307,17 @@ with stem:[\sigma_{zp}] = `zeroPositionDisplacementNoiseStandardDeviation` (0.01
 extended stationary periods. A rest that is detected by mistake while the device moves slowly pulls the position back
 to where that rest began. Why it is not the default is in <<evaluation>>.
 
+[#floor-constraint-note]
+=== Floor constraint while not stationary
+
+The zero updates act only at rest. For a user who walks on one floor, the optional floor constraint
+(`PoseFilterSettings.floorConstraintEnabled`, off by default; xref:pose-error-state-filter.adoc#floor-constraint[model,
+figures and limits]) applies a vertical position update (and optionally a zero vertical velocity update, Groves §15.4.2 and
+§15.4.3) on the samples where the detector reports _no_ rest, and is skipped while stationary because the zero updates already
+hold the position. Its suspension on a floor change uses the vertical motion integrated from the accelerometer, not this detector. In
+simulation it brings the vertical RMS of a 60 s walk from 2.66 m to 0.018 m without changing the horizontal error; it does
+not replace the zero updates and it is not measured on a device.
+
 == Usage
 
 `LocalPoseEstimator` enables everything by default; pass settings to change them, or `poseFilterSettings = null` to
