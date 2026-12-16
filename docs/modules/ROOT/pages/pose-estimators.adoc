@@ -761,6 +761,16 @@ automatically, but the height after a lift is only right when the caller reports
 xref:pose-error-state-filter.adoc#floor-constraint[the filter page]: in simulation the vertical RMS of a flat walk goes from 2.66 m
 to 0.018 m, with ranges the horizontal error is 16 to 29% worse, and none of it has been measured on a device.
 
+=== Pedestrian dead reckoning (optional)
+
+With `pedestrianSettings` (a `PedestrianSettings`, `null` by default, which leaves every result unchanged; it needs
+`poseFilterSettings`) the processor detects steps while the phone is walked in the hand and applies a horizontal velocity
+pseudo-measurement per step, only while the activity is `WALKING` and the device is not stationary. `LocalPoseProcessor` and
+`LocalPoseEstimator` expose the read-only `stepCount`, `activityState`, `pedestrianUpdateCount` and
+`rejectedPedestrianUpdateCount`. Model, equations, figures and limits are on
+xref:pedestrian-dead-reckoning.adoc[Pedestrian dead reckoning]: in simulation the drift without fixes is 0.77 to 0.80 % of the
+distance after calibrating the step length, and nothing has been measured on a device.
+
 == Usage
 
 [source,kotlin]
@@ -943,5 +953,6 @@ frame when latitude, longitude and height are needed.
   xref:pose-mechanisation.adoc[Pose mechanisation].
 * xref:pose-mechanisation.adoc[Pose mechanisation], xref:complementary-attitude.adoc[Complementary attitude filter],
   xref:kalman-attitude.adoc[Kalman attitude filter], xref:pose-error-state-filter.adoc[Pose error-state Kalman filter],
-  xref:stationarity-zero-updates.adoc[Stationarity detection and zero updates] and
+  xref:stationarity-zero-updates.adoc[Stationarity detection and zero updates],
+  xref:pedestrian-dead-reckoning.adoc[Pedestrian dead reckoning] and
   xref:simulation-tests.adoc[Simulation tests].

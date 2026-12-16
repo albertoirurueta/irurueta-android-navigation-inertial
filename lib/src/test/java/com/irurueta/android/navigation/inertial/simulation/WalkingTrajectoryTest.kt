@@ -555,6 +555,108 @@ class WalkingTrajectoryTest {
         }
     }
 
+    @Test
+    fun stepTimes_countEqualsStepCount_andPhaseIsAMultipleOfTwoPi() {
+        val traj = mixedWalk()
+        val times = traj.stepTimesSeconds()
+        assertEquals(traj.stepCount, times.size)
+        assertTrue(times.isNotEmpty())
+        val length = traj.trueStepLengthMeters
+        for ((index, time) in times.withIndex()) {
+            assertEquals("step $index", (index + 1) * length, traj.distanceWalkedAt(time), 1e-9)
+            if (index > 0) {
+                assertTrue(time > times[index - 1])
+            }
+        }
+    }
+
+    @Test
+    fun stepTimes_noneDuringStops() {
+        val traj = WalkingTrajectory(
+            listOf(
+                WalkSegment.Straight(5.0), WalkSegment.Stop(STOP_SECONDS),
+                WalkSegment.Straight(5.0)
+            )
+        )
+        val times = traj.stepTimesSeconds()
+        assertEquals(traj.stepCount, times.size)
+        for (time in times) {
+            assertTrue("t=$time", traj.isWalkingAt(time - 1e-6) || traj.isWalkingAt(time + 1e-6))
+        }
+        // the gap around the stop is at least its duration
+        var maxGap = 0.0
+        for (i in 1 until times.size) {
+            maxGap = maxOf(maxGap, times[i] - times[i - 1])
+        }
+        assertTrue(maxGap >= STOP_SECONDS)
+    }
+
+    @Test
+    fun stepTimes_cruiseIntervalMatchesStepFrequency() {
+        val traj = WalkingTrajectory(listOf(WalkSegment.Straight(30.0)))
+        val times = traj.stepTimesSeconds()
+        val parameters = traj.parameters
+        // well inside the cruise
+        val middle = times.size / 2
+        assertEquals(
+            1.0 / parameters.stepFrequencyHz, times[middle + 1] - times[middle], 1e-9
+        )
+    }
+
+    @Test
+    fun trueStepLength_isSpeedOverStepFrequency() {
+        val traj = WalkingTrajectory(listOf(WalkSegment.Straight(5.0)))
+        assertEquals(1.4 / 1.9, traj.trueStepLengthMeters, 1e-12)
+    }
+
+    @Test
+    fun walkingHeadingNed_isCompassHeadingOfTheWalkingDirection() {
+        val east = WalkingTrajectory(listOf(WalkSegment.Straight(5.0)))
+        assertEquals(PI / 2.0, east.walkingHeadingNedRadAt(1.0), 1e-12)
+        val north = WalkingTrajectory(
+            listOf(WalkSegment.Straight(5.0)), WalkingParameters(startHeadingRad = PI / 2.0)
+        )
+        assertEquals(0.0, north.walkingHeadingNedRadAt(1.0), 1e-12)
+        val turned = WalkingTrajectory(
+            listOf(WalkSegment.Straight(2.0), WalkSegment.Turn(PI, 1.0))
+        )
+        // heading east -> west after a left turn of 180 deg: wrapped to (-pi, pi]
+        val end = turned.walkingHeadingNedRadAt(turned.durationSeconds)
+        // the along-track oscillation puts the end slightly before the end of the arc
+        assertEquals(-PI / 2.0, end, 0.01)
+        assertTrue(end > -PI && end <= PI)
+    }
+
+    @Test
+    fun withBoresightAndTilt_setsParametersAndKeepsTheRest() {
+        val base = WalkingParameters(speedMetersPerSecond = 1.2, startHeadingRad = 0.4)
+        val traj = WalkingTrajectory.withBoresightAndTilt(
+            listOf(WalkSegment.Straight(5.0)), 0.5, Math.toRadians(10.0), base
+        )
+        assertEquals(0.5, traj.parameters.boresightYawRad, 0.0)
+        assertEquals(Math.toRadians(10.0), traj.parameters.tiltRad, 0.0)
+        assertEquals(1.2, traj.parameters.speedMetersPerSecond, 0.0)
+        assertEquals(0.4, traj.parameters.startHeadingRad, 0.0)
+    }
+
+    @Test
+    fun withBoresightAndTilt_attitudeDiffersFromDefaultByTheBoresightYaw() {
+        val segments = listOf(WalkSegment.Straight(5.0))
+        val plain = WalkingTrajectory(segments)
+        val variant = WalkingTrajectory.withBoresightAndTilt(segments, 0.5, plain.parameters.tiltRad)
+        val d = mul(arr(variant.truthAt(1.0).attitude), conj(arr(plain.truthAt(1.0).attitude)))
+        // pure rotation about the ENU up axis of 0.5 rad (same tilt)
+        assertEquals(cos(0.25), abs(d[0]), 1e-12)
+        assertEquals(sin(0.25), abs(d[3]), 1e-12)
+    }
+
+    @Test
+    fun withBoresightAndTilt_invalidTilt_throws() {
+        assertThrows(IllegalArgumentException::class.java) {
+            WalkingTrajectory.withBoresightAndTilt(listOf(WalkSegment.Straight(5.0)), 0.0, PI)
+        }
+    }
+
     /**
      * Walk with a 4 m level run, a flight of stairs of [STAIRS_LENGTH] m horizontally that climbs
      * [STAIRS_RISE] m (mean slope 0.5, about 26.6°) and a 4 m level run, all at the default

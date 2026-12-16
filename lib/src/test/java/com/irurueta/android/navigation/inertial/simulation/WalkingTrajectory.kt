@@ -18,6 +18,7 @@ package com.irurueta.android.navigation.inertial.simulation
 import com.irurueta.geometry.Quaternion
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.min
@@ -490,6 +491,56 @@ class WalkingTrajectory(
     fun distanceWalkedAt(t: Double): Double = stateAt(t).distance
 
     /**
+     * True length of one step `L`, in meters: the along-track distance between two consecutive
+     * instants at which the gait phase `φ = 2π s / L` is a multiple of `2π`.
+     */
+    val trueStepLengthMeters: Double
+        get() = parameters.stepLengthMeters
+
+    /**
+     * Gets the instants at which a step happens: those where the gait phase `φ = 2π s / L` reaches
+     * `2π n`, for `n = 1, 2, …`, i.e. when the nominal distance walked `s` is a multiple of the
+     * step length. Distance does not grow during a [WalkSegment.Stop], so no step happens while
+     * standing. A step is attributed to the walking block that reaches it, so there is none at
+     * the boundary where a block starts. There are exactly [stepCount] of them.
+     *
+     * @return step times in seconds, strictly increasing, each in `[0, durationSeconds]`.
+     */
+    fun stepTimesSeconds(): DoubleArray {
+        val stepLength = parameters.stepLengthMeters
+        val result = ArrayList<Double>(stepCount)
+        for (interval in intervals) {
+            if (interval.length <= 0.0) {
+                continue
+            }
+            val endDistance = interval.startDistance + interval.length
+            var n = floor((interval.startDistance + STEP_COUNT_EPSILON) / stepLength).toInt() + 1
+            while (n * stepLength <= endDistance + STEP_COUNT_EPSILON) {
+                result.add(
+                    timeOfDistance(
+                        n * stepLength, interval.startTime, interval.startTime + interval.duration
+                    )
+                )
+                n++
+            }
+        }
+        return result.toDoubleArray()
+    }
+
+    /**
+     * Gets the true heading of the walking direction at time [t] as a compass heading: radians
+     * clockwise from north, wrapped to `(-π, π]`. It is the same direction as
+     * [walkingHeadingRadAt] (counter-clockwise from east) expressed in the NED convention.
+     *
+     * @param t time in seconds, in `[0, durationSeconds]`.
+     * @return compass heading in radians.
+     */
+    fun walkingHeadingNedRadAt(t: Double): Double {
+        val heading = PI / 2.0 - stateAt(t).heading
+        return atan2(sin(heading), cos(heading))
+    }
+
+    /**
      * Tells whether the walker is moving at time [t]: the nominal speed `ṡ(t)` is not zero. It is
      * false during every [WalkSegment.Stop], and at the instants where a ramp starts or ends at
      * rest (including the start and the end of the trajectory).
@@ -508,6 +559,24 @@ class WalkingTrajectory(
      * @param blockEnd nominal arc length at the end of the block, in meters.
      * @return time at the end of the block, in seconds.
      */
+    /**
+     * Finds by bisection the first time in `[from, to]` at which the nominal distance walked
+     * reaches [distance] (the distance is non-decreasing in time).
+     */
+    private fun timeOfDistance(distance: Double, from: Double, to: Double): Double {
+        var low = from
+        var high = to
+        repeat(BISECTION_ITERATIONS) {
+            val mid = 0.5 * (low + high)
+            if (stateAt(mid).distance >= distance) {
+                high = mid
+            } else {
+                low = mid
+            }
+        }
+        return high
+    }
+
     private fun addBlock(time: Double, blockStart: Double, blockEnd: Double): Double {
         val length = blockEnd - blockStart
         if (length <= 0.0) {
@@ -606,9 +675,46 @@ class WalkingTrajectory(
         return Quaternion(cz * cx, cz * sx, sz * sx, sz * cx)
     }
 
-    private companion object {
+    companion object {
+        /**
+         * Creates a walk where the device is carried with a given boresight and tilt: the other
+         * parameters are those of [base] (speed, step frequency, bounce, start...).
+         *
+         * @param segments path to walk.
+         * @param boresightYawRad yaw in radians of the device forward axis with respect to the
+         * walking direction.
+         * @param tiltRad tilt in radians of the device with respect to the horizontal plane, in
+         * `(-π/2, π/2)`.
+         * @param base parameters providing the remaining values.
+         * @return trajectory.
+         * @throws IllegalArgumentException if any value is not valid.
+         */
+        fun withBoresightAndTilt(
+            segments: List<WalkSegment>,
+            boresightYawRad: Double,
+            tiltRad: Double,
+            base: WalkingParameters = WalkingParameters()
+        ) = WalkingTrajectory(
+            segments,
+            WalkingParameters(
+                speedMetersPerSecond = base.speedMetersPerSecond,
+                stepFrequencyHz = base.stepFrequencyHz,
+                accelerationSeconds = base.accelerationSeconds,
+                verticalAmplitudeMeters = base.verticalAmplitudeMeters,
+                forwardAmplitudeMeters = base.forwardAmplitudeMeters,
+                boresightYawRad = boresightYawRad,
+                tiltRad = tiltRad,
+                carryHeightMeters = base.carryHeightMeters,
+                startHeadingRad = base.startHeadingRad,
+                startPositionEnu = base.startPositionEnu
+            )
+        )
+
         /** Tolerance, in steps, that keeps a path of a whole number of steps from losing one. */
-        const val STEP_COUNT_EPSILON = 1e-9
+        private const val STEP_COUNT_EPSILON = 1e-9
+
+        /** Iterations of the bisection that locates a step time (far below double resolution). */
+        private const val BISECTION_ITERATIONS = 100
     }
 
     /**

@@ -1377,6 +1377,16 @@ convergence time, position error) and the threshold, and require the `@Ignore` o
 removed and passing. #16 added position and velocity thresholds to `PoseScenariosTest`; #17 added drift bounds with
 zero-velocity updates in `PoseDriftScenariosTest`.
 
+=== Pedestrian dead reckoning (#62)
+
+`WalkingTrajectory` also gives the truth of the gait for #62: `stepTimesSeconds()` (the time of every true step) and
+`walkingHeadingNedRadAt(t)`, and `withBoresightAndTilt(...)` builds a walk with the device turned about the vertical
+(boresight) and tilted. `HandheldMotion` (`slowSwing`, rotation in place and tremor) provides non-walking trajectories that
+must produce no step. `PedestrianScenariosTest` holds the scenarios (step count, drift with the oracle, default and
+calibrated step length, boresight, fixes with and without PDR, handheld motion) and `PedestrianRecordingReplayTest` the
+replay checks of a measured line and loop, skipped until a recording exists. Figures:
+xref:pedestrian-dead-reckoning.adoc[Pedestrian dead reckoning].
+
 === Wi-Fi fusion issues (#57 to #62)
 
 The issues that fuse Wi-Fi location with inertial navigation should state their acceptance criteria on the standard

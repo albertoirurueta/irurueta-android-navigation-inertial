@@ -12,6 +12,11 @@ heading, from position fixes while the device walks, corrects the heading with t
 gives NED and ECEF frames without a magnetometer. In simulation the heading is known to about 16° after a minute of
 walking with fixes of 4 m, not to the 5° that was aimed for. See
 xref:pose-estimators.adoc#heading-aiding[Heading aiding and the map alignment].
+* ✨ Pedestrian dead reckoning (optional, off by default, experimental): `LocalPoseProcessor` and `LocalPoseEstimator` accept
+a `PedestrianSettings` that detects steps, classifies the activity (rest, walking, handheld motion), models the step length
+and applies a horizontal velocity pseudo-measurement per step. In simulation the drift of a walk without Wi-Fi is 0.77 to
+0.80 % of the distance after step length calibration; with a Kalman attitude and without fixes it is not bounded at 50 Hz, and
+nothing is measured on a device. See xref:pedestrian-dead-reckoning.adoc[Pedestrian dead reckoning].
 
 == 1.1.0
 
