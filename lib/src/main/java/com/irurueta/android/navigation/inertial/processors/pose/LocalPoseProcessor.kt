@@ -73,6 +73,7 @@ import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.ceil
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.sin
 import kotlin.math.max
 import kotlin.math.sqrt
@@ -327,6 +328,45 @@ import kotlin.math.sqrt
  * filter update, but while [HeadingAidingState.UNALIGNED] they still feed the estimation of the
  * alignment; with [RangeUpdateMode.BOTH] both are applied, which counts the same information
  * twice if the fixes are computed from the same ranges (the filter then becomes over-confident).
+ *
+ * **Floor constraint.** With [PoseFilterSettings.floorConstraintEnabled] (off by default) the
+ * height is held on one floor of the map (Groves 15.4.2, constant height / zero position
+ * displacement in one axis; 15.2.2 for the use of a pseudo-measurement with a noise that covers the
+ * unmodelled motion; 15.4.3 for the zero vertical velocity). After the zero updates of every
+ * sample, while the device is not stationary (when stationary the zero updates already hold the
+ * position), the constraint is a scalar vertical position update
+ * (`δz = d_ref − d̂`, `R = (σ k)²`, `σ = floorHeightNoiseStandardDeviation`,
+ * `k = sqrt(τ_ref / dt)` as in the zero updates; [PoseErrorStateKalmanFilter.updateVerticalPosition])
+ * gated with `δz² / S ≤ ConfidenceFactor.joint(floorGateConfidence, 1)²` (a rejected update is only
+ * counted, [rejectedFloorUpdateCount]) and, when
+ * [PoseFilterSettings.floorVerticalVelocityUpdateEnabled], a zero vertical velocity update
+ * ([PoseErrorStateKalmanFilter.updateVerticalVelocity]). The gain is restricted to the down
+ * position and the down velocity (consider states): the optimal gain read the bounce of a hand as
+ * tilt and bias error and made a flat walk 4 to 4.6 times worse horizontally in simulation.
+ *
+ * The reference `d_ref` (down displacement in the start frame) is the explicit height given with
+ * [setFloorReferenceHeight] (`d_ref = mapAlignment.height − h`, `h` a height above the map floor)
+ * or, if none, the filter's `dd` at the first sample after a [reset]. A floor change is detected
+ * automatically (the down velocity low-pass filtered with time constant
+ * [PoseFilterSettings.floorChangeWindowSeconds] above
+ * [PoseFilterSettings.floorChangeVelocityThresholdMetersPerSecond], or a departure of the height from
+ * `d_ref` above [PoseFilterSettings.floorChangeHeightThresholdMeters]) or reported with
+ * [notifyFloorChange]; the constraint is then [FloorConstraintState.SUSPENDED] until the filtered
+ * velocity has been quiet for [PoseFilterSettings.floorChangeSettleSeconds] and resumes with the
+ * reference re-anchored. The constraint holds the very motion the detector looks for, so the
+ * detector watches the vertical state without the corrections of the last one to two windows, and
+ * when the constraint is suspended those corrections are given back to the height and the velocity
+ * ([restoreInertialHeight]): the start of a climb is not lost. [floorConstraintState], [floorUpdateCount], [rejectedFloorUpdateCount] and
+ * [suspendedSeconds] expose it.
+ *
+ * Limits (simulation only, not measured on a device; see the "Floor constraint" section of
+ * pose-error-state-filter.adoc): after 3 m of stairs the error is at most 0.22 m, 0.39 m with
+ * position fixes (about 9.1 m without the constraint), and after a 1 m ramp 0.23 m. A slope whose vertical speed is below
+ * [PoseFilterSettings.floorChangeVelocityThresholdMetersPerSecond] is held as if it had ended once
+ * it has been detected. In a lift the walker is at rest, so the zero updates hold the height: report
+ * the new height with [notifyFloorChange]. An attitude source that diverges looks like a climb. With
+ * ranges the horizontal error is 24 to 29% worse (16% with the Kalman attitude at 50 Hz). The
+ * defaults are unvalidated orders of magnitude.
  *
  * **Position fix gating.** While the aiding is not [HeadingAidingState.UNALIGNED] (before the
  * alignment exists the fixes only feed its estimation and are never gated), each fix is checked
@@ -730,6 +770,36 @@ class LocalPoseProcessor(
      * [PoseFilterSettings.positionFixReinitialisationCount] consecutive rejections of the gate.
      */
     var reinitialisationCount = 0
+        private set
+
+    /**
+     * State of the floor (constant height) constraint, see
+     * [PoseFilterSettings.floorConstraintEnabled]. It is [FloorConstraintState.INACTIVE] when the
+     * constraint is disabled, without filter, or before the first sample after a [reset].
+     */
+    @Volatile
+    var floorConstraintState = FloorConstraintState.INACTIVE
+        private set
+
+    /**
+     * Number of vertical position updates of the floor constraint applied since the last
+     * [reset]. An update that ended in a filter fault ([filterFaultCount]) is not counted.
+     */
+    var floorUpdateCount = 0
+        private set
+
+    /**
+     * Number of vertical position updates of the floor constraint dropped by the gate
+     * ([PoseFilterSettings.floorGateConfidence]) since the last [reset].
+     */
+    var rejectedFloorUpdateCount = 0
+        private set
+
+    /**
+     * Time, in seconds and since the last [reset], that the floor constraint has spent in
+     * [FloorConstraintState.SUSPENDED].
+     */
+    var suspendedSeconds = 0.0
         private set
 
     /**
@@ -1340,6 +1410,137 @@ class LocalPoseProcessor(
      * Number of sources held in [fixSourceIds].
      */
     private var fixSourceCount = 0
+
+    /**
+     * Guards [floorExplicitHeight] and the pending floor change (the handoff from any thread to
+     * the thread that delivers the samples).
+     */
+    private val floorLock = Any()
+
+    /**
+     * Height above the map floor to apply after a [reset]: the last one given with
+     * [setFloorReferenceHeight] or [notifyFloorChange] while the device is on that floor, `NaN`
+     * when none. Guarded by [floorLock].
+     */
+    private var floorExplicitHeight = Double.NaN
+
+    /**
+     * Whether [floorExplicitHeight] changed and was not applied yet. Guarded by [floorLock].
+     */
+    private var floorExplicitDirty = false
+
+    /**
+     * Whether [notifyFloorChange] was called and was not applied yet. Guarded by [floorLock].
+     */
+    private var floorChangePending = false
+
+    /**
+     * Whether the pending floor change carries a height. Guarded by [floorLock].
+     */
+    private var floorChangeHasHeight = false
+
+    /**
+     * Height above the map floor of the pending floor change. Guarded by [floorLock].
+     */
+    private var floorChangeHeight = Double.NaN
+
+    /**
+     * Gate threshold `ConfidenceFactor.joint(floorGateConfidence, 1)²` of the vertical update, or
+     * `NaN` when the floor constraint is not enabled.
+     */
+    private val floorGateThreshold: Double =
+        filterSettings?.takeIf { it.floorConstraintEnabled }?.let {
+            ConfidenceFactor.joint(it.floorGateConfidence, 1).let { k -> k * k }
+        } ?: Double.NaN
+
+    /**
+     * Reference down displacement of the floor constraint, in meters, in the start frame.
+     */
+    private var floorReferenceDown = 0.0
+
+    /**
+     * Down velocity low-pass filtered with a time constant of
+     * [PoseFilterSettings.floorChangeWindowSeconds], in m/s.
+     */
+    private var floorFilteredVd = 0.0
+
+    /**
+     * Down velocity integrated from the acceleration alone since each of the two checkpoints, in
+     * m/s: no measurement (floor constraint, fixes, ranges) has corrected it since then.
+     */
+    private val floorInertialVelocity = DoubleArray(FLOOR_CHECKPOINTS)
+
+    /**
+     * Down displacement integrated from [floorInertialVelocity] since each checkpoint, in meters.
+     */
+    private val floorInertialDisplacement = DoubleArray(FLOOR_CHECKPOINTS)
+
+    /**
+     * Down velocity low-pass filtered with a time constant of half of
+     * [PoseFilterSettings.floorChangeSettleSeconds] while suspended, in m/s: what decides that the
+     * device is on one floor again. It is faster than [floorFilteredVd] because the velocity drifts
+     * while suspended.
+     */
+    private var floorSettleVd = 0.0
+
+    /**
+     * Mean down acceleration of the floor ([floorMeanAd]) at each checkpoint, in m/s²: it is
+     * removed from the integration since then.
+     */
+    private val floorCheckpointMeanAd = DoubleArray(FLOOR_CHECKPOINTS)
+
+    /**
+     * Two cascaded low-pass filters of the down acceleration while the constraint is active, in
+     * m/s². On one floor the mean vertical acceleration is zero, so the output (the second one) is
+     * the error of the accelerometer and the tilt. The cascade suppresses the bounce of the steps.
+     */
+    private val floorMeanAd = DoubleArray(2)
+
+    /**
+     * Down velocity of the bounce of the steps, in m/s: the acceleration integrated with a leak,
+     * so it has zero mean and no fix or range corrects it.
+     */
+    private var floorBounceVd = 0.0
+
+    /**
+     * Time since each checkpoint, in seconds.
+     */
+    private val floorCheckpointAge = DoubleArray(FLOOR_CHECKPOINTS)
+
+    /**
+     * Variance of the down velocity, variance of the down position and their covariance at each
+     * checkpoint.
+     */
+    private val floorCheckpointCovariance = DoubleArray(FLOOR_CHECKPOINTS * COMPONENTS)
+
+    /**
+     * Index of the older checkpoint, the one that is used.
+     */
+    private var floorOldest = 0
+
+    /**
+     * Time, in seconds, that the filtered vertical velocity has been below the threshold while
+     * suspended.
+     */
+    private var floorQuietSeconds = 0.0
+
+    /**
+     * Height above the map floor the caller gave for the floor the device is on (or is changing
+     * to, while suspended), in meters; `NaN` when the reference is a height of the filter. The
+     * reference follows it when the height of [mapAlignment] changes.
+     */
+    private var floorCallerHeight = Double.NaN
+
+    /**
+     * Integral of the down velocity over the last half of the quiet period that ends a
+     * suspension, in meters.
+     */
+    private var floorQuietDisplacement = 0.0
+
+    /**
+     * Duration of [floorQuietDisplacement] in seconds.
+     */
+    private var floorQuietDisplacementSeconds = 0.0
 
     init {
         poseTransformation.rotation = poseRotation
@@ -2098,6 +2299,80 @@ class LocalPoseProcessor(
         processSample(attitude, accelerometerMeasurement, gyroscopeMeasurement, timestamp)
 
     /**
+     * Sets the reference height of the floor constraint ([PoseFilterSettings.floorConstraintEnabled]):
+     * the height above the map floor, in meters and up positive, that the device is held at. In the
+     * start frame it is the down displacement `d_ref = mapAlignment.height − h`
+     * ([MapAlignment.height] is the height of the start position above the floor; if it changes,
+     * for example when the alignment is estimated, the height above the floor is the one that is
+     * kept). When no reference is set, the constraint takes the height of the
+     * filter at its first sample after a [reset].
+     *
+     * The estimated height is moved to it at the next processed sample: it is a correction, not a
+     * motion, so a distance being measured does not change. While the constraint is
+     * [FloorConstraintState.SUSPENDED] it is done when it resumes, and the difference is then part
+     * of the floor change. It is kept by [reset] until the device leaves the floor (a floor
+     * change detected, or reported with [notifyFloorChange]). It can be called from any thread.
+     *
+     * @param heightMeters height above the floor, in meters, or `null` to capture the current
+     * height at the next sample instead.
+     * @return `true` if stored; `false` when [heightMeters] is not finite.
+     */
+    fun setFloorReferenceHeight(heightMeters: Double?): Boolean {
+        if (heightMeters != null && !heightMeters.isFinite()) {
+            return false
+        }
+        synchronized(floorLock) {
+            floorExplicitHeight = heightMeters ?: Double.NaN
+            floorExplicitDirty = true
+        }
+        return true
+    }
+
+    /**
+     * Reports that the device changes floor (stairs, lift, escalator): at the next processed
+     * sample the floor constraint is suspended and it resumes after
+     * [PoseFilterSettings.floorChangeSettleSeconds] of quiet vertical velocity. When
+     * [newReferenceHeightMeters] is given it is the reference of the new floor (a height above the
+     * same map floor as in [setFloorReferenceHeight]); the height is moved to it when the
+     * constraint resumes. Otherwise the reference is set to the height reached at that moment.
+     *
+     * **Give a height only once the device is on the new floor.** Before the climb the constraint
+     * would resume after the quiet time with the height of the new floor, and the climb would then
+     * be added to it. When the change is about to start, call it without a height.
+     *
+     * The new height replaces the one of [setFloorReferenceHeight] (also after a [reset]), and a
+     * call without height forgets it. It can be called from any thread; the last call before a
+     * sample wins. It does nothing with the constraint disabled.
+     *
+     * @param newReferenceHeightMeters height above the floor of the new floor, in meters, or
+     * `null` to re-anchor to the height where the device settles.
+     * @return `true` if queued; `false` when [newReferenceHeightMeters] is not finite.
+     */
+    fun notifyFloorChange(newReferenceHeightMeters: Double? = null): Boolean {
+        if (newReferenceHeightMeters != null && !newReferenceHeightMeters.isFinite()) {
+            return false
+        }
+        synchronized(floorLock) {
+            floorChangePending = true
+            floorChangeHasHeight = newReferenceHeightMeters != null
+            floorChangeHeight = newReferenceHeightMeters ?: Double.NaN
+            floorExplicitHeight = floorChangeHeight
+            floorExplicitDirty = false
+        }
+        return true
+    }
+
+    /**
+     * Gets the reference height of the floor constraint.
+     *
+     * @return the reference as a height above the map floor, in meters and up positive
+     * (`mapAlignment.height − d_ref`), or `NaN` while there is no reference (see
+     * [floorConstraintState]).
+     */
+    fun getFloorReferenceHeight(): Double =
+        if (floorConstraintState != FloorConstraintState.INACTIVE) mapAlignment.height - floorReferenceDown else Double.NaN
+
+    /**
      * Discards the estimated state (timestamp, attitude, initial heading, velocity and
      * displacement) so that the next processed sample starts again at the configured initial
      * location with [initialVelocity]. The pose becomes the identity.
@@ -2142,6 +2417,7 @@ class LocalPoseProcessor(
         sinHeading = 0.0
         clearDistance()
         externalPipeline?.reset()
+        resetFloorConstraint()
 
         vn = initialVn
         ve = initialVe
@@ -2181,6 +2457,20 @@ class LocalPoseProcessor(
         externalPipeline = pipeline
         resetHeadingAiding()
         resetFixGate()
+    }
+
+    /**
+     * Takes the height of the floor constraint the caller gave to another processor, so that
+     * this one, which replaces it, starts with it as after a [reset].
+     *
+     * @param other processor being replaced.
+     */
+    internal fun adoptFloorReference(other: LocalPoseProcessor) {
+        val height = synchronized(other.floorLock) { other.floorExplicitHeight }
+        synchronized(floorLock) {
+            floorExplicitHeight = height
+            floorExplicitDirty = !height.isNaN()
+        }
     }
 
     /**
@@ -2256,6 +2546,7 @@ class LocalPoseProcessor(
         if (drift != null) {
             propagateCovariance(drift.filter, dt)
             applyZeroUpdates(drift, accelerometerMeasurement, gyroscopeMeasurement, timestamp, dt)
+            applyFloorConstraint(drift, dt)
         }
 
         if (pathActive && settings != null && settings.isChordMode) {
@@ -2821,6 +3112,452 @@ class LocalPoseProcessor(
         }
 
         computeAcceleration()
+    }
+
+    /**
+     * Floor (constant height) constraint, Groves 15.4.2: applied after the zero updates on every
+     * sample while [PoseFilterSettings.floorConstraintEnabled]. Nothing is done when it is off.
+     *
+     * 1. Pending [setFloorReferenceHeight] and [notifyFloorChange] calls are taken. The reference
+     *    is the explicit one or, when none, the down displacement `dd` of the first sample.
+     * 2. The down velocity is low-pass filtered with time constant
+     *    [PoseFilterSettings.floorChangeWindowSeconds]: `α = 1 − exp(−dt/τ)`. While active, a
+     *    filtered speed above [PoseFilterSettings.floorChangeVelocityThresholdMetersPerSecond] or
+     *    a departure from `d_ref` above [PoseFilterSettings.floorChangeHeightThresholdMeters]
+     *    suspends the constraint. Both are measured on the vertical state without the corrections
+     *    made since the older of two checkpoints (one to two windows ago), because the constraint
+     *    itself holds `vd` near zero and `dd` near the reference; on suspension those corrections
+     *    are withdrawn ([restoreInertialHeight]). While suspended it resumes after
+     *    [PoseFilterSettings.floorChangeSettleSeconds] of filtered speed below the threshold, and
+     *    the reference becomes the current height, or the current height becomes the reference when
+     *    the caller gave one ([moveToFloorReference]).
+     * 3. While active and not stationary: `δz = d_ref − dd`, `R = (σ k)²` with
+     *    `k = sqrt(τ_ref/dt)` as in the zero updates, gate `δz²/S ≤ ConfidenceFactor.joint(c, 1)²`
+     *    (a rejected update is only counted), then the vertical position update and, when
+     *    enabled, the vertical velocity update to zero.
+     *
+     * The thresholds are in meters and seconds and the filters are derived from `dt`, so the
+     * behaviour does not depend on the sample rate.
+     *
+     * @param drift filter, detector and settings.
+     * @param dt interval since the previous sample in seconds.
+     */
+    private fun applyFloorConstraint(drift: DriftFilter, dt: Double) {
+        val settings = drift.settings
+        if (!settings.floorConstraintEnabled) {
+            return
+        }
+
+        var explicitDirty: Boolean
+        var explicitHeight: Double
+        var change: Boolean
+        var changeHasHeight: Boolean
+        var changeHeight: Double
+        synchronized(floorLock) {
+            explicitDirty = floorExplicitDirty
+            explicitHeight = floorExplicitHeight
+            change = floorChangePending
+            changeHasHeight = floorChangeHasHeight
+            changeHeight = floorChangeHeight
+            floorExplicitDirty = false
+            floorChangePending = false
+        }
+
+        val suspended = floorConstraintState == FloorConstraintState.SUSPENDED
+        if (explicitDirty) {
+            floorCallerHeight = explicitHeight
+            if (explicitHeight.isNaN() && !suspended) {
+                floorReferenceDown = dd
+            }
+        }
+        if (floorConstraintState == FloorConstraintState.INACTIVE) {
+            if (floorCallerHeight.isNaN()) {
+                floorReferenceDown = dd
+            }
+            floorConstraintState = FloorConstraintState.ACTIVE
+            floorFilteredVd = vd
+            floorQuietSeconds = 0.0
+            restartFloorCheckpoints(drift.filter)
+        }
+        if (isStationary) {
+            // at rest the zero updates hold the state and the constraint is not applied
+            restartFloorCheckpoints(drift.filter)
+        } else {
+            advanceFloorCheckpoints(drift.filter, dt, settings.floorChangeWindowSeconds)
+        }
+        if (change) {
+            if (!suspended) {
+                restoreInertialHeight(drift)
+                suspendFloorConstraint()
+            }
+            floorQuietSeconds = 0.0
+            floorCallerHeight = if (changeHasHeight) changeHeight else Double.NaN
+        }
+        if (!floorCallerHeight.isNaN()) {
+            val reference = mapAlignment.height - floorCallerHeight
+            if (floorConstraintState != FloorConstraintState.ACTIVE) {
+                floorReferenceDown = reference
+            } else if (explicitDirty || reference != floorReferenceDown) {
+                // a height given by the caller, or a new height of the alignment
+                correctFloorHeight(drift, reference)
+            }
+        }
+
+        val threshold = settings.floorChangeVelocityThresholdMetersPerSecond
+
+        if (floorConstraintState == FloorConstraintState.ACTIVE) {
+            val alpha = 1.0 - exp(-dt / settings.floorChangeWindowSeconds)
+            floorFilteredVd += alpha * (floorInertialVelocity[floorOldest] - floorFilteredVd)
+            val departure = floorInertialDisplacement[floorOldest] - floorReferenceDown
+            val age = floorCheckpointAge[floorOldest]
+            if (abs(floorFilteredVd) > threshold || abs(departure) >
+                settings.floorChangeHeightThresholdMeters + 0.5 * FLOOR_VELOCITY_DRIFT * age * age
+            ) {
+                restoreInertialHeight(drift)
+                suspendFloorConstraint()
+                floorCallerHeight = Double.NaN
+                synchronized(floorLock) {
+                    if (!floorExplicitDirty && !floorChangePending) {
+                        // the device has left the floor of the height the caller gave
+                        floorExplicitHeight = Double.NaN
+                    }
+                }
+            }
+        } else {
+            suspendedSeconds += dt
+            val settle = settings.floorChangeSettleSeconds
+            val alpha = if (settle > 0.0) 1.0 - exp(-2.0 * dt / settle) else 1.0
+            val short = floorCheckpointAge[floorOldest] <=
+                    FLOOR_MAX_CHANGE_WINDOWS * settings.floorChangeWindowSeconds
+            val velocity = if (short) floorInertialVelocity[floorOldest] else vd
+            floorSettleVd += alpha * (velocity - floorSettleVd)
+            // the velocity drifts while nothing holds it: without this allowance the drift alone
+            // would keep the constraint suspended for ever
+            val quiet = threshold + FLOOR_VELOCITY_DRIFT * floorCheckpointAge[floorOldest]
+            floorQuietSeconds = if (abs(floorSettleVd) > quiet) 0.0 else floorQuietSeconds + dt
+            if (floorQuietSeconds <= 0.5 * settle) {
+                floorQuietDisplacement = 0.0
+                floorQuietDisplacementSeconds = 0.0
+            } else {
+                floorQuietDisplacement += velocity * dt
+                floorQuietDisplacementSeconds += dt
+            }
+            if (floorQuietSeconds >= settle) {
+                if (short) {
+                    restoreInertialHeight(drift)
+                }
+                removeSettledVelocity(drift)
+                if (floorCallerHeight.isNaN()) {
+                    floorReferenceDown = dd
+                } else {
+                    moveToFloorReference(drift)
+                }
+                restartFloorCheckpoints(drift.filter)
+                floorFilteredVd = 0.0
+                floorQuietSeconds = 0.0
+                floorConstraintState = FloorConstraintState.ACTIVE
+            }
+        }
+
+        if (floorConstraintState != FloorConstraintState.ACTIVE || isStationary) {
+            return
+        }
+        val innovation = floorReferenceDown - dd
+        if (!innovation.isFinite()) {
+            return
+        }
+
+        val filter = drift.filter
+        val noiseScale = settings.zeroUpdateNoiseScale(dt)
+        try {
+            val sigma = settings.floorHeightNoiseStandardDeviation * noiseScale
+            val variance = sigma * sigma
+            if (!(variance > 0.0 && variance.isFinite())) {
+                // the noise is so small (or large) that its square is not usable: same policy as
+                // a covariance that is no longer positive definite
+                recoverFromFilterFault(filter)
+                return
+            }
+            val nis = filter.verticalPositionInnovationStatistic(innovation, variance)
+            // a NaN statistic fails this comparison: it is a rejection
+            if (!(nis <= floorGateThreshold)) {
+                rejectedFloorUpdateCount++
+                return
+            }
+            feedBack(filter.updateVerticalPosition(innovation, variance))
+            floorUpdateCount++
+            if (settings.floorVerticalVelocityUpdateEnabled) {
+                val velocitySigma = settings.floorVerticalVelocityNoiseStandardDeviation * noiseScale
+                val velocityVariance = velocitySigma * velocitySigma
+                if (!(velocityVariance > 0.0 && velocityVariance.isFinite())) {
+                    recoverFromFilterFault(filter)
+                    return
+                }
+                feedBack(filter.updateVerticalVelocity(-vd, velocityVariance))
+            }
+        } catch (_: IllegalStateException) {
+            // same policy as the zero updates: start the covariance again, keep the nominal state
+            recoverFromFilterFault(filter)
+            return
+        }
+        computeAcceleration()
+    }
+
+    /**
+     * Suspends the floor constraint. The velocity that decides when it resumes starts at the one
+     * that was being watched.
+     */
+    private fun suspendFloorConstraint() {
+        floorSettleVd = floorFilteredVd
+        floorQuietSeconds = 0.0
+        floorConstraintState = FloorConstraintState.SUSPENDED
+    }
+
+    /**
+     * Starts both checkpoints of the floor constraint at the current vertical state.
+     *
+     * @param filter filter that holds the covariance.
+     */
+    private fun restartFloorCheckpoints(filter: PoseErrorStateKalmanFilter) {
+        floorBounceVd = vd
+        for (i in 0 until FLOOR_CHECKPOINTS) {
+            restartFloorCheckpoint(filter, i, vd, dd)
+        }
+    }
+
+    /**
+     * Starts a checkpoint of the floor constraint.
+     *
+     * @param filter filter that holds the covariance.
+     * @param index checkpoint.
+     * @param velocity down velocity at the checkpoint in m/s.
+     * @param displacement down displacement at the checkpoint in meters.
+     */
+    private fun restartFloorCheckpoint(
+        filter: PoseErrorStateKalmanFilter,
+        index: Int,
+        velocity: Double,
+        displacement: Double
+    ) {
+        val v = PoseErrorStateKalmanFilter.VELOCITY_INDEX + 2
+        val d = PoseErrorStateKalmanFilter.POSITION_INDEX + 2
+        floorInertialVelocity[index] = velocity
+        floorInertialDisplacement[index] = displacement
+        floorCheckpointMeanAd[index] = floorMeanAd[1]
+        floorCheckpointAge[index] = 0.0
+        floorCheckpointCovariance[index * COMPONENTS] = filter.getCovarianceAt(v, v)
+        floorCheckpointCovariance[index * COMPONENTS + 1] = filter.getCovarianceAt(d, d)
+        floorCheckpointCovariance[index * COMPONENTS + 2] = filter.getCovarianceAt(v, d)
+    }
+
+    /**
+     * Advances the checkpoints by one sample with the same trapezoidal integration of the
+     * acceleration as the nominal state, less the mean acceleration known at the checkpoint.
+     *
+     * While the constraint is active, when the newer checkpoint is one window old the older one
+     * starts again and they swap, so the one in use is always between one and two windows old (once
+     * the constraint has run for a window): old enough to precede a climb detected within a window,
+     * and recent enough for the accelerometer bias not to look like a climb. The new checkpoint
+     * starts at the reference height with the velocity of the bounce only ([floorBounceVd]), which
+     * is the vertical state of a device on one floor whatever the fixes and the ranges did to the
+     * nominal one. While suspended the checkpoints do not start again.
+     *
+     * @param filter filter that holds the covariance.
+     * @param dt interval since the previous sample in seconds.
+     * @param window window in seconds.
+     */
+    private fun advanceFloorCheckpoints(
+        filter: PoseErrorStateKalmanFilter,
+        dt: Double,
+        window: Double
+    ) {
+        val meanAcceleration = 0.5 * (previousAd + ad)
+        for (i in 0 until FLOOR_CHECKPOINTS) {
+            val increment = dt * (meanAcceleration - floorCheckpointMeanAd[i])
+            floorInertialDisplacement[i] += dt * (floorInertialVelocity[i] + 0.5 * increment)
+            floorInertialVelocity[i] += increment
+            floorCheckpointAge[i] += dt
+        }
+        if (floorConstraintState != FloorConstraintState.ACTIVE) {
+            return
+        }
+
+        floorBounceVd = (floorBounceVd + dt * (meanAcceleration - floorMeanAd[1])) *
+                exp(-dt / (FLOOR_BOUNCE_WINDOWS * window))
+        val alpha = 1.0 - exp(-dt / (FLOOR_MEAN_WINDOWS * window))
+        floorMeanAd[0] += alpha * (meanAcceleration - floorMeanAd[0])
+        floorMeanAd[1] += alpha * (floorMeanAd[0] - floorMeanAd[1])
+
+        val newest = FLOOR_CHECKPOINTS - 1 - floorOldest
+        if (floorCheckpointAge[newest] >= window) {
+            restartFloorCheckpoint(filter, floorOldest, floorBounceVd, floorReferenceDown)
+            floorOldest = newest
+        }
+    }
+
+    /**
+     * Replaces the height and the down velocity by those of the inertial integration since the
+     * older checkpoint. It is done twice per floor change:
+     *
+     * - when the constraint is suspended, because the device was already changing floor and what the
+     *   constraint removed was true motion;
+     * - when it resumes, if the change was short ([FLOOR_MAX_CHANGE_WINDOWS]), because the height of
+     *   a Wi-Fi fix or range has an error of meters and the integration over a flight of stairs one
+     *   of decimeters.
+     *
+     * Their covariance is replaced by that of the integration
+     * ([PoseErrorStateKalmanFilter.reinitialiseVertical]). From the values at the checkpoint, with
+     * the variance `σ_b²` of the accelerometer bias, the noise density `S_a` and the age `t`:
+     *
+     * ```
+     * P_vv(t) = P_vv + σ_b² t² + S_a t
+     * P_vp(t) = P_vp + P_vv t + σ_b² t³/2 + S_a t²/2
+     * P_pp(t) = P_pp + 2 P_vp t + P_vv t² + σ_b² t⁴/4 + S_a t³/3
+     * ```
+     *
+     * The vertical part of the fixes and ranges received since the checkpoint is discarded.
+     *
+     * @param drift filter and settings.
+     */
+    private fun restoreInertialHeight(drift: DriftFilter) {
+        val filter = drift.filter
+        val t = floorCheckpointAge[floorOldest]
+        val first = floorOldest * COMPONENTS
+        val vv = floorCheckpointCovariance[first]
+        val pp = floorCheckpointCovariance[first + 1]
+        val vp = floorCheckpointCovariance[first + 2]
+        val bias = PoseErrorStateKalmanFilter.ACCELEROMETER_BIAS_INDEX + 2
+        val biasVariance = filter.getCovarianceAt(bias, bias)
+        val psd = drift.settings.accelerometerNoisePsd
+        val velocityVariance = vv + biasVariance * t * t + psd * t
+        val positionVariance = pp + 2.0 * vp * t + vv * t * t +
+                biasVariance * t * t * t * t / 4.0 + psd * t * t * t / 3.0
+        val covariance = vp + vv * t + biasVariance * t * t * t / 2.0 + psd * t * t / 2.0
+        if (covariance * covariance <= velocityVariance * positionVariance) {
+            filter.reinitialiseVertical(velocityVariance, positionVariance, covariance)
+        } else {
+            // not a covariance (also when it is not finite): same policy as the updates
+            recoverFromFilterFault(filter)
+        }
+
+        moveVertically(
+            floorInertialVelocity[floorOldest] - vd, floorInertialDisplacement[floorOldest] - dd
+        )
+        // the climb has already entered the mean: go back to the one before it
+        floorMeanAd.fill(floorCheckpointMeanAd[floorOldest])
+        restartFloorCheckpoints(filter)
+    }
+
+    /**
+     * The device is on one floor again, so its mean vertical velocity is zero: the mean over the
+     * last half of the quiet period is the drift of the suspension. A vertical velocity update
+     * with that innovation removes it and, through the correlation that propagation has built, the
+     * part of the height that comes from it. The mean is used and not the filtered velocity
+     * ([floorSettleVd]), which still contains the end of the climb: its lag would be multiplied
+     * by the duration of the climb.
+     *
+     * @param drift filter and settings.
+     */
+    private fun removeSettledVelocity(drift: DriftFilter) {
+        val sigma = drift.settings.floorVerticalVelocityNoiseStandardDeviation
+        val variance = sigma * sigma
+        val mean = if (floorQuietDisplacementSeconds > 0.0) {
+            floorQuietDisplacement / floorQuietDisplacementSeconds
+        } else {
+            floorSettleVd
+        }
+        if (!(variance > 0.0 && variance.isFinite()) || !mean.isFinite()) {
+            return
+        }
+        try {
+            feedBack(drift.filter.updateVerticalVelocity(-mean, variance))
+        } catch (_: IllegalStateException) {
+            recoverFromFilterFault(drift.filter)
+        }
+    }
+
+    /**
+     * Corrects the height while the constraint is active: the caller knows it, or the height of
+     * [mapAlignment] has changed. The device has not moved, so what is measured from the old
+     * height moves with it: the checkpoints of the detector and the marks of a distance.
+     *
+     * @param drift filter and settings.
+     * @param reference new reference, as a down displacement in the start frame in meters.
+     */
+    private fun correctFloorHeight(drift: DriftFilter, reference: Double) {
+        val shift = reference - floorReferenceDown
+        val previous = dd
+        floorReferenceDown = reference
+        moveToFloorReference(drift)
+        for (i in 0 until FLOOR_CHECKPOINTS) {
+            floorInertialDisplacement[i] += shift
+        }
+        if (segmentStarted) {
+            val correction = dd - previous
+            segmentStart[2] += correction
+            segmentEnd[2] += correction
+            chordStart[2] += correction
+        }
+    }
+
+    /**
+     * Moves the height to the reference the caller gave. The height is replaced, as with a
+     * position fix that re-initialises the position, and its variance becomes that of the
+     * reference. Pulling it with updates instead would let the detector take the difference as a
+     * new floor change and discard the reference.
+     *
+     * @param drift filter and settings.
+     */
+    private fun moveToFloorReference(drift: DriftFilter) {
+        val variance = drift.settings.floorHeightNoiseStandardDeviation *
+                drift.settings.floorHeightNoiseStandardDeviation
+        val difference = floorReferenceDown - dd
+        if (!(variance > 0.0 && variance.isFinite()) || !difference.isFinite()) {
+            return
+        }
+        val v = PoseErrorStateKalmanFilter.VELOCITY_INDEX + 2
+        drift.filter.reinitialiseVertical(drift.filter.getCovarianceAt(v, v), variance, 0.0)
+        moveVertically(0.0, difference)
+    }
+
+    /**
+     * Adds a correction to the down velocity and the down displacement, and to what is kept
+     * relative to them: the history of states and the position held by the zero updates.
+     *
+     * @param velocity change of the down velocity in m/s.
+     * @param displacement change of the down displacement in meters.
+     */
+    private fun moveVertically(velocity: Double, displacement: Double) {
+        vd += velocity
+        dd += displacement
+        if (positionHeld) {
+            heldDisplacement[2] += displacement
+        }
+        externalPipeline?.shiftHistory(0.0, 0.0, displacement, 0.0, 0.0, velocity)
+    }
+
+    /**
+     * Returns the floor constraint to its initial state: no reference (an explicit one given with
+     * [setFloorReferenceHeight] is applied again at the next sample), no pending floor change,
+     * counters at zero.
+     */
+    private fun resetFloorConstraint() {
+        floorConstraintState = FloorConstraintState.INACTIVE
+        floorUpdateCount = 0
+        rejectedFloorUpdateCount = 0
+        suspendedSeconds = 0.0
+        floorReferenceDown = 0.0
+        floorFilteredVd = 0.0
+        floorSettleVd = 0.0
+        floorMeanAd.fill(0.0)
+        floorQuietSeconds = 0.0
+        floorCallerHeight = Double.NaN
+        floorQuietDisplacement = 0.0
+        floorQuietDisplacementSeconds = 0.0
+        synchronized(floorLock) {
+            floorChangePending = false
+            floorExplicitDirty = !floorExplicitHeight.isNaN()
+        }
     }
 
     /**
@@ -3982,6 +4719,36 @@ class LocalPoseProcessor(
          * Number of components of a 3D vector.
          */
         private const val COMPONENTS = 3
+
+        /**
+         * Number of checkpoints the floor constraint keeps of the corrections it applies.
+         */
+        private const val FLOOR_CHECKPOINTS = 2
+
+        /**
+         * Time constant of the leak of the vertical bounce, as a fraction of
+         * [PoseFilterSettings.floorChangeWindowSeconds]: longer than a step, shorter than a climb.
+         */
+        private const val FLOOR_BOUNCE_WINDOWS = 0.5
+
+        /**
+         * Time constant of each filter of the mean vertical acceleration of the floor constraint,
+         * in [PoseFilterSettings.floorChangeWindowSeconds].
+         */
+        private const val FLOOR_MEAN_WINDOWS = 2.0
+
+        /**
+         * Longest floor change, in [PoseFilterSettings.floorChangeWindowSeconds], whose height is
+         * taken from the inertial integration instead of the filter: the error of the integration
+         * grows with the square of the time and exceeds that of a fix after it.
+         */
+        private const val FLOOR_MAX_CHANGE_WINDOWS = 5.0
+
+        /**
+         * Growth of the vertical velocity threshold with the time suspended, in m/s²: the order of
+         * the vertical acceleration error of a phone (bias and tilt). Unvalidated.
+         */
+        private const val FLOOR_VELOCITY_DRIFT = 0.03
 
         /**
          * Number of components of a horizontal position (a position fix without height).

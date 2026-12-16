@@ -918,6 +918,31 @@ update against `updatePosition`, the batch, a dense Joseph reference and the all
 `LocalPoseProcessorRangeUpdateTest`, `LocalPoseProcessorRangeOffsetTest` and the range cases of
 `LocalPoseEstimatorExternalMeasurementsTest`.
 
+[#floor-scenarios]
+=== Floor constraint (#61)
+
+`FloorConstraintScenariosTest` (package `simulation.scenarios`, 18 tests of which 5 carry `@Ignore`) feeds a
+`LocalPoseProcessor` with `PoseFilterSettings.floorConstraintEnabled` on or off the inertial samples of four tracks, seeds 1
+to 10, 50 / 200 / 500 Hz, `TYPICAL_PHONE`, alone, with the synthetic fixes or with the RTT ranges of
+`WalkingWifiScenario.standard`, with the true or the Kalman attitude:
+
+* *Flat*: the standard 60 s walk.
+* *Stairs*: `WalkSegment.Climb(lengthMeters, riseMeters)` of `WalkingTrajectory` (3 m of rise over 5 m, 3.6 s). The height gained
+  follows a quintic smootherstep along the line (zero vertical speed at both ends, no jump of the vertical acceleration).
+* *Ramp*: 1 m of rise over 12 m (0.117 m/s).
+* *Lift*: `LiftTrajectory`, 3 m at up to 1 m/s while the walker is at rest.
+
+Metrics: vertical and horizontal RMS, the largest height error after the climb, the NEES of the height, and the latency and
+the false suspensions of `FloorConstraintState.SUSPENDED`; figures are printed with the prefix `FLOOR|`. A sweep of 100 cells
+(noise, velocity threshold, height threshold) is included. `PressureSimulator` (with `PressureErrorModel` and
+`SimulatedPressure`, 5 Hz, white noise, linear drift and a door or ventilation step) is test-only and drives a barometer detector that was evaluated and
+not added to the library. The figures, the sweep and the barometer outcome are in
+xref:pose-error-state-filter.adoc#floor-constraint[the floor constraint section of the filter page]. The `@Ignore`d tests record
+the behaviour that does not hold: horizontal error with ranges, height NEES, vertical RMS with ranges and the Kalman attitude at
+50 Hz (0.57 m), and the lift, both detected automatically and reported without the new height (3.1 to 3.4 m). Other test classes of #61: `PoseErrorStateKalmanFilterVerticalTest`, `PoseFilterSettingsFloorTest`,
+`LocalPoseProcessorFloorConstraintTest`, `LocalPoseEstimatorFloorConstraintTest`, `PressureSimulatorTest` and the stairs cases of
+`WalkingTrajectoryTest`. Simulation only.
+
 [#heading-aiding]
 === Heading aiding (unknown start yaw)
 
@@ -1382,6 +1407,9 @@ scenario of #56, so that their figures are comparable:
 * *Heading baseline* (#58): the yaw information bound (9.77° at 30 s, 7.50° at 60 s) and the measured yaw error with the
   true attitude (19.4° to 19.8° and 15.5° to 15.9° rms), below which a heading or position threshold of a later issue
   should not be set without a change of the heading estimation.
+* *Floor baseline* (#61): the flat-walk vertical RMS (2.66 m off, 0.018 m on, inertial only) and the horizontal RMS that the
+  constraint must not worsen (3.998 / 3.912 / 3.906 m inertial only; 1.06 m with ranges, where it does worsen it), see
+  <<floor-scenarios>>.
 
 == References
 
