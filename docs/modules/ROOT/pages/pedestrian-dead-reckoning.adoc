@@ -205,22 +205,32 @@ Walking scenario `WalkingWifiScenario.standard` (73.85 m in about 60 s, 6 turns,
 |Drift without fixes, true `c0` 0.64 m |0.63 % |0.65 % |0.66 %
 |Drift without fixes, `c0` estimated from 3 s fixes |0.77 % |0.80 % |0.77 %
 |Fused RMS, fixes of 4 m every 3 s, PDR off |5.023 m |4.995 m |4.996 m
-|Fused RMS, fixes every 3 s, PDR on |1.024 m |1.037 m |1.038 m
-|Fused RMS, fixes every 5 s, PDR off / on |7.240 / 1.068 m |7.209 / 1.083 m |7.218 / 1.083 m
+|Fused RMS, fixes every 3 s, default `c0` |2.134 m |2.199 m |2.208 m
+|Fused RMS, fixes every 3 s, `c0` estimated online |1.843 m |1.898 m |1.906 m
+|Fused RMS, fixes every 3 s, true `c0` |1.024 m |1.037 m |1.038 m
+|Fused RMS, fixes of 4 m every 5 s, PDR off |7.240 m |7.209 m |7.218 m
+|Fused RMS, fixes every 5 s, default `c0` |2.298 m |2.370 m |2.380 m
+|Fused RMS, fixes every 5 s, `c0` estimated online |2.082 m |2.149 m |2.158 m
+|Fused RMS, fixes every 5 s, true `c0` |1.068 m |1.083 m |1.083 m
 |===
 
 * The step detector counts the 100 steps exactly at the three rates, with a mean delay of 0.029 s; the processor recognises
 the gait 94 steps out of 100 (the first ones are used to decide that it is walking). With the default `c0` the distance is
-13.4 % short, with `c0` calibrated 5.2 % long.
+13.4 % short, with the true `c0` 5.2 % long.
+* *With the default `c0` and no fixes, the final drift is worse than without PDR at 200 and 500 Hz* (2.87 % against 1.81 and
+1.84 %): the gain in final drift depends on the calibration of `c0`. The drift with `c0` estimated takes the value from a first
+run of the same walk with fixes every 3 s and repeats the walk without fixes.
 * Acceptance criterion 1 (drift below 5 % of the distance after calibration) is met: 0.77 to 0.80 %. Criterion 2 (fused error
-at most 0.7 of the fixes alone) is met: with fixes alone at 5.745 m every 3 s the fused error is 1.0 m, 0.18 of it.
+at most 0.7 of the fixes alone) is met: with fixes alone at 5.745 m every 3 s the fused error is 1.84 to 1.91 m
+with `c0` estimated online (0.33 of it), 2.13 to 2.21 m with the default `c0` (0.38) and 1.02 to 1.04 m with the true one (0.18).
+The figures are for the true attitude; see the limits for the Kalman one.
 * Handheld non-walking motion gives zero steps (criterion 3).
 
 == Limits
 
 The following are recorded as `@Ignore`d tests in `PedestrianScenariosTest` that assert the correct behaviour:
 
-* *Kalman attitude without fixes.* The mean drift is 81.89 % at 50 Hz (the attitude filter diverges in some runs, worst
+* *Kalman attitude without fixes* (all the figures of this item with the true `c0`). The mean drift is 81.89 % at 50 Hz (the attitude filter diverges in some runs, worst
 181 %), 4.59 % at 200 Hz and 5.52 % at 500 Hz (RMS 16.893, 2.003 and 2.445 m against 52.267, 28.055 and 20.041 m without
 PDR). The heading error of the attitude source is not corrected by velocity updates: the update does not observe heading. With
 fixes every 3 s the error is 14.360, 1.696 and 1.862 m (20.939, 7.163 and 6.477 m without PDR) against fixes alone at 5.745 m.

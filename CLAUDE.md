@@ -275,11 +275,13 @@ before changing an area.
     A position increment per step (option 2) and a constant-heading constraint were implemented, compared and removed. In
     simulation (`WalkingWifiScenario.standard`, seeds 1 to 10, 50 / 200 / 500 Hz, true attitude): step count error 0 (processor
     recognises 94 of 100), drift without fixes 2.84 / 2.87 / 2.87 % with the default `c0`, 0.63 / 0.65 / 0.66 % with the true one and
-    0.77 / 0.80 / 0.77 % with `c0` estimated from 3 s fixes (PDR off 3.13 / 1.81 / 1.84 %; acceptance 1, below 5 %, met); fused RMS
-    with fixes of 4 m every 3 s 1.024 / 1.037 / 1.038 m against 5.0 m off and 5.745 m of the fixes alone (0.18, target 0.7 met;
-    every 5 s 1.07 to 1.08 against 7.2 m); handheld swing, rotation and tremor give 0 steps and an identical position
+    0.77 / 0.80 / 0.77 % with `c0` estimated from 3 s fixes (PDR off 3.13 / 1.81 / 1.84 %, so the default `c0` is worse than
+    off at 200 and 500 Hz; acceptance 1, below 5 %, met); fused RMS with fixes of 4 m every 3 s 1.843 / 1.898 / 1.906 m with `c0`
+    estimated online, 2.134 / 2.199 / 2.208 m with the default and 1.024 / 1.037 / 1.038 m with the true one, against 5.0 m off and
+    5.745 m of the fixes alone (ratio 0.33 / 0.38 / 0.18, target 0.7 met; every 5 s 2.08 to 2.16, 2.30 to 2.38 and 1.07 to 1.08
+    against 7.2 m); handheld swing, rotation and tremor give 0 steps and an identical position
     (acceptance 3 met). Known limits (3 `@Ignore`d tests in `PedestrianScenariosTest`, 2 `Assume`d device replays): with the Kalman
-    attitude and no fixes the drift is 81.89 % at 50 Hz (worst run 181 %), 4.59 % at 200 Hz and 5.52 % at 500 Hz (heading error of
+    attitude, the true `c0` and no fixes the drift is 81.89 % at 50 Hz (worst run 181 %), 4.59 % at 200 Hz and 5.52 % at 500 Hz (heading error of
     the attitude is not observed by velocity updates; with fixes every 3 s 14.4 / 1.70 / 1.86 m at 50 / 200 / 500 Hz); boresight
     estimation of 35 degrees is 35.0 / 24.0 / 23.6 / 18.1 / 14.7 degrees off at 10 / 20 / 30 / 45 / 59 s with a reported sigma of
     5.8 degrees (over-confident) and a drift of 7.0 % against 3.4 % without estimating it; the position increment was about 30 %

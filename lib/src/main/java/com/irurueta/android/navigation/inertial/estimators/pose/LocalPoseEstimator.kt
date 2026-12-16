@@ -309,9 +309,10 @@ private val DEFAULT_STATIONARITY_DETECTOR_SETTINGS = StationarityDetectorSetting
  * updates at rest nor with handheld non-walking motion (an augmented reality session), where no step
  * is counted. [stepCount], [activityState], [pedestrianUpdateCount] and
  * [rejectedPedestrianUpdateCount] report what it did. In simulation the horizontal drift without
- * position fixes is 0.63 to 0.66 % of the distance walked with the true attitude and a calibrated
- * step length (2.87 % with the default one), and with fixes of 4 m every 3 s the fused RMS is 0.18 of
- * the RMS of the fixes alone; with the Kalman attitude it diverges at 50 Hz. Not measured on a
+ * position fixes is 0.77 to 0.80 % of the distance walked with the true attitude and a calibrated
+ * step length (2.84 to 2.87 % with the default one, worse than the 1.8 % without the model at 200 and
+ * 500 Hz), and with fixes of 4 m every 3 s the fused RMS is 0.33 of the RMS of the fixes alone with
+ * the step length estimated online (0.38 with the default one); with the Kalman attitude it diverges at 50 Hz. Not measured on a
  * device. See [LocalPoseProcessor] and the *Pedestrian dead reckoning* page
  * (pedestrian-dead-reckoning.adoc) of the documentation site.
  *

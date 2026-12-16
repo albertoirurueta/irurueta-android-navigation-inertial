@@ -286,6 +286,31 @@ class PedestrianScenariosTest {
     }
 
     @Test
+    fun withFixes_trueAttitudeDefaultOrEstimatedStepLength_fusedRmsIsThirtyPercentBelowTheFixesAlone() {
+        val variants = mapOf(
+            "default c0" to PedestrianSettings(),
+            "estimated c0" to PedestrianSettings(estimateStepLength = true)
+        )
+        val failures = ArrayList<String>()
+        for (period in FIX_PERIODS) {
+            val alone = aloneRms(period)
+            for (rate in RATES) {
+                for ((name, settings) in variants) {
+                    val on = summary(rate, Config("fix on $name", settings, fixPeriodSeconds = period))
+                    println(
+                        "PDR|fixes every ${period.toInt()} s|true attitude|$name|$rate Hz|fixes alone %.3f m|pdr %.3f m|ratio %.2f"
+                            .format(alone, on.rms, on.rms / alone)
+                    )
+                    if (!(on.rms <= IMPROVEMENT_TARGET * alone)) {
+                        failures.add("$name $rate Hz period $period: ${on.rms} against $alone")
+                    }
+                }
+            }
+        }
+        assertNone("fused RMS without the true step length", failures)
+    }
+
+    @Test
     fun withFixes_kalmanAttitude_reportsTheFusedRms() {
         for (rate in RATES) {
             val off = summary(rate, Config("kalman fix off", null, source = Source.KALMAN, fixPeriodSeconds = 3.0))
