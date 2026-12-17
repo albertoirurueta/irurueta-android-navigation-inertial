@@ -37,6 +37,9 @@ attitude and pose estimators on them in real time.
   updates while a stationarity detector reports the device at rest. Evidence is simulation only. See
   xref:pose-error-state-filter.adoc[Pose error-state Kalman filter] and
   xref:stationarity-zero-updates.adoc[Stationarity detection and zero updates].
+* *Pedestrian dead reckoning* -- optional step detection, step length and activity state that bound the drift of a
+  handheld walk with a horizontal velocity pseudo-measurement per step. Simulation only. See
+  xref:pedestrian-dead-reckoning.adoc[Pedestrian dead reckoning].
 * *Helpers and services* -- location, location permissions, sensor availability, gravity at a
   location, ENU/NED conversion and quaternion helpers. See xref:architecture.adoc[Architecture].
 

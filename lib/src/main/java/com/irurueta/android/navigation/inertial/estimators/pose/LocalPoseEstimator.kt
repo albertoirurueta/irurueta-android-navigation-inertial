@@ -60,6 +60,8 @@ import com.irurueta.android.navigation.inertial.processors.pose.PositionFixGateA
 import com.irurueta.android.navigation.inertial.processors.pose.RangeOffsetModel
 import com.irurueta.android.navigation.inertial.processors.pose.RangeUpdateMode
 import com.irurueta.android.navigation.inertial.processors.pose.TiltCorrectionPause
+import com.irurueta.android.navigation.inertial.processors.pose.pdr.ActivityState
+import com.irurueta.android.navigation.inertial.processors.pose.pdr.PedestrianSettings
 import com.irurueta.android.navigation.inertial.processors.pose.zupt.StationarityDetector
 import com.irurueta.android.navigation.inertial.processors.pose.zupt.StationarityDetectorSettings
 import com.irurueta.android.navigation.inertial.processors.uncertainty.AttitudeCovariance
@@ -297,6 +299,24 @@ private val DEFAULT_STATIONARITY_DETECTOR_SETTINGS = StationarityDetectorSetting
  * settings given explicitly at construction are never replaced. It can only be changed while the
  * estimator is not running.
  *
+ * ## Pedestrian dead reckoning
+ *
+ * With [pedestrianSettings] (off by default, which leaves every result unchanged; it needs
+ * [poseFilterSettings]) a step detector, an activity classifier and a step length model turn every
+ * step of a walking person into a horizontal velocity pseudo-measurement along the walking
+ * direction (Groves 6.4, 16.2.4, 15.4.2). It is applied only while [activityState] is
+ * [ActivityState.WALKING] and the device is not stationary, so it does not interfere with the zero
+ * updates at rest nor with handheld non-walking motion (an augmented reality session), where no step
+ * is counted. [stepCount], [activityState], [pedestrianUpdateCount] and
+ * [rejectedPedestrianUpdateCount] report what it did. In simulation the horizontal drift without
+ * position fixes is 1.9 to 2.4 % of the distance walked with the true attitude and a step length
+ * calibrated with fixes (2.84 to 2.87 % with the default one; 3.1, 1.8 and 1.8 % without the model at 50,
+ * 200 and 500 Hz), and with fixes of 4 m every 3 s the fused RMS is 0.41 of the RMS of the fixes alone;
+ * with the Kalman attitude it diverges at 50 Hz. [stepLengthOffset] and [boresightAngle], with their
+ * uncertainty, give the calibration to use in a later walk. Not measured on a
+ * device. See [LocalPoseProcessor] and the *Pedestrian dead reckoning* page
+ * (pedestrian-dead-reckoning.adoc) of the documentation site.
+ *
  * ## Threading
  *
  * The estimator is driven by a sensor collector, which delivers events on its own background
@@ -378,13 +398,17 @@ private val DEFAULT_STATIONARITY_DETECTOR_SETTINGS = StationarityDetectorSetting
  * estimation of [mapAlignment] from position fixes and the correction of the heading with them, or
  * `null` (default) for none, which leaves every result unchanged. They are passed to every pose
  * processor this estimator builds. They need [externalSettings] and [poseFilterSettings].
+ * @property pedestrianSettings settings of the pedestrian dead reckoning (see *Pedestrian dead
+ * reckoning*): step detection, activity state, step length and a velocity pseudo-measurement per
+ * step, or `null` (default) for none, which leaves every result unchanged. They are passed to every
+ * pose processor this estimator builds. They need [poseFilterSettings].
  * @property poseAvailableListener listener notified when a new pose is available.
  * @property accuracyChangedListener listener notified when the accuracy of a sensor changes.
  * @throws IllegalArgumentException if [attitudeSource] is [AttitudeSource.COMPLEMENTARY] and
  * [tiltTimeConstant], [accelerationGate], or (when [useMagnetometer] is `true`)
  * [headingTimeConstant] or [magnetometerNormTolerance] is not valid (zero, negative or not
  * finite), or if [headingAidingSettings] is given and [externalSettings] or [poseFilterSettings]
- * is `null`.
+ * is `null`, or if [pedestrianSettings] is given and [poseFilterSettings] is `null`.
  * @see "Pose estimators" page (pose-estimators.adoc) of the documentation site.
  * @see "Pose mechanisation" page (pose-mechanisation.adoc) of the documentation site.
  * @see "Conventions" page (conventions.adoc) of the documentation site.
@@ -419,7 +443,8 @@ class LocalPoseEstimator(
     @Volatile var accuracyChangedListener: OnAccuracyChangedListener? = null,
     val distanceSettings: DistanceSettings? = null,
     val externalSettings: ExternalMeasurementSettings? = null,
-    val headingAidingSettings: HeadingAidingSettings? = null
+    val headingAidingSettings: HeadingAidingSettings? = null,
+    val pedestrianSettings: PedestrianSettings? = null
 ) {
     /**
      * Velocity of the device when the estimator starts, in the local navigation frame (NED) and
@@ -854,6 +879,68 @@ class LocalPoseEstimator(
      */
     val suspendedSeconds: Double
         get() = synchronized(lock) { poseProcessor.suspendedSeconds }
+
+    /**
+     * Number of steps counted as walking since the last reset, or 0 without [pedestrianSettings].
+     * Read under the lock that guards the samples.
+     */
+    val stepCount: Int
+        get() = synchronized(lock) { poseProcessor.stepCount }
+
+    /**
+     * Activity recognised by the pedestrian dead reckoning, or [ActivityState.UNKNOWN] without
+     * [pedestrianSettings]. Read under the lock that guards the samples.
+     */
+    val activityState: ActivityState
+        get() = synchronized(lock) { poseProcessor.activityState }
+
+    /**
+     * Number of pedestrian updates applied to the filter since the last reset. Read under the lock
+     * that guards the samples.
+     */
+    val pedestrianUpdateCount: Int
+        get() = synchronized(lock) { poseProcessor.pedestrianUpdateCount }
+
+    /**
+     * Number of pedestrian updates dropped by the gate since the last reset. Read under the lock
+     * that guards the samples.
+     */
+    val rejectedPedestrianUpdateCount: Int
+        get() = synchronized(lock) { poseProcessor.rejectedPedestrianUpdateCount }
+
+    /**
+     * Current constant term `c0` of the step length, in meters, or `NaN` without
+     * [pedestrianSettings]. With [PedestrianSettings.estimateStepLength] it is calibrated with the
+     * position fixes. A reset or a new start returns it to its initial value: to use a calibration
+     * in a later walk, save it with [stepLengthOffsetVariance] and give both to
+     * [com.irurueta.android.navigation.inertial.processors.pose.pdr.StepLengthSettings]. Read under
+     * the lock that guards the samples.
+     */
+    val stepLengthOffset: Double
+        get() = synchronized(lock) { poseProcessor.stepLengthOffset }
+
+    /**
+     * Current variance of [stepLengthOffset], in m², or `NaN` without [pedestrianSettings]. Read
+     * under the lock that guards the samples.
+     */
+    val stepLengthOffsetVariance: Double
+        get() = synchronized(lock) { poseProcessor.stepLengthOffsetVariance }
+
+    /**
+     * Current boresight angle (from the device heading to the walking direction), in radians, or
+     * `NaN` without [pedestrianSettings]. It can be given to a later walk with
+     * [com.irurueta.android.navigation.inertial.processors.pose.pdr.BoresightSettings]. Read under
+     * the lock that guards the samples.
+     */
+    val boresightAngle: Double
+        get() = synchronized(lock) { poseProcessor.boresightAngle }
+
+    /**
+     * Current standard deviation of [boresightAngle], in radians, or `NaN` without
+     * [pedestrianSettings]. Read under the lock that guards the samples.
+     */
+    val boresightStandardDeviation: Double
+        get() = synchronized(lock) { poseProcessor.boresightStandardDeviation }
 
     /**
      * Listener notified of every processed external measurement, accepted or rejected. It is
@@ -1701,9 +1788,10 @@ class LocalPoseEstimator(
      * @param filterSettings settings of the drift filter, or `null` to disable it.
      * @param detectorSettings settings of the stationarity detector.
      * @return a new pose processor, with [distanceSettings], [externalSettings] and
-     * [headingAidingSettings], that starts from the alignment the caller gave.
+     * [headingAidingSettings] and [pedestrianSettings], that starts from the alignment the caller
+     * gave.
      * @throws IllegalArgumentException if [headingAidingSettings] is given and [externalSettings]
-     * or the filter settings are `null`.
+     * or the filter settings are `null`, or if [pedestrianSettings] is given without them.
      */
     private fun createPoseProcessor(
         location: Location?,
@@ -1726,7 +1814,8 @@ class LocalPoseEstimator(
             stationarityDetectorSettings = settings,
             distanceSettings = distanceSettings,
             externalSettings = externalSettings,
-            headingAidingSettings = headingAidingSettings
+            headingAidingSettings = headingAidingSettings,
+            pedestrianSettings = pedestrianSettings
         ).also {
             it.mapFrame = mapFrame
             // the shared instance may hold the estimate of the processor being replaced

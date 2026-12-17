@@ -186,6 +186,16 @@ on the 3 s arc, 2.5 to 6 cm short, because it takes part of the acceleration as 
 `maxTiltCorrectionPauseSeconds` is set (about 1 cm, inside of the margin). Cost when on: 4 to 24% of a processor step, no allocation; free when off or without uncertainty.
 
 [#heading-aiding]
+=== Pedestrian dead reckoning
+
+Optional (`PedestrianSettings`, off by default). In simulation (`WalkingWifiScenario.standard`, true attitude, seeds 1 to 10)
+the step detector counts the 100 steps exactly, the drift without fixes is 2.8 % of the distance with the default step
+length, 2.4 % with `c0` estimated in a walk of 60 s with fixes and 1.9 % in one of 5 minutes (3.1, 1.8 and 1.8 % without PDR at 50,
+200 and 500 Hz, although with a worse RMS), and the fused RMS with fixes of 4 m every 3 s goes from about 5.0 m to about 2.3 m. With
+the Kalman attitude the drift is 4.6 to 81.9 % without fixes, because the heading error of the attitude source is
+not observed by a velocity update. A boresight of 35 degrees is estimated with 12 degrees of error after a minute. Nothing is measured on a device. Details and
+limits: xref:pedestrian-dead-reckoning.adoc[Pedestrian dead reckoning].
+
 === Heading and map alignment from position fixes
 
 With the optional heading aiding (xref:pose-estimators.adoc#heading-aiding[Heading aiding and the map alignment]) the
@@ -507,6 +517,10 @@ tape measure at known distances; nothing is recorded yet.
 |Map alignment and heading from position fixes
 |No procedure yet: it needs a source of position fixes in a map (the Wi-Fi fusion of #55) and a surveyed path. The
 sample app does not show it.
+
+|Pedestrian dead reckoning: step count, step length and drift
+|No procedure yet: walk a measured line and a loop and replay it (`PedestrianRecordingReplayTest`, skipped until a
+recording exists); see xref:pedestrian-dead-reckoning.adoc[Pedestrian dead reckoning].
 
 |Sample app rendering and smoke tests
 |The instrumented tests under `app/src/androidTest` are compiled but have not been run

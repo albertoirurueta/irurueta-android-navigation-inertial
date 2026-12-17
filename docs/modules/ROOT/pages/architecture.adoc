@@ -111,6 +111,11 @@ xref:pose-error-state-filter.adoc[Pose error-state Kalman filter]).
 |`StationarityDetector` and `StationarityDetectorSettings`, which decide when the device is at rest so that zero
 updates can be applied (see xref:stationarity-zero-updates.adoc[Stationarity detection and zero updates]).
 
+|`processors.pose.pdr`
+|Pedestrian dead reckoning (optional, off by default): `StepDetector`, `ActivityClassifier`, `StepLengthModel`
+and `PedestrianCalibrator`, configured with `PedestrianSettings`; their output reaches the filter as
+a horizontal velocity pseudo-measurement (see xref:pedestrian-dead-reckoning.adoc[Pedestrian dead reckoning]).
+
 |`estimators.attitude`
 |Attitude estimators (see xref:attitude-estimators.adoc[Attitude estimators]).
 

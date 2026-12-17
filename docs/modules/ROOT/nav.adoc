@@ -16,6 +16,7 @@
 *** xref:pose-mechanisation.adoc[Pose mechanisation]
 *** xref:pose-error-state-filter.adoc[Pose error-state Kalman filter]
 *** xref:stationarity-zero-updates.adoc[Stationarity and zero updates]
+*** xref:pedestrian-dead-reckoning.adoc[Pedestrian dead reckoning]
 *** xref:distance-estimation.adoc[Distance and path length]
 *** xref:external-measurements.adoc[External measurements (map frame, latency)]
 ** Calibration

@@ -1,0 +1,312 @@
+= Pedestrian dead reckoning
+:stem: latexmath
+
+NOTE: This documentation was generated with the assistance of AI. Please report any inaccuracies.
+
+WARNING: All the evidence on this page is simulation. No figure has been measured on a device: the replay checks of a
+measured 20 m line and of a loop (`pdr-line-20m`, `pdr-loop`) are skipped because no recording exists yet. Every default
+is an unvalidated order of magnitude.
+
+While a person walks with the phone in the hand the xref:stationarity-zero-updates.adoc[zero updates] never fire, so the
+inertial position drifts as stem:[t^2] between the position fixes of Wi-Fi. Pedestrian dead reckoning (PDR, Groves 6.4,
+16.2.4 and 15.4.2) uses what is known about a gait instead: one step happens at every peak of the vertical acceleration and
+has a length that depends little on the pace. Counting steps and multiplying by a step length bounds the drift to a fraction
+of the distance walked. The classes live in the package `processors.pose.pdr` and are used by `LocalPoseProcessor` and
+`LocalPoseEstimator` when they are given a `PedestrianSettings` (issue #62). The default is `null`: nothing changes, and
+every result is bit-identical.
+
+== Data flow
+
+[mermaid]
+....
+flowchart LR
+    F["Specific force f"] --> SD["StepDetector\nstep time, duration τ, variance σf²"]
+    SD --> AC["ActivityClassifier\nAT_REST / WALKING / HANDHELD_MOTION"]
+    ST["StationarityDetector"] --> AC
+    SD --> SL["StepLengthModel\nΔr = c0 + c1/τ + c2σf² + c3θ"]
+    SL --> V["Speed Δr/τ along ψ_nav + ψ_bh"]
+    A["Attitude (device heading)"] --> V
+    CAL["PedestrianCalibrator\nc0 and ψ_bh"] -.-> V
+    V -->|"only while WALKING and not stationary"| U["updateHorizontalVelocity\n(gain on velocity and position)"]
+    U --> K["15-state error-state filter"]
+    FX["Position fixes"] -.-> CAL
+    SL -.-> CAL
+    CAL -.-> SL
+....
+
+All of it is pure arithmetic on the sensor samples: no Android sensor access, no allocation per sample once the detectors are
+warm, and time constants derived from the sampling interval, never per-sample factors.
+
+== Step detector
+
+`StepDetector` takes the norm of the specific force, stem:[n = |f|], which does not depend on how the phone is held. A
+first-order low-pass of stem:[n] with time constant stem:[\tau_h] (1 s) gives a baseline stem:[b] (gravity and slow
+changes), and the difference is smoothed by a second low-pass with time constant stem:[\tau_l] (0.04 s) to remove the
+vibration of the impact:
+
+[stem]
+++++
+h = n - b, \qquad s = \text{lowpass}_{\tau_l}(h), \qquad \alpha = \frac{\Delta t}{\tau + \Delta t}
+++++
+
+A step is a peak of stem:[s] whose height is at least stem:[\max(a_0, \kappa \bar p)], with stem:[a_0] the amplitude
+threshold (1 m/s²), stem:[\kappa] the adaptive fraction (0.5) and stem:[\bar p] an exponential average of the accepted peaks,
+and which is at least `minimumStepIntervalSeconds` (0.25 s) after the previous step. An interval longer than
+`maximumStepIntervalSeconds` (2 s) ends the gait and is not reported as a duration. So that a jolt (a knock, the phone caught
+in the hand) does not raise stem:[\bar p] above every later step, one peak counts for at most twice the average, and the average
+is forgotten when no step is accepted for longer than that interval. For every step it reports the time, the
+duration stem:[\tau] (seconds since the previous step) and the variance stem:[\sigma_f^2] of the force norm over the step, in
+a reusable result object.
+
+== Activity state
+
+`ActivityClassifier` combines the verdict of the `StationarityDetector` and the steps into an `ActivityState`:
+
+[cols="1,3",options="header"]
+|===
+|State |Condition
+|`AT_REST` |the stationarity verdict held for `restEnterSeconds` (0.5 s)
+|`WALKING` |at least `minimumSteps` (4) consecutive steps in the last `windowSeconds` (4 s), every interval with a cadence in 1.2 to 2.8
+Hz and within 40 % of their mean interval
+|`HANDHELD_MOTION` |moving but not walking (AR-style rotation, swing, tremor with translation)
+|`UNKNOWN` |before enough samples
+|===
+
+Walking is left only after `walkingExitTimeoutSeconds` (2.5 s) without a valid step (time-based hysteresis). A missed or spurious
+step breaks the regularity: that step is not used, because its duration is not that of one step, but while walking two regular
+steps are enough to go on, so it does not cost the recognition of the gait. PDR updates
+apply only while `WALKING` and the device is not stationary; the zero updates apply only at rest, so the two never act at the
+same time. Handheld non-walking motion does not produce steps: in simulation (slow swing, rotation in place and tremor, three
+rates, two seeds) it gave zero steps, zero updates and a position identical to the processor without PDR.
+
+== Step length
+
+The length of a step follows the linear regression of Groves 6.4 (eq. 6.43 and 16.51):
+
+[stem]
+++++
+\Delta r = c_0 + \frac{c_1}{\tau} + c_2 \sigma_f^2 + c_3 \theta
+++++
+
+with stem:[\tau] the step duration (so stem:[1/\tau] is the step frequency), stem:[\sigma_f^2] the force variance over the
+step and stem:[\theta] the slope. The defaults of `StepLengthSettings` are stem:[c_0 = 0.5] m, stem:[c_1 = 0.05] m·s,
+stem:[c_2 = 0.01] and stem:[c_3 = 0] (the slope is not used). Only stem:[c_0], which depends on the person, is estimated.
+
+== Calibration with position fixes
+
+Two things are not known in advance: stem:[c_0], which depends on the person, and the *boresight angle* stem:[\psi_{bh}] about
+the vertical from the device heading to the walking direction, because the phone does not necessarily point where the person
+walks. `PedestrianCalibrator` estimates either or both from the position fixes (`estimateStepLength`, `estimateBoresight`, both
+off by default). `c1`, `c2` and `c3` are not estimated: that needs variation of pace.
+
+The steps, with the initial stem:[c_0] and along the device heading, draw a path stem:[p]. The fixes see the same path from an
+unknown origin, scaled and turned. With north and east as the real and imaginary parts of a complex number:
+
+[stem]
+++++
+f_k = o + m\,p_k + \text{noise}, \qquad m = s\,e^{i\psi_{bh}}, \qquad s = 1 + \frac{c_0 - c_{0,initial}}{L}
+++++
+
+with stem:[L] the mean predicted step length. This is a linear regression, updated with every fix of weight
+stem:[w = 1/\sigma^2] (stem:[W], stem:[\bar p] and stem:[\bar f] are the weight and the means before it):
+
+[stem]
+++++
+g = \frac{w W}{W + w}, \quad S_{pp} \leftarrow S_{pp} + g\,|p_k - \bar p|^2, \quad
+S_{pf} \leftarrow S_{pf} + g\,\overline{(p_k - \bar p)}\,(f_k - \bar f), \quad \hat m = \frac{S_{pf}}{S_{pp}}
+++++
+
+with a variance stem:[1/S_{pp}] per component. The angle of stem:[\hat m] (variance stem:[1/(S_{pp}|\hat m|^2)]) and its
+component along the boresight (variance of stem:[c_0]: stem:[L^2/S_{pp}]) are combined with the initial values by inverse variance
+weighting.
+
+* The noise of the fixes enters linearly, so it averages out. The *length* of the displacement between two fixes must not be
+  used: noise always makes it longer (a walk of 4 m between fixes of 4 m looks like 8 m), and an estimate made from it grows
+  without limit.
+* All the fixes are used, also those that the gate of the navigation filter rejects: that gate depends on the position the steps
+  predict, so it would keep the fixes that agree with a wrong stem:[c_0]. The calibrator has its own gate (99.9 %).
+* The velocity of the filter is not used, because the steps themselves set it.
+* A step that is detected but not used (before the gait is recognised, after a missed step, or with the phone vertical) starts a
+  new origin, because the person moved and the steps do not say how much.
+* Old fixes are forgotten with `calibrationMemorySeconds` (300 s), so that a change in the way of holding the phone is followed.
+
+The boresight is the angle between the heading _of the attitude source_ and the walking direction in the frame of the fixes: it
+includes a constant heading error of either, which is what the steps need. Until it is known to `maximumStandardDeviation` (30
+degrees) no step is applied and stem:[c_0] is not estimated, and afterwards its variance is added to the across-track noise, so
+with `estimateBoresight` and without position fixes PDR does nothing. With the estimation off the boresight is
+`BoresightSettings.initialAngle` (zero by default), taken as exact.
+
+=== Keeping a calibration
+
+`stepLengthOffset`, `stepLengthOffsetVariance`, `boresightAngle` and `boresightStandardDeviation` of `LocalPoseProcessor` and
+`LocalPoseEstimator` give the current values. A reset returns them to the settings, so an app that wants to use a calibration in
+a later walk must read them before and give them back:
+
+[source,kotlin]
+----
+val calibrated = PedestrianSettings(
+    stepLength = StepLengthSettings(
+        c0 = estimator.stepLengthOffset, c0Variance = estimator.stepLengthOffsetVariance
+    ),
+    estimateStepLength = true
+)
+----
+
+== Integration with the filter
+
+Every detected step with a known duration gives a speed along the walking direction, stem:[v = \Delta r / \tau], at the
+direction stem:[\psi = \psi_{dev} + \psi_{bh}] (the heading of the first body axis in the corrected attitude plus the
+boresight; a step is skipped when that axis is within about 11 degrees of the vertical). With the unit vectors along and
+across the walking direction, stem:[u = (\cos\psi, \sin\psi)] and stem:[c = (-\sin\psi, \cos\psi)] (north, east), the filter
+velocity stem:[\hat v] is compared with the pseudo-measurement:
+
+[stem]
+++++
+\delta z_{a} = v - \hat v \cdot u, \qquad \delta z_{c} = - \hat v \cdot c, \qquad R_a = k\,\sigma_a^2, \quad R_c = k\,\sigma_c^2
+++++
+
+with stem:[\sigma_a = \sigma_c = 0.3] m/s and the inflation stem:[k = 1.5]. The pair is gated with
+stem:[d^2 = \delta z^T S^{-1} \delta z] against the chi-square quantile of confidence 0.99 with two degrees of freedom (a
+rejected step is only counted), no update is made below `minimumSpeed` (0.3 m/s) and the update is
+`PoseErrorStateKalmanFilter.updateHorizontalVelocity`: a two-row update with a 2x2 innovation covariance in Joseph form that also keep the distance clones
+(`FilterAugmentation`) and the range offsets consistent. Its gain is restricted to the velocity and position states: heading
+is a consider state of this filter (see xref:pose-error-state-filter.adoc[the filter page]) and a velocity measurement
+never corrects it.
+
+The direction stem:[u] is the one of the _estimated_ heading, so a heading error stem:[\delta\psi_d] turns the measured velocity
+with it. With heading aiding the model has that term, stem:[\delta z_c = -\delta v \cdot c + v\,\delta\psi_d] plus noise. Without it
+the update states that the velocity is known whatever the heading is, and the position fixes then turn the heading away: in a
+simulated walk of 5 minutes with fixes every 3 s it went more than 100 degrees off, which a walk of 60 s does not show. Without
+heading aiding nothing uses that correlation and the term is left out (the drift is 0.98 to 1.30 % with it and 0.63 to 0.66 %
+without it, with the true attitude and stem:[c_0 = 0.64] m).
+
+The counters `stepCount`, `pedestrianUpdateCount` and `rejectedPedestrianUpdateCount` and the
+`activityState` are exposed by `LocalPoseProcessor` and `LocalPoseEstimator`.
+
+=== Why this variant
+
+Two ways of using the steps were implemented and compared in simulation (the velocity pseudo-measurement above and a
+horizontal position increment of stem:[\Delta r] along the walking direction at every step), and only the first is kept in
+the code, because what measurably does not help is removed. The figures of this comparison were taken before the velocity update
+modelled the heading error. Without fixes, with the true attitude, the velocity update has an
+RMS of 0.254, 0.343 and 0.360 m at 50, 200 and 500 Hz (drift 0.63 to 0.66 % of the distance) against 0.807, 0.768 and 0.761 m
+(1.75 to 1.91 %) for the increment, and it is a regular measurement of a filter state, with an honest covariance and a gate.
+The price is that with fixes of 4 m every 3 s the increment was about 30 % better (0.758, 0.710 and 0.703 m against 1.024,
+1.037 and 1.038 m, which are 1.318, 1.322 and 1.323 m now); this is a known limit. A constant-heading constraint (a tighter across-track noise on straights) was also
+evaluated and removed: it did not help without fixes (0.256, 0.346 and 0.362 m against 0.254, 0.343 and 0.360 m) and gave only
+5 % with fixes.
+
+== Settings
+
+`PedestrianSettings` (immutable, no-argument construction, `toBuilder()` and `PedestrianSettings.Builder` for configuration
+time) groups:
+
+[cols="2,1,3",options="header"]
+|===
+|Setting |Default |Effect
+|`stepDetector` |see above |`StepDetectorSettings`: time constants, step intervals, amplitude threshold, adaptive fraction
+|`stepLength` |0.5, 0.05, 0.01, 0 |`StepLengthSettings`: `c0` to `c3` and the variance of `c0` (0.0225 m²)
+|`activityClassifier` |4 steps in 4 s |`ActivityClassifierSettings`: window, cadence range, regularity, timeouts
+|`boresight` |0, sigma stem:[\pi] |`BoresightSettings`: fixed or initial angle, its deviation, and the largest one with which steps are used
+|`alongNoiseStandardDeviation` |0.3 m/s |along-track noise of the pseudo-measurement
+|`acrossNoiseStandardDeviation` |0.3 m/s |across-track noise
+|`noiseInflation` |1.5 |factor on both variances
+|`gateConfidence` |0.99 |innovation gate
+|`minimumSpeed` |0.3 m/s |smaller speeds are counted but not applied
+|`estimateStepLength` |`false` |estimate `c0` from the applied position fixes
+|`estimateBoresight` |`false` |estimate the boresight angle from the position fixes
+|`calibrationMemorySeconds` |300 s |time constant with which the calibration forgets old fixes
+|===
+
+It needs the filter: `LocalPoseProcessor` and `LocalPoseEstimator` reject a `pedestrianSettings` without
+`filterSettings` / `poseFilterSettings`.
+
+[source,kotlin]
+----
+val estimator = LocalPoseEstimator(
+    context,
+    // other settings omitted
+    poseFilterSettings = PoseFilterSettings(),
+    pedestrianSettings = PedestrianSettings.Builder()
+        .setEstimateStepLength(true)
+        .build()
+)
+----
+
+== Measured accuracy (simulation only)
+
+Walking scenario `WalkingWifiScenario.standard` (73.85 m in about 60 s, 6 turns, a 5 s stop, 100 steps), seeds 1 to 10,
+50, 200 and 500 Hz, `ImuErrorModel.TYPICAL_PHONE`, true attitude unless stated. The figures are logged by
+`PedestrianScenariosTest`.
+
+[cols="3,2,2,2",options="header"]
+|===
+|Result |50 Hz |200 Hz |500 Hz
+|Step count error (100 true steps) |0 |0 |0
+|Drift without fixes, PDR off (final error / distance) |3.13 % |1.81 % |1.84 %
+|Drift without fixes, default `c0` 0.5 m |2.84 % |2.87 % |2.87 %
+|Drift without fixes, `c0` 0.64 m 0.64 m |0.63 % |0.65 % |0.66 %
+|Drift without fixes, `c0` estimated in the same walk of 60 s |2.38 % |2.40 % |2.40 %
+|Drift without fixes, `c0` estimated in a walk of 5 minutes |1.88 % |1.91 % |1.90 %
+|Fused RMS, fixes of 4 m every 3 s, PDR off |5.023 m |4.995 m |4.996 m
+|Fused RMS, fixes every 3 s, default `c0` |2.285 m |2.351 m |2.364 m
+|Fused RMS, fixes every 3 s, `c0` estimated online |2.296 m |2.360 m |2.372 m
+|Fused RMS, fixes every 3 s, `c0` 0.64 m |1.318 m |1.322 m |1.323 m
+|Fused RMS, fixes of 4 m every 5 s, PDR off |7.240 m |7.209 m |7.218 m
+|Fused RMS, fixes every 5 s, default `c0` |2.574 m |2.667 m |2.689 m
+|Fused RMS, fixes every 5 s, `c0` estimated online |2.532 m |2.630 m |2.648 m
+|Fused RMS, fixes every 5 s, `c0` 0.64 m |1.378 m |1.389 m |1.384 m
+|===
+
+* The step detector counts the 100 steps exactly at the three rates, with a mean delay of 0.029 s; the processor recognises
+the gait 94 steps out of 100 (the first ones are used to decide that it is walking). With the default `c0` the distance is
+13.4 % short, with 0.64 m 5.2 % long: 0.64 m is the value for the simulated gait without its force variance, and the value with
+which the detected steps have the true mean length is 0.60 m.
+* *Calibration is slow.* With fixes of 4 m, `c0` goes from the default 0.5 m to a mean of 0.53 m in 60 s and 0.56 m in 5 minutes
+(437 m in laps, 50 Hz; RMS error 0.046 m against the target of 0.60 m, reported standard deviation 0.052 m), and stays there. In the
+walk of 60 s it changes the fused error by less than 2 %; in the one of 5 minutes the fused RMS is 1.83 m against 2.22 m with the
+default.
+* *With the default `c0` and no fixes, the final drift is worse than without PDR at 200 and 500 Hz* (2.87 % against 1.81 and
+1.84 %), and so is the one after a calibration of 60 s or 5 minutes (by 0.1 to 0.6 points). The RMS over the whole walk is better
+in every case (1.7 to 2.9 m against 3.9 to 4.0 m): without PDR the error of this path partly cancels at its end. The drift with
+`c0` estimated takes the value from a first walk with fixes every 3 s and walks the standard path without fixes.
+* Acceptance criterion 1 (drift below 5 % of the distance after calibration) is met: 1.9 % after 5 minutes, 2.4 % after 60 s (worst run 4.2 %). Criterion 2 (fused error
+at most 0.7 of the fixes alone) is met: with fixes alone at 5.745 m every 3 s the fused error is 2.30 to 2.37 m
+with `c0` estimated online and 2.29 to 2.36 m with the default `c0` (0.40 to 0.41 of it), and 1.32 m with 0.64 m (0.23).
+The figures are for the true attitude; see the limits for the Kalman one.
+* *Boresight.* With a true boresight of 35 degrees and fixes every 3 s the error of the estimate is 37.9 degrees RMS at 10 s (reported
+standard deviation 62.3), 15.8 at 20 s (23.5), 15.1 at 30 s (15.7), 13.3 at 45 s (15.7) and 11.9 at 59 s (12.0), the same at all rates. The
+fused RMS is 4.29 to 4.30 m, against 4.81 to 4.83 m ignoring the boresight and 5.02 to 5.04 m without PDR. The angle found in that walk,
+used as a fixed one in a walk without fixes, gives an RMS of 2.5 m and a drift of 0.94 to 0.98 %, against 7.5 m and 3.3 to 3.4 %
+ignoring it.
+* Handheld non-walking motion gives zero steps (criterion 3).
+
+== Limits
+
+The following is recorded as an `@Ignore`d test in `PedestrianScenariosTest` that asserts the correct behaviour:
+
+* *Kalman attitude without fixes* (all the figures of this item with `c0` 0.64 m). The mean drift is 81.89 % at 50 Hz (the attitude filter diverges in some runs, worst
+181 %), 4.59 % at 200 Hz and 5.52 % at 500 Hz (RMS 16.893, 2.003 and 2.445 m against 52.267, 28.055 and 20.041 m without
+PDR). The heading error of the attitude source is not corrected by velocity updates: the update does not observe heading. With
+fixes every 3 s the error is 16.633, 2.031 and 2.820 m (20.939, 7.163 and 6.477 m without PDR) against fixes alone at 5.745 m.
+
+Other limits:
+
+* The calibration needs minutes of walk with fixes of 4 m; a boresight estimate of about 12 degrees after a minute is what those
+fixes can give. While the boresight is unknown (the first 10 to 20 s) PDR does not act.
+* Step length depends on the person and the pace; without calibration the distance is 13 % short. Only `c0` is estimated.
+* The position error is bounded by the step length error, not by zero: a systematic error of 5 % is 5 % of the distance.
+* The gait is detected from the force norm with the phone in the hand. A phone in a pocket, running (cadence above 2.8 Hz),
+walking backwards or sideways and stairs are not modelled: the cadence range, the step length model and the direction
+assumption (device heading plus boresight) do not hold, and the vertical motion of stairs is not part of the model.
+* The heading is not corrected by PDR; a heading drift of the attitude source remains and is the main error source.
+* Defaults for the detector thresholds, noises and gates are unvalidated; the peak amplitude threshold assumes peaks of 2 to
+6 m/s².
+
+== References
+
+* P. D. Groves, _Principles of GNSS, Inertial, and Multisensor Integrated Navigation Systems_, 2nd ed.: section 6.4
+(pedestrian dead reckoning, step length eq. 6.43), section 16.2.4 (step detection and step length), section 15.4.2
+(velocity and height constraints) and section 16.1.10 (context-adaptive moding).
+* xref:stationarity-zero-updates.adoc[Stationarity detection and zero updates], xref:pose-error-state-filter.adoc[Pose
+error-state Kalman filter], xref:pose-estimators.adoc[Pose estimators] and xref:simulation-tests.adoc[Simulation tests].

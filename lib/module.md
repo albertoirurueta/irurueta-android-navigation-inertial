@@ -194,14 +194,29 @@ detector reports the device at rest, which bounds the drift only during those re
 filter that tracks how uncertain the strapdown solution is: attitude, velocity, position and the
 accelerometer and gyroscope biases. It propagates the error covariance over every IMU interval
 with the system noise of Groves eq. 14.82 and applies zero-velocity and zero position-displacement
-updates, returning the estimated errors for the caller to feed back into the
-nominal state. Its noise and initial uncertainty values are held by `PoseFilterSettings`, a plain
+updates and a walking-frame horizontal velocity update (`updateHorizontalVelocity`, with the normalised
+innovation statistic `horizontalVelocityInnovationStatistic` for gating) that corrects only the velocity and
+position along and across the walking direction, returning the estimated errors for the caller to feed back
+into the nominal state. Its noise and initial uncertainty values are held by `PoseFilterSettings`, a plain
 data holder with defaults for a consumer-grade phone IMU. The filter is experimental and has not
 been validated on a device. Optionally it carries augmented states (clones of the position at two marked
 instants and a path length state), which give the covariance of the distance and of the path length between
 marked points without altering the 15 states (`FilterAugmentation`, internal).
 
 See the "Pose mechanisation" page (`pose-mechanisation.adoc`) and "Pose error-state Kalman filter" page (`pose-error-state-filter.adoc`) of the documentation site.
+
+# Package com.irurueta.android.navigation.inertial.processors.pose.pdr
+
+Pedestrian dead reckoning helpers that describe the walk of a person from the accelerometer, with no
+sensor access. `StepDetector` band-pass filters the norm of the specific force and reports one step per
+accepted peak, with its duration, the variance of the force over the step and the peak height.
+`StepLengthModel` (configured by `StepLengthSettings`) gives the length of a step from its duration,
+the force variance and the slope of the path, and `PedestrianCalibrator` estimates its constant term and the
+boresight angle (`BoresightSettings`, from the device heading to the walking direction) from position
+fixes. `ActivityClassifier` tells walking from rest and from handheld motion.
+`PedestrianSettings` groups the settings of all of them and the noise, gate and minimum speed of the
+update. The walking direction and the step lengths they produce are the inputs of the walking-frame
+horizontal velocity pseudo-measurement per step (`PoseErrorStateKalmanFilter.updateHorizontalVelocity`).
 
 # Package com.irurueta.android.navigation.inertial.processors.pose.zupt
 

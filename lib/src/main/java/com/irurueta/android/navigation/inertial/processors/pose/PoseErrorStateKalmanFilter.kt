@@ -421,6 +421,9 @@ class PoseErrorStateKalmanFilter(
     /**
      * Inverse of the innovation covariance `S`, 3×3 row-major.
      */
+    /** Column of `H` for the heading in a horizontal velocity update, north and east. */
+    private val headingSensitivity = DoubleArray(HORIZONTAL_SIZE)
+
     private val innovationCovarianceInverse = DoubleArray(MEASUREMENT_SIZE * MEASUREMENT_SIZE)
 
     /**
@@ -1156,6 +1159,224 @@ class PoseErrorStateKalmanFilter(
     }
 
     /**
+     * Horizontal velocity update: a measurement of the horizontal velocity, given in a frame
+     * rotated about the down axis (the walking frame of a pedestrian dead reckoning: along the
+     * direction of walking and across it), already compared with the nominal state.
+     *
+     * Let `u = (alongNorth, alongEast) / ‖·‖` be the unit vector of the along axis in the local NED
+     * frame and `c = (−u_E, u_N)` the across axis (90° to the right of `u`, seen from above). The
+     * innovations of both axes `δz_a = v_a − v̂·u` and `δz_c = v_c − v̂·c` (measurement minus
+     * estimate) are rotated to north and east,
+     *
+     * ```
+     * δz = δz_a u + δz_c c                                  (2×1, north and east)
+     * R  = σ_a² u uᵀ + σ_c² c cᵀ                            (2×2)
+     * ```
+     *
+     * With error = estimate − truth (`δv = v̂ − v`), `δz = −δv_{N,E} + noise`, hence
+     * `H = (0 0 0 −I₂ 0 0 0 0 0 0 0 0 0)` on the north and east velocity states (same sign as
+     * [updatePosition]).
+     *
+     * **Dependence on the heading.** When the direction `u` of the measurement comes from the
+     * heading of the nominal state, a heading error `δψ_d` turns the measured velocity by the same
+     * angle: `δz = −δv_{N,E} + v c δψ_d + noise`, with `v` the [headingSpeed], the speed that is
+     * measured along `u`. Then `H` has `h = v c` on [HEADING_INDEX]. Leaving it out would state that
+     * the velocity is known whatever the heading is, which destroys the correlation between both
+     * that a position fix needs to correct the heading: with fixes every 3 s the heading of a
+     * simulated walk of 5 minutes turned by more than 100 degrees.
+     *
+     * The update is the one of [updatePosition] with a restricted gain:
+     *
+     * ```
+     * S = H P Hᵀ + R                          (2×2, inverted in closed form)
+     * K = P Hᵀ S⁻¹                            (15×2)
+     * K[i] = 0 for i ∉ {δv, δp}               (consider states: attitude and heading, biases)
+     * x̂ = K δz                                (returned)
+     * P ← (I − K H) P (I − K H)ᵀ + K R Kᵀ     (Joseph form, valid for the restricted K)
+     * ```
+     *
+     * Only the velocity and the position are corrected. A pedestrian velocity is a model (steps
+     * times a stride length), not a measurement of the inertial velocity: reading its error
+     * through the correlations as tilt, biases or heading error would make the filter follow the
+     * model errors. Their covariance still shrinks consistently through the Joseph form. The
+     * augmented states ([augmentation]) use the gain actually applied and the range offsets
+     * ([rangeOffsets]) keep their own optimal gain, as in [updateVerticalPosition].
+     * One of the variances may be much larger than the other to observe a single axis (for
+     * example across-track `σ_c²` large when only the step length is trusted).
+     *
+     * Nothing is allocated. Nothing is modified when an argument is rejected.
+     *
+     * @param alongNorth north component of the along axis in the NED frame: finite.
+     * @param alongEast east component of the along axis in the NED frame: finite. Both cannot be
+     * zero; the vector is normalised.
+     * @param alongInnovation innovation of the along axis, in m/s: finite.
+     * @param acrossInnovation innovation of the across axis, in m/s: finite.
+     * @param alongVariance variance of the along measurement, in (m/s)²: finite and positive.
+     * @param acrossVariance variance of the across measurement, in (m/s)²: finite and positive.
+     * @param headingSpeed speed `v` measured along the along axis, in m/s, when the direction of
+     * that axis comes from the heading of the nominal state; 0 (the default) when the direction is
+     * known independently of it. Finite.
+     * @return the 15 estimated errors `[δψ, δv, δp, b_a, b_g]` (error = estimate − truth) to feed
+     * back, as in [updatePosition]. The array is owned by the filter and overwritten by the next
+     * update or [reset].
+     * @throws IllegalArgumentException if an argument is not finite, the along axis is zero or a
+     * variance is not positive.
+     * @throws IllegalStateException if the innovation covariance is not positive definite.
+     * Nothing is modified.
+     */
+    fun updateHorizontalVelocity(
+        alongNorth: Double,
+        alongEast: Double,
+        alongInnovation: Double,
+        acrossInnovation: Double,
+        alongVariance: Double,
+        acrossVariance: Double,
+        headingSpeed: Double = 0.0
+    ): DoubleArray {
+        requireHorizontalVelocity(
+            alongNorth, alongEast, alongInnovation, acrossInnovation, alongVariance, acrossVariance,
+            headingSpeed
+        )
+        check(
+            prepareHorizontalVelocity(
+                alongNorth, alongEast, alongInnovation, acrossInnovation, alongVariance,
+                acrossVariance, headingSpeed
+            )
+        ) { "innovation covariance is not positive definite" }
+
+        val size = HORIZONTAL_SIZE
+        val offset = VELOCITY_INDEX
+        val inverse = innovationCovarianceInverse
+
+        // With the change of variables δv' = δv − h δψ_d the measurement is δz = −δv' + noise, as in
+        // the other updates of a block. The gain is the one of the original states; that of the
+        // heading is zero, so it is the same in both.
+        shearVelocityByHeading(-headingSensitivity[0], -headingSensitivity[1])
+
+        // K = P Hᵀ S⁻¹, restricted to the velocity and the position states
+        for (i in 0 until STATE_SIZE) {
+            val corrected = i >= VELOCITY_INDEX && i < ACCELEROMETER_BIAS_INDEX
+            for (m in 0 until size) {
+                var sum = 0.0
+                if (corrected) {
+                    for (k in 0 until size) {
+                        var pht = p[i * STATE_SIZE + offset + k]
+                        if (i < offset + size) {
+                            // row of the original velocity state
+                            pht += headingSensitivity[i - offset] *
+                                    p[HEADING_INDEX * STATE_SIZE + offset + k]
+                        }
+                        sum += pht * inverse[k * MEASUREMENT_SIZE + m]
+                    }
+                }
+                gain[i * MEASUREMENT_SIZE + m] = -sum
+            }
+        }
+
+        // x̂ = K δz and K R
+        for (i in 0 until STATE_SIZE) {
+            var sum = 0.0
+            for (m in 0 until size) {
+                sum += gain[i * MEASUREMENT_SIZE + m] * innovation[m]
+                var product = 0.0
+                for (k in 0 until size) {
+                    product += gain[i * MEASUREMENT_SIZE + k] * noise[k * MEASUREMENT_SIZE + m]
+                }
+                gainNoise[i * MEASUREMENT_SIZE + m] = product
+            }
+            corrections[i] = sum
+        }
+
+        // the augmented states and offsets use P and the gain actually applied, before P changes
+        augmentation?.update(
+            offset,
+            size,
+            covariance,
+            gain,
+            inverse,
+            noise,
+            innovation,
+            augmentedCorrections
+        )
+        rangeOffsets?.updateBlock(offset, size, covariance, inverse, innovation)
+
+        // scratch = (I − K H) P, with −K H = K on the columns of the block
+        for (i in 0 until STATE_SIZE) {
+            for (j in 0 until STATE_SIZE) {
+                var sum = p[i * STATE_SIZE + j]
+                for (m in 0 until size) {
+                    sum += gain[i * MEASUREMENT_SIZE + m] * p[(offset + m) * STATE_SIZE + j]
+                }
+                scratch[i * STATE_SIZE + j] = sum
+            }
+        }
+        // P = scratch (I − K H)ᵀ + (K R) Kᵀ
+        for (i in 0 until STATE_SIZE) {
+            for (j in 0 until STATE_SIZE) {
+                var sum = scratch[i * STATE_SIZE + j]
+                for (m in 0 until size) {
+                    val gainJm = gain[j * MEASUREMENT_SIZE + m]
+                    sum += scratch[i * STATE_SIZE + offset + m] * gainJm +
+                            gainNoise[i * MEASUREMENT_SIZE + m] * gainJm
+                }
+                p[i * STATE_SIZE + j] = sum
+            }
+        }
+
+        shearVelocityByHeading(headingSensitivity[0], headingSensitivity[1])
+        symmetrise()
+        return corrections
+    }
+
+    /**
+     * Computes the normalised innovation squared `d² = δzᵀ S⁻¹ δz` of a horizontal velocity
+     * measurement, with the `S = H P Hᵀ + R` of the update, the statistic that
+     * [updateHorizontalVelocity] would use. Under the filter model it follows a chi-squared
+     * distribution with two degrees of freedom, so it is the quantity to compare with a gate.
+     *
+     * Nothing of the filter is modified (only scratch buffers that every update rebuilds are
+     * overwritten). Nothing is allocated.
+     *
+     * @param alongNorth north component of the along axis in the NED frame: finite.
+     * @param alongEast east component of the along axis in the NED frame: finite, not both zero.
+     * @param alongInnovation innovation of the along axis, in m/s: finite.
+     * @param acrossInnovation innovation of the across axis, in m/s: finite.
+     * @param alongVariance variance of the along measurement, in (m/s)²: finite and positive.
+     * @param acrossVariance variance of the across measurement, in (m/s)²: finite and positive.
+     * @param headingSpeed speed measured along the along axis when its direction comes from the
+     * heading of the nominal state, as in [updateHorizontalVelocity], in m/s: finite.
+     * @return the statistic, unitless, or [Double.NaN] when `S` is not positive definite.
+     * @throws IllegalArgumentException if an argument is not finite, the along axis is zero or a
+     * variance is not positive.
+     */
+    fun horizontalVelocityInnovationStatistic(
+        alongNorth: Double,
+        alongEast: Double,
+        alongInnovation: Double,
+        acrossInnovation: Double,
+        alongVariance: Double,
+        acrossVariance: Double,
+        headingSpeed: Double = 0.0
+    ): Double {
+        requireHorizontalVelocity(
+            alongNorth, alongEast, alongInnovation, acrossInnovation, alongVariance, acrossVariance,
+            headingSpeed
+        )
+        if (!prepareHorizontalVelocity(
+                alongNorth, alongEast, alongInnovation, acrossInnovation, alongVariance,
+                acrossVariance, headingSpeed
+            )
+        ) {
+            return Double.NaN
+        }
+        val inverse = innovationCovarianceInverse
+        val z0 = innovation[0]
+        val z1 = innovation[1]
+        return z0 * (inverse[0] * z0 + inverse[1] * z1) +
+                z1 * (inverse[MEASUREMENT_SIZE] * z0 + inverse[MEASUREMENT_SIZE + 1] * z1)
+    }
+
+    /**
      * Re-initialises the down velocity and the down position errors: the caller has just replaced
      * both in the nominal state by values obtained independently of the filter (for example the
      * inertial integration since a known state, or a known height). It is the vertical counterpart
@@ -1826,6 +2047,118 @@ class PoseErrorStateKalmanFilter(
     private fun requireScalar(innovation: Double, variance: Double) {
         require(innovation.isFinite()) { "innovation must be finite" }
         require(variance.isFinite() && variance > 0.0) { "variance must be finite and positive" }
+    }
+
+    /**
+     * Checks the arguments of a horizontal velocity update.
+     *
+     * @throws IllegalArgumentException if an argument is rejected.
+     */
+    private fun requireHorizontalVelocity(
+        alongNorth: Double,
+        alongEast: Double,
+        alongInnovation: Double,
+        acrossInnovation: Double,
+        alongVariance: Double,
+        acrossVariance: Double,
+        headingSpeed: Double
+    ) {
+        require(alongNorth.isFinite() && alongEast.isFinite()) { "along axis must be finite" }
+        require(alongNorth != 0.0 || alongEast != 0.0) { "along axis must not be zero" }
+        require(alongInnovation.isFinite() && acrossInnovation.isFinite()) {
+            "innovation must be finite"
+        }
+        require(alongVariance.isFinite() && alongVariance > 0.0) {
+            "alongVariance must be finite and positive"
+        }
+        require(acrossVariance.isFinite() && acrossVariance > 0.0) {
+            "acrossVariance must be finite and positive"
+        }
+        require(headingSpeed.isFinite()) { "headingSpeed must be finite" }
+    }
+
+    /**
+     * Rotates the walking-frame measurement of a horizontal velocity update to north and east:
+     * stores the innovation in [innovation] and `R` in [noise] (2×2, stride [MEASUREMENT_SIZE]),
+     * the column `h = v c` of `H` for the heading in [headingSensitivity] and the inverse of
+     * `S = H P Hᵀ + R` in [innovationCovarianceInverse].
+     *
+     * @return `true` when `S` is positive definite, `false` otherwise (the inverse is then not
+     * meaningful). Nothing is allocated.
+     */
+    private fun prepareHorizontalVelocity(
+        alongNorth: Double,
+        alongEast: Double,
+        alongInnovation: Double,
+        acrossInnovation: Double,
+        alongVariance: Double,
+        acrossVariance: Double,
+        headingSpeed: Double
+    ): Boolean {
+        val norm = sqrt(alongNorth * alongNorth + alongEast * alongEast)
+        val un = alongNorth / norm
+        val ue = alongEast / norm
+        // across axis c = (−ue, un)
+        innovation[0] = alongInnovation * un - acrossInnovation * ue
+        innovation[1] = alongInnovation * ue + acrossInnovation * un
+        val rnn = alongVariance * un * un + acrossVariance * ue * ue
+        val ree = alongVariance * ue * ue + acrossVariance * un * un
+        val rne = (alongVariance - acrossVariance) * un * ue
+        noise[0] = rnn
+        noise[1] = rne
+        noise[MEASUREMENT_SIZE] = rne
+        noise[MEASUREMENT_SIZE + 1] = ree
+
+        val offset = VELOCITY_INDEX
+        val h0 = -headingSpeed * ue
+        val h1 = headingSpeed * un
+        headingSensitivity[0] = h0
+        headingSensitivity[1] = h1
+        val vn = offset * STATE_SIZE
+        val ve = (offset + 1) * STATE_SIZE
+        val variance = p[HEADING_INDEX * STATE_SIZE + HEADING_INDEX]
+        val c0 = p[vn + HEADING_INDEX]
+        val c1 = p[ve + HEADING_INDEX]
+        val s00 = p[vn + offset] - 2.0 * h0 * c0 + h0 * h0 * variance + rnn
+        val s01 = p[vn + offset + 1] - h1 * c0 - h0 * c1 + h0 * h1 * variance + rne
+        val s10 = s01
+        val s11 = p[ve + offset + 1] - 2.0 * h1 * c1 + h1 * h1 * variance + ree
+        val determinant = s00 * s11 - s01 * s10
+        if (!(determinant.isFinite() && determinant > 0.0 && s00 > 0.0)) {
+            return false
+        }
+        val inverse = innovationCovarianceInverse
+        inverse[0] = s11 / determinant
+        inverse[1] = -s01 / determinant
+        inverse[MEASUREMENT_SIZE] = -s10 / determinant
+        inverse[MEASUREMENT_SIZE + 1] = s00 / determinant
+        return true
+    }
+
+    /**
+     * Replaces the horizontal velocity errors by `δv + (north, east) δψ_d` in the covariance and in
+     * the cross covariances of the augmented states and the range offsets (a congruence, undone by
+     * the opposite arguments). Nothing is allocated.
+     *
+     * @param north multiple of the heading error added to the north velocity error, in m/s.
+     * @param east multiple of the heading error added to the east velocity error, in m/s.
+     */
+    private fun shearVelocityByHeading(north: Double, east: Double) {
+        if (north == 0.0 && east == 0.0) {
+            return
+        }
+        for (m in 0 until HORIZONTAL_SIZE) {
+            val factor = if (m == 0) north else east
+            val target = VELOCITY_INDEX + m
+            for (j in 0 until STATE_SIZE) {
+                p[target * STATE_SIZE + j] += factor * p[HEADING_INDEX * STATE_SIZE + j]
+            }
+            for (j in 0 until STATE_SIZE) {
+                p[j * STATE_SIZE + target] += factor * p[j * STATE_SIZE + HEADING_INDEX]
+            }
+            augmentation?.addScaledCrossRow(target, HEADING_INDEX, factor)
+            rangeOffsets?.addScaledCrossRow(target, HEADING_INDEX, factor)
+        }
     }
 
     /**
