@@ -36,7 +36,7 @@ import org.robolectric.annotation.GraphicsMode
 /**
  * Behaviour, screenshot and accessibility tests of [MainActivity], the launcher screen.
  *
- * The screen has a single visual state, `default` (the four buttons), captured in LTR/RTL and
+ * The screen has a single visual state, `default` (the five buttons), captured in LTR/RTL and
  * light/dark as `.ui-screenshots/screen/MainActivity/default--<direction>--<theme>.png`.
  *
  * Accessibility level is `report` (see `.ui-quality.yml`): findings are printed as `A11Y|...`
@@ -47,7 +47,7 @@ import org.robolectric.annotation.GraphicsMode
 class MainActivityTest {
 
     @Test
-    fun launch_showsOnlyTheFourScreenButtons_inOrder() {
+    fun launch_showsOnlyTheFiveScreenButtons_inOrder() {
         val activity = launch()
 
         val buttons = buttons(activity)
@@ -89,6 +89,11 @@ class MainActivityTest {
             R.id.calibration_experiment_button,
             CalibrationExperimentActivity::class.java
         )
+    }
+
+    @Test
+    fun fusedLocationButton_startsFusedLocationActivity() {
+        assertStarts(R.id.fused_location_button, FusedLocationActivity::class.java)
     }
 
     @Test
@@ -215,7 +220,8 @@ class MainActivityTest {
             Screen(R.id.attitude_button, "3DoF Attitude"),
             Screen(R.id.local_pose_estimator_button, "Local Pose Estimator"),
             Screen(R.id.sensor_recorder_button, "Sensor Recorder"),
-            Screen(R.id.calibration_experiment_button, "Calibration Experiment")
+            Screen(R.id.calibration_experiment_button, "Calibration Experiment"),
+            Screen(R.id.fused_location_button, "Fused Location")
         )
     }
 }

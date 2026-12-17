@@ -118,6 +118,15 @@ class RecordingWriter(private val writer: Writer, deviceModel: String, rateHz: I
      *
      * @param samples simulated samples.
      */
+    /**
+     * Writes a checkpoint tap as `CHECKPOINT,timestampNs,id`.
+     *
+     * @param checkpoint checkpoint to write.
+     */
+    fun write(checkpoint: RecordedCheckpoint) {
+        writer.write("${RecordingReader.CHECKPOINT_ID},${checkpoint.timestampNs},${checkpoint.id}\n")
+    }
+
     fun writeSamples(samples: List<SimulatedSample>) {
         for (s in samples) {
             write(RecordedEvent(RecordedSensorType.ACCELEROMETER, s.timestampNs, s.accelerometer))

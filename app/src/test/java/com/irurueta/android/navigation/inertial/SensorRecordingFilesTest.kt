@@ -44,6 +44,40 @@ class SensorRecordingFilesTest {
     }
 
     @Test
+    fun resolve_withSuffix_addsItBeforeTheExtensionOnce() {
+        val suffix = SensorRecordingFiles.FUSED_SUFFIX
+
+        assertEquals(
+            File(folder.root, "run1_fused.csv"),
+            SensorRecordingFiles.resolve(folder.root, "run1", "fallback", suffix)
+        )
+        assertEquals(
+            File(folder.root, "run2_fused.csv"),
+            SensorRecordingFiles.resolve(folder.root, "run2_fused.csv", "fallback", suffix)
+        )
+        assertEquals(
+            File(folder.root, "fallback_fused.csv"),
+            SensorRecordingFiles.resolve(folder.root, " ", "fallback", suffix)
+        )
+    }
+
+    @Test
+    fun resolve_withInvalidSuffix_throwsIllegalArgumentException() {
+        assertThrows(IllegalArgumentException::class.java) {
+            SensorRecordingFiles.resolve(folder.root, "run1", "fallback", "/x")
+        }
+    }
+
+    @Test
+    fun resolve_withSuffix_whenFileExists_throwsIOException() {
+        folder.newFile("run1_fused.csv")
+
+        assertThrows(IOException::class.java) {
+            SensorRecordingFiles.resolve(folder.root, "run1", "fallback", "_fused")
+        }
+    }
+
+    @Test
     fun resolve_whenBlank_usesFallback() {
         assertEquals(
             File(folder.root, "fallback.csv"),

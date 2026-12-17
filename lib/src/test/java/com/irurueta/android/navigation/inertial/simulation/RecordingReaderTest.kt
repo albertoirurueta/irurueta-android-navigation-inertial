@@ -289,6 +289,88 @@ class RecordingReaderTest {
     }
 
     @Test
+    fun checkpoints_roundTripThroughTheirOwnWriteMethod() {
+        val out = StringWriter()
+        val writer = RecordingWriter(out, "dev", 100)
+        writer.write(RecordedCheckpoint(10L, "c 1"))
+        writer.write(RecordedCheckpoint(10L, "c2"))
+        writer.write(RecordedCheckpoint(30L, "c3"))
+        writer.close()
+
+        assertEquals(
+            "format=1,device=dev,rateHz=100\nCHECKPOINT,10,c 1\nCHECKPOINT,10,c2\nCHECKPOINT,30,c3\n",
+            out.toString()
+        )
+        val recording = read(out.toString())
+        assertEquals(1, recording.formatVersion)
+        assertEquals(3, recording.checkpoints.size)
+        assertEquals(10L, recording.checkpoints[0].timestampNs)
+        assertEquals("c 1", recording.checkpoints[0].id)
+        assertEquals("c3", recording.checkpoints[2].id)
+    }
+
+    @Test
+    fun appRecorderGoldenRecording_isByteIdenticalToTheFixtureWriterAndParsesBack() {
+        // The same text is asserted against the app SensorRecordingWriter in its own test (app).
+        val out = StringWriter()
+        RecordingWriter(out, "Pixel,8", 100).use {
+            it.write(RecordedEvent(RecordedSensorType.ACCELEROMETER, 5L, doubleArrayOf(0.5, -1.0, 9.81)))
+            it.write(RecordedAccessPoint("ap 1", doubleArrayOf(1.0, 2.0, 2.5), 0.05))
+            it.write(RecordedRange("ap 1", 10L, 12L, 4.5, 0.2))
+            it.write(RecordedPositionFix(20L, 21L, 3, doubleArrayOf(1.0, 2.0, 3.0), COVARIANCE))
+            it.write(RecordedCheckpoint(30L, "c1"))
+            it.write(RecordedCheckpoint(30L, "c2"))
+        }
+
+        assertEquals(APP_GOLDEN, out.toString())
+        val recording = read(APP_GOLDEN)
+        assertEquals("Pixel 8", recording.deviceModel)
+        assertEquals(1, recording.events.size)
+        assertEquals(1, recording.accessPoints.size)
+        assertEquals(1, recording.ranges.size)
+        assertEquals(1, recording.fixes.size)
+        assertEquals(listOf("c1", "c2"), recording.checkpoints.map { it.id })
+        assertEquals("ACCESS_POINT", RecordingReader.ACCESS_POINT_ID)
+        assertEquals("RANGE", RecordingReader.RANGE_ID)
+        assertEquals("POSITION_FIX", RecordingReader.POSITION_FIX_ID)
+        assertEquals("CHECKPOINT", RecordingReader.CHECKPOINT_ID)
+        assertEquals(1, RecordingReader.SUPPORTED_FORMAT)
+    }
+
+    @Test
+    fun checkpoints_decreasingTimestamp_isRejected() {
+        val e = assertThrows(IllegalArgumentException::class.java) {
+            read(HEADER + "CHECKPOINT,20,a\nCHECKPOINT,10,b\n")
+        }
+        assertTrue(e.message!!.contains("line 3"))
+    }
+
+    @Test
+    fun checkpoints_malformedLines_areRejected() {
+        assertThrows(IllegalArgumentException::class.java) { read(HEADER + "CHECKPOINT,1\n") }
+        assertThrows(IllegalArgumentException::class.java) { read(HEADER + "CHECKPOINT,x,a\n") }
+        assertThrows(IllegalArgumentException::class.java) { read(HEADER + "CHECKPOINT,1,\n") }
+        assertThrows(IllegalArgumentException::class.java) { RecordedCheckpoint(1L, "") }
+        assertThrows(IllegalArgumentException::class.java) { RecordedCheckpoint(1L, "a,b") }
+    }
+
+    @Test
+    fun checkpoints_areIndependentOfSensorEventsAndOtherRadioLines() {
+        val recording = read(
+            HEADER + "ACCELEROMETER,5,0,0,9\nCHECKPOINT,3,a\nRANGE,1,1,ap,2.0,0.1\n"
+        )
+
+        assertEquals(1, recording.events.size)
+        assertEquals(1, recording.ranges.size)
+        assertEquals(1, recording.checkpoints.size)
+    }
+
+    @Test
+    fun recordingWithoutCheckpoints_hasNone() {
+        assertTrue(read(HEADER).checkpoints.isEmpty())
+    }
+
+    @Test
     fun positionFix_covarianceIsReadFromTheUpperTriangle() {
         val recording = read(HEADER + "POSITION_FIX,1,1,0,0,0,0,1,2,3,4,5,6\n")
 
@@ -525,6 +607,15 @@ class RecordingReaderTest {
 
         /** Time base of the simulated radio measurements, that of the IMU samples. */
         const val START = SensorStreamSimulator.START_TIMESTAMP_NS
+
+        /** Text written by the app `SensorRecordingWriter` for the same events (golden string). */
+        const val APP_GOLDEN = "format=1,device=Pixel 8,rateHz=100\n" +
+                "ACCELEROMETER,5,0.5,-1.0,9.81\n" +
+                "ACCESS_POINT,ap 1,1.0,2.0,2.5,0.05\n" +
+                "RANGE,10,12,ap 1,4.5,0.2\n" +
+                "POSITION_FIX,20,21,3,1.0,2.0,3.0,0.04,0.01,-0.002,0.09,0.003,0.25\n" +
+                "CHECKPOINT,30,c1\n" +
+                "CHECKPOINT,30,c2\n"
 
         /** A symmetric row-major 3x3 covariance, in m². */
         val COVARIANCE = doubleArrayOf(

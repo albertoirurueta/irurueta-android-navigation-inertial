@@ -2,7 +2,7 @@
 
 NOTE: This documentation was generated with the assistance of AI. Please report any inaccuracies.
 
-The sample app has no navigation graph: `MainActivity` starts each of its four screens with an explicit `Intent`
+The sample app has no navigation graph: `MainActivity` starts each of its five screens with an explicit `Intent`
 without extras, and the back action returns to `MainActivity`. The options of each screen (attitude source, renderer,
 stored calibration) are chosen on the screen itself.
 
@@ -13,6 +13,7 @@ flowchart LR
     M --> POSE["Local Pose Estimator: LocalPoseEstimatorActivity"]
     M --> REC["Sensor Recorder: SensorRecorderActivity"]
     M --> CAL["Calibration Experiment: CalibrationExperimentActivity"]
+    M --> FUS["Fused Location: FusedLocationActivity"]
     CAL -. "stored CalibrationResult" .-> ATT
     CAL -. "stored CalibrationResult" .-> POSE
 ....
@@ -26,6 +27,7 @@ calibration* switch.
 . xref:ui/screens/LocalPoseEstimatorActivity.adoc[Pose estimator] (*Local Pose Estimator* button)
 . xref:ui/screens/SensorRecorderScreen.adoc[Sensor recorder] (*Sensor Recorder* button)
 . xref:ui/screens/CalibrationExperimentScreen.adoc[Calibration experiment] (*Calibration Experiment* button)
+. xref:ui/screens/FusedLocationScreen.adoc[Fused location] (*Fused Location* button)
 
 The UI tests capture screens, not flows, so this page has no step-by-step screenshots; see each screen page for its
 captures.

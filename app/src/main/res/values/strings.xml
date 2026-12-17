@@ -70,6 +70,7 @@
     <string name="sensor_recorder_button">Sensor Recorder</string>
     <string name="local_pose_estimator_button">Local Pose Estimator</string>
     <string name="calibration_experiment_button">Calibration Experiment</string>
+    <string name="fused_location_button">Fused Location</string>
     <string name="calibration_experiment_title">Calibration experiment</string>
     <string name="calibrate_region_title">Calibrate</string>
     <string name="calibrate_region_description">Calibration section</string>

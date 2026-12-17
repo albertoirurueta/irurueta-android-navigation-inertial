@@ -31,7 +31,9 @@ import com.irurueta.android.navigation.inertial.app.R
  *   virtual scene;
  * - sensor recorder ([SensorRecorderActivity]): raw sensor samples written to files;
  * - calibration experiment ([CalibrationExperimentActivity]): measures whether a calibration
- *   improves the two results above.
+ *   improves the two results above;
+ * - fused location ([FusedLocationActivity]): position on a floor plan from the inertial sensors and
+ *   Wi-Fi RTT ranges.
  *
  * Every screen is started without intent extras: each one offers its own options (attitude source,
  * renderer, stored calibration) on screen. The launcher itself estimates nothing.
@@ -55,6 +57,7 @@ class MainActivity : AppCompatActivity() {
         bind(R.id.local_pose_estimator_button, LocalPoseEstimatorActivity::class.java)
         bind(R.id.sensor_recorder_button, SensorRecorderActivity::class.java)
         bind(R.id.calibration_experiment_button, CalibrationExperimentActivity::class.java)
+        bind(R.id.fused_location_button, FusedLocationActivity::class.java)
     }
 
     /**

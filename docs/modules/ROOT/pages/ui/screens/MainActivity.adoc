@@ -33,6 +33,10 @@ fixed in the world.
 |*Calibration Experiment*
 |xref:ui/screens/CalibrationExperimentScreen.adoc[`CalibrationExperimentActivity`]: measures whether a calibration
 improves the two results above.
+
+|*Fused Location*
+|xref:ui/screens/FusedLocationScreen.adoc[`FusedLocationActivity`]: Wi-Fi RTT ranging fused with the inertial sensors on
+a floor plan, with recording and checkpoint scoring.
 |===
 
 Every screen is started with an explicit `Intent` without extras: each one offers its own options (attitude source,
@@ -46,11 +50,11 @@ renderer, stored calibration) on screen.
 |===
 | | Light | Dark
 | Left-to-right
-| image::ui/screen/MainActivity/default--ltr--light.png[Launcher screen with its four buttons, left-to-right, light theme]
-| image::ui/screen/MainActivity/default--ltr--dark.png[Launcher screen with its four buttons, left-to-right, dark theme]
+| image::ui/screen/MainActivity/default--ltr--light.png[Launcher screen with its five buttons, left-to-right, light theme]
+| image::ui/screen/MainActivity/default--ltr--dark.png[Launcher screen with its five buttons, left-to-right, dark theme]
 | Right-to-left
-| image::ui/screen/MainActivity/default--rtl--light.png[Launcher screen with its four buttons, right-to-left, light theme]
-| image::ui/screen/MainActivity/default--rtl--dark.png[Launcher screen with its four buttons, right-to-left, dark theme]
+| image::ui/screen/MainActivity/default--rtl--light.png[Launcher screen with its five buttons, right-to-left, light theme]
+| image::ui/screen/MainActivity/default--rtl--dark.png[Launcher screen with its five buttons, right-to-left, dark theme]
 |===
 
 == Accessibility

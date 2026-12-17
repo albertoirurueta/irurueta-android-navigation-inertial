@@ -1,0 +1,13 @@
+# Sample floor plan: a 20 m x 10 m room, map frame in meters, y axis up.
+yDown=false
+floorHeight=0.0
+# AP,id,x,y,z[,sigma]
+AP,ap1,0.0,0.0,2.5,0.1
+AP,ap2,20.0,0.0,2.5,0.1
+AP,ap3,20.0,10.0,2.5,0.1
+AP,ap4,0.0,10.0,2.5,0.1
+# CHECKPOINT,id,x,y
+CHECKPOINT,c1,2.0,2.0
+CHECKPOINT,c2,18.0,2.0
+CHECKPOINT,c3,18.0,8.0
+CHECKPOINT,c4,2.0,8.0

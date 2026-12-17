@@ -237,4 +237,4 @@ estimators without a screen are not affected.
 |#16
 |===
 
-See xref:sample-app.adoc[Sample app] for the four screens that remain.
+See xref:sample-app.adoc[Sample app] for the five screens that remain.

@@ -2,9 +2,10 @@
 
 NOTE: This documentation was generated with the assistance of AI. Please report any inaccuracies.
 
-The library module has no user interface of its own. The repository's sample app (`app/`) has four screens behind a
+The library module has no user interface of its own. The repository's sample app (`app/`) has five screens behind a
 launcher: two built with Android Views and OpenGL (the 3DoF attitude as a rotating cube and the 6DoF pose as a scene
-fixed in the world) and two built with Jetpack Compose (the sensor recorder and the calibration experiment). See
+fixed in the world) and three built with Jetpack Compose (the sensor recorder, the calibration experiment and the fused
+location). See
 xref:sample-app.adoc[Sample app] for how the screens work.
 
 == Screens
@@ -41,6 +42,11 @@ xref:ui/screens/LocalPoseEstimatorActivity.adoc[Pose estimator screen].
 |Runs a calibrator, saves and restores its result and compares Android calibrated sensors, Android bias and the library
 calibration on the same motion. See xref:ui/screens/CalibrationExperimentScreen.adoc[Calibration experiment screen].
 |`MainActivity` "Calibration Experiment" button
+
+|`FusedLocationActivity` (`FusedLocationScreen`, Compose)
+|Wi-Fi RTT ranging fused with the inertial sensors on a floor plan: Wi-Fi only and fused positions with ellipses, heading,
+fusion health, recording and checkpoint scoring. See xref:ui/screens/FusedLocationScreen.adoc[Fused location screen].
+|`MainActivity` "Fused Location" button
 |===
 
 == Components
@@ -66,6 +72,15 @@ OpenGL surface; see xref:ui/screens/LocalPoseEstimatorActivity.adoc[Pose estimat
 |Name and attitude drift and position error of one experiment variant. See
 xref:ui/components/VariantMetricsRow.adoc[Variant metrics row].
 |`CalibrationExperimentScreen`
+
+|`FloorPlanCanvas` (Compose Canvas)
+|Floor plan with access points, positions, 95 % ellipses, heading arrow, trail and checkpoints. It has no page of its
+own: it is shown in xref:ui/screens/FusedLocationScreen.adoc[Fused location screen].
+|`FusedLocationScreen`
+
+|`CheckpointPanel`, `FusionHealthPanel` (Compose)
+|Checkpoint button and errors; readout of the fusion health. See the same screen page.
+|`FusedLocationScreen`
 |===
 
 == Accessibility

@@ -40,6 +40,9 @@ attitude and pose estimators on them in real time.
 * *Pedestrian dead reckoning* -- optional step detection, step length and activity state that bound the drift of a
   handheld walk with a horizontal velocity pseudo-measurement per step. Simulation only. See
   xref:pedestrian-dead-reckoning.adoc[Pedestrian dead reckoning].
+* *Wi-Fi and inertial fused location* -- a sample app screen, a recorder and a replay harness to measure Wi-Fi RTT
+  fused with the inertial sensors on a phone. Nothing is measured on a device yet. See
+  xref:wifi-fusion.adoc[Wi-Fi and inertial fused location].
 * *Helpers and services* -- location, location permissions, sensor availability, gravity at a
   location, ENU/NED conversion and quaternion helpers. See xref:architecture.adoc[Architecture].
 

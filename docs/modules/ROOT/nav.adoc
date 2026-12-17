@@ -19,6 +19,7 @@
 *** xref:pedestrian-dead-reckoning.adoc[Pedestrian dead reckoning]
 *** xref:distance-estimation.adoc[Distance and path length]
 *** xref:external-measurements.adoc[External measurements (map frame, latency)]
+*** xref:wifi-fusion.adoc[Wi-Fi and inertial fused location]
 ** Calibration
 *** xref:calibration.adoc[Calibration]
 *** xref:calibrators.adoc[Calibrators]
@@ -39,6 +40,7 @@
 *** xref:ui/screens/LocalPoseEstimatorActivity.adoc[Pose estimator]
 *** xref:ui/screens/SensorRecorderScreen.adoc[Sensor recorder]
 *** xref:ui/screens/CalibrationExperimentScreen.adoc[Calibration experiment]
+*** xref:ui/screens/FusedLocationScreen.adoc[Fused location]
 ** Components
 *** xref:ui/components/VariantMetricsRow.adoc[Variant metrics row]
 * xref:reference.adoc[Reference]
