@@ -112,6 +112,12 @@ class FusedLocationSession(
     /** Measures the rate of the fused output from the timestamps of the processed poses. */
     private val rateMeter = SampleRateMeter()
 
+    /**
+     * Limits the refreshes of the state caused by poses: each one redraws the whole screen, and at the
+     * sensor rate the main thread would never be idle. Used by the sensor thread while running.
+     */
+    private val refreshLimiter = RateLimiter(RateLimiter.TEXT_INTERVAL_NANOS)
+
     /** Horizontal errors of the checkpoints scored so far, per source. */
     private val checkpointErrors = CheckpointErrors()
 
@@ -246,6 +252,7 @@ class FusedLocationSession(
         created.externalMeasurementListener = { onProcessed(it) }
         created.poseListener = { onPose(it) }
         estimator = created
+        refreshLimiter.reset()
         solver.planarHeight = options.deviceHeightMeters
         if (!created.start()) {
             estimator = null
@@ -455,13 +462,15 @@ class FusedLocationSession(
     }
 
     /**
-     * Counts a processed pose for the output rate and publishes the state.
+     * Counts a processed pose for the output rate and publishes the state, about 10 times per second.
      *
      * @param timestampNs timestamp in nanoseconds of the processed pose.
      */
     private fun onPose(timestampNs: Long) {
         rateMeter.onSample(timestampNs)
-        publish()
+        if (refreshLimiter.tryAcquire(timestampNs)) {
+            publish()
+        }
     }
 
     /**

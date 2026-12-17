@@ -313,6 +313,20 @@ class FusedLocationSessionTest {
     }
 
     @Test
+    fun poses_publishTheStateAtALimitedRate() {
+        val s = session()
+        s.start()
+        var published = 0
+        s.stateListener = { published++ }
+        // one second at 200 Hz, both ends included, refreshed every 100 ms
+        for (i in 0..200) {
+            estimators[0].poseListener!!.invoke(i * 5_000_000L)
+        }
+        assertEquals(11, published)
+        assertEquals(200.0, s.state.outputRateHz, 1.0)
+    }
+
+    @Test
     fun recording_writesAccessPointsRangesAndFixes() {
         val s = session()
         s.options = FusedLocationOptions(source = FusionSource.FIXES, deviceHeightMeters = 0.0)
