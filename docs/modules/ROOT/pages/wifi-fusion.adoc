@@ -239,6 +239,11 @@ Whatever the figures show, they are to be recorded here, including the cases in 
   recorder work, about one ranging result per second. It says nothing about accuracy, and the fused position has not been seen.
 * *Empty results.* Android can report a successful result whose distance and deviation are exactly zero, for access points
   that did not really answer. They are discarded (`AndroidWifiRttBackend.toRawResult`).
+* *First walks at home.* Three walks of 3 to 4 minutes on the same phone are in `lib/src/test/resources/recordings/home`
+  and are replayed by the unit tests. Only three of the six access points ever answered, and the map aligned only near
+  the one in the attic (72 s and 189 s into the two walks that aligned). A plan without position uncertainty made the Wi-Fi
+  only positions jump 2.4 m between fixes while reporting 0.2 m; with 1 m per access point they jumped 1.3 m and reported
+  1.7 m. The checkpoint walk scored one Wi-Fi position (1.86 m) and no fused one. None of this is an accuracy figure.
 * *Scans interrupt ranging.* A Wi-Fi scan stopped the ranges for up to 7.5 s in that trial, against 1.0 s without scans. The
   screen scans every 30 s to find access points, but not while three or more answer; Android scans on its own too.
 * *RTT throttling.* Android limits the number of ranging requests per time window for foreground and, much more strictly,

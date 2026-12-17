@@ -24,6 +24,21 @@ id (map frame, meters; `#` starts a comment). Without it the positions are logge
 
 A file can also be given as the system property or environment variable `WIFI_FUSION_<NAME>`
 (name in capitals, for example `WIFI_FUSION_FEW_APS`), or any recording with
-`WIFI_FUSION_RECORDING`. Every recording is replayed with the ranges and with the fixes (`<name>/ranges` and `<name>/fixes`).
+`WIFI_FUSION_RECORDING`. ## Home walks (`home/`)
+
+Walks recorded on a Pixel 7a with the fused location screen on 17 December 2026, compressed with gzip
+(`.csv.gz`), and replayed by `homeRecordings_areReplayedAndTheCheckpointWalkIsScored`:
+
+| File | Walk |
+|---|---|
+| `walk-no-sigma-20261217.csv.gz` | 4 min, plan without position uncertainty |
+| `walk-sigma-1m-20261217.csv.gz` | 3.5 min, plan with 1 m of uncertainty per access point |
+| `checkpoints-20261217.csv.gz` | 3 min, five checkpoints marked (`.truth.csv`), map never aligned |
+
+`plan.txt` is the plan they were made with (each recording also carries its `ACCESS_POINT` lines). Three of the six
+access points answer Wi-Fi RTT; the map aligned only near the attic access point. They were recorded while the app was
+being fixed (the checkpoint walk before the last Wi-Fi position was kept), so they are data, not a measure of the app.
+
+Every recording is replayed with the ranges and with the fixes (`<name>/ranges` and `<name>/fixes`).
 Output lines start with `WIFI_FUSION|` and give RMS, 95th percentile
 and maximum horizontal error of Wi-Fi alone and fused.

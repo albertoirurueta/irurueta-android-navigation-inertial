@@ -43,6 +43,7 @@ import com.irurueta.android.navigation.inertial.simulation.RecordedEvent
 import com.irurueta.android.navigation.inertial.simulation.RecordedSensorType
 import com.irurueta.geometry.Quaternion
 import java.io.File
+import java.util.zip.GZIPInputStream
 import java.io.StringReader
 import java.io.StringWriter
 import java.util.logging.Logger
@@ -76,7 +77,8 @@ import org.robolectric.RobolectricTestRunner
  * `<name>.truth.csv`, with one `id,x,y` line per checkpoint (map frame, meters). Without it the
  * positions are logged and not scored. Per source the root mean square, the 95th percentile and
  * the maximum, with the number of checkpoints scored, the rate of the samples (which is the output
- * rate) and the mean latency of the ranges (delivery minus measurement) are logged (the definitions of [Metrics]) with a [Logger], in lines that start
+ * rate), the mean latency of the ranges (delivery minus measurement) and the time at which the map
+ * was aligned are logged (the definitions of [Metrics]) with a [Logger], in lines that start
  * with `WIFI_FUSION|`.
  *
  * ## Replay
@@ -118,7 +120,7 @@ class WifiDeviceRecordingReplayTest {
         var replayed = 0
         for (experiment in EXPERIMENTS) {
             val file = findRecording(experiment.name) ?: continue
-            val recording = RecordingReader.read(file)
+            val recording = read(file)
             for (useRanges in listOf(true, false)) {
                 val result = replay(recording, experiment, truthOf(file), useRanges)
                 assertTrue("${experiment.name}: non finite position", result.finite)
@@ -129,12 +131,44 @@ class WifiDeviceRecordingReplayTest {
         assumeTrue("no Wi-Fi fusion recording of any experiment", replayed > 0)
     }
 
+    /**
+     * Replays every walk recorded at home on a Pixel 7a with the fused location screen (`recordings/home`,
+     * December 2026), with ranges and with fixes, and scores the ones that have checkpoints. They were made
+     * with plan.txt of the same folder, while the app was being fixed, so they are data for analysis, not a
+     * measure of the current app. The checkpoint walk has one Wi-Fi position recent enough at a tap (at
+     * `dormitorio`, 1.86 m away) and no fused score: the map was never aligned.
+     */
+    @Test
+    fun homeRecordings_areReplayedAndTheCheckpointWalkIsScored() {
+        val folder = WifiDeviceRecordingReplayTest::class.java.classLoader?.getResource(HOME_FOLDER)
+        assertTrue("missing $HOME_FOLDER", folder != null)
+        val files = File(checkNotNull(folder).toURI()).listFiles { f -> f.name.endsWith(GZIP_SUFFIX) }.orEmpty()
+            .sortedBy { it.name }
+        assertEquals(3, files.size)
+        for (file in files) {
+            val recording = read(file)
+            val truth = truthOf(file)
+            assertEquals("Pixel 7a", recording.deviceModel)
+            for (useRanges in listOf(true, false)) {
+                val result = replay(recording, EXPERIMENTS.first(), truth, useRanges)
+                assertTrue("${file.name}: non finite position", result.finite)
+                log("home/${file.name.removeSuffix(GZIP_SUFFIX)}/${sourceName(useRanges)}", recording, result)
+                if (truth != null) {
+                    assertEquals(5, recording.checkpoints.size)
+                    assertEquals(1, result.wifiCount)
+                    assertEquals(1.86, result.wifiRms, 0.01)
+                    assertEquals(0, result.fusedCount)
+                }
+            }
+        }
+    }
+
     @Test
     fun deviceRecording_property_isReplayedAndScored() {
         val path = System.getProperty(PROPERTY) ?: System.getenv(PROPERTY)
         val file = path?.let { File(it) }
         assumeTrue("no recording: set $PROPERTY", file != null && file.isFile)
-        val recording = RecordingReader.read(checkNotNull(file))
+        val recording = read(checkNotNull(file))
         for (useRanges in listOf(true, false)) {
             val result = replay(recording, EXPERIMENTS.first(), truthOf(file), useRanges)
             assertTrue("non finite position", result.finite)
@@ -376,6 +410,9 @@ class WifiDeviceRecordingReplayTest {
             )
             processor.getMapPosition(position)
             if (!position.all { it.isFinite() }) result.finite = false
+            if (result.alignedAtSeconds.isNaN() && processor.headingAidingState != HeadingAidingState.UNALIGNED) {
+                result.alignedAtSeconds = (frame.timestampNs - frames.first().timestampNs) * 1e-9
+            }
             while (nextCheckpoint < checkpoints.size &&
                 checkpoints[nextCheckpoint].timestampNs <= frame.timestampNs
             ) {
@@ -412,9 +449,9 @@ class WifiDeviceRecordingReplayTest {
 
     private fun log(name: String, recording: Recording, result: Result) {
         LOGGER.info(
-            "WIFI_FUSION|%s|device=%s|rate=%d Hz|output=%.1f Hz|range latency=%.3f s|checkpoints=%d|wifi n=%d|rms=%.3f m|p95=%.3f m|max=%.3f m|fused n=%d|rms=%.3f m|p95=%.3f m|max=%.3f m".format(
+            "WIFI_FUSION|%s|device=%s|rate=%d Hz|output=%.1f Hz|range latency=%.3f s|aligned at=%.1f s|checkpoints=%d|wifi n=%d|rms=%.3f m|p95=%.3f m|max=%.3f m|fused n=%d|rms=%.3f m|p95=%.3f m|max=%.3f m".format(
                 name, recording.deviceModel, recording.rateHz, result.sampleRateHz,
-                result.latencySeconds, recording.checkpoints.size,
+                result.latencySeconds, result.alignedAtSeconds, recording.checkpoints.size,
                 result.wifiCount, result.wifiRms, result.wifiP95, result.wifiMax,
                 result.fusedCount, result.fusedRms, result.fusedP95, result.fusedMax
             )
@@ -431,9 +468,23 @@ class WifiDeviceRecordingReplayTest {
         return url?.let { File(it.toURI()) }
     }
 
+    /**
+     * Reads a recording, compressed with gzip when its name ends with `.gz` (device recordings are large).
+     *
+     * @param file recording.
+     * @return the recording.
+     */
+    private fun read(file: File): Recording =
+        if (file.name.endsWith(".gz")) {
+            GZIPInputStream(file.inputStream()).reader(Charsets.UTF_8).use { RecordingReader.read(it) }
+        } else {
+            RecordingReader.read(file)
+        }
+
     /** Surveyed positions of `<recording>.truth.csv` (`id,x,y` per line), or `null` if absent. */
     private fun truthOf(recording: File): Map<String, DoubleArray>? {
-        val file = File(recording.parentFile, recording.nameWithoutExtension + ".truth.csv")
+        val base = recording.name.removeSuffix(".gz").removeSuffix(".csv")
+        val file = File(recording.parentFile, "$base.truth.csv")
         if (!file.isFile) return null
         val truth = LinkedHashMap<String, DoubleArray>()
         for (line in file.readLines()) {
@@ -456,6 +507,7 @@ class WifiDeviceRecordingReplayTest {
     private class Result {
         var finite = true
         var appliedRanges = 0
+        var alignedAtSeconds = Double.NaN
         var sampleRateHz = Double.NaN
         var latencySeconds = Double.NaN
         val wifi = ArrayList<Double>()
@@ -503,6 +555,8 @@ class WifiDeviceRecordingReplayTest {
         val LOGGER: Logger = Logger.getLogger(WifiDeviceRecordingReplayTest::class.java.name)
 
         const val PROPERTY = "WIFI_FUSION_RECORDING"
+        const val HOME_FOLDER = "recordings/home"
+        const val GZIP_SUFFIX = ".csv.gz"
         const val RATE_HZ = 50
         const val NS_PER_S = 1_000_000_000L
         const val FIX_SOURCE_ID = 100
