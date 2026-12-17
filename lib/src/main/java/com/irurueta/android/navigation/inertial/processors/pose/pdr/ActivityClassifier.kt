@@ -91,14 +91,25 @@ class ActivityClassifier(settings: ActivityClassifierSettings = ActivityClassifi
     var isWalkingStep: Boolean = false
         private set
 
+    /**
+     * Times of the steps of the history, oldest first, in nanoseconds; the first [count] are valid.
+     */
     private val stepTimes = LongArray(MAX_STEPS)
+    /** Number of steps in [stepTimes]. */
     private var count = 0
+    /** Whether a sample has been processed, so that [startNs] is valid. */
     private var hasStart = false
+    /** Timestamp of the first sample, in nanoseconds. */
     private var startNs = 0L
+    /** Timestamp of the last sample, in nanoseconds. */
     private var lastTimestamp = 0L
+    /** Timestamp at which the current rest verdict started, in nanoseconds. */
     private var restSinceNs = 0L
+    /** Whether the last sample was reported at rest. */
     private var isResting = false
+    /** Time of the last valid walking step, in nanoseconds. */
     private var lastValidStepNs = 0L
+    /** Mean step interval of the recognised gait, in seconds. */
     private var gaitInterval = 0.0
 
     /**
@@ -185,6 +196,12 @@ class ActivityClassifier(settings: ActivityClassifierSettings = ActivityClassifi
         gaitInterval = 0.0
     }
 
+    /**
+     * Leaves walking when the last valid step is older than the timeout.
+     *
+     * @param current settings in use.
+     * @param timestampNs time of the sample, in nanoseconds.
+     */
     private fun checkWalkingTimeout(current: ActivityClassifierSettings, timestampNs: Long) {
         if (seconds(timestampNs - lastValidStepNs) > current.walkingExitTimeoutSeconds) {
             state = ActivityState.HANDHELD_MOTION
@@ -192,7 +209,13 @@ class ActivityClassifier(settings: ActivityClassifierSettings = ActivityClassifi
         }
     }
 
-    /** Adds a step to the history; false if it is not after the last one. */
+    /**
+     * Adds a step to the history and drops those out of the window.
+     *
+     * @param current settings in use.
+     * @param timeNs time of the step, in nanoseconds.
+     * @return false if the step is not after the last one, and then it is ignored.
+     */
     private fun addStep(current: ActivityClassifierSettings, timeNs: Long): Boolean {
         if (count > 0 && timeNs <= stepTimes[count - 1]) {
             return false
@@ -216,6 +239,9 @@ class ActivityClassifier(settings: ActivityClassifierSettings = ActivityClassifi
     /**
      * Whether the last step of the history is a valid walking step. A history that is not regular
      * is reduced to its last step.
+     *
+     * @param current settings in use.
+     * @return true if the step belongs to a walking gait.
      */
     private fun isWalkingGait(current: ActivityClassifierSettings): Boolean {
         if (count < 2) {
@@ -236,6 +262,13 @@ class ActivityClassifier(settings: ActivityClassifierSettings = ActivityClassifi
         return true
     }
 
+    /**
+     * Whether every interval of the history is within the cadence limits and close to the mean.
+     *
+     * @param current settings in use.
+     * @param mean mean interval of the history, in seconds.
+     * @return true if the steps are regular.
+     */
     private fun isRegular(current: ActivityClassifierSettings, mean: Double): Boolean {
         val minInterval = 1.0 / current.maximumCadenceHz
         val maxInterval = 1.0 / current.minimumCadenceHz
@@ -250,6 +283,12 @@ class ActivityClassifier(settings: ActivityClassifierSettings = ActivityClassifi
         return true
     }
 
+    /**
+     * Converts a time to seconds.
+     *
+     * @param nanos time, in nanoseconds.
+     * @return the time, in seconds.
+     */
     private fun seconds(nanos: Long): Double = nanos * NANOS_TO_SECONDS
 
     companion object {
@@ -258,6 +297,7 @@ class ActivityClassifier(settings: ActivityClassifierSettings = ActivityClassifi
          */
         const val MAX_STEPS = 32
 
+        /** Nanoseconds to seconds. */
         private const val NANOS_TO_SECONDS = 1e-9
     }
 }

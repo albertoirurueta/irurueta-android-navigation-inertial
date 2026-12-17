@@ -34,6 +34,7 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
+import java.util.logging.Logger
 import kotlin.math.hypot
 
 /**
@@ -94,7 +95,7 @@ class LocalPoseProcessorPedestrianTest {
         val off = run(processor(streams, null), streams, STRAIGHT_SECONDS)
         val velocity = run(processor(streams, calibrated()), streams, STRAIGHT_SECONDS)
 
-        println("PDR|straight|off ${off[2]}|velocity ${velocity[2]}")
+        LOGGER.info("PDR|straight|off ${off[2]}|velocity ${velocity[2]}")
         assertTrue("velocity ${velocity[2]} off ${off[2]}", velocity[2] < 0.5 * off[2])
     }
 
@@ -322,6 +323,8 @@ class LocalPoseProcessorPedestrianTest {
     private val nextIndex = HashMap<LocalPoseProcessor, Int>()
 
     private companion object {
+        val LOGGER: Logger = Logger.getLogger(LocalPoseProcessorPedestrianTest::class.java.name)
+
         const val STRAIGHT_SECONDS = 10.0
 
         /** `c0` that gives the true step length of the simulated gait (0.737 m). */

@@ -17,6 +17,9 @@
 package com.irurueta.android.navigation.inertial.processors.pose
 
 import com.irurueta.android.navigation.inertial.processors.external.minAllocatedBytes
+import com.irurueta.algebra.CholeskyDecomposer
+import com.irurueta.algebra.Matrix
+import com.irurueta.algebra.Utils
 import com.irurueta.geometry.Quaternion
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -408,35 +411,35 @@ class PoseErrorStateKalmanFilterHorizontalVelocityTest {
     }
 
     private fun assertSymmetric(filter: PoseErrorStateKalmanFilter) {
-        val p = covariance(filter)
-        for (i in 0 until 15) {
-            for (j in i + 1 until 15) {
-                assertEquals(p[i * 15 + j], p[j * 15 + i], 0.0)
-            }
-        }
+        val p = Matrix(15, 15)
+        p.setSubmatrix(0, 0, 14, 14, covariance(filter))
+        assertTrue("covariance is not symmetric", Utils.isSymmetric(p, 0.0))
     }
 
+    /**
+     * Checks that the covariance is positive semi-definite with a Cholesky decomposition of the
+     * correlation matrix, which does not depend on the units of the states. The decomposition needs
+     * a strictly positive definite matrix, so a rounding margin is added to the diagonal.
+     */
     private fun assertPositiveSemiDefinite(filter: PoseErrorStateKalmanFilter) {
         val p = covariance(filter)
-        val scale = DoubleArray(15)
+        val correlation = Matrix(15, 15)
         for (i in 0 until 15) {
             assertTrue("variance $i is negative", p[i * 15 + i] >= 0.0)
-            scale[i] = if (p[i * 15 + i] > 0.0) 1.0 / sqrt(p[i * 15 + i]) else 1.0
-        }
-        val random = java.util.Random(1)
-        repeat(2000) {
-            val x = DoubleArray(15) { random.nextGaussian() }
-            var sum = 0.0
-            for (i in 0 until 15) {
-                for (j in 0 until 15) {
-                    sum += x[i] * p[i * 15 + j] * scale[i] * scale[j] * x[j]
-                }
+            for (j in 0 until 15) {
+                val scale = sqrt(p[i * 15 + i] * p[j * 15 + j])
+                val value = if (scale > 0.0) p[i * 15 + j] / scale else p[i * 15 + j]
+                correlation.setElementAt(i, j, if (i == j) value + ROUNDING_MARGIN else value)
             }
-            assertTrue("quadratic form $sum", sum >= -1e-9)
         }
+        val decomposer = CholeskyDecomposer(correlation)
+        decomposer.decompose()
+        assertTrue("covariance is not positive semi-definite", decomposer.isSPD)
     }
 
     private companion object {
+        /** Margin of the correlation matrix for the rounding of a semi-definite covariance. */
+        const val ROUNDING_MARGIN = 1e-9
         const val NORTH_VELOCITY = 3
         const val EAST_VELOCITY = 4
         const val S_RG = 4.0e-8

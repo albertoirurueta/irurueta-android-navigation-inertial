@@ -236,7 +236,7 @@ val estimator = LocalPoseEstimator(
 == Measured accuracy (simulation only)
 
 Walking scenario `WalkingWifiScenario.standard` (73.85 m in about 60 s, 6 turns, a 5 s stop, 100 steps), seeds 1 to 10,
-50, 200 and 500 Hz, `ImuErrorModel.TYPICAL_PHONE`, true attitude unless stated. The figures are printed by
+50, 200 and 500 Hz, `ImuErrorModel.TYPICAL_PHONE`, true attitude unless stated. The figures are logged by
 `PedestrianScenariosTest`.
 
 [cols="3,2,2,2",options="header"]

@@ -112,18 +112,31 @@ class StepDetector(settings: StepDetectorSettings = StepDetectorSettings()) {
     var peakHeight: Double = Double.NaN
         private set
 
+    /** Whether a sample has been processed, so that [lastTimestamp] is valid. */
     private var hasLastTimestamp = false
+    /** Timestamp of the last sample, in nanoseconds. */
     private var lastTimestamp = 0L
+    /** Baseline `b` of the force norm (gravity and slow changes), in m/s². */
     private var baseline = 0.0
+    /** Band-passed force norm `s` at the last sample, in m/s². */
     private var filtered = 0.0
+    /** Value of `s` one sample before the one being processed: the candidate peak, in m/s². */
     private var previousFiltered = 0.0
+    /** Value of `s` two samples before the one being processed, in m/s². */
     private var olderFiltered = 0.0
+    /** Timestamp of [previousFiltered], in nanoseconds. */
     private var previousTimestamp = 0L
+    /** Number of processed samples, up to the 2 that a peak needs before it. */
     private var sampleCount = 0
+    /** Whether a step has been accepted, so that [stepTimeNs] is valid. */
     private var hasStep = false
+    /** Exponential average `p̄` of the accepted peaks, in m/s², or 0 when there is none. */
     private var averagePeak = 0.0
+    /** Number of samples since the last step (Welford). */
     private var statCount = 0
+    /** Mean of the force norm since the last step, in m/s² (Welford). */
     private var statMean = 0.0
+    /** Sum of squared deviations of the force norm since the last step, in (m/s²)² (Welford). */
     private var statM2 = 0.0
 
     /**
@@ -221,6 +234,14 @@ class StepDetector(settings: StepDetectorSettings = StepDetectorSettings()) {
         peakHeight = Double.NaN
     }
 
+    /**
+     * Decides whether a local maximum of the filtered norm is a step and, if so, stores its data.
+     *
+     * @param current settings in use.
+     * @param height height of the peak, in m/s².
+     * @param time time of the peak, in nanoseconds.
+     * @return true if the peak is a step.
+     */
     private fun acceptPeak(current: StepDetectorSettings, height: Double, time: Long): Boolean {
         val elapsed = if (hasStep) (time - stepTimeNs) * NANOS_TO_SECONDS else Double.NaN
         if (elapsed > current.maximumStepIntervalSeconds) {
@@ -258,6 +279,7 @@ class StepDetector(settings: StepDetectorSettings = StepDetectorSettings()) {
         return true
     }
 
+    /** Starts the force variance of a new step. */
     private fun resetStatistics() {
         statCount = 0
         statMean = 0.0
@@ -265,10 +287,19 @@ class StepDetector(settings: StepDetectorSettings = StepDetectorSettings()) {
     }
 
     private companion object {
+        /** Nanoseconds to seconds. */
         const val NANOS_TO_SECONDS = 1e-9
+        /** Weight of a new peak in [averagePeak]. */
         const val PEAK_AVERAGE_WEIGHT = 0.25
+        /** Largest multiple of [averagePeak] that one peak counts for, against jolts. */
         const val MAX_PEAK_RATIO = 2.0
 
+        /**
+         * Gravity norm of the settings: the measured one, the model at the location or the default.
+         *
+         * @param settings detector settings.
+         * @return the norm, in m/s².
+         */
         fun computeGravityNorm(settings: StepDetectorSettings): Double {
             val measured = settings.gravityNorm
             if (measured != null) {

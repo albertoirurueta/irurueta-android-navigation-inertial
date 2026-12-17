@@ -117,31 +117,45 @@ class PedestrianCalibrator(
         get() = !settings.estimateBoresight ||
                 sqrt(boresightVariance) <= settings.boresight.maximumStandardDeviation
 
+    /** Whether anything is estimated; otherwise steps and fixes are ignored. */
     private val isEnabled = settings.estimateStepLength || settings.estimateBoresight
+    /** Initial variance of the boresight, in rad². */
     private val initialBoresightVariance: Double
         get() = settings.boresight.initialStandardDeviation *
                 settings.boresight.initialStandardDeviation
 
-    // path of the steps since the origin
+    /** North position `p` in the path of the steps since the origin, in meters. */
     private var pathNorth = 0.0
+    /** East position `p` in the path of the steps since the origin, in meters. */
     private var pathEast = 0.0
+    /** Number of steps since the last [reset]. */
     private var stepCount = 0L
+    /** Sum of the predicted step lengths since the last [reset], in meters. */
     private var stepLengthSum = 0.0
 
-    // weight and means since the origin
+    /** Weight `W` of the fixes since the origin, in 1/m²; 0 when there is none. */
     private var weight = 0.0
+    /** North component of the mean `p̄` of the path at the fixes, in meters. */
     private var meanPathNorth = 0.0
+    /** East component of the mean `p̄` of the path at the fixes, in meters. */
     private var meanPathEast = 0.0
+    /** North component of the mean `f̄` of the fixes, in meters. */
     private var meanFixNorth = 0.0
+    /** East component of the mean `f̄` of the fixes, in meters. */
     private var meanFixEast = 0.0
 
-    // sums of the regression
+    /** Sum `S_pp` of the regression. */
     private var spp = 0.0
+    /** Real part of the sum `S_pf` of the regression. */
     private var spfReal = 0.0
+    /** Imaginary part of the sum `S_pf` of the regression. */
     private var spfImaginary = 0.0
 
+    /** Whether a fix has been received, so that [lastFixNs] is valid. */
     private var hasFix = false
+    /** Timestamp of the last fix, in nanoseconds. */
     private var lastFixNs = 0L
+    /** Number of fixes rejected as outliers in a row. */
     private var rejectedInARow = 0
 
     /**
@@ -261,6 +275,16 @@ class PedestrianCalibrator(
         interrupt()
     }
 
+    /**
+     * Whether a fix is further from the prediction of the regression than the gate allows.
+     *
+     * @param pn north position in the path relative to its mean, in meters.
+     * @param pe east position in the path relative to its mean, in meters.
+     * @param fn north position of the fix relative to the mean of the fixes, in meters.
+     * @param fe east position of the fix relative to the mean of the fixes, in meters.
+     * @param variance variance per axis of the fix, in m².
+     * @return true if the fix must be ignored.
+     */
     private fun isOutlier(
         pn: Double,
         pe: Double,
@@ -283,6 +307,9 @@ class PedestrianCalibrator(
         return residualNorth * residualNorth + residualEast * residualEast > GATE * s
     }
 
+    /**
+     * Combines the regression with the initial values into the estimates of the boresight and `c0`.
+     */
     private fun estimate() {
         if (!(spp > 0.0) || stepCount == 0L) {
             return
@@ -325,8 +352,11 @@ class PedestrianCalibrator(
 
         /** Chi-square quantile of 99.9 % with two degrees of freedom. */
         private const val GATE = 13.8155
+        /** Fraction of the regression kept after [MAXIMUM_REJECTED_FIXES] rejections in a row. */
         private const val REJECTION_MEMORY = 0.5
+        /** Smallest variance of `c0`, in m², which must be positive. */
         private const val MINIMUM_VARIANCE = 1e-12
+        /** Nanoseconds to seconds. */
         private const val NANOS_TO_SECONDS = 1e-9
 
         /**

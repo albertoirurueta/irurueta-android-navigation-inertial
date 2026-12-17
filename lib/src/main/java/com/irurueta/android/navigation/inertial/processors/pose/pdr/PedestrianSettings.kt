@@ -110,17 +110,29 @@ data class PedestrianSettings(
      * @param initial settings the builder starts from; defaults when omitted.
      */
     class Builder(initial: PedestrianSettings = PedestrianSettings()) {
+        /** Value of [PedestrianSettings.stepDetector] to build. */
         private var stepDetector = initial.stepDetector
+        /** Value of [PedestrianSettings.stepLength] to build. */
         private var stepLength = initial.stepLength
+        /** Value of [PedestrianSettings.activityClassifier] to build. */
         private var activityClassifier = initial.activityClassifier
+        /** Value of [PedestrianSettings.boresight] to build. */
         private var boresight = initial.boresight
+        /** Value of [PedestrianSettings.alongNoiseStandardDeviation] to build. */
         private var alongNoiseStandardDeviation = initial.alongNoiseStandardDeviation
+        /** Value of [PedestrianSettings.acrossNoiseStandardDeviation] to build. */
         private var acrossNoiseStandardDeviation = initial.acrossNoiseStandardDeviation
+        /** Value of [PedestrianSettings.noiseInflation] to build. */
         private var noiseInflation = initial.noiseInflation
+        /** Value of [PedestrianSettings.gateConfidence] to build. */
         private var gateConfidence = initial.gateConfidence
+        /** Value of [PedestrianSettings.minimumSpeed] to build. */
         private var minimumSpeed = initial.minimumSpeed
+        /** Value of [PedestrianSettings.estimateStepLength] to build. */
         private var estimateStepLength = initial.estimateStepLength
+        /** Value of [PedestrianSettings.estimateBoresight] to build. */
         private var estimateBoresight = initial.estimateBoresight
+        /** Value of [PedestrianSettings.calibrationMemorySeconds] to build. */
         private var calibrationMemorySeconds = initial.calibrationMemorySeconds
 
         /** Sets the step detector settings. */

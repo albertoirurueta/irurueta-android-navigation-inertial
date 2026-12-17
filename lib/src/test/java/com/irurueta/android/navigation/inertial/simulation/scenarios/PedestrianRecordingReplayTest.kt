@@ -32,6 +32,7 @@ import com.irurueta.geometry.Quaternion
 import java.io.File
 import java.io.StringReader
 import java.io.StringWriter
+import java.util.logging.Logger
 import kotlin.math.hypot
 import kotlin.math.sqrt
 import org.junit.Assert.assertEquals
@@ -71,7 +72,7 @@ import org.robolectric.RobolectricTestRunner
  * [MIN_STEP_LENGTH_METERS] and [MAX_STEP_LENGTH_METERS] meters per step of the distance walked
  * (the plausible adult range, so a step is not missed by half or counted twice), the distance of
  * the line within [LINE_TOLERANCE] of 20 m, and the loop closure (distance between the end and the
- * start over the path length) at most [LOOP_CLOSURE_TOLERANCE]. The figures are printed with the
+ * start over the path length) at most [LOOP_CLOSURE_TOLERANCE]. The figures are logged with the
  * prefix `PDR_DEVICE|`.
  *
  * The same replay runs over a simulated walk written and parsed through the recording format
@@ -87,7 +88,7 @@ class PedestrianRecordingReplayTest {
 
         val result = replay(RecordingReplay.toFrames(recording))
 
-        println(result.line("line"))
+        LOGGER.info(result.line("line"))
         assertTrue("no step counted", result.steps > 0)
         val stepLength = LINE_METERS / result.steps
         assertTrue(
@@ -103,7 +104,7 @@ class PedestrianRecordingReplayTest {
 
         val result = replay(RecordingReplay.toFrames(recording))
 
-        println(result.line("loop"))
+        LOGGER.info(result.line("loop"))
         assertTrue("no step counted", result.steps > 0)
         assertTrue("path ${result.path} m", result.path > 0.0)
         val closure = result.finalDistance / result.path
@@ -138,7 +139,7 @@ class PedestrianRecordingReplayTest {
 
         val result = replay(RecordingReplay.toFrames(recording))
 
-        println(result.line("simulated line") +
+        LOGGER.info(result.line("simulated line") +
                 "|true distance %.2f m|true steps $trueSteps".format(trueDistance))
         assertTrue("steps ${result.steps} true $trueSteps", result.steps > 0)
         assertEquals(trueSteps.toDouble(), result.steps.toDouble(), trueSteps * SIMULATED_STEP_TOLERANCE)
@@ -260,6 +261,8 @@ class PedestrianRecordingReplayTest {
     }
 
     private companion object {
+        val LOGGER: Logger = Logger.getLogger(PedestrianRecordingReplayTest::class.java.name)
+
         const val LINE_PROPERTY = "PDR_LINE_RECORDING"
         const val LINE_RESOURCE = "recordings/pdr-line-20m.csv"
         const val LOOP_PROPERTY = "PDR_LOOP_RECORDING"

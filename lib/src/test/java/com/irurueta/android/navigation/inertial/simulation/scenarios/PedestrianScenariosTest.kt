@@ -26,6 +26,7 @@ import com.irurueta.android.navigation.inertial.simulation.scenarios.PedestrianS
 import com.irurueta.android.navigation.inertial.simulation.scenarios.PedestrianScenarioSupport.Summary
 import com.irurueta.android.navigation.inertial.simulation.scenarios.PedestrianScenarioSupport.TRUE_C0
 import java.util.concurrent.ConcurrentHashMap
+import java.util.logging.Logger
 import kotlin.math.abs
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
@@ -39,7 +40,7 @@ import org.junit.Test
  * 10, [ImuErrorModel.TYPICAL_PHONE][com.irurueta.android.navigation.inertial.simulation.ImuErrorModel.TYPICAL_PHONE]
  * and the true or the Kalman attitude (see [PedestrianScenarioSupport] for the metrics).
  *
- * Every figure is printed with the prefix `PDR|`. Nothing is tuned to make a figure pass: what does
+ * Every figure is logged with the prefix `PDR|`. Nothing is tuned to make a figure pass: what does
  * not hold is an `@Ignore`d test that asserts the correct behaviour, with the measured figure in
  * its reason. `c0` is the offset of the step length: the default (0.5 m), the true one
  * ([TRUE_C0], a perfect calibration) or the one estimated from the distance between position
@@ -88,7 +89,7 @@ class PedestrianScenariosTest {
                     failures.add("$rate Hz seed $seed: length error ${metrics.meanLengthError}")
                 }
             }
-            println(
+            LOGGER.info(
                 "PDR|steps|$rate Hz|mean count error %.2f (true %d)|mean delay %.3f s|mean length error %.3f m (c0 true)|rms length error %.3f m|distance error %.2f %%"
                     .format(
                         countError, PedestrianScenarioSupport.trajectory(0.0).stepCount, delay,
@@ -111,7 +112,7 @@ class PedestrianScenariosTest {
                 lengthError += metrics.meanLengthError / SEEDS.size
                 distanceError += 100.0 * metrics.lengthErrorSum / metrics.trueDistance / SEEDS.size
             }
-            println("PDR|steps|$rate Hz|default c0 0.5: mean length error %.3f m|distance error %.2f %%".format(lengthError, distanceError))
+            LOGGER.info("PDR|steps|$rate Hz|default c0 0.5: mean length error %.3f m|distance error %.2f %%".format(lengthError, distanceError))
             assertTrue(lengthError.isFinite())
         }
     }
@@ -122,8 +123,8 @@ class PedestrianScenariosTest {
         for (rate in RATES) {
             val off = summary(rate, Config("true off", null))
             val on = summary(rate, Config("true option1 oracle", oracle()))
-            print(rate, "true attitude|no fixes|off", off)
-            print(rate, "true attitude|no fixes|option 1, oracle c0", on)
+            logSummary(rate, "true attitude|no fixes|off", off)
+            logSummary(rate, "true attitude|no fixes|option 1, oracle c0", on)
             if (!(on.meanDriftPercent < MAX_DRIFT_PERCENT)) {
                 failures.add("$rate Hz: drift ${on.meanDriftPercent} %")
             }
@@ -135,7 +136,7 @@ class PedestrianScenariosTest {
     fun noWifi_trueAttitudeDefaultStepLength_reportsTheDrift() {
         for (rate in RATES) {
             val on = summary(rate, Config("true option1 default", PedestrianSettings()))
-            print(rate, "true attitude|no fixes|option 1, default c0 0.5", on)
+            logSummary(rate, "true attitude|no fixes|option 1, default c0 0.5", on)
             assertTrue(on.rms.isFinite())
         }
     }
@@ -160,7 +161,7 @@ class PedestrianScenariosTest {
                 c0Sum += c0 / SEEDS.size
                 rmsSum += run.sumSquares / run.count / SEEDS.size
             }
-            println(
+            LOGGER.info(
                 "PDR|true attitude|no fixes|option 1, c0 estimated from 3 s fixes|$rate Hz|mean c0 %.3f m (true %.2f)|mean drift %.2f %%|worst %.2f %%|rms %.3f m"
                     .format(c0Sum, TRUE_C0, driftSum, worst, Math.sqrt(rmsSum))
             )
@@ -180,8 +181,8 @@ class PedestrianScenariosTest {
         for (rate in RATES) {
             val off = summary(rate, Config("kalman off", null, source = Source.KALMAN))
             val on = summary(rate, Config("kalman option1 oracle", oracle(), source = Source.KALMAN))
-            print(rate, "kalman attitude|no fixes|off", off)
-            print(rate, "kalman attitude|no fixes|option 1, oracle c0", on)
+            logSummary(rate, "kalman attitude|no fixes|off", off)
+            logSummary(rate, "kalman attitude|no fixes|option 1, oracle c0", on)
             if (!(on.meanDriftPercent < MAX_DRIFT_PERCENT)) {
                 failures.add("$rate Hz: drift ${on.meanDriftPercent} %")
             }
@@ -205,7 +206,7 @@ class PedestrianScenariosTest {
             val errors = on.runs.map { it.c0 - target }
             val rms = Math.sqrt(errors.sumOf { it * it } / errors.size)
             val sigma = on.runs.map { Math.sqrt(it.c0Variance) }.average()
-            println(
+            LOGGER.info(
                 "PDR|long walk|$rate Hz|%.0f m|mean c0 %.3f m (target %.3f)|rms error %.3f m|mean sigma %.3f m|fused rms %.3f m|default c0 %.3f m"
                     .format(on.runs[0].distanceWalked, on.meanC0, target, rms, sigma, on.rms, plain.rms)
             )
@@ -228,7 +229,7 @@ class PedestrianScenariosTest {
                             Config("stored", stored), SEEDS[it]
                         )
                     })
-                    print(other, "true attitude|no fixes|c0 of a walk of 5 minutes", drift)
+                    logSummary(other, "true attitude|no fixes|c0 of a walk of 5 minutes", drift)
                     assertTrue(drift.meanDriftPercent < MAX_DRIFT_PERCENT)
                 }
             }
@@ -263,8 +264,8 @@ class PedestrianScenariosTest {
                     streams[it], Config("stored", settings, boresightDegrees = BORESIGHT), SEEDS[it]
                 )
             })
-            print(rate, "true attitude|no fixes|boresight 35|ignored", ignored)
-            print(rate, "true attitude|no fixes|boresight 35|estimated in a previous walk", on)
+            logSummary(rate, "true attitude|no fixes|boresight 35|ignored", ignored)
+            logSummary(rate, "true attitude|no fixes|boresight 35|estimated in a previous walk", on)
             if (!(on.rms < ignored.rms)) {
                 failures.add("$rate Hz: rms ${on.rms} against ${ignored.rms}")
             }
@@ -298,7 +299,7 @@ class PedestrianScenariosTest {
                         )
                     )
                 }
-                println(line)
+                LOGGER.info(line.toString())
                 if (source == Source.TRUE && !(on.rms < ignored.rms && on.rms < off.rms)) {
                     failures.add("$rate Hz: ${on.rms} ignored ${ignored.rms} off ${off.rms}")
                 }
@@ -331,7 +332,7 @@ class PedestrianScenariosTest {
                 val onFloor = summary(
                     rate, Config("fix on floor $period", oracle(), fixPeriodSeconds = period, floor = true)
                 )
-                println("PDR|fixes every ${period.toInt()} s|true attitude|$rate Hz|fixes alone %.3f m|fused off %.3f|off+floor %.3f|pdr %.3f|pdr+floor %.3f|pdr+floor/alone %.2f"
+                LOGGER.info("PDR|fixes every ${period.toInt()} s|true attitude|$rate Hz|fixes alone %.3f m|fused off %.3f|off+floor %.3f|pdr %.3f|pdr+floor %.3f|pdr+floor/alone %.2f"
                     .format(alone, off.rms, offFloor.rms, on.rms, onFloor.rms, onFloor.rms / alone))
                 if (!(onFloor.rms <= IMPROVEMENT_TARGET * alone)) {
                     failures.add("$rate Hz period $period: ${onFloor.rms} against $alone")
@@ -348,7 +349,7 @@ class PedestrianScenariosTest {
             for (rate in RATES) {
                 val off = summary(rate, Config("fix off $period", null, fixPeriodSeconds = period))
                 val on = summary(rate, Config("fix on $period", oracle(), fixPeriodSeconds = period))
-                println("PDR|fixes every ${period.toInt()} s|true attitude|$rate Hz|off %.3f m|pdr %.3f m|updates %.1f rejected %.1f"
+                LOGGER.info("PDR|fixes every ${period.toInt()} s|true attitude|$rate Hz|off %.3f m|pdr %.3f m|updates %.1f rejected %.1f"
                     .format(off.rms, on.rms, on.meanUpdates, on.meanRejected))
                 if (!(on.rms <= off.rms)) {
                     failures.add("$rate Hz period $period: off ${off.rms} pdr ${on.rms}")
@@ -370,7 +371,7 @@ class PedestrianScenariosTest {
             for (rate in RATES) {
                 for ((name, settings) in variants) {
                     val on = summary(rate, Config("fix on $name", settings, fixPeriodSeconds = period))
-                    println(
+                    LOGGER.info(
                         "PDR|fixes every ${period.toInt()} s|true attitude|$name|$rate Hz|fixes alone %.3f m|pdr %.3f m|ratio %.2f"
                             .format(alone, on.rms, on.rms / alone)
                     )
@@ -388,7 +389,7 @@ class PedestrianScenariosTest {
         for (rate in RATES) {
             val off = summary(rate, Config("kalman fix off", null, source = Source.KALMAN, fixPeriodSeconds = 3.0))
             val on = summary(rate, Config("kalman fix on", oracle(), source = Source.KALMAN, fixPeriodSeconds = 3.0))
-            println("PDR|fixes every 3 s|kalman attitude|$rate Hz|fixes alone %.3f m|off %.3f m|pdr %.3f m".format(aloneRms(3.0), off.rms, on.rms))
+            LOGGER.info("PDR|fixes every 3 s|kalman attitude|$rate Hz|fixes alone %.3f m|off %.3f m|pdr %.3f m".format(aloneRms(3.0), off.rms, on.rms))
             assertTrue(on.rms.isFinite())
         }
     }
@@ -400,7 +401,7 @@ class PedestrianScenariosTest {
             for (source in listOf(Source.TRUE, Source.KALMAN)) {
                 val off = summary(rate, Config("${source.label} off", null, source = source))
                 val on = summary(rate, Config("${source.label} option1 oracle", oracle(), source = source))
-                println("PDR|no fixes|${source.label} attitude|$rate Hz|off rms %.3f m drift %.2f %%|pdr rms %.3f m drift %.2f %% (worst %.2f)"
+                LOGGER.info("PDR|no fixes|${source.label} attitude|$rate Hz|off rms %.3f m drift %.2f %%|pdr rms %.3f m drift %.2f %% (worst %.2f)"
                     .format(off.rms, off.meanDriftPercent, on.rms, on.meanDriftPercent, on.worstDriftPercent))
                 if (!(on.rms < off.rms)) {
                     failures.add("$rate Hz ${source.label}: off ${off.rms} pdr ${on.rms}")
@@ -422,7 +423,7 @@ class PedestrianScenariosTest {
             for (rate in RATES) {
                 for (seed in HANDHELD_SEEDS) {
                     val result = PedestrianScenarioSupport.handheld(motion, rate, seed, PedestrianSettings())
-                    println("PDR|handheld|$name|$rate Hz|seed $seed|steps ${result.steps}|updates ${result.updates}|max displacement difference %.2e m".format(result.maxDisplacementDifference))
+                    LOGGER.info("PDR|handheld|$name|$rate Hz|seed $seed|steps ${result.steps}|updates ${result.updates}|max displacement difference %.2e m".format(result.maxDisplacementDifference))
                     if (result.steps != 0 || result.updates != 0 || result.maxDisplacementDifference != 0.0) {
                         failures.add("$name $rate Hz seed $seed: steps ${result.steps} updates ${result.updates} difference ${result.maxDisplacementDifference}")
                     }
@@ -438,7 +439,7 @@ class PedestrianScenariosTest {
         val trueSteps = PedestrianScenarioSupport.trajectory(0.0).stepCount
         for (rate in RATES) {
             val on = summary(rate, Config("true option1 oracle", oracle()))
-            println("PDR|processor steps|$rate Hz|mean walking steps %.1f (true $trueSteps)".format(on.meanSteps))
+            LOGGER.info("PDR|processor steps|$rate Hz|mean walking steps %.1f (true $trueSteps)".format(on.meanSteps))
             assertEquals(trueSteps.toDouble(), on.meanSteps, MAX_STEP_COUNT_ERROR.toDouble())
             if (on.faults != 0) {
                 failures.add("$rate Hz: ${on.faults} filter faults")
@@ -483,8 +484,8 @@ class PedestrianScenariosTest {
         return run.c0
     }
 
-    private fun print(rate: Int, name: String, summary: Summary) {
-        println(
+    private fun logSummary(rate: Int, name: String, summary: Summary) {
+        LOGGER.info(
             "PDR|$name|$rate Hz|rms %.3f m|final error %.3f m|mean drift %.2f %%|worst drift %.2f %%|steps %.1f|updates %.1f|rejected %.1f|faults %d"
                 .format(
                     summary.rms, summary.meanFinalError, summary.meanDriftPercent,
@@ -499,6 +500,8 @@ class PedestrianScenariosTest {
     }
 
     companion object {
+        private val LOGGER: Logger = Logger.getLogger(PedestrianScenariosTest::class.java.name)
+
         private const val MAX_STEP_COUNT_ERROR = 10
         private const val MAX_STEP_LENGTH_ERROR = 0.1
         private const val MAX_DRIFT_PERCENT = 5.0
