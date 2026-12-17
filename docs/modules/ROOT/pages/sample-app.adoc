@@ -125,7 +125,7 @@ keyboard shown or hidden) replaces it.
 The padding is checked by Robolectric tests that dispatch synthetic insets (`SystemBarInsetsTest` and the
 `*ActivityTest` classes), which also check that the theme has no action bar and that only the two 3D screens hide the
 system bars. The launcher check of `ScreensSmokeTest` asserts on a device that the first button is completely displayed
-below the status bar; that instrumented test has been compiled but not run.
+below the status bar.
 
 *Light and dark theme on the pose screen.* Both pose renderers draw on a dark background in either theme: the scene
 clears to `PoseSceneRenderer.CLEAR_COLOR` (0.07, 0.08, 0.10), the single-cube `CubeTextureView` is given the same colour
@@ -393,9 +393,10 @@ check a key view, resume, close), run with a device or emulator connected:
 == Limits
 
 * The fused location screen has not been run on a phone: its figures are `not measured` (see
-  xref:wifi-fusion.adoc[Wi-Fi and inertial fused location]). Its instrumented smoke test is compiled and not run.
-* Nothing in the app has been validated on a device. The instrumented smoke tests need a device; they have been compiled
-  but not run.
+  xref:wifi-fusion.adoc[Wi-Fi and inertial fused location]). Its instrumented smoke test runs on an emulator, without Wi-Fi RTT, so
+  no range was ever received.
+* Nothing in the app has been validated on a phone. The instrumented smoke tests run on an emulator, which only shows that
+  the screens open and survive.
 * The floor is drawn 1.2 m below the start position. That height is assumed, not measured, so the grid does not match
   the real floor.
 * The scene shows the estimated pose with its drift (see xref:pose-estimators.adoc[Pose estimators]): the cubes stay in

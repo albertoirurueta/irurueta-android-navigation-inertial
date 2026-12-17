@@ -340,7 +340,7 @@ class FusedLocationActivity : AppCompatActivity(), SensorEventListener {
         nextCheckpoint = 0
         screenState = screenState.copy(
             plan = plan, planName = name, ui = created.state, trail = emptyList(),
-            markedCheckpointIds = emptySet(), nextCheckpointId = nextCheckpointId(), message = null
+            markedCheckpointIds = emptySet(), nextCheckpointId = plan.checkpoints.firstOrNull()?.id, message = null
         )
     }
 

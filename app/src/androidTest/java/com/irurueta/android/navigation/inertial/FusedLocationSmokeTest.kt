@@ -22,6 +22,7 @@ import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -40,8 +41,8 @@ import org.junit.runner.RunWith
  * which must survive on a device without Wi-Fi RTT support (an emulator): the screen then runs
  * with the inertial sensors alone. A crash of the application process fails the test.
  *
- * The test is compiled by the build but has not been run in the environment where it was written;
- * run it with `./gradlew :app:connectedDebugAndroidTest`. It does not grant any runtime
+ * Run it with `./gradlew :app:connectedDebugAndroidTest`; the continuous integration runs it on an
+ * emulator, which has no Wi-Fi RTT. It does not grant any runtime
  * permission, so on a device that supports RTT the permission request would cover the screen
  * after tapping Start.
  */
@@ -64,19 +65,19 @@ class FusedLocationSmokeTest {
         ActivityScenario.launch(FusedLocationActivity::class.java).use { scenario ->
             composeRule.onNodeWithText(TITLE).assertIsDisplayed()
             composeRule.onNodeWithContentDescription(FLOOR_PLAN, substring = true).assertIsDisplayed()
-            composeRule.onNodeWithText(CHECKPOINTS).assertIsDisplayed()
-            composeRule.onNodeWithContentDescription(MARK_CHECKPOINT, substring = true)
-                .assertIsDisplayed()
+            composeRule.onNodeWithText(CHECKPOINTS).performScrollTo().assertIsDisplayed()
+            composeRule.onNodeWithContentDescription(MARK_CHECKPOINT)
+                .performScrollTo().assertIsDisplayed()
             composeRule.onNodeWithContentDescription(FUSION_HEALTH, substring = true)
-                .assertIsDisplayed()
+                .performScrollTo().assertIsDisplayed()
 
-            composeRule.onNodeWithContentDescription(START).performClick()
+            composeRule.onNodeWithContentDescription(START).performScrollTo().performClick()
             scenario.moveToState(Lifecycle.State.RESUMED)
             SystemClock.sleep(SETTLE_MILLIS)
             composeRule.waitUntil(WAIT_MILLIS) {
                 composeRule.onAllNodes(hasContentDescription(STOP)).fetchSemanticsNodes().isNotEmpty()
             }
-            composeRule.onNodeWithContentDescription(STOP).performClick()
+            composeRule.onNodeWithContentDescription(STOP).performScrollTo().performClick()
             InstrumentationRegistry.getInstrumentation().waitForIdleSync()
 
             assertEquals(Lifecycle.State.RESUMED, scenario.state)
@@ -94,7 +95,8 @@ class FusedLocationSmokeTest {
         const val TITLE = "Fused location"
         const val FLOOR_PLAN = "Floor plan"
         const val CHECKPOINTS = "Checkpoints"
-        const val MARK_CHECKPOINT = "checkpoint"
+        /** Description of the checkpoint button with the first checkpoint of the bundled plan. */
+        const val MARK_CHECKPOINT = "Mark checkpoint c1"
         const val FUSION_HEALTH = "Fusion health"
         const val START = "Start"
         const val STOP = "Stop"
