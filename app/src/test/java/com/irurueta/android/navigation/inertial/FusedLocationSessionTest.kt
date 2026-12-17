@@ -387,12 +387,12 @@ class FusedLocationSessionTest {
         val out = ByteArrayOutputStream()
         s.setRecorder(SensorRecordingWriter(out, "model", 100))
         now += 1_000L
-        s.options = FusedLocationOptions(pedestrian = true)
+        s.options = FusedLocationOptions(pedestrian = false)
         val lines = out.toString(Charsets.UTF_8.name()).lines().filter { it.startsWith("OPTION,") }
         assertEquals(18, lines.size)
-        assertTrue(lines.contains("OPTION,5000000000,pedestrian,false"))
+        assertTrue(lines.contains("OPTION,5000000000,pedestrian,true"))
         assertTrue(lines.contains("OPTION,5000000000,deviceHeightMeters,0.0"))
-        assertTrue(lines.contains("OPTION,5000001000,pedestrian,true"))
+        assertTrue(lines.contains("OPTION,5000001000,pedestrian,false"))
         assertTrue(lines.contains("OPTION,5000001000,source,RANGES"))
         assertEquals(0L, s.recordingErrorCount)
     }

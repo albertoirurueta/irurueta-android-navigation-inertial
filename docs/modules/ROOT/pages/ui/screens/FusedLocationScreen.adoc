@@ -36,7 +36,7 @@ has a locked orientation like the pose screen (rotating must not recreate the sc
 
 |`state.options`
 |`FusedLocationOptions`
-|Source (ranges or fixes), magnetometer, floor constraint, pedestrian dead reckoning, stored calibration.
+|Source (ranges or fixes), magnetometer, floor constraint, pedestrian dead reckoning (on by default), stored calibration.
 
 |`state.rttSupported`, `state.permissionsGranted`
 |`Boolean`

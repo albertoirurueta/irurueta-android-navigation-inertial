@@ -151,7 +151,9 @@ interface FusionEstimator {
  * @property source which Wi-Fi measurements correct the filter.
  * @property useMagnetometer true to use the magnetometer in the attitude.
  * @property floorConstraint true to enable the floor (constant height) constraint.
- * @property pedestrian true to enable pedestrian dead reckoning.
+ * @property pedestrian true to enable pedestrian dead reckoning. On by default: on a phone, with only two access
+ * points answering between Wi-Fi positions, it cut the fused error at five checkpoints from 38.9 m to 5.5 m RMS
+ * (see `wifi-fusion.adoc`).
  * @property headingAiding true to estimate the map alignment and heading from the Wi-Fi measurements.
  * @property alignment alignment of the start frame in the map when it is known beforehand.
  * @property alignmentKnown true when [alignment] is trusted and not estimated.
@@ -166,7 +168,7 @@ data class FusedLocationOptions(
     val source: FusionSource = FusionSource.RANGES,
     val useMagnetometer: Boolean = true,
     val floorConstraint: Boolean = false,
-    val pedestrian: Boolean = false,
+    val pedestrian: Boolean = true,
     val headingAiding: Boolean = true,
     val alignment: MapAlignment = MapAlignment(),
     val alignmentKnown: Boolean = false,

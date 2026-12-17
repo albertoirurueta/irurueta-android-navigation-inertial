@@ -147,7 +147,7 @@ class FusedLocationScreenTest {
         composeRule.onNodeWithText("Floor constraint").performScrollTo().performClick()
         assertEquals(start.options.copy(floorConstraint = true), options)
         composeRule.onNodeWithText("Pedestrian dead reckoning").performScrollTo().performClick()
-        assertEquals(start.options.copy(pedestrian = true), options)
+        assertEquals(start.options.copy(pedestrian = false), options)
         composeRule.onNodeWithText("Submit ranges (off: Wi-Fi position fixes)").performScrollTo().performClick()
         assertEquals(start.options.copy(source = FusionSource.FIXES), options)
         composeRule.onNodeWithText("Use stored calibration").performScrollTo().performClick()

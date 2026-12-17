@@ -261,6 +261,7 @@ Whatever the figures show, they are to be recorded here, including the cases in 
   A fourth walk, the first that records its options, confirms pedestrian dead reckoning on the phone: fused 5.5 m RMS
   (8.1 m maximum) at the five checkpoints, 5.9 m when replayed with its recorded options and 12.2 m replayed without it. Wi-Fi
   alone scored one checkpoint (3.0 m): three access points answered together only in the attic and near the end.
+  Since then the *Pedestrian dead reckoning* switch of the screen is on by default.
   Few walks, with checkpoints only as good as the access point positions (about 1 m): not an accuracy figure.
 * *Scans interrupt ranging.* A Wi-Fi scan stopped the ranges for up to 7.5 s in that trial, against 1.0 s without scans. The
   screen scans every 30 s to find access points, but not while three or more answer; Android scans on its own too.
