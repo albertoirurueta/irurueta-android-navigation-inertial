@@ -31,10 +31,17 @@ import kotlin.math.abs
  * ## Rules
  *
  * Let `t_1 < … < t_n` be the steps of the last `windowSeconds`, `Δ_i = t_{i+1} − t_i` and
- * `Δ̄` their mean. A step is a *valid walking step* when `n ≥ minimumSteps` and, for all i,
+ * `Δ̄` their mean. The steps are regular when, for all i,
  *
  * - `1 / maximumCadenceHz ≤ Δ_i ≤ 1 / minimumCadenceHz`, and
  * - `|Δ_i − Δ̄| ≤ maximumIntervalVariation · Δ̄`.
+ *
+ * A step that breaks this starts the history again: it is not a *valid walking step*, but the ones
+ * after it are not blamed for it. A step is valid when the history is regular and has
+ * `minimumSteps` steps or, while already walking, 2 steps whose interval is also within
+ * `maximumIntervalVariation` of that of the gait. One missed or spurious step therefore costs
+ * that step, and not the recognition of the gait. [isWalkingStep] tells whether the last sample had
+ * a valid step.
  *
  * The state is then
  *
@@ -76,6 +83,14 @@ class ActivityClassifier(settings: ActivityClassifierSettings = ActivityClassifi
     var walkingStepCount: Int = 0
         private set
 
+    /**
+     * Whether the last processed sample had a step that belongs to a walking gait, so that its
+     * duration is that of one step. It is false for samples without a step, for the steps before
+     * the gait is recognised and for the step after a missed or a spurious one.
+     */
+    var isWalkingStep: Boolean = false
+        private set
+
     private val stepTimes = LongArray(MAX_STEPS)
     private var count = 0
     private var hasStart = false
@@ -84,6 +99,7 @@ class ActivityClassifier(settings: ActivityClassifierSettings = ActivityClassifi
     private var restSinceNs = 0L
     private var isResting = false
     private var lastValidStepNs = 0L
+    private var gaitInterval = 0.0
 
     /**
      * Processes one sample.
@@ -109,6 +125,7 @@ class ActivityClassifier(settings: ActivityClassifierSettings = ActivityClassifi
             startNs = timestampNs
         }
         lastTimestamp = timestampNs
+        isWalkingStep = false
         val current = settings
 
         if (atRest) {
@@ -132,8 +149,8 @@ class ActivityClassifier(settings: ActivityClassifierSettings = ActivityClassifi
         }
 
         if (stepDetected) {
-            addStep(current, stepTimeNs)
-            if (isWalkingGait(current)) {
+            if (addStep(current, stepTimeNs) && isWalkingGait(current)) {
+                isWalkingStep = true
                 lastValidStepNs = stepTimeNs
                 walkingStepCount++
                 state = ActivityState.WALKING
@@ -156,6 +173,7 @@ class ActivityClassifier(settings: ActivityClassifierSettings = ActivityClassifi
      */
     fun reset() {
         state = ActivityState.UNKNOWN
+        isWalkingStep = false
         walkingStepCount = 0
         count = 0
         hasStart = false
@@ -164,6 +182,7 @@ class ActivityClassifier(settings: ActivityClassifierSettings = ActivityClassifi
         restSinceNs = 0L
         isResting = false
         lastValidStepNs = 0L
+        gaitInterval = 0.0
     }
 
     private fun checkWalkingTimeout(current: ActivityClassifierSettings, timestampNs: Long) {
@@ -173,9 +192,10 @@ class ActivityClassifier(settings: ActivityClassifierSettings = ActivityClassifi
         }
     }
 
-    private fun addStep(current: ActivityClassifierSettings, timeNs: Long) {
+    /** Adds a step to the history; false if it is not after the last one. */
+    private fun addStep(current: ActivityClassifierSettings, timeNs: Long): Boolean {
         if (count > 0 && timeNs <= stepTimes[count - 1]) {
-            return
+            return false
         }
         // drop the steps out of the window
         var first = 0
@@ -190,21 +210,40 @@ class ActivityClassifier(settings: ActivityClassifierSettings = ActivityClassifi
             count -= first
         }
         stepTimes[count++] = timeNs
+        return true
     }
 
+    /**
+     * Whether the last step of the history is a valid walking step. A history that is not regular
+     * is reduced to its last step.
+     */
     private fun isWalkingGait(current: ActivityClassifierSettings): Boolean {
-        if (count < current.minimumSteps) {
+        if (count < 2) {
             return false
         }
+        val mean = seconds(stepTimes[count - 1] - stepTimes[0]) / (count - 1)
+        if (!isRegular(current, mean)) {
+            stepTimes[0] = stepTimes[count - 1]
+            count = 1
+            return false
+        }
+        if (count < current.minimumSteps && (state != ActivityState.WALKING ||
+                    abs(mean - gaitInterval) > current.maximumIntervalVariation * gaitInterval)
+        ) {
+            return false
+        }
+        gaitInterval = mean
+        return true
+    }
+
+    private fun isRegular(current: ActivityClassifierSettings, mean: Double): Boolean {
         val minInterval = 1.0 / current.maximumCadenceHz
         val maxInterval = 1.0 / current.minimumCadenceHz
-        val mean = seconds(stepTimes[count - 1] - stepTimes[0]) / (count - 1)
         for (i in 1 until count) {
             val interval = seconds(stepTimes[i] - stepTimes[i - 1])
-            if (interval < minInterval || interval > maxInterval) {
-                return false
-            }
-            if (abs(interval - mean) > current.maximumIntervalVariation * mean) {
+            if (interval < minInterval || interval > maxInterval ||
+                abs(interval - mean) > current.maximumIntervalVariation * mean
+            ) {
                 return false
             }
         }

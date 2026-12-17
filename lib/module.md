@@ -211,11 +211,9 @@ Pedestrian dead reckoning helpers that describe the walk of a person from the ac
 sensor access. `StepDetector` band-pass filters the norm of the specific force and reports one step per
 accepted peak, with its duration, the variance of the force over the step and the peak height.
 `StepLengthModel` (configured by `StepLengthSettings`) gives the length of a step from its duration,
-the force variance and the slope of the path, and `StepLengthCalibrator` estimates its constant term
-from distances walked between two position references. `BoresightEstimator` (configured by
-`BoresightSettings`) estimates the angle between the device heading and the walking direction from the
-turns of the walk. `ActivityClassifier` (state `ActivityState`) decides from the stationarity verdict and
-the steps whether the person is at rest, walking or moving the device without walking.
+the force variance and the slope of the path, and `PedestrianCalibrator` estimates its constant term and the
+boresight angle (`BoresightSettings`, from the device heading to the walking direction) from position
+fixes. `ActivityClassifier` tells walking from rest and from handheld motion.
 `PedestrianSettings` groups the settings of all of them and the noise, gate and minimum speed of the
 update. The walking direction and the step lengths they produce are the inputs of the walking-frame
 horizontal velocity pseudo-measurement per step (`PoseErrorStateKalmanFilter.updateHorizontalVelocity`).

@@ -18,6 +18,7 @@ package com.irurueta.android.navigation.inertial.processors.pose.pdr
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -37,6 +38,7 @@ class PedestrianSettingsTest {
         assertEquals(PedestrianSettings.DEFAULT_MINIMUM_SPEED, s.minimumSpeed, 0.0)
         assertFalse(s.estimateStepLength)
         assertFalse(s.estimateBoresight)
+        assertEquals(PedestrianSettings.DEFAULT_CALIBRATION_MEMORY_SECONDS, s.calibrationMemorySeconds, 0.0)
     }
 
     @Test
@@ -44,7 +46,7 @@ class PedestrianSettingsTest {
         val detector = StepDetectorSettings(minimumStepIntervalSeconds = 0.3)
         val length = StepLengthSettings(c0 = 0.6)
         val classifier = ActivityClassifierSettings(minimumSteps = 5)
-        val bore = BoresightSettings(minimumSpeed = 0.4)
+        val bore = BoresightSettings(initialAngle = 0.4)
         val s = PedestrianSettings.Builder()
             .setStepDetector(detector)
             .setStepLength(length)
@@ -57,6 +59,7 @@ class PedestrianSettingsTest {
             .setMinimumSpeed(0.5)
             .setEstimateStepLength(true)
             .setEstimateBoresight(true)
+            .setCalibrationMemorySeconds(20.0)
             .build()
         assertEquals(detector, s.stepDetector)
         assertEquals(length, s.stepLength)
@@ -69,6 +72,7 @@ class PedestrianSettingsTest {
         assertEquals(0.5, s.minimumSpeed, 0.0)
         assertTrue(s.estimateStepLength)
         assertTrue(s.estimateBoresight)
+        assertEquals(20.0, s.calibrationMemorySeconds, 0.0)
         assertEquals(s, s.toBuilder().build())
         assertEquals(PedestrianSettings(), PedestrianSettings.Builder().build())
     }
@@ -113,6 +117,11 @@ class PedestrianSettingsTest {
         PedestrianSettings(minimumSpeed = -0.1)
     }
 
+    @Test(expected = IllegalArgumentException::class)
+    fun calibrationMemory_zero_throws() {
+        PedestrianSettings(calibrationMemorySeconds = 0.0)
+    }
+
     @Test
     fun minimumSpeed_zero_isValid() {
         assertEquals(0.0, PedestrianSettings(minimumSpeed = 0.0).minimumSpeed, 0.0)
@@ -121,5 +130,17 @@ class PedestrianSettingsTest {
     @Test(expected = IllegalArgumentException::class)
     fun builder_invalidValue_throwsOnBuild() {
         PedestrianSettings.Builder().setGateConfidence(2.0).build()
+    }
+
+    @Test
+    fun boresight_invalid_throws() {
+        val invalid = listOf<() -> Unit>(
+            { BoresightSettings(initialAngle = Double.NaN) },
+            { BoresightSettings(initialStandardDeviation = 0.0) },
+            { BoresightSettings(maximumStandardDeviation = 0.0) }
+        )
+        for (block in invalid) {
+            assertThrows(IllegalArgumentException::class.java) { block() }
+        }
     }
 }

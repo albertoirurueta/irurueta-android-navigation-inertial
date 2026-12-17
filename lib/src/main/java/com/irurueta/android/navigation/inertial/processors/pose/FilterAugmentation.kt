@@ -358,6 +358,22 @@ internal class FilterAugmentation {
     }
 
     /**
+     * Adds a multiple of the cross covariance of one of the 15 error states to that of another,
+     * `C[target] ← C[target] + factor · C[source]`: the part of a linear change of variables of the
+     * error states that falls on the cross covariance.
+     *
+     * @param target error state whose row changes.
+     * @param source error state whose row is added.
+     * @param factor multiple of the source row.
+     */
+    fun addScaledCrossRow(target: Int, source: Int, factor: Double) {
+        val m = columnCount
+        for (c in 0 until m) {
+            cross[target * m + c] += factor * cross[source * m + c]
+        }
+    }
+
+    /**
      * Marks the augmented covariance as lost and clears every slot. To be called when the
      * covariance `P` of the filter is rebuilt (reset), since the cross covariances cannot be
      * recovered. [valid] stays `false` until a slot is cloned again.

@@ -21,6 +21,7 @@ import com.irurueta.android.navigation.inertial.toNEDPosition
 import com.irurueta.navigation.inertial.NEDGravity
 import com.irurueta.navigation.inertial.estimators.NEDGravityEstimator
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sqrt
 
 /**
@@ -44,6 +45,10 @@ import kotlin.math.sqrt
  * - `s_{k-1} ≥ max(a₀, κ p̄)`, where `a₀` is the peak amplitude threshold, `κ` the adaptive
  *   fraction and `p̄` the exponential average (weight 0.25) of the accepted peaks, and
  * - the time since the previous step is at least the minimum step interval.
+ *
+ * `p̄` must not lock the detector out after a jolt (a knock, the phone caught in the hand), whose
+ * peak can be many times that of a step: one peak counts for at most twice the current average, and
+ * the average is forgotten when no step is accepted for longer than the maximum step interval.
  *
  * The duration of a step `τ` is the time since the previous step, reported only when it is not
  * longer than the maximum step interval (otherwise the gait was interrupted and it is NaN, as for
@@ -217,6 +222,11 @@ class StepDetector(settings: StepDetectorSettings = StepDetectorSettings()) {
     }
 
     private fun acceptPeak(current: StepDetectorSettings, height: Double, time: Long): Boolean {
+        val elapsed = if (hasStep) (time - stepTimeNs) * NANOS_TO_SECONDS else Double.NaN
+        if (elapsed > current.maximumStepIntervalSeconds) {
+            // gait interrupted: the old peaks must not hide those of the new gait
+            averagePeak = 0.0
+        }
         val threshold = max(current.peakAmplitudeThreshold,
             current.adaptiveThresholdFraction * averagePeak)
         if (height < threshold) {
@@ -224,18 +234,18 @@ class StepDetector(settings: StepDetectorSettings = StepDetectorSettings()) {
         }
         var interval = Double.NaN
         if (hasStep) {
-            interval = (time - stepTimeNs) * NANOS_TO_SECONDS
+            interval = elapsed
             if (interval < current.minimumStepIntervalSeconds) {
                 return false
             }
             if (interval > current.maximumStepIntervalSeconds) {
                 // gait interrupted: start a new one
                 interval = Double.NaN
-                averagePeak = 0.0
             }
         }
         averagePeak = if (averagePeak == 0.0) height
-        else averagePeak + PEAK_AVERAGE_WEIGHT * (height - averagePeak)
+        else averagePeak +
+                PEAK_AVERAGE_WEIGHT * (min(height, MAX_PEAK_RATIO * averagePeak) - averagePeak)
 
         forceVariance = if (!interval.isNaN() && statCount > 1) statM2 / (statCount - 1)
         else Double.NaN
@@ -257,6 +267,7 @@ class StepDetector(settings: StepDetectorSettings = StepDetectorSettings()) {
     private companion object {
         const val NANOS_TO_SECONDS = 1e-9
         const val PEAK_AVERAGE_WEIGHT = 0.25
+        const val MAX_PEAK_RATIO = 2.0
 
         fun computeGravityNorm(settings: StepDetectorSettings): Double {
             val measured = settings.gravityNorm

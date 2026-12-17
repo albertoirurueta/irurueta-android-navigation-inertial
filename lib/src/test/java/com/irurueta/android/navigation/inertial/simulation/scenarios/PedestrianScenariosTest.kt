@@ -15,6 +15,7 @@
  */
 package com.irurueta.android.navigation.inertial.simulation.scenarios
 
+import com.irurueta.android.navigation.inertial.processors.pose.pdr.BoresightSettings
 import com.irurueta.android.navigation.inertial.processors.pose.pdr.PedestrianSettings
 import com.irurueta.android.navigation.inertial.processors.pose.pdr.StepLengthSettings
 import com.irurueta.android.navigation.inertial.simulation.HandheldMotion
@@ -42,7 +43,7 @@ import org.junit.Test
  * not hold is an `@Ignore`d test that asserts the correct behaviour, with the measured figure in
  * its reason. `c0` is the offset of the step length: the default (0.5 m), the true one
  * ([TRUE_C0], a perfect calibration) or the one estimated from the distance between position
- * fixes ([calibratedC0]).
+ * fixes ([calibratedC0]). The boresight is the angle from the device heading to the walking direction.
  *
  * ## What is compared
  *
@@ -51,7 +52,10 @@ import org.junit.Test
  *   true attitude): a position increment per step (no fixes rms 0.807 / 0.768 / 0.761 m against
  *   0.254 / 0.343 / 0.360 m; with fixes every 3 s 0.758 / 0.710 / 0.703 m against 1.024 / 1.037 /
  *   1.038 m, about 30 % better) and a constant-heading constraint (no fixes 0.256 / 0.346 / 0.362 m,
- *   with fixes every 3 s 0.964 / 0.981 / 0.981 m, mixed with the Kalman attitude).
+ *   with fixes every 3 s 0.964 / 0.981 / 0.981 m, mixed with the Kalman attitude). Both were measured
+ *   before the velocity update modelled the heading error, which makes the figures with fixes of
+ *   the kept variant 1.318 / 1.322 / 1.323 m in this walk of 60 s and keeps the heading from turning
+ *   away in longer ones.
  * - **Fixes**: `σ = 4 m` every 3 or 5 s, alone and fused, with and without the floor constraint
  *   of #61.
  *
@@ -185,61 +189,130 @@ class PedestrianScenariosTest {
         assertNone("drift with the Kalman attitude", failures)
     }
 
-    @Ignore(
-        "with a boresight of 35 degrees and the boresight estimated the mean drift is 7.05 / 7.04 / 7.01 % at 200 / 500 / 50 Hz (rms 7.34 m), worse than not estimating it (3.38 %, rms 7.49 m): the estimate is still 14.7 degrees off at 59 s and the first straight is walked with the initial estimate of 0"
-    )
     @Test
-    fun noWifi_boresight35_driftIsBelowFivePercentOfTheDistance() {
-        val failures = ArrayList<String>()
-        for (rate in RATES) {
-            val without = summary(
-                rate, Config("b35 option1 fixed", oracle(), boresightDegrees = BORESIGHT)
+    fun longWalk_stepLengthEstimated_staysAtTheTrueValue() {
+        // 5 minutes and 437 m without stops; only at one rate because of its length
+        val rate = RATES[0]
+        for (laps in intArrayOf(LONG_WALK_LAPS / 4, LONG_WALK_LAPS)) {
+            val settings = PedestrianSettings(estimateStepLength = true)
+            val plain = summary(
+                rate, Config("long default", PedestrianSettings(), fixPeriodSeconds = 3.0, laps = laps)
             )
-            val with = summary(
-                rate, Config("b35 option1 estimated", oracleBoresight(), boresightDegrees = BORESIGHT)
+            val on = summary(
+                rate, Config("long estimated", settings, fixPeriodSeconds = 3.0, laps = laps)
             )
-            print(rate, "true attitude|boresight 35|boresight not estimated", without)
-            print(rate, "true attitude|boresight 35|boresight estimated", with)
-            if (!(with.meanDriftPercent < MAX_DRIFT_PERCENT)) {
-                failures.add("$rate Hz: drift ${with.meanDriftPercent} %")
+            val target = PedestrianScenarioSupport.calibrationTarget(rate, 1L)
+            val errors = on.runs.map { it.c0 - target }
+            val rms = Math.sqrt(errors.sumOf { it * it } / errors.size)
+            val sigma = on.runs.map { Math.sqrt(it.c0Variance) }.average()
+            println(
+                "PDR|long walk|$rate Hz|%.0f m|mean c0 %.3f m (target %.3f)|rms error %.3f m|mean sigma %.3f m|fused rms %.3f m|default c0 %.3f m"
+                    .format(on.runs[0].distanceWalked, on.meanC0, target, rms, sigma, on.rms, plain.rms)
+            )
+            if (laps == LONG_WALK_LAPS) {
+                assertEquals(target, on.meanC0, MAX_LONG_WALK_C0_ERROR)
+                assertTrue("rms error $rms m", rms < 2.0 * MAX_LONG_WALK_C0_ERROR)
+                assertTrue("fused ${on.rms} default ${plain.rms}", on.rms < plain.rms)
+                // without the heading term of the velocity update the heading turned away: 8.8 m
+                assertTrue("fused ${on.rms}", on.rms < MAX_LONG_WALK_RMS)
+                // the calibration of each long walk, used in the standard walk without fixes
+                for (other in RATES) {
+                    val drift = Summary(SEEDS.indices.map {
+                        val stored = PedestrianSettings(
+                            stepLength = StepLengthSettings(
+                                c0 = on.runs[it].c0, c0Variance = on.runs[it].c0Variance
+                            )
+                        )
+                        PedestrianScenarioSupport.run(
+                            PedestrianScenarioSupport.streams(other, SEEDS[it], 0.0),
+                            Config("stored", stored), SEEDS[it]
+                        )
+                    })
+                    print(other, "true attitude|no fixes|c0 of a walk of 5 minutes", drift)
+                    assertTrue(drift.meanDriftPercent < MAX_DRIFT_PERCENT)
+                }
             }
         }
-        assertNone("drift with a boresight of 35 degrees", failures)
     }
 
-    @Ignore(
-        "the boresight error is 35.0 degrees at 10 s (no turn yet, sigma 180 degrees), 24.0 at 20 s, 23.6 at 30 s, 18.1 at 45 s and 14.7 degrees rms at 59 s (sigma 5.8 degrees: over-confident), the same at 50, 200 and 500 Hz"
-    )
     @Test
-    fun boresight_after35DegreesAndTurns_isEstimatedWithinTenDegrees() {
-        val failures = ArrayList<String>()
+    fun noWifi_boresight35EstimatedWithoutFixes_appliesNoUpdate() {
         for (rate in RATES) {
-            val summary = summary(
-                rate, Config("b35 option1 estimated", oracleBoresight(), boresightDegrees = BORESIGHT)
+            val off = summary(rate, Config("b35 off", null, boresightDegrees = BORESIGHT))
+            val on = summary(
+                rate, Config("b35 estimated", oracleBoresight(), boresightDegrees = BORESIGHT)
             )
-            val line = StringBuilder("PDR|boresight|true attitude|35 degrees|$rate Hz")
-            for ((k, t) in PedestrianScenarioSupport.CHECKPOINTS_SECONDS.withIndex()) {
-                line.append("|t=%.0f s rms error %.1f deg sigma %.1f deg".format(t, summary.boresightRmsDegrees(k), summary.boresightStdDegrees(k)))
-            }
-            println(line)
-            val last = PedestrianScenarioSupport.CHECKPOINTS_SECONDS.size - 1
-            if (!(summary.boresightRmsDegrees(last) < MAX_BORESIGHT_ERROR_DEGREES)) {
-                failures.add("$rate Hz: error ${summary.boresightRmsDegrees(last)} deg")
-            }
+            assertEquals(0.0, on.meanUpdates, 0.0)
+            assertEquals(off.rms, on.rms, 0.0)
+            assertEquals(180.0, on.boresightStdDegrees(0), 1e-9)
         }
-        assertNone("boresight error", failures)
     }
 
     @Test
-    fun boresight_beforeTheFirstTurn_keepsALargeStandardDeviation() {
+    fun noWifi_boresight35EstimatedInAPreviousWalk_driftIsBelowWithoutIt() {
+        val failures = ArrayList<String>()
         for (rate in RATES) {
-            val summary = summary(
-                rate, Config("b35 option1 estimated", oracleBoresight(), boresightDegrees = BORESIGHT)
-            )
-            val sigma = summary.boresightStdDegrees(0)
-            println("PDR|boresight|sigma at 10 s (first straight, no turn yet)|$rate Hz|%.1f deg".format(sigma))
-            assertTrue("sigma $sigma deg", sigma > MIN_SIGMA_WITHOUT_TURNS_DEGREES)
+            val calibration = summary(rate, boresightConfig(oracleBoresight()))
+            val ignored = summary(rate, Config("b35 ignored", oracle(), boresightDegrees = BORESIGHT))
+            val streams = SEEDS.map { PedestrianScenarioSupport.streams(rate, it, BORESIGHT) }
+            val on = Summary(SEEDS.indices.map {
+                val settings = oracle().toBuilder().setBoresight(
+                    BoresightSettings(initialAngle = calibration.runs[it].boresight)
+                ).build()
+                PedestrianScenarioSupport.run(
+                    streams[it], Config("stored", settings, boresightDegrees = BORESIGHT), SEEDS[it]
+                )
+            })
+            print(rate, "true attitude|no fixes|boresight 35|ignored", ignored)
+            print(rate, "true attitude|no fixes|boresight 35|estimated in a previous walk", on)
+            if (!(on.rms < ignored.rms)) {
+                failures.add("$rate Hz: rms ${on.rms} against ${ignored.rms}")
+            }
         }
+        assertNone("stored boresight", failures)
+    }
+
+    @Test
+    fun withFixes_boresight35_estimatingItIsBetterThanIgnoringIt() {
+        val failures = ArrayList<String>()
+        for (source in listOf(Source.TRUE, Source.KALMAN)) {
+            for (rate in RATES) {
+                val off = summary(rate, boresightConfig(null, source))
+                val ignored = summary(rate, boresightConfig(oracle(), source))
+                val on = summary(rate, boresightConfig(oracleBoresight(), source))
+                val both = summary(
+                    rate,
+                    boresightConfig(
+                        PedestrianSettings(estimateStepLength = true, estimateBoresight = true),
+                        source
+                    )
+                )
+                val line = StringBuilder(
+                    "PDR|fixes every 3 s|${source.label} attitude|boresight 35|$rate Hz|off %.3f m|ignored %.3f m|estimated %.3f m|estimated with c0 %.3f m"
+                        .format(off.rms, ignored.rms, on.rms, both.rms)
+                )
+                for ((k, t) in PedestrianScenarioSupport.CHECKPOINTS_SECONDS.withIndex()) {
+                    line.append(
+                        "|t=%.0f s error %.1f deg sigma %.1f deg".format(
+                            t, on.boresightRmsDegrees(k), on.boresightStdDegrees(k)
+                        )
+                    )
+                }
+                println(line)
+                if (source == Source.TRUE && !(on.rms < ignored.rms && on.rms < off.rms)) {
+                    failures.add("$rate Hz: ${on.rms} ignored ${ignored.rms} off ${off.rms}")
+                }
+                val last = PedestrianScenarioSupport.CHECKPOINTS_SECONDS.size - 1
+                if (source == Source.TRUE &&
+                    on.boresightRmsDegrees(last) > 2.0 * on.boresightStdDegrees(last)
+                ) {
+                    failures.add(
+                        "$rate Hz: error ${on.boresightRmsDegrees(last)} sigma ${on.boresightStdDegrees(last)}"
+                    )
+                }
+            }
+        }
+        assertNone("boresight estimated with fixes", failures)
     }
 
     @Test
@@ -379,8 +452,14 @@ class PedestrianScenariosTest {
     private fun oracleBoresight() =
         oracle().toBuilder().setEstimateBoresight(true).build()
 
+    private fun boresightConfig(pedestrian: PedestrianSettings?, source: Source = Source.TRUE) =
+        Config(
+            "b35 fixes ${source.label} ${pedestrian.hashCode()}", pedestrian, source,
+            fixPeriodSeconds = 3.0, boresightDegrees = BORESIGHT
+        )
+
     private fun summary(rate: Int, config: Config): Summary =
-        cache.getOrPut("${config.label}|${config.fixPeriodSeconds}|${config.floor}|${config.boresightDegrees}|$rate") {
+        cache.getOrPut("${config.label}|${config.fixPeriodSeconds}|${config.floor}|${config.boresightDegrees}|${config.laps}|$rate") {
             PedestrianScenarioSupport.campaign(rate, SEEDS, config)
         }
 
@@ -423,8 +502,9 @@ class PedestrianScenariosTest {
         private const val MAX_STEP_COUNT_ERROR = 10
         private const val MAX_STEP_LENGTH_ERROR = 0.1
         private const val MAX_DRIFT_PERCENT = 5.0
-        private const val MAX_BORESIGHT_ERROR_DEGREES = 10.0
-        private const val MIN_SIGMA_WITHOUT_TURNS_DEGREES = 150.0
+        private const val LONG_WALK_LAPS = 8
+        private const val MAX_LONG_WALK_RMS = 3.0
+        private const val MAX_LONG_WALK_C0_ERROR = 0.05
         private const val IMPROVEMENT_TARGET = 0.7
         private const val BORESIGHT = 35.0
         private val FIX_PERIODS = doubleArrayOf(3.0, 5.0)

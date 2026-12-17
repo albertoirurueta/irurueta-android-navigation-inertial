@@ -45,7 +45,7 @@ class ActivityClassifierTest {
         assertEquals(1.2, settings.minimumCadenceHz, 0.0)
         assertEquals(2.8, settings.maximumCadenceHz, 0.0)
         assertEquals(0.4, settings.maximumIntervalVariation, 0.0)
-        assertEquals(1.5, settings.walkingExitTimeoutSeconds, 0.0)
+        assertEquals(2.5, settings.walkingExitTimeoutSeconds, 0.0)
         assertEquals(0.5, settings.restEnterSeconds, 0.0)
     }
 
@@ -114,11 +114,11 @@ class ActivityClassifierTest {
 
         // no more steps: still walking within the timeout, handheld after it
         assertEquals(
-            ActivityState.WALKING, classifier.process(false, false, 0L, 4 * period + 1_400_000_000L)
+            ActivityState.WALKING, classifier.process(false, false, 0L, 4 * period + 2_400_000_000L)
         )
         assertEquals(
             ActivityState.HANDHELD_MOTION,
-            classifier.process(false, false, 0L, 4 * period + 1_600_000_000L)
+            classifier.process(false, false, 0L, 4 * period + 2_600_000_000L)
         )
 
         // the history was discarded: walking needs the minimum steps again
@@ -126,6 +126,70 @@ class ActivityClassifierTest {
             ActivityState.WALKING,
             classifier.process(false, true, 6_000_000_000L, 6_000_000_000L)
         )
+    }
+
+    @Test
+    fun process_whenOneStepIsMissed_keepsWalkingAndOnlyThatStepIsInvalid() {
+        for (cadence in doubleArrayOf(1.25, 1.9, 2.7)) {
+            val classifier = ActivityClassifier()
+            val period = (1e9 / cadence).toLong()
+            for (k in 1..20) {
+                if (k == 10) {
+                    // missed: only samples without a step go by
+                    assertEquals(
+                        ActivityState.WALKING, classifier.process(false, false, 0L, k * period)
+                    )
+                    assertFalse(classifier.isWalkingStep)
+                    continue
+                }
+                val state = classifier.process(false, true, k * period, k * period)
+                val message = "cadence $cadence step $k"
+                if (k >= 4) {
+                    assertEquals(message, ActivityState.WALKING, state)
+                }
+                assertEquals(message, k >= 4 && k != 11, classifier.isWalkingStep)
+            }
+            assertEquals(15, classifier.walkingStepCount)
+        }
+    }
+
+    @Test
+    fun process_whenOneStepIsSpurious_keepsWalking() {
+        val classifier = ActivityClassifier()
+        val period = 500_000_000L
+        for (k in 1..8) {
+            classifier.process(false, true, k * period, k * period)
+        }
+
+        val spurious = 8 * period + 260_000_000L
+        assertEquals(ActivityState.WALKING, classifier.process(false, true, spurious, spurious))
+        assertFalse(classifier.isWalkingStep)
+        for (k in 9..14) {
+            assertEquals(
+                ActivityState.WALKING, classifier.process(false, true, k * period, k * period)
+            )
+        }
+        assertTrue(classifier.isWalkingStep)
+    }
+
+    @Test
+    fun process_whenPaceChangesAbruptlyWhileWalking_stopsWalkingUntilRecognisedAgain() {
+        val classifier = ActivityClassifier(ActivityClassifierSettings(maximumIntervalVariation = 0.2))
+        val period = 400_000_000L
+        for (k in 1..8) {
+            classifier.process(false, true, k * period, k * period)
+        }
+        val base = 8 * period
+        val slow = 700_000_000L
+        for (k in 1..3) {
+            classifier.process(false, true, base + k * slow, base + k * slow)
+            assertFalse(classifier.isWalkingStep)
+        }
+        classifier.process(false, true, base + 4 * slow, base + 4 * slow)
+        classifier.process(false, true, base + 5 * slow, base + 5 * slow)
+        classifier.process(false, true, base + 6 * slow, base + 6 * slow)
+        classifier.process(false, true, base + 7 * slow, base + 7 * slow)
+        assertTrue(classifier.isWalkingStep)
     }
 
     @Test
@@ -192,7 +256,7 @@ class ActivityClassifierTest {
 
         assertEquals(
             ActivityState.HANDHELD_MOTION,
-            classifier.process(true, false, 0L, 5 * period + 2_000_000_000L)
+            classifier.process(true, false, 0L, 5 * period + 3_000_000_000L)
         )
     }
 

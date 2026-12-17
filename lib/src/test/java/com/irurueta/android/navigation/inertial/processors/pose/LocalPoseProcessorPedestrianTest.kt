@@ -21,6 +21,7 @@ import com.irurueta.android.navigation.inertial.processors.external.MapFrame
 import com.irurueta.android.navigation.inertial.processors.external.PositionFixMeasurement
 import com.irurueta.android.navigation.inertial.processors.external.covarianceMatrix
 import com.irurueta.android.navigation.inertial.processors.pose.pdr.ActivityState
+import com.irurueta.android.navigation.inertial.processors.pose.pdr.BoresightSettings
 import com.irurueta.android.navigation.inertial.processors.pose.pdr.PedestrianSettings
 import com.irurueta.android.navigation.inertial.processors.pose.pdr.StepLengthSettings
 import com.irurueta.android.navigation.inertial.simulation.HeadingOffsets
@@ -184,6 +185,7 @@ class LocalPoseProcessorPedestrianTest {
         // the true offset of the gait is 0.64 m
         assertTrue("c0 ${processor.stepLengthOffset}", processor.stepLengthOffset > 0.55)
         assertTrue("c0 ${processor.stepLengthOffset}", processor.stepLengthOffset < 0.75)
+        assertTrue(processor.stepLengthOffsetVariance < StepLengthSettings().c0Variance)
     }
 
     @Test
@@ -197,23 +199,43 @@ class LocalPoseProcessorPedestrianTest {
     }
 
     @Test
-    fun pedestrian_estimateBoresight_feedsTheEstimatorWhileWalking() {
+    fun pedestrian_estimateBoresightWithoutFixes_appliesNoUpdate() {
         val streams = streams()
         val processor = processor(streams, PedestrianSettings(estimateBoresight = true))
 
         run(processor, streams, 25.0)
 
-        // the true boresight of the scenario is zero
-        assertTrue(processor.boresightAngle.isFinite())
-        assertEquals(0.0, processor.boresightAngle, 0.5)
+        // without position fixes nothing measures the walking direction
+        assertTrue(processor.stepCount > 0)
+        assertEquals(0, processor.pedestrianUpdateCount)
+        assertEquals(0.0, processor.boresightAngle, 0.0)
+        assertEquals(Math.PI, processor.boresightStandardDeviation, 1e-12)
     }
 
     @Test
-    fun withoutPedestrianSettings_theInternalEstimatesAreNaN() {
+    fun pedestrian_fixedBoresight_isAppliedWithoutEstimation() {
+        val streams = streams()
+        val right = run(processor(streams, calibrated()), streams, STRAIGHT_SECONDS)
+        val wrong = run(
+            processor(
+                streams,
+                calibrated().toBuilder()
+                    .setBoresight(BoresightSettings(initialAngle = Math.toRadians(35.0))).build()
+            ),
+            streams, STRAIGHT_SECONDS
+        )
+
+        assertTrue("right ${right[2]} wrong ${wrong[2]}", wrong[2] > right[2] + 1.0)
+    }
+
+    @Test
+    fun withoutPedestrianSettings_theEstimatesAreNaN() {
         val processor = LocalPoseProcessor(filterSettings = PoseFilterSettings())
 
         assertTrue(processor.stepLengthOffset.isNaN())
+        assertTrue(processor.stepLengthOffsetVariance.isNaN())
         assertTrue(processor.boresightAngle.isNaN())
+        assertTrue(processor.boresightStandardDeviation.isNaN())
     }
 
     @Test

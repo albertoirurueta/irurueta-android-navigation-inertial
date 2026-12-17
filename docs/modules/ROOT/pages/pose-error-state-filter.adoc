@@ -214,7 +214,7 @@ or three elements with a full stem:[R] and is the only one that may correct it (
 |stem:[(0 \;\; 0 \;\; {-I} \;\; 0 \;\; 0)], 2 or 3 rows
 |eq. 16.70; §14.3.4
 
-|`updateHorizontalVelocity(alongNorth, alongEast, alongInnovation, acrossInnovation, alongVariance, acrossVariance)`
+|`updateHorizontalVelocity(alongNorth, alongEast, alongInnovation, acrossInnovation, alongVariance, acrossVariance, headingSpeed)`
 |stem:[(v - \hat v \cdot u,\; -\hat v \cdot c)] along and across the walking direction
 |stem:[(0 \;\; {-R_u} \;\; 0 \;\; 0 \;\; 0)], 2 rows, gain restricted to velocity and position
 |eq. 6.43, 16.51; §15.4.2
@@ -222,7 +222,9 @@ or three elements with a full stem:[R] and is the only one that may correct it (
 
 The last update is the pedestrian dead reckoning pseudo-measurement of issue #62, applied by `LocalPoseProcessor` only when
 it has `PedestrianSettings` (see xref:pedestrian-dead-reckoning.adoc[Pedestrian dead reckoning]); like the zero updates it
-never corrects the heading.
+never corrects the heading. When the direction of the velocity comes from the estimated heading (`headingSpeed`, the measured speed
+stem:[v]) its stem:[H] also has stem:[v\,(-u_E, u_N)^T] on the heading error, which keeps the correlation that lets a position fix
+correct the heading.
 
 [stem]
 ++++

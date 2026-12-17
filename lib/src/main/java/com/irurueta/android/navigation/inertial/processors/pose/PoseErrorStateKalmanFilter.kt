@@ -421,6 +421,9 @@ class PoseErrorStateKalmanFilter(
     /**
      * Inverse of the innovation covariance `S`, 3×3 row-major.
      */
+    /** Column of `H` for the heading in a horizontal velocity update, north and east. */
+    private val headingSensitivity = DoubleArray(HORIZONTAL_SIZE)
+
     private val innovationCovarianceInverse = DoubleArray(MEASUREMENT_SIZE * MEASUREMENT_SIZE)
 
     /**
@@ -1172,11 +1175,21 @@ class PoseErrorStateKalmanFilter(
      *
      * With error = estimate − truth (`δv = v̂ − v`), `δz = −δv_{N,E} + noise`, hence
      * `H = (0 0 0 −I₂ 0 0 0 0 0 0 0 0 0)` on the north and east velocity states (same sign as
-     * [updatePosition]). The update is the one of [updatePosition] with a restricted gain:
+     * [updatePosition]).
+     *
+     * **Dependence on the heading.** When the direction `u` of the measurement comes from the
+     * heading of the nominal state, a heading error `δψ_d` turns the measured velocity by the same
+     * angle: `δz = −δv_{N,E} + v c δψ_d + noise`, with `v` the [headingSpeed], the speed that is
+     * measured along `u`. Then `H` has `h = v c` on [HEADING_INDEX]. Leaving it out would state that
+     * the velocity is known whatever the heading is, which destroys the correlation between both
+     * that a position fix needs to correct the heading: with fixes every 3 s the heading of a
+     * simulated walk of 5 minutes turned by more than 100 degrees.
+     *
+     * The update is the one of [updatePosition] with a restricted gain:
      *
      * ```
-     * S = P[v_{N,E}, v_{N,E}] + R             (2×2, inverted in closed form)
-     * K = −P[:, v_{N,E}] S⁻¹                  (15×2)
+     * S = H P Hᵀ + R                          (2×2, inverted in closed form)
+     * K = P Hᵀ S⁻¹                            (15×2)
      * K[i] = 0 for i ∉ {δv, δp}               (consider states: attitude and heading, biases)
      * x̂ = K δz                                (returned)
      * P ← (I − K H) P (I − K H)ᵀ + K R Kᵀ     (Joseph form, valid for the restricted K)
@@ -1200,6 +1213,9 @@ class PoseErrorStateKalmanFilter(
      * @param acrossInnovation innovation of the across axis, in m/s: finite.
      * @param alongVariance variance of the along measurement, in (m/s)²: finite and positive.
      * @param acrossVariance variance of the across measurement, in (m/s)²: finite and positive.
+     * @param headingSpeed speed `v` measured along the along axis, in m/s, when the direction of
+     * that axis comes from the heading of the nominal state; 0 (the default) when the direction is
+     * known independently of it. Finite.
      * @return the 15 estimated errors `[δψ, δv, δp, b_a, b_g]` (error = estimate − truth) to feed
      * back, as in [updatePosition]. The array is owned by the filter and overwritten by the next
      * update or [reset].
@@ -1214,15 +1230,17 @@ class PoseErrorStateKalmanFilter(
         alongInnovation: Double,
         acrossInnovation: Double,
         alongVariance: Double,
-        acrossVariance: Double
+        acrossVariance: Double,
+        headingSpeed: Double = 0.0
     ): DoubleArray {
         requireHorizontalVelocity(
-            alongNorth, alongEast, alongInnovation, acrossInnovation, alongVariance, acrossVariance
+            alongNorth, alongEast, alongInnovation, acrossInnovation, alongVariance, acrossVariance,
+            headingSpeed
         )
         check(
             prepareHorizontalVelocity(
                 alongNorth, alongEast, alongInnovation, acrossInnovation, alongVariance,
-                acrossVariance
+                acrossVariance, headingSpeed
             )
         ) { "innovation covariance is not positive definite" }
 
@@ -1230,14 +1248,25 @@ class PoseErrorStateKalmanFilter(
         val offset = VELOCITY_INDEX
         val inverse = innovationCovarianceInverse
 
-        // K = −P[:, v_{N,E}] S⁻¹, restricted to the velocity and the position states
+        // With the change of variables δv' = δv − h δψ_d the measurement is δz = −δv' + noise, as in
+        // the other updates of a block. The gain is the one of the original states; that of the
+        // heading is zero, so it is the same in both.
+        shearVelocityByHeading(-headingSensitivity[0], -headingSensitivity[1])
+
+        // K = P Hᵀ S⁻¹, restricted to the velocity and the position states
         for (i in 0 until STATE_SIZE) {
             val corrected = i >= VELOCITY_INDEX && i < ACCELEROMETER_BIAS_INDEX
             for (m in 0 until size) {
                 var sum = 0.0
                 if (corrected) {
                     for (k in 0 until size) {
-                        sum += p[i * STATE_SIZE + offset + k] * inverse[k * MEASUREMENT_SIZE + m]
+                        var pht = p[i * STATE_SIZE + offset + k]
+                        if (i < offset + size) {
+                            // row of the original velocity state
+                            pht += headingSensitivity[i - offset] *
+                                    p[HEADING_INDEX * STATE_SIZE + offset + k]
+                        }
+                        sum += pht * inverse[k * MEASUREMENT_SIZE + m]
                     }
                 }
                 gain[i * MEASUREMENT_SIZE + m] = -sum
@@ -1294,13 +1323,14 @@ class PoseErrorStateKalmanFilter(
             }
         }
 
+        shearVelocityByHeading(headingSensitivity[0], headingSensitivity[1])
         symmetrise()
         return corrections
     }
 
     /**
      * Computes the normalised innovation squared `d² = δzᵀ S⁻¹ δz` of a horizontal velocity
-     * measurement, with `S = P[v_{N,E}, v_{N,E}] + R`, the statistic that
+     * measurement, with the `S = H P Hᵀ + R` of the update, the statistic that
      * [updateHorizontalVelocity] would use. Under the filter model it follows a chi-squared
      * distribution with two degrees of freedom, so it is the quantity to compare with a gate.
      *
@@ -1313,6 +1343,8 @@ class PoseErrorStateKalmanFilter(
      * @param acrossInnovation innovation of the across axis, in m/s: finite.
      * @param alongVariance variance of the along measurement, in (m/s)²: finite and positive.
      * @param acrossVariance variance of the across measurement, in (m/s)²: finite and positive.
+     * @param headingSpeed speed measured along the along axis when its direction comes from the
+     * heading of the nominal state, as in [updateHorizontalVelocity], in m/s: finite.
      * @return the statistic, unitless, or [Double.NaN] when `S` is not positive definite.
      * @throws IllegalArgumentException if an argument is not finite, the along axis is zero or a
      * variance is not positive.
@@ -1323,14 +1355,16 @@ class PoseErrorStateKalmanFilter(
         alongInnovation: Double,
         acrossInnovation: Double,
         alongVariance: Double,
-        acrossVariance: Double
+        acrossVariance: Double,
+        headingSpeed: Double = 0.0
     ): Double {
         requireHorizontalVelocity(
-            alongNorth, alongEast, alongInnovation, acrossInnovation, alongVariance, acrossVariance
+            alongNorth, alongEast, alongInnovation, acrossInnovation, alongVariance, acrossVariance,
+            headingSpeed
         )
         if (!prepareHorizontalVelocity(
                 alongNorth, alongEast, alongInnovation, acrossInnovation, alongVariance,
-                acrossVariance
+                acrossVariance, headingSpeed
             )
         ) {
             return Double.NaN
@@ -2026,7 +2060,8 @@ class PoseErrorStateKalmanFilter(
         alongInnovation: Double,
         acrossInnovation: Double,
         alongVariance: Double,
-        acrossVariance: Double
+        acrossVariance: Double,
+        headingSpeed: Double
     ) {
         require(alongNorth.isFinite() && alongEast.isFinite()) { "along axis must be finite" }
         require(alongNorth != 0.0 || alongEast != 0.0) { "along axis must not be zero" }
@@ -2039,12 +2074,14 @@ class PoseErrorStateKalmanFilter(
         require(acrossVariance.isFinite() && acrossVariance > 0.0) {
             "acrossVariance must be finite and positive"
         }
+        require(headingSpeed.isFinite()) { "headingSpeed must be finite" }
     }
 
     /**
      * Rotates the walking-frame measurement of a horizontal velocity update to north and east:
      * stores the innovation in [innovation] and `R` in [noise] (2×2, stride [MEASUREMENT_SIZE]),
-     * and the inverse of `S = P[v_{N,E}, v_{N,E}] + R` in [innovationCovarianceInverse].
+     * the column `h = v c` of `H` for the heading in [headingSensitivity] and the inverse of
+     * `S = H P Hᵀ + R` in [innovationCovarianceInverse].
      *
      * @return `true` when `S` is positive definite, `false` otherwise (the inverse is then not
      * meaningful). Nothing is allocated.
@@ -2055,7 +2092,8 @@ class PoseErrorStateKalmanFilter(
         alongInnovation: Double,
         acrossInnovation: Double,
         alongVariance: Double,
-        acrossVariance: Double
+        acrossVariance: Double,
+        headingSpeed: Double
     ): Boolean {
         val norm = sqrt(alongNorth * alongNorth + alongEast * alongEast)
         val un = alongNorth / norm
@@ -2072,10 +2110,19 @@ class PoseErrorStateKalmanFilter(
         noise[MEASUREMENT_SIZE + 1] = ree
 
         val offset = VELOCITY_INDEX
-        val s00 = p[offset * STATE_SIZE + offset] + rnn
-        val s01 = p[offset * STATE_SIZE + offset + 1] + rne
-        val s10 = p[(offset + 1) * STATE_SIZE + offset] + rne
-        val s11 = p[(offset + 1) * STATE_SIZE + offset + 1] + ree
+        val h0 = -headingSpeed * ue
+        val h1 = headingSpeed * un
+        headingSensitivity[0] = h0
+        headingSensitivity[1] = h1
+        val vn = offset * STATE_SIZE
+        val ve = (offset + 1) * STATE_SIZE
+        val variance = p[HEADING_INDEX * STATE_SIZE + HEADING_INDEX]
+        val c0 = p[vn + HEADING_INDEX]
+        val c1 = p[ve + HEADING_INDEX]
+        val s00 = p[vn + offset] - 2.0 * h0 * c0 + h0 * h0 * variance + rnn
+        val s01 = p[vn + offset + 1] - h1 * c0 - h0 * c1 + h0 * h1 * variance + rne
+        val s10 = s01
+        val s11 = p[ve + offset + 1] - 2.0 * h1 * c1 + h1 * h1 * variance + ree
         val determinant = s00 * s11 - s01 * s10
         if (!(determinant.isFinite() && determinant > 0.0 && s00 > 0.0)) {
             return false
@@ -2086,6 +2133,32 @@ class PoseErrorStateKalmanFilter(
         inverse[MEASUREMENT_SIZE] = -s10 / determinant
         inverse[MEASUREMENT_SIZE + 1] = s00 / determinant
         return true
+    }
+
+    /**
+     * Replaces the horizontal velocity errors by `δv + (north, east) δψ_d` in the covariance and in
+     * the cross covariances of the augmented states and the range offsets (a congruence, undone by
+     * the opposite arguments). Nothing is allocated.
+     *
+     * @param north multiple of the heading error added to the north velocity error, in m/s.
+     * @param east multiple of the heading error added to the east velocity error, in m/s.
+     */
+    private fun shearVelocityByHeading(north: Double, east: Double) {
+        if (north == 0.0 && east == 0.0) {
+            return
+        }
+        for (m in 0 until HORIZONTAL_SIZE) {
+            val factor = if (m == 0) north else east
+            val target = VELOCITY_INDEX + m
+            for (j in 0 until STATE_SIZE) {
+                p[target * STATE_SIZE + j] += factor * p[HEADING_INDEX * STATE_SIZE + j]
+            }
+            for (j in 0 until STATE_SIZE) {
+                p[j * STATE_SIZE + target] += factor * p[j * STATE_SIZE + HEADING_INDEX]
+            }
+            augmentation?.addScaledCrossRow(target, HEADING_INDEX, factor)
+            rangeOffsets?.addScaledCrossRow(target, HEADING_INDEX, factor)
+        }
     }
 
     /**

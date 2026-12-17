@@ -13,18 +13,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   `LocalPoseEstimator` accept a `PedestrianSettings` (immutable, with `toBuilder()` and `PedestrianSettings.Builder`) that
   enables, in the new package `processors.pose.pdr`, a `StepDetector` (band-passed specific force norm, adaptive peak
   threshold), an `ActivityClassifier` (`AT_REST`, `WALKING`, `HANDHELD_MOTION`, `UNKNOWN`), a `StepLengthModel`
-  (`Δr = c0 + c1/τ + c2σf² + c3θ`, Groves 6.4) with an optional online `StepLengthCalibrator` of `c0` from position fixes, and an
-  optional `BoresightEstimator` of the angle between device heading and walking direction (observable only through turns). Each
+  (`Δr = c0 + c1/τ + c2σf² + c3θ`, Groves 6.4) and an optional
+  `PedestrianCalibrator` that estimates `c0` and the boresight angle (from the device heading to the walking direction) from the
+  position fixes by linear regression. Each
   step is applied with the new `PoseErrorStateKalmanFilter.updateHorizontalVelocity` (along and across the walking direction,
-  gain restricted to velocity and position, gated) only while walking and not stationary. Read-only `stepCount`,
-  `activityState`, `pedestrianUpdateCount` and `rejectedPedestrianUpdateCount`. Measured in simulation only (walking scenario,
+  gain restricted to velocity and position, gated, with the dependence of the direction on the heading error) only while
+  walking and not stationary. Read-only `stepCount`, `activityState`, `pedestrianUpdateCount`, `rejectedPedestrianUpdateCount`, and
+  `stepLengthOffset`, `stepLengthOffsetVariance`, `boresightAngle` and `boresightStandardDeviation` to keep a calibration. Measured in simulation only (walking scenario,
   seeds 1 to 10, 50, 200 and 500 Hz, true attitude): the step count error of the detector is 0 (the
-  processor counts 94 of 100, the first ones recognise the gait), the drift without fixes is 0.77 to 0.80 % of the
-  distance with `c0` estimated (2.84 to 2.87 % with the default `c0`, which at 200 and 500 Hz is worse
-  than the 1.8 % without PDR) and the fused RMS with fixes of 4 m every 3 s is 1.84 to 1.91 m with `c0` estimated online, 2.13 to
-  2.21 m with the default and 1.02 to 1.04 m with the true one, against 5.0 m without PDR; handheld non-walking motion gives no steps. Known limits, recorded as
-  `@Ignore`d tests: with the Kalman attitude, the true `c0` and no fixes the drift is 81.89 % at 50 Hz (4.59 and 5.52 % at 200 and 500 Hz), and
-  boresight estimation is 14.7 degrees off after 59 s with an over-confident covariance and is worse than not estimating it. A
+  processor counts 94 of 100, the first ones recognise the gait), the drift without fixes is 2.4 % of the
+  distance with `c0` estimated in a walk of 60 s, 1.9 % in one of 5 minutes and 2.84 to 2.87 % with the default `c0` (3.13 / 1.81 /
+  1.84 % without PDR at 50 / 200 / 500 Hz) and the fused RMS with fixes of 4 m every 3 s is 2.29 to 2.37 m with `c0` estimated online or the
+  default, against 5.0 m without PDR; a boresight of 35 degrees is estimated with 11.9 degrees of error after 59 s (reported 12.0) and
+  the fused RMS is 4.3 m against 4.8 m ignoring it; handheld non-walking motion gives no steps. Known limit, recorded as an
+  `@Ignore`d test: with the Kalman attitude and no fixes the drift is 81.89 % at 50 Hz (4.59 and 5.52 % at 200 and 500 Hz). A
   position increment per step was about 30 % better with fixes but worse without them and was removed, as was a constant-heading
   constraint that did not help. Not measured on a device (the replay of a 20 m line and a loop is skipped without recordings).
   See `docs/modules/ROOT/pages/pedestrian-dead-reckoning.adoc`.

@@ -30,7 +30,7 @@ package com.irurueta.android.navigation.inertial.processors.pose.pdr
  * `σf²` is the variance of the specific force magnitude over the step, in (m/s²)², and `θ`
  * is the slope of the path, in radians. `c0` is the constant term and depends strongly on the
  * person (leg length), so it is the only coefficient that is estimated (see
- * [StepLengthCalibrator]); `c1`, `c2` and `c3` are kept at the values given here.
+ * [PedestrianCalibrator]); `c1`, `c2` and `c3` are kept at the values given here.
  *
  * Defaults are orders of magnitude for an adult walking on level ground, taken from the range
  * of values found in the step length literature (step length of 0.6 to 0.7 m at about 1.8 Hz,

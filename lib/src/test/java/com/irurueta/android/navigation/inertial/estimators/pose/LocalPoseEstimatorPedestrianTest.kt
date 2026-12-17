@@ -27,7 +27,9 @@ import com.irurueta.android.navigation.inertial.collectors.measurements.Gyroscop
 import com.irurueta.android.navigation.inertial.collectors.measurements.GyroscopeSensorType
 import com.irurueta.android.navigation.inertial.collectors.measurements.SensorAccuracy
 import com.irurueta.android.navigation.inertial.processors.pose.pdr.ActivityState
+import com.irurueta.android.navigation.inertial.processors.pose.pdr.BoresightSettings
 import com.irurueta.android.navigation.inertial.processors.pose.pdr.PedestrianSettings
+import com.irurueta.android.navigation.inertial.processors.pose.pdr.StepLengthSettings
 import com.irurueta.android.navigation.inertial.processors.pose.PoseFilterSettings
 import com.irurueta.android.navigation.inertial.releaseMocks
 import com.irurueta.android.testutils.getPrivateProperty
@@ -73,6 +75,24 @@ class LocalPoseEstimatorPedestrianTest {
         assertEquals(ActivityState.UNKNOWN, estimator.activityState)
         assertEquals(0, estimator.pedestrianUpdateCount)
         assertEquals(0, estimator.rejectedPedestrianUpdateCount)
+        assertTrue(estimator.stepLengthOffset.isNaN())
+        assertTrue(estimator.stepLengthOffsetVariance.isNaN())
+        assertTrue(estimator.boresightAngle.isNaN())
+        assertTrue(estimator.boresightStandardDeviation.isNaN())
+    }
+
+    @Test
+    fun pedestrian_storedCalibration_isReadBack() {
+        val settings = PedestrianSettings(
+            stepLength = StepLengthSettings(c0 = 0.66, c0Variance = 0.002),
+            boresight = BoresightSettings(initialAngle = 0.3, initialStandardDeviation = 0.1)
+        )
+        val estimator = LocalPoseEstimator(context, pedestrianSettings = settings)
+
+        assertEquals(0.66, estimator.stepLengthOffset, 0.0)
+        assertEquals(0.002, estimator.stepLengthOffsetVariance, 0.0)
+        assertEquals(0.3, estimator.boresightAngle, 1e-15)
+        assertEquals(0.1, estimator.boresightStandardDeviation, 1e-15)
     }
 
     @Test

@@ -309,10 +309,11 @@ private val DEFAULT_STATIONARITY_DETECTOR_SETTINGS = StationarityDetectorSetting
  * updates at rest nor with handheld non-walking motion (an augmented reality session), where no step
  * is counted. [stepCount], [activityState], [pedestrianUpdateCount] and
  * [rejectedPedestrianUpdateCount] report what it did. In simulation the horizontal drift without
- * position fixes is 0.77 to 0.80 % of the distance walked with the true attitude and a calibrated
- * step length (2.84 to 2.87 % with the default one, worse than the 1.8 % without the model at 200 and
- * 500 Hz), and with fixes of 4 m every 3 s the fused RMS is 0.33 of the RMS of the fixes alone with
- * the step length estimated online (0.38 with the default one); with the Kalman attitude it diverges at 50 Hz. Not measured on a
+ * position fixes is 1.9 to 2.4 % of the distance walked with the true attitude and a step length
+ * calibrated with fixes (2.84 to 2.87 % with the default one; 3.1, 1.8 and 1.8 % without the model at 50,
+ * 200 and 500 Hz), and with fixes of 4 m every 3 s the fused RMS is 0.41 of the RMS of the fixes alone;
+ * with the Kalman attitude it diverges at 50 Hz. [stepLengthOffset] and [boresightAngle], with their
+ * uncertainty, give the calibration to use in a later walk. Not measured on a
  * device. See [LocalPoseProcessor] and the *Pedestrian dead reckoning* page
  * (pedestrian-dead-reckoning.adoc) of the documentation site.
  *
@@ -906,6 +907,40 @@ class LocalPoseEstimator(
      */
     val rejectedPedestrianUpdateCount: Int
         get() = synchronized(lock) { poseProcessor.rejectedPedestrianUpdateCount }
+
+    /**
+     * Current constant term `c0` of the step length, in meters, or `NaN` without
+     * [pedestrianSettings]. With [PedestrianSettings.estimateStepLength] it is calibrated with the
+     * position fixes. A reset or a new start returns it to its initial value: to use a calibration
+     * in a later walk, save it with [stepLengthOffsetVariance] and give both to
+     * [com.irurueta.android.navigation.inertial.processors.pose.pdr.StepLengthSettings]. Read under
+     * the lock that guards the samples.
+     */
+    val stepLengthOffset: Double
+        get() = synchronized(lock) { poseProcessor.stepLengthOffset }
+
+    /**
+     * Current variance of [stepLengthOffset], in m², or `NaN` without [pedestrianSettings]. Read
+     * under the lock that guards the samples.
+     */
+    val stepLengthOffsetVariance: Double
+        get() = synchronized(lock) { poseProcessor.stepLengthOffsetVariance }
+
+    /**
+     * Current boresight angle (from the device heading to the walking direction), in radians, or
+     * `NaN` without [pedestrianSettings]. It can be given to a later walk with
+     * [com.irurueta.android.navigation.inertial.processors.pose.pdr.BoresightSettings]. Read under
+     * the lock that guards the samples.
+     */
+    val boresightAngle: Double
+        get() = synchronized(lock) { poseProcessor.boresightAngle }
+
+    /**
+     * Current standard deviation of [boresightAngle], in radians, or `NaN` without
+     * [pedestrianSettings]. Read under the lock that guards the samples.
+     */
+    val boresightStandardDeviation: Double
+        get() = synchronized(lock) { poseProcessor.boresightStandardDeviation }
 
     /**
      * Listener notified of every processed external measurement, accepted or rejected. It is

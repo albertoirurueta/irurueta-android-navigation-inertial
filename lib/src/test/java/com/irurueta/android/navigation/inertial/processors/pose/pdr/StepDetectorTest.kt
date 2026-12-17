@@ -172,6 +172,46 @@ class StepDetectorTest {
     }
 
     @Test
+    fun process_whenJolt_keepsDetectingSteps() {
+        for (rate in intArrayOf(50, 200, 500)) {
+            for (jolt in doubleArrayOf(20.0, 60.0)) {
+                val detector = StepDetector()
+                val dtNs = 1_000_000_000L / rate
+                var stepsAfterJolt = 0
+                var firstAfterJolt = Double.NaN
+                for (k in 0 until rate * 60) {
+                    val t = k * dtNs
+                    val seconds = t * 1e-9
+                    val extra = if (seconds >= 20.0 && seconds < 20.1) jolt else 0.0
+                    if (detector.process(0.0, 0.0, force(t, 1.9, 3.0) + extra, t) && seconds > 20.5) {
+                        stepsAfterJolt++
+                        if (firstAfterJolt.isNaN()) {
+                            firstAfterJolt = seconds
+                        }
+                    }
+                }
+
+                // 39.5 s at 1.9 steps per second; a large jolt can hide the steps of the maximum
+                // step interval (2 s)
+                assertTrue("$rate Hz $jolt m/s² steps $stepsAfterJolt", stepsAfterJolt in 70..76)
+                assertTrue("$rate Hz $jolt m/s² first $firstAfterJolt", firstAfterJolt < 22.6)
+            }
+        }
+    }
+
+    @Test
+    fun process_whenFirstPeakIsAJolt_recoversAfterTheMaximumInterval() {
+        val detector = StepDetector()
+        for (k in 0 until 1000) {
+            val t = k * 10_000_000L
+            val extra = if (k in 10..20) 60.0 else 0.0
+            detector.process(0.0, 0.0, force(t, 2.0, 3.0) + extra, t)
+        }
+
+        assertTrue("steps ${detector.stepCount}", detector.stepCount >= 14)
+    }
+
+    @Test
     fun process_whenRepeatedTimestamp_isIgnored() {
         val detector = StepDetector()
         assertFalse(detector.process(0.0, 0.0, 9.8, 10L))

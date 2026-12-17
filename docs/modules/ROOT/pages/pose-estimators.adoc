@@ -767,9 +767,10 @@ With `pedestrianSettings` (a `PedestrianSettings`, `null` by default, which leav
 `poseFilterSettings`) the processor detects steps while the phone is walked in the hand and applies a horizontal velocity
 pseudo-measurement per step, only while the activity is `WALKING` and the device is not stationary. `LocalPoseProcessor` and
 `LocalPoseEstimator` expose the read-only `stepCount`, `activityState`, `pedestrianUpdateCount` and
-`rejectedPedestrianUpdateCount`. Model, equations, figures and limits are on
-xref:pedestrian-dead-reckoning.adoc[Pedestrian dead reckoning]: in simulation the drift without fixes is 0.77 to 0.80 % of the
-distance after calibrating the step length, and nothing has been measured on a device.
+`rejectedPedestrianUpdateCount`, and the calibration to keep for a later walk (`stepLengthOffset`, `stepLengthOffsetVariance`,
+`boresightAngle` and `boresightStandardDeviation`). Model, equations, figures and limits are on
+xref:pedestrian-dead-reckoning.adoc[Pedestrian dead reckoning]: in simulation the drift without fixes is 1.9 to 2.4 % of the
+distance after calibrating the step length with position fixes, and nothing has been measured on a device.
 
 == Usage
 

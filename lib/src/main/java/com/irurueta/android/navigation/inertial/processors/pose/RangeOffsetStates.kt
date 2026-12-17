@@ -417,6 +417,22 @@ internal class RangeOffsetStates(
     }
 
     /**
+     * Adds a multiple of the cross covariance of one of the 15 error states to that of another,
+     * `C[target] ← C[target] + factor · C[source]`: the part of a linear change of variables of the
+     * error states that falls on the cross covariance.
+     *
+     * @param target error state whose row changes.
+     * @param source error state whose row is added.
+     * @param factor multiple of the source row.
+     */
+    fun addScaledCrossRow(target: Int, source: Int, factor: Double) {
+        val m = maxSlots
+        for (c in 0 until m) {
+            cross[target * m + c] += factor * cross[source * m + c]
+        }
+    }
+
+    /**
      * Propagates the offsets over one step: `C ← f Φ C`, `Σ ← f² Σ + Q_o`, `ô ← f ô`, with `f = 1`
      * and `Q_o = S dt` for [RangeOffsetModel.RANDOM_CONSTANT], and `f = exp(−dt/τ)` and
      * `Q_o = S τ (1 − f²) / 2` for [RangeOffsetModel.GAUSS_MARKOV].

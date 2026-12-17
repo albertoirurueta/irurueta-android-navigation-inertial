@@ -17,90 +17,49 @@
 package com.irurueta.android.navigation.inertial.processors.pose.pdr
 
 /**
- * Settings of a [BoresightEstimator].
+ * Settings of the boresight angle `ψ_bh`: the angle, about the vertical axis, from the heading of
+ * the device to the direction in which its bearer walks, positive clockwise seen from above.
  *
- * The boresight angle `ψ_bh` is the angle, about the vertical axis, between the heading of the
- * device and the direction in which its bearer walks. The estimator measures it as
- * `z = course − heading`, where `course = atan2(vE, vN)` is the direction of the horizontal
- * velocity (or of the displacement between steps) and `heading` the device heading, both measured
- * clockwise from north, with noise standard deviation `σz` ([measurementStandardDeviation]).
+ * Without estimation ([PedestrianSettings.estimateBoresight] off) the walking direction is the
+ * device heading plus [initialAngle], taken as exact. With it, [initialAngle] and
+ * [initialStandardDeviation] are the start of the estimation of [PedestrianCalibrator], and no step is applied to the
+ * filter while the standard deviation is above [maximumStandardDeviation]: a direction that is not
+ * known would pull the position to a wrong side.
  *
- * A measurement made with the device heading constant cannot tell the boresight from an offset of
- * the heading, so each measurement is weighted by the heading change `Δ` accumulated since the
- * previous applied one:
- *
- * `w = clamp(Δ / Δfull, 0, 1)`, `R = σz² / w²`
- *
- * and it is skipped when `Δ < ` [minimumHeadingChange]. Without turns no measurement is applied
- * and the variance stays at its initial value.
- *
+ * @property initialAngle initial (or fixed) `ψ_bh`, in rad. Must be finite.
  * @property initialStandardDeviation initial standard deviation of `ψ_bh`, in rad. The default is
  * π (nothing is known). Must be positive and finite.
- * @property measurementStandardDeviation `σz`, in rad, of a measurement made with a full heading
- * change. Must be positive and finite.
- * @property minimumHeadingChange smallest accumulated heading change, in rad, for a measurement to
- * be applied. Must be positive and finite.
- * @property fullInformationHeadingChange heading change, in rad, from which a measurement has full
- * weight. Must be at least [minimumHeadingChange] and finite.
- * @property minimumSpeed smallest horizontal speed, in m/s, for the direction of the velocity to
- * be meaningful. Must not be negative.
- * @property processNoiseStandardDeviationPerSecond random walk of `ψ_bh` (the device moves in the
- * hand), in rad/√s, added to the variance only when a measurement is applied, over the time since
- * the previous one. Must not be negative.
+ * @property maximumStandardDeviation largest standard deviation of `ψ_bh`, in rad, with which steps
+ * are applied to the filter and the step length is calibrated. Must be positive and finite.
  * @throws IllegalArgumentException if any value is out of the range stated above.
- * @see BoresightEstimator
+ * @see PedestrianCalibrator
  */
 data class BoresightSettings(
+    val initialAngle: Double = DEFAULT_INITIAL_ANGLE,
     val initialStandardDeviation: Double = DEFAULT_INITIAL_STANDARD_DEVIATION,
-    val measurementStandardDeviation: Double = DEFAULT_MEASUREMENT_STANDARD_DEVIATION,
-    val minimumHeadingChange: Double = DEFAULT_MINIMUM_HEADING_CHANGE,
-    val fullInformationHeadingChange: Double = DEFAULT_FULL_INFORMATION_HEADING_CHANGE,
-    val minimumSpeed: Double = DEFAULT_MINIMUM_SPEED,
-    val processNoiseStandardDeviationPerSecond: Double = DEFAULT_PROCESS_NOISE
+    val maximumStandardDeviation: Double = DEFAULT_MAXIMUM_STANDARD_DEVIATION
 ) {
     init {
+        require(initialAngle.isFinite()) { "initialAngle must be finite" }
         require(initialStandardDeviation.isFinite() && initialStandardDeviation > 0.0) {
             "initialStandardDeviation must be positive and finite"
         }
-        require(measurementStandardDeviation.isFinite() && measurementStandardDeviation > 0.0) {
-            "measurementStandardDeviation must be positive and finite"
+        require(maximumStandardDeviation.isFinite() && maximumStandardDeviation > 0.0) {
+            "maximumStandardDeviation must be positive and finite"
         }
-        require(minimumHeadingChange.isFinite() && minimumHeadingChange > 0.0) {
-            "minimumHeadingChange must be positive and finite"
-        }
-        require(
-            fullInformationHeadingChange.isFinite() &&
-                    fullInformationHeadingChange >= minimumHeadingChange
-        ) { "fullInformationHeadingChange must be finite and not below minimumHeadingChange" }
-        require(minimumSpeed.isFinite() && minimumSpeed >= 0.0) {
-            "minimumSpeed must not be negative and must be finite"
-        }
-        require(
-            processNoiseStandardDeviationPerSecond.isFinite() &&
-                    processNoiseStandardDeviationPerSecond >= 0.0
-        ) { "processNoiseStandardDeviationPerSecond must not be negative and must be finite" }
     }
 
     /**
      * Default values of every setting. They are orders of magnitude, not validated on a device.
      */
     companion object {
+        /** Default initial angle: the device points where the person walks. */
+        const val DEFAULT_INITIAL_ANGLE = 0.0
+
         /** Default initial standard deviation: π rad. */
         const val DEFAULT_INITIAL_STANDARD_DEVIATION = Math.PI
 
-        /** Default measurement standard deviation: 0.35 rad (about 20 degrees). */
-        const val DEFAULT_MEASUREMENT_STANDARD_DEVIATION = 0.35
-
-        /** Default minimum heading change: 5 degrees, in rad. */
-        const val DEFAULT_MINIMUM_HEADING_CHANGE = 0.0872664626
-
-        /** Default heading change with full weight: 30 degrees, in rad. */
-        const val DEFAULT_FULL_INFORMATION_HEADING_CHANGE = 0.5235987756
-
-        /** Default minimum speed, in m/s. */
-        const val DEFAULT_MINIMUM_SPEED = 0.3
-
-        /** Default random walk of the boresight, in rad/√s. */
-        const val DEFAULT_PROCESS_NOISE = 0.0
+        /** Default largest standard deviation with which steps are used: 30 degrees, in rad. */
+        const val DEFAULT_MAXIMUM_STANDARD_DEVIATION = 0.5235987756
     }
 }

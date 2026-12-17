@@ -35,6 +35,7 @@ import com.irurueta.android.navigation.inertial.simulation.PositionFixSimulator
 import com.irurueta.android.navigation.inertial.simulation.SensorStreamSimulator
 import com.irurueta.android.navigation.inertial.simulation.SyntheticFixSettings
 import com.irurueta.android.navigation.inertial.simulation.Trajectory
+import com.irurueta.android.navigation.inertial.simulation.WalkSegment
 import com.irurueta.android.navigation.inertial.simulation.WalkingParameters
 import com.irurueta.android.navigation.inertial.simulation.WalkingTrajectory
 import com.irurueta.android.navigation.inertial.simulation.scenarios.HeadingAidingFixture.FIX_SOURCE_ID
@@ -100,8 +101,9 @@ internal object PedestrianScenarioSupport {
     val SEEDS: List<Long> = (1L..10L).toList()
 
     /**
-     * `c0` that gives the true step length of the simulated gait (0.737 m) with the default
-     * `c1`, `c2` and `c3`: the value that a perfect calibration would find.
+     * `c0` that gives the true step length of the simulated gait (0.737 m) with the default `c1` and
+     * no force variance. With the variance that the detector measures the steps are about 0.04 m
+     * (5 %) too long, so a calibration finds about 0.60 m (see [calibrationTarget]).
      */
     const val TRUE_C0 = 0.64
 
@@ -118,11 +120,12 @@ internal object PedestrianScenarioSupport {
      * @param rate sampling rate, in Hz.
      * @param seed seed of the scenario, 1 to 40.
      * @param boresightDegrees boresight yaw of the way the device is carried, in degrees.
+     * @param laps laps of the long walk, or 0 for the walk of the scenario (see [trajectory]).
      * @return the streams, cached.
      */
-    fun streams(rate: Int, seed: Long, boresightDegrees: Double): Streams =
-        streamsCache.getOrPut(StreamsKey(rate, seed, boresightDegrees)) {
-            Streams(scenario(rate, seed, boresightDegrees), Double.POSITIVE_INFINITY)
+    fun streams(rate: Int, seed: Long, boresightDegrees: Double, laps: Int = 0): Streams =
+        streamsCache.getOrPut(StreamsKey(rate, seed, boresightDegrees, laps)) {
+            Streams(scenario(rate, seed, boresightDegrees, laps), Double.POSITIVE_INFINITY)
         }
 
     /** Releases the cached streams. */
@@ -137,10 +140,16 @@ internal object PedestrianScenarioSupport {
      * @param rate sampling rate, in Hz.
      * @param seed seed of the random streams.
      * @param boresightDegrees boresight yaw of the walk, in degrees.
+     * @param laps laps of the long walk, or 0 for the walk of the scenario (see [trajectory]).
      * @return the scenario.
      */
-    fun scenario(rate: Int, seed: Long, boresightDegrees: Double): WalkingWifiScenario.Data {
-        val trajectory = trajectory(boresightDegrees)
+    fun scenario(
+        rate: Int,
+        seed: Long,
+        boresightDegrees: Double,
+        laps: Int = 0
+    ): WalkingWifiScenario.Data {
+        val trajectory = trajectory(boresightDegrees, laps)
         val plan = FloorPlans.office()
         val samples = SensorStreamSimulator.simulate(
             trajectory, rate, ImuErrorModel.TYPICAL_PHONE, seed = seed
@@ -158,12 +167,14 @@ internal object PedestrianScenarioSupport {
      * Truth of the walk with a boresight yaw.
      *
      * @param boresightDegrees boresight yaw, in degrees.
+     * @param laps 0 for the walk of the scenario, or the number of laps of a long walk without
+     * stops: a rectangle of 14 by 7 m with corners of 2 m of radius (54.6 m, about 39 s per lap).
      * @return a new trajectory.
      */
-    fun trajectory(boresightDegrees: Double): WalkingTrajectory {
+    fun trajectory(boresightDegrees: Double, laps: Int = 0): WalkingTrajectory {
         val defaults = WalkingWifiScenario.walkingParameters()
         return WalkingTrajectory(
-            WalkingWifiScenario.segments(),
+            if (laps > 0) lapSegments(laps) else WalkingWifiScenario.segments(),
             WalkingParameters(
                 startPositionEnu = doubleArrayOf(
                     WalkingWifiScenario.START_EAST_METERS,
@@ -182,10 +193,16 @@ internal object PedestrianScenarioSupport {
      * @param boresightDegrees boresight of the walk, in degrees.
      * @param seed seed of the scenario.
      * @param periodSeconds time between fixes, in seconds.
+     * @param laps laps of the long walk, or 0 for the walk of the scenario.
      * @return fixes in delivery order and their horizontal RMS against the truth.
      */
-    fun fixSet(boresightDegrees: Double, seed: Long, periodSeconds: Double): FixSet {
-        val trajectory = trajectory(boresightDegrees)
+    fun fixSet(
+        boresightDegrees: Double,
+        seed: Long,
+        periodSeconds: Double,
+        laps: Int = 0
+    ): FixSet {
+        val trajectory = trajectory(boresightDegrees, laps)
         val plan = FloorPlans.office()
         val simulated = PositionFixSimulator.synthetic(
             trajectory, plan, SyntheticFixSettings(periodSeconds = periodSeconds),
@@ -222,9 +239,9 @@ internal object PedestrianScenarioSupport {
      */
     fun run(streams: Streams, config: Config, seed: Long): RunResult {
         val withFixes = config.fixPeriodSeconds > 0.0
-        val trajectory = trajectory(config.boresightDegrees)
+        val trajectory = trajectory(config.boresightDegrees, config.laps)
         val fixes = if (withFixes) {
-            fixSet(config.boresightDegrees, seed, config.fixPeriodSeconds).fixes
+            fixSet(config.boresightDegrees, seed, config.fixPeriodSeconds, config.laps).fixes
         } else {
             emptyList()
         }
@@ -298,6 +315,8 @@ internal object PedestrianScenarioSupport {
         result.updates = processor.pedestrianUpdateCount
         result.rejected = processor.rejectedPedestrianUpdateCount
         result.c0 = processor.stepLengthOffset
+        result.c0Variance = processor.stepLengthOffsetVariance
+        result.boresight = processor.boresightAngle
         result.faults = processor.filterFaultCount
         return result
     }
@@ -312,7 +331,7 @@ internal object PedestrianScenarioSupport {
      * @return the pooled results.
      */
     fun campaign(rate: Int, seeds: List<Long>, config: Config): Summary {
-        val all = seeds.map { streams(rate, it, config.boresightDegrees) }
+        val all = seeds.map { streams(rate, it, config.boresightDegrees, config.laps) }
         for (streams in all) {
             streams.attitudes(config.source)
         }
@@ -386,6 +405,17 @@ internal object PedestrianScenarioSupport {
     }
 
     /**
+     * `c0` with which the mean length of the detected steps is the true one: what a perfect
+     * calibration finds.
+     *
+     * @param rate sampling rate, in Hz.
+     * @param seed seed of the scenario.
+     * @return the value, in meters.
+     */
+    fun calibrationTarget(rate: Int, seed: Long): Double =
+        TRUE_C0 - stepMetrics(streams(rate, seed, 0.0), 0.0, TRUE_C0).meanLengthError
+
+    /**
      * Feeds a trajectory of handheld motion without walking to a processor with and without
      * pedestrian dead reckoning.
      *
@@ -436,6 +466,15 @@ internal object PedestrianScenarioSupport {
      */
     fun wrap(angle: Double): Double = atan2(sin(angle), cos(angle))
 
+    private fun lapSegments(laps: Int): List<WalkSegment> {
+        val turn = WalkSegment.Turn(Math.PI / 2.0, WalkingWifiScenario.TURN_RADIUS_METERS)
+        val lap = listOf(
+            WalkSegment.Straight(14.0), turn, WalkSegment.Straight(7.0), turn,
+            WalkSegment.Straight(14.0), turn, WalkSegment.Straight(7.0), turn
+        )
+        return List(laps) { lap }.flatten()
+    }
+
     /** Heading of the body x axis in the navigation frame, as the processor derives it. */
     private fun headingOf(q: Quaternion): Double {
         val north = q.a * q.a + q.b * q.b - q.c * q.c - q.d * q.d
@@ -452,6 +491,7 @@ internal object PedestrianScenarioSupport {
      * @property fixPeriodSeconds period of the position fixes, 0 for none.
      * @property floor whether the floor constraint is enabled.
      * @property boresightDegrees boresight of the walk, in degrees.
+     * @property laps laps of the long walk, or 0 for the walk of the scenario.
      */
     class Config(
         val label: String,
@@ -459,7 +499,8 @@ internal object PedestrianScenarioSupport {
         val source: Source = Source.TRUE,
         val fixPeriodSeconds: Double = 0.0,
         val floor: Boolean = false,
-        val boresightDegrees: Double = 0.0
+        val boresightDegrees: Double = 0.0,
+        val laps: Int = 0
     )
 
     /**
@@ -481,6 +522,8 @@ internal object PedestrianScenarioSupport {
         var updates = 0
         var rejected = 0
         var c0 = Double.NaN
+        var c0Variance = Double.NaN
+        var boresight = Double.NaN
         var faults = 0
 
         /** Boresight estimate minus truth at [CHECKPOINTS_SECONDS], in degrees. */
@@ -586,5 +629,10 @@ internal object PedestrianScenarioSupport {
         val maxDisplacementDifference: Double
     )
 
-    private data class StreamsKey(val rate: Int, val seed: Long, val boresightDegrees: Double)
+    private data class StreamsKey(
+        val rate: Int,
+        val seed: Long,
+        val boresightDegrees: Double,
+        val laps: Int
+    )
 }

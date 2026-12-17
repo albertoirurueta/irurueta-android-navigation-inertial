@@ -1383,7 +1383,7 @@ zero-velocity updates in `PoseDriftScenariosTest`.
 `walkingHeadingNedRadAt(t)`, and `withBoresightAndTilt(...)` builds a walk with the device turned about the vertical
 (boresight) and tilted. `HandheldMotion` (`slowSwing`, rotation in place and tremor) provides non-walking trajectories that
 must produce no step. `PedestrianScenariosTest` holds the scenarios (step count, drift with the oracle, default and
-calibrated step length, boresight, fixes with and without PDR, handheld motion) and `PedestrianRecordingReplayTest` the
+calibrated step length, a walk of 5 minutes, boresight, fixes with and without PDR, handheld motion) and `PedestrianRecordingReplayTest` the
 replay checks of a measured line and loop, skipped until a recording exists. Figures:
 xref:pedestrian-dead-reckoning.adoc[Pedestrian dead reckoning].
 

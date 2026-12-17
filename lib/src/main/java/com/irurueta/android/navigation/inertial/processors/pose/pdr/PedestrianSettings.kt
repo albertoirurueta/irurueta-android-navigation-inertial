@@ -27,7 +27,7 @@ package com.irurueta.android.navigation.inertial.processors.pose.pdr
  * [boresight]), which is applied to the filter as a horizontal velocity pseudo-measurement:
  *
  * `z_along = Δr/τ`, `z_across = 0`, `R_along = σ_along² · inflation`,
- * `R_across = σ_across² · inflation`
+ * `R_across = σ_across² · inflation + (Δr/τ · σ_ψbh)²` (last term only with [estimateBoresight])
  *
  * gated with `d² = δzᵀ S⁻¹ δz` against the chi-square quantile of [gateConfidence]. No update is
  * made below [minimumSpeed]. The heading itself is never corrected. The velocity
@@ -39,7 +39,7 @@ package com.irurueta.android.navigation.inertial.processors.pose.pdr
  * @property stepDetector settings of the step detector.
  * @property stepLength settings of the step length model.
  * @property activityClassifier settings of the activity classifier.
- * @property boresight settings of the boresight angle estimator.
+ * @property boresight boresight angle: fixed value, or start and limits of its estimation.
  * @property alongNoiseStandardDeviation standard deviation, in m/s, of the along-track velocity
  * pseudo-measurement. Must be positive and finite.
  * @property acrossNoiseStandardDeviation standard deviation, in m/s, of the across-track velocity
@@ -49,7 +49,14 @@ package com.irurueta.android.navigation.inertial.processors.pose.pdr
  * @property minimumSpeed smallest speed, in m/s, for which an update is applied. Must not be
  * negative and must be finite.
  * @property estimateStepLength whether `c0` is estimated online from the position fixes.
- * @property estimateBoresight whether the boresight angle is estimated; otherwise it is zero.
+ * @property estimateBoresight whether the boresight angle is estimated online from the position
+ * fixes; otherwise it is [BoresightSettings.initialAngle]. Until fixes have determined it
+ * ([BoresightSettings.maximumStandardDeviation]) no step is applied, so without position fixes this
+ * option turns the updates off unless the initial standard deviation is below that limit.
+ * @property calibrationMemorySeconds time constant, in seconds, with which the calibration of `c0`
+ * and of the boresight angle forgets old position fixes ([PedestrianCalibrator]). Shorter follows
+ * sooner a change in the way the device is held, and leaves more noise. Must be positive; infinite
+ * never forgets.
  * @throws IllegalArgumentException if any value is out of the range stated above.
  * @see StepDetectorSettings
  * @see StepLengthSettings
@@ -67,7 +74,8 @@ data class PedestrianSettings(
     val gateConfidence: Double = DEFAULT_GATE_CONFIDENCE,
     val minimumSpeed: Double = DEFAULT_MINIMUM_SPEED,
     val estimateStepLength: Boolean = DEFAULT_ESTIMATE_STEP_LENGTH,
-    val estimateBoresight: Boolean = DEFAULT_ESTIMATE_BORESIGHT
+    val estimateBoresight: Boolean = DEFAULT_ESTIMATE_BORESIGHT,
+    val calibrationMemorySeconds: Double = DEFAULT_CALIBRATION_MEMORY_SECONDS
 ) {
     init {
         require(alongNoiseStandardDeviation.isFinite() && alongNoiseStandardDeviation > 0.0) {
@@ -85,6 +93,7 @@ data class PedestrianSettings(
         require(minimumSpeed.isFinite() && minimumSpeed >= 0.0) {
             "minimumSpeed must not be negative and must be finite"
         }
+        require(calibrationMemorySeconds > 0.0) { "calibrationMemorySeconds must be positive" }
     }
 
     /**
@@ -112,6 +121,7 @@ data class PedestrianSettings(
         private var minimumSpeed = initial.minimumSpeed
         private var estimateStepLength = initial.estimateStepLength
         private var estimateBoresight = initial.estimateBoresight
+        private var calibrationMemorySeconds = initial.calibrationMemorySeconds
 
         /** Sets the step detector settings. */
         fun setStepDetector(value: StepDetectorSettings) = apply { stepDetector = value }
@@ -149,6 +159,9 @@ data class PedestrianSettings(
         /** Sets whether the boresight angle is estimated. */
         fun setEstimateBoresight(value: Boolean) = apply { estimateBoresight = value }
 
+        /** Sets the memory of the calibration of `c0` and the boresight angle, in seconds. */
+        fun setCalibrationMemorySeconds(value: Double) = apply { calibrationMemorySeconds = value }
+
         /**
          * Builds the settings.
          *
@@ -166,7 +179,8 @@ data class PedestrianSettings(
             gateConfidence,
             minimumSpeed,
             estimateStepLength,
-            estimateBoresight
+            estimateBoresight,
+            calibrationMemorySeconds
         )
     }
 
@@ -194,5 +208,8 @@ data class PedestrianSettings(
 
         /** Boresight estimation is off by default. */
         const val DEFAULT_ESTIMATE_BORESIGHT = false
+
+        /** Default memory of the calibration of `c0` and the boresight angle: 300 s. */
+        const val DEFAULT_CALIBRATION_MEMORY_SECONDS = 300.0
     }
 }

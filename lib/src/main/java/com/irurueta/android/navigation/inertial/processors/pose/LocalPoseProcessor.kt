@@ -47,10 +47,9 @@ import com.irurueta.android.navigation.inertial.processors.external.RangeOffsetE
 import com.irurueta.android.navigation.inertial.processors.external.RangeOffsetPrior
 import com.irurueta.android.navigation.inertial.processors.pose.pdr.ActivityClassifier
 import com.irurueta.android.navigation.inertial.processors.pose.pdr.ActivityState
-import com.irurueta.android.navigation.inertial.processors.pose.pdr.BoresightEstimator
+import com.irurueta.android.navigation.inertial.processors.pose.pdr.PedestrianCalibrator
 import com.irurueta.android.navigation.inertial.processors.pose.pdr.PedestrianSettings
 import com.irurueta.android.navigation.inertial.processors.pose.pdr.StepDetector
-import com.irurueta.android.navigation.inertial.processors.pose.pdr.StepLengthCalibrator
 import com.irurueta.android.navigation.inertial.processors.pose.pdr.StepLengthModel
 import com.irurueta.android.navigation.inertial.processors.pose.zupt.StationarityDetector
 import com.irurueta.android.navigation.inertial.processors.pose.zupt.StationarityDetectorSettings
@@ -512,8 +511,9 @@ import kotlin.math.sqrt
  * report what happened. The error of the position is then bounded by the error of the step
  * length (a fraction of the distance walked) instead of growing as `t²`. Limits: the phone must
  * be held in a way that the first body axis is not vertical, the step length model is a
- * consumer default unless `c0` is calibrated with position fixes, and nothing has been measured
- * on a device. See the *Pedestrian dead reckoning* page (pedestrian-dead-reckoning.adoc).
+ * consumer default unless `c0` is calibrated with position fixes ([stepLengthOffset] and
+ * [stepLengthOffsetVariance] give the calibration, to be used in a later walk), and nothing has been
+ * measured on a device. See the *Pedestrian dead reckoning* page (pedestrian-dead-reckoning.adoc).
  *
  * @param initialLocation location of the device at the first sample, or `null` when unknown. It
  * is only used to evaluate gravity and to derive absolute frames. The instance is copied: it is
@@ -855,24 +855,34 @@ class LocalPoseProcessor(
 
     /**
      * Current estimate of the offset `c0` of the step length, in meters, or `NaN` without
-     * [pedestrianSettings]. It changes only with [PedestrianSettings.estimateStepLength].
+     * [pedestrianSettings]. It changes only with [PedestrianSettings.estimateStepLength]. [reset]
+     * returns it to its initial value: to use a calibration in a later walk, read it with
+     * [stepLengthOffsetVariance] before that and give both to
+     * [com.irurueta.android.navigation.inertial.processors.pose.pdr.StepLengthSettings].
      */
-    internal val stepLengthOffset: Double
+    val stepLengthOffset: Double
         get() = pedestrian?.model?.c0 ?: Double.NaN
 
     /**
-     * Current estimate of the boresight angle, in radians, or `NaN` without
-     * [pedestrianSettings]. It stays zero unless [PedestrianSettings.estimateBoresight].
+     * Current variance of [stepLengthOffset], in m², or `NaN` without [pedestrianSettings].
      */
-    internal val boresightAngle: Double
-        get() = pedestrian?.boresight?.boresight ?: Double.NaN
+    val stepLengthOffsetVariance: Double
+        get() = pedestrian?.model?.c0Variance ?: Double.NaN
+
+    /**
+     * Current estimate of the boresight angle, in radians, or `NaN` without
+     * [pedestrianSettings]. It stays at its initial value unless
+     * [PedestrianSettings.estimateBoresight], and [reset] returns it to it.
+     */
+    val boresightAngle: Double
+        get() = pedestrian?.calibrator?.boresight ?: Double.NaN
 
     /**
      * Current standard deviation of the boresight angle, in radians, or `NaN` without
-     * [pedestrianSettings]. It stays at its initial value while the heading does not change.
+     * [pedestrianSettings]. It stays at its initial value until position fixes determine the angle.
      */
-    internal val boresightStandardDeviation: Double
-        get() = pedestrian?.boresight?.standardDeviation ?: Double.NaN
+    val boresightStandardDeviation: Double
+        get() = pedestrian?.calibrator?.boresightVariance?.let { sqrt(it) } ?: Double.NaN
 
     /**
      * Time, in seconds and since the last [reset], that the floor constraint has spent in
@@ -3210,21 +3220,31 @@ class LocalPoseProcessor(
      * 1. The step detector sees the specific force of the sample and the activity classifier its
      *    verdict, the stationarity of the sample and the step. Nothing else happens unless the
      *    activity is [ActivityState.WALKING] and the device is not stationary, which is the
-     *    mirror of the zero updates.
+     *    mirror of the zero updates, and the step belongs to the gait
+     *    ([ActivityClassifier.isWalkingStep]).
      * 2. Each detected step with a known duration `τ` and force variance `σf²` has the length
      *    `Δr = c0 + c1/τ + c2 σf²` ([StepLengthModel]) and the speed `v = Δr/τ`. Steps slower than
      *    [PedestrianSettings.minimumSpeed] are counted for the calibration but not applied.
      * 3. The walking direction is `ψ = ψ_dev + ψ_bh`: the heading of the first body axis in the
-     *    corrected attitude, `atan2(C_21, C_11)`, plus the boresight angle (zero unless
-     *    [PedestrianSettings.estimateBoresight], in which case [BoresightEstimator] is fed with the
-     *    heading and the velocity direction of the filter). A step is skipped when that axis is
-     *    within about 11 degrees of the vertical, where its heading is undefined.
+     *    corrected attitude, `atan2(C_21, C_11)`, plus the boresight angle. A step is skipped when
+     *    that axis is within about 11 degrees of the vertical, where its heading is undefined, and,
+     *    with [PedestrianSettings.estimateBoresight], while the boresight is not known well enough
+     *    ([PedestrianCalibrator.isBoresightUsable]).
      * 4. The innovations are `δz_a = v − v̂·u` and `δz_c = −v̂·c` (`u = (cos ψ, sin ψ)`,
      *    `c = (−sin ψ, cos ψ)`), with variances `σ_a² k` and `σ_c² k` (`k` =
-     *    [PedestrianSettings.noiseInflation]). They are gated with
+     *    [PedestrianSettings.noiseInflation]); an estimated boresight adds `(v σ_ψbh)²` to the
+     *    second. They are gated with
      *    `d² ≤ ConfidenceFactor.joint(gateConfidence, 2)²` (a rejected step is only counted) and
      *    applied with [PoseErrorStateKalmanFilter.updateHorizontalVelocity], whose gain only
-     *    reaches velocity and position: heading is never corrected.
+     *    reaches velocity and position: heading is never corrected. With [headingAidingSettings]
+     *    the position fixes correct the heading, and the model also has the term `v δψ_d` across the
+     *    walking direction, which comes from that heading: without it the fixes turn the heading
+     *    away. Without heading aiding the term is left out, because nothing uses the correlation
+     *    and the drift in simulation is larger with it (1.3 against 0.66 % of the distance).
+     *
+     * Every step that is used is also given to the [PedestrianCalibrator] of the step length and the
+     * boresight; one that is detected but not used interrupts it, because the person moved and the
+     * steps do not say how much.
      *
      * The accumulated attitude correction is not touched, the noise is not scaled with the
      * sample rate (it is per step, not per sample) and nothing is allocated.
@@ -3246,36 +3266,32 @@ class LocalPoseProcessor(
             ped.detector.stepTimeNs,
             timestamp
         )
-        if (state != ActivityState.WALKING || isStationary) {
-            return
-        }
         if (!stepDetected) {
             return
         }
         val duration = ped.detector.durationSeconds
         val forceVariance = ped.detector.forceVariance
-        if (!(duration > 0.0 && duration.isFinite() && forceVariance.isFinite())) {
-            // first step of a gait: its duration is not known
+        val m = bodyToNav
+        if (state != ActivityState.WALKING || isStationary || !ped.classifier.isWalkingStep ||
+            !(duration > 0.0 && duration.isFinite() && forceVariance.isFinite()) ||
+            hypot(m[0], m[3]) < PEDESTRIAN_MINIMUM_HORIZONTAL_AXIS
+        ) {
+            // the person moved, but the length or the direction of the step is not known
+            ped.calibrator.interrupt()
             return
         }
         val settings = ped.settings
         val stepLength = ped.model.stepLength(duration, forceVariance)
-        ped.stepsSinceFix++
-        ped.predictedSinceFix += stepLength
+        val heading = atan2(m[3], m[0])
+        ped.calibrator.addStep(stepLength, cos(heading), sin(heading))
         val speed = stepLength / duration
         if (speed < settings.minimumSpeed) {
             return
         }
-
-        val m = bodyToNav
-        if (hypot(m[0], m[3]) < PEDESTRIAN_MINIMUM_HORIZONTAL_AXIS) {
+        if (!ped.calibrator.isBoresightUsable) {
             return
         }
-        val heading = atan2(m[3], m[0])
-        if (settings.estimateBoresight) {
-            ped.boresight.update(timestamp, heading, vn, ve)
-        }
-        val direction = heading + if (settings.estimateBoresight) ped.boresight.boresight else 0.0
+        val direction = heading + ped.calibrator.boresight
         val alongNorth = cos(direction)
         val alongEast = sin(direction)
 
@@ -3311,9 +3327,12 @@ class LocalPoseProcessor(
         val acrossSigma = settings.acrossNoiseStandardDeviation
         val alongVariance = settings.alongNoiseStandardDeviation *
                 settings.alongNoiseStandardDeviation * settings.noiseInflation
-        val acrossVariance = acrossSigma * acrossSigma * settings.noiseInflation
+        // a boresight error of σ_ψbh moves the velocity of the step sideways by v σ_ψbh
+        val acrossVariance = acrossSigma * acrossSigma * settings.noiseInflation +
+                if (settings.estimateBoresight) speed * speed * ped.calibrator.boresightVariance else 0.0
+        val headingSpeed = if (headingAidingSettings != null) speed else 0.0
         val nis = filter.horizontalVelocityInnovationStatistic(
-            alongNorth, alongEast, along, across, alongVariance, acrossVariance
+            alongNorth, alongEast, along, across, alongVariance, acrossVariance, headingSpeed
         )
         // a NaN statistic fails this comparison: it is a rejection
         if (!(nis <= ped.gateThreshold)) {
@@ -3322,44 +3341,11 @@ class LocalPoseProcessor(
         }
         feedBack(
             filter.updateHorizontalVelocity(
-                alongNorth, alongEast, along, across, alongVariance, acrossVariance
+                alongNorth, alongEast, along, across, alongVariance, acrossVariance,
+                headingSpeed
             )
         )
         pedestrianUpdateCount++
-    }
-
-    /**
-     * Calibrates `c0` of the step length with the distance between two consecutive applied
-     * position fixes, when [PedestrianSettings.estimateStepLength] is set: the measured distance
-     * is that between the fixes and the prediction is the sum of the step lengths of the steps
-     * walked in between ([StepLengthCalibrator.update]). The distance is the straight line, so a
-     * path that turns between the fixes shortens it and biases `c0` low; the gate of the
-     * calibrator drops the worst cases. The positions of the fixes are the nominal position
-     * plus the innovation, so the latency of a fix is ignored.
-     *
-     * @param north north position of the fix, in meters.
-     * @param east east position of the fix, in meters.
-     * @param variance horizontal variance of the fix, in m².
-     */
-    private fun calibrateStepLength(north: Double, east: Double, variance: Double) {
-        val ped = pedestrian ?: return
-        if (!ped.settings.estimateStepLength || !(variance > 0.0 && variance.isFinite())) {
-            return
-        }
-        if (ped.hasFixReference && ped.stepsSinceFix > 0) {
-            ped.calibrator.update(
-                hypot(north - ped.fixReferenceNorth, east - ped.fixReferenceEast),
-                variance + ped.fixReferenceVariance,
-                ped.stepsSinceFix,
-                ped.predictedSinceFix
-            )
-        }
-        ped.hasFixReference = true
-        ped.fixReferenceNorth = north
-        ped.fixReferenceEast = east
-        ped.fixReferenceVariance = variance
-        ped.stepsSinceFix = 0
-        ped.predictedSinceFix = 0.0
     }
 
     /**
@@ -4438,11 +4424,15 @@ class LocalPoseProcessor(
         if (inflation != 1.0) {
             aiding.fixCovariance.multiplyByScalar(inflation)
         }
-        // position of the fix and its variance, for the calibration of the step length
-        val fixNorth = dn + innovation[0]
-        val fixEast = de + innovation[1]
-        val fixVariance = 0.5 * (aiding.fixCovariance.getElementAt(0, 0) +
-                aiding.fixCovariance.getElementAt(1, 1))
+        // the fix moved to the current time with the displacement of the filter, which matches the
+        // steps counted until now; before the gate, whose verdict depends on the step length
+        pedestrian?.calibrator?.addFix(
+            dn + innovation[0],
+            de + innovation[1],
+            0.5 * (aiding.fixCovariance.getElementAt(0, 0) +
+                    aiding.fixCovariance.getElementAt(1, 1)),
+            fix.timestampNs
+        )
 
         try {
             val nis = filter.positionInnovationStatistic(innovation, size, aiding.fixCovariance)
@@ -4499,7 +4489,6 @@ class LocalPoseProcessor(
         previousAd = ad
 
         markFixApplied(fix)
-        calibrateStepLength(fixNorth, fixEast, fixVariance)
         return true
     }
 
@@ -4751,33 +4740,12 @@ class LocalPoseProcessor(
         /** Step length model, whose `c0` the calibrator estimates. */
         val model = StepLengthModel().also { it.settings = settings.stepLength }
 
-        /** Estimator of `c0` from the distance between position fixes. */
-        val calibrator = StepLengthCalibrator().also { it.model = model }
-
-        /** Estimator of the boresight angle. */
-        val boresight = BoresightEstimator().also { it.settings = settings.boresight }
+        /** Boresight angle and calibration of it and of `c0` with the position fixes. */
+        val calibrator = PedestrianCalibrator(settings, model)
 
         /** Gate threshold `ConfidenceFactor.joint(gateConfidence, 2)²` of a 2D measurement. */
         val gateThreshold: Double =
             ConfidenceFactor.joint(settings.gateConfidence, HORIZONTAL_COMPONENTS).let { it * it }
-
-        /** Walking steps since the last applied fix. */
-        var stepsSinceFix = 0
-
-        /** Sum of the step lengths since the last applied fix, in meters. */
-        var predictedSinceFix = 0.0
-
-        /** Whether there is a fix to measure the distance from. */
-        var hasFixReference = false
-
-        /** North position of the last applied fix, in meters. */
-        var fixReferenceNorth = 0.0
-
-        /** East position of the last applied fix, in meters. */
-        var fixReferenceEast = 0.0
-
-        /** Horizontal variance of the last applied fix, in m². */
-        var fixReferenceVariance = 0.0
 
         /**
          * Returns everything to the state before the first sample.
@@ -4785,12 +4753,7 @@ class LocalPoseProcessor(
         fun reset() {
             detector.reset()
             classifier.reset()
-            model.reset()
             calibrator.reset()
-            boresight.reset()
-            stepsSinceFix = 0
-            predictedSinceFix = 0.0
-            hasFixReference = false
         }
     }
 

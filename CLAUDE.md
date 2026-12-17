@@ -268,24 +268,26 @@ before changing an area.
     runs and a 0.1 hPa door step 2 per run; no production barometer was added, follow-up decision pending. Not measured on a device.
   - pedestrian dead reckoning (#62, `processors.pose.pdr`, optional `PedestrianSettings` of `LocalPoseProcessor` and
     `LocalPoseEstimator`, off by default and bit-identical when `null`): `StepDetector`, `ActivityClassifier` (`AT_REST`,
-    `WALKING`, `HANDHELD_MOTION`), `StepLengthModel` (`Δr = c0 + c1/τ + c2σf² + c3θ`, Groves 6.4), `StepLengthCalibrator` of `c0`
-    from applied fixes (opt-in) and `BoresightEstimator` (opt-in, observable only through turns), applied per step as a
+    `WALKING`, `HANDHELD_MOTION`), `StepLengthModel` (`Δr = c0 + c1/τ + c2σf² + c3θ`, Groves 6.4), and
+    `PedestrianCalibrator` (opt-in `c0` and boresight `ψ_bh` by linear regression of the fixes on the path of the steps; readable to keep
+    them), applied per step as a
     horizontal velocity pseudo-measurement (`PoseErrorStateKalmanFilter.updateHorizontalVelocity`, along and across the walking
-    direction `ψ_nav + ψ_bh`, gain restricted to velocity and position, gate 0.99, only while `WALKING` and not stationary).
+    direction `ψ_nav + ψ_bh`, gain restricted to velocity and position, gate 0.99, only while `WALKING` and not stationary;
+    with heading aiding `H` also has the term `v δψ_d` across, without which the fixes turned the heading by more than 100 degrees
+    in a 5 minute walk).
     A position increment per step (option 2) and a constant-heading constraint were implemented, compared and removed. In
     simulation (`WalkingWifiScenario.standard`, seeds 1 to 10, 50 / 200 / 500 Hz, true attitude): step count error 0 (processor
-    recognises 94 of 100), drift without fixes 2.84 / 2.87 / 2.87 % with the default `c0`, 0.63 / 0.65 / 0.66 % with the true one and
-    0.77 / 0.80 / 0.77 % with `c0` estimated from 3 s fixes (PDR off 3.13 / 1.81 / 1.84 %, so the default `c0` is worse than
-    off at 200 and 500 Hz; acceptance 1, below 5 %, met); fused RMS with fixes of 4 m every 3 s 1.843 / 1.898 / 1.906 m with `c0`
-    estimated online, 2.134 / 2.199 / 2.208 m with the default and 1.024 / 1.037 / 1.038 m with the true one, against 5.0 m off and
-    5.745 m of the fixes alone (ratio 0.33 / 0.38 / 0.18, target 0.7 met; every 5 s 2.08 to 2.16, 2.30 to 2.38 and 1.07 to 1.08
-    against 7.2 m); handheld swing, rotation and tremor give 0 steps and an identical position
-    (acceptance 3 met). Known limits (3 `@Ignore`d tests in `PedestrianScenariosTest`, 2 `Assume`d device replays): with the Kalman
-    attitude, the true `c0` and no fixes the drift is 81.89 % at 50 Hz (worst run 181 %), 4.59 % at 200 Hz and 5.52 % at 500 Hz (heading error of
-    the attitude is not observed by velocity updates; with fixes every 3 s 14.4 / 1.70 / 1.86 m at 50 / 200 / 500 Hz); boresight
-    estimation of 35 degrees is 35.0 / 24.0 / 23.6 / 18.1 / 14.7 degrees off at 10 / 20 / 30 / 45 / 59 s with a reported sigma of
-    5.8 degrees (over-confident) and a drift of 7.0 % against 3.4 % without estimating it; the position increment was about 30 %
-    better than the velocity update with fixes every 3 s (0.71 to 0.76 against 1.02 to 1.04 m) but 2 to 3 times worse without them;
+    recognises 94 of 100), drift without fixes 2.84 / 2.87 / 2.87 % with the default `c0`, 0.63 / 0.65 / 0.66 % with 0.64 m,
+    2.4 % with `c0` estimated in 60 s and 1.9 % in 5 minutes (PDR off 3.13 / 1.81 / 1.84 %, worse RMS but better final drift than
+    the last ones at 200 and 500 Hz; acceptance 1, below 5 %, met); fused RMS with fixes of 4 m every 3 s 2.296 / 2.360 / 2.372 m with `c0`
+    estimated online, 2.285 / 2.351 / 2.364 m with the default and 1.318 / 1.322 / 1.323 m with 0.64 m, against 5.0 m off and
+    5.745 m of the fixes alone (ratio 0.41 / 0.41 / 0.23, target 0.7 met; every 5 s 2.53 to 2.65, 2.57 to 2.69 and 1.38 to 1.39
+    against 7.2 m); `c0` after 437 m of laps with fixes is 0.56 m (the target is 0.60 m, rms error 0.046, sigma 0.052); boresight of 35
+    degrees 11.9 degrees off at 59 s (sigma 12.0), fused RMS 4.3 m against 4.8 ignoring it; handheld swing, rotation and tremor give 0 steps and an identical position
+    (acceptance 3 met). Known limits (1 `@Ignore`d test in `PedestrianScenariosTest`, 2 `Assume`d device replays): with the Kalman
+    attitude, `c0` 0.64 m and no fixes the drift is 81.89 % at 50 Hz (worst run 181 %), 4.59 % at 200 Hz and 5.52 % at 500 Hz (heading error of
+    the attitude is not observed by velocity updates; with fixes every 3 s 16.6 / 2.03 / 2.82 m at 50 / 200 / 500 Hz); with `estimateBoresight` and no fixes PDR does nothing; the position increment was
+    better than the velocity update with fixes every 3 s (0.71 to 0.76 against 1.32 m) but 2 to 3 times worse without them;
     the default `c0` leaves the distance 13 % short; pocket, running and stairs are not modelled; defaults are unvalidated and
     nothing is measured on a device (the 20 m line and loop replays are skipped without recordings).
   The filter is to be replaced by the upstream one (#35). The device figures of #17 are still

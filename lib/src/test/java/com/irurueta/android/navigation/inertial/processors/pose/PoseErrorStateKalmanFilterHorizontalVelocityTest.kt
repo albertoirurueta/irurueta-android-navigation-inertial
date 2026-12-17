@@ -49,6 +49,46 @@ class PoseErrorStateKalmanFilterHorizontalVelocityTest {
     }
 
     @Test
+    fun updateHorizontalVelocity_whenDirectionDependsOnTheHeading_matchesDenseEquations() {
+        for (filter in listOf(createCoupledFilter(), createAugmentedFilter(), createOffsetFilter())) {
+            val heading = 0.7
+            filter.addAlignmentUncertainty(0.2, 3.0, 2.0, 1.0, 0.8, 0.5)
+            val p = covariance(filter)
+
+            val statistic = filter.horizontalVelocityInnovationStatistic(
+                cos(heading), sin(heading), 0.2, -0.1, 0.04, 0.09, 1.4
+            )
+            assertArrayEquals(p, covariance(filter), 0.0)
+            val corrections = filter.updateHorizontalVelocity(
+                cos(heading), sin(heading), 0.2, -0.1, 0.04, 0.09, 1.4
+            ).copyOf()
+
+            assertTrue(statistic > 0.0)
+            assertDense(p, heading, 0.2, -0.1, 0.04, 0.09, corrections, covariance(filter), 1.4)
+            assertSymmetric(filter)
+            assertPositiveSemiDefinite(filter)
+        }
+    }
+
+    @Test
+    fun updateHorizontalVelocity_whenDirectionDependsOnTheHeading_correlatesVelocityAndHeading() {
+        // the velocity is unknown, so all that is known of it comes from the measurement
+        val filter = PoseErrorStateKalmanFilter(
+            S_RG, S_RA, S_BAD, S_BGD,
+            SD_ATTITUDE, 1000.0, SD_POSITION, SD_ACCELEROMETER_BIAS, SD_GYROSCOPE_BIAS
+        )
+        filter.addAlignmentUncertainty(0.3, 0.0, 0.0, 0.0, 0.0, 0.0)
+
+        // along axis = north: a heading error moves the measured velocity to the east
+        repeat(200) { filter.updateHorizontalVelocity(1.0, 0.0, 0.0, 0.0, 1e-4, 1e-4, 1.4) }
+
+        val heading = filter.getCovarianceAt(2, 2)
+        assertEquals(1.4 * heading, filter.getCovarianceAt(EAST_VELOCITY, 2), 1e-3 * heading)
+        assertEquals(1.96 * heading, filter.getCovarianceAt(EAST_VELOCITY, EAST_VELOCITY), 1e-3 * heading)
+        assertEquals(0.0, filter.getCovarianceAt(NORTH_VELOCITY, 2), 1e-12)
+    }
+
+    @Test
     fun updateHorizontalVelocity_whenAlongAxisIsNotNormalised_isNormalised() {
         val a = createCoupledFilter()
         val b = createCoupledFilter()
@@ -292,7 +332,7 @@ class PoseErrorStateKalmanFilterHorizontalVelocityTest {
 
     /**
      * Checks a horizontal velocity update against the dense Joseph form computed with plain
-     * arrays: `H = −[e_vN e_vE]ᵀ`, `K = −P[:, v] S⁻¹` restricted to velocity and position.
+     * arrays: `H = −[e_vN e_vE]ᵀ + v c e_ψᵀ`, `K = P Hᵀ S⁻¹` restricted to velocity and position.
      */
     private fun assertDense(
         p: DoubleArray,
@@ -302,7 +342,8 @@ class PoseErrorStateKalmanFilterHorizontalVelocityTest {
         alongVariance: Double,
         acrossVariance: Double,
         corrections: DoubleArray,
-        actualCovariance: DoubleArray
+        actualCovariance: DoubleArray,
+        headingSpeed: Double = 0.0
     ) {
         val un = cos(heading)
         val ue = sin(heading)
@@ -317,26 +358,29 @@ class PoseErrorStateKalmanFilterHorizontalVelocityTest {
             )
         )
         val z = doubleArrayOf(along * un - across * ue, along * ue + across * un)
-        val s00 = p[3 * 15 + 3] + r[0][0]
-        val s01 = p[3 * 15 + 4] + r[0][1]
-        val s11 = p[4 * 15 + 4] + r[1][1]
-        val det = s00 * s11 - s01 * s01
-        val inverse = arrayOf(doubleArrayOf(s11 / det, -s01 / det), doubleArrayOf(-s01 / det, s00 / det))
+        val h = Array(2) { DoubleArray(15) }
+        h[0][3] = -1.0
+        h[1][4] = -1.0
+        h[0][2] = -headingSpeed * ue
+        h[1][2] = headingSpeed * un
+        val pht = Array(15) { i -> DoubleArray(2) { m -> (0 until 15).sumOf { p[i * 15 + it] * h[m][it] } } }
+        val s = Array(2) { m -> DoubleArray(2) { n -> (0 until 15).sumOf { h[m][it] * pht[it][n] } + r[m][n] } }
+        val det = s[0][0] * s[1][1] - s[0][1] * s[1][0]
+        val inverse = arrayOf(
+            doubleArrayOf(s[1][1] / det, -s[0][1] / det), doubleArrayOf(-s[1][0] / det, s[0][0] / det)
+        )
         val k = Array(15) { i ->
             DoubleArray(2) { m ->
-                if (i in 3..8) {
-                    -(p[i * 15 + 3] * inverse[0][m] + p[i * 15 + 4] * inverse[1][m])
-                } else 0.0
+                if (i in 3..8) pht[i][0] * inverse[0][m] + pht[i][1] * inverse[1][m] else 0.0
             }
         }
         for (i in 0 until 15) {
             assertEquals(k[i][0] * z[0] + k[i][1] * z[1], corrections[i], 1e-10)
         }
-        // A = I − K H, with H = −[e3 e4]ᵀ, so A = I + K [e3 e4]ᵀ
+        // A = I − K H
         val a = Array(15) { i ->
             DoubleArray(15) { j ->
-                (if (i == j) 1.0 else 0.0) + (if (j == 3) k[i][0] else 0.0) +
-                        (if (j == 4) k[i][1] else 0.0)
+                (if (i == j) 1.0 else 0.0) - k[i][0] * h[0][j] - k[i][1] * h[1][j]
             }
         }
         for (i in 0 until 15) {

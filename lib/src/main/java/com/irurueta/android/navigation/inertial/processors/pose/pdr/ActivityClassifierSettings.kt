@@ -20,9 +20,9 @@ package com.irurueta.android.navigation.inertial.processors.pose.pdr
  * Settings of an [ActivityClassifier].
  *
  * Walking is recognised when, within the last [windowSeconds], there are at least [minimumSteps]
- * steps, every interval between consecutive steps corresponds to a cadence in
+ * consecutive steps, every interval between them corresponds to a cadence in
  * `[minimumCadenceHz, maximumCadenceHz]` and the intervals are regular: each one differs from
- * the mean of the window by at most the fraction [maximumIntervalVariation].
+ * their mean by at most the fraction [maximumIntervalVariation].
  *
  * Time based hysteresis avoids chattering: walking is left only after [walkingExitTimeoutSeconds]
  * without a valid step, and rest is entered only after the rest verdict has held continuously for
@@ -86,8 +86,12 @@ data class ActivityClassifierSettings(
         /** Default maximum relative deviation of a step interval from the mean. */
         const val DEFAULT_MAXIMUM_INTERVAL_VARIATION = 0.4
 
-        /** Default time without a valid step that ends walking, in seconds. */
-        const val DEFAULT_WALKING_EXIT_TIMEOUT_SECONDS = 1.5
+        /**
+         * Default time without a valid step that ends walking, in seconds: three steps at the
+         * minimum cadence, so that a missed step (two intervals) and the regular one that follows
+         * it fit.
+         */
+        const val DEFAULT_WALKING_EXIT_TIMEOUT_SECONDS = 2.5
 
         /** Default time the rest verdict must hold to enter rest, in seconds. */
         const val DEFAULT_REST_ENTER_SECONDS = 0.5

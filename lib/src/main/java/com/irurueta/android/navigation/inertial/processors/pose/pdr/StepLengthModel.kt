@@ -25,14 +25,14 @@ package com.irurueta.android.navigation.inertial.processors.pose.pdr
  *
  * with `τ` the step duration (s), `σf²` the variance of the specific force magnitude over the
  * step ((m/s²)²) and `θ` the slope (rad). Only `c0` is estimated: it is held here, with its
- * variance, as [c0] and [c0Variance], and [StepLengthCalibrator] updates both. `c1`, `c2` and
+ * variance, as [c0] and [c0Variance], and [PedestrianCalibrator] updates both. `c1`, `c2` and
  * `c3` stay at the values of [settings].
  *
  * The model does no allocation after construction, so it can be used on a per-step path. It is
  * not thread safe.
  *
  * @see StepLengthSettings
- * @see StepLengthCalibrator
+ * @see PedestrianCalibrator
  */
 class StepLengthModel {
 
