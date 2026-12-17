@@ -392,7 +392,7 @@ check a key view, resume, close), run with a device or emulator connected:
 
 == Limits
 
-* The fused location screen has not been run on a phone: its figures are `not measured` (see
+* The fused location screen has only been tried at rest on one phone: its figures are `not measured` (see
   xref:wifi-fusion.adoc[Wi-Fi and inertial fused location]). Its instrumented smoke test runs on an emulator, without Wi-Fi RTT, so
   no range was ever received.
 * Nothing in the app has been validated on a phone. The instrumented smoke tests run on an emulator, which only shows that

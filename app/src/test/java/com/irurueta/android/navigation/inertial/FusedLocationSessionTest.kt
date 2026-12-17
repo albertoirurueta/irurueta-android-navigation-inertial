@@ -313,6 +313,18 @@ class FusedLocationSessionTest {
     }
 
     @Test
+    fun answeringCount_forgetsTheAccessPointsThatStopAnswering() {
+        val s = session()
+        s.start()
+        emitAll(now)
+        estimators[0].poseListener!!.invoke(0L)
+        assertEquals(3, s.state.answeringCount)
+        now += 3_000_000_001L
+        estimators[0].poseListener!!.invoke(1_000_000_000L)
+        assertEquals(0, s.state.answeringCount)
+    }
+
+    @Test
     fun poses_publishTheStateAtALimitedRate() {
         val s = session()
         s.start()

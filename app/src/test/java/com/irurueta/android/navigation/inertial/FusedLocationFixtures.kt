@@ -53,7 +53,7 @@ object FusedLocationFixtures {
     fun plan(accessPoints: Int, yDown: Boolean = false): FusedFloorPlan {
         val aps = List(accessPoints) {
             val t = 2.0 * Math.PI * it / accessPoints
-            FusedAccessPoint("ap$it", 10.0 + 10.0 * cos(t), 5.0 + 5.0 * sin(t), 2.5, 0.1)
+            FusedAccessPoint(bssid(it), 10.0 + 10.0 * cos(t), 5.0 + 5.0 * sin(t), 2.5, 0.1)
         }
         val checkpoints = listOf(
             FusedCheckpoint("c1", 2.0, 2.0), FusedCheckpoint("c2", 18.0, 2.0),
@@ -64,6 +64,24 @@ object FusedLocationFixtures {
             aps, checkpoints
         )
     }
+
+    /**
+     * Address of an access point of [plan].
+     *
+     * @param index index in the plan.
+     * @return invented address, of the range reserved for local use.
+     */
+    fun bssid(index: Int): String = "02:00:00:00:00:%02x".format(index)
+
+    /**
+     * Scan that finds every access point of a plan and one more without Wi-Fi RTT.
+     *
+     * @param count number of access points of the plan.
+     * @return access points, strongest first.
+     */
+    fun nearby(count: Int): List<NearbyAccessPoint> =
+        List(count) { NearbyAccessPoint(bssid(it), "office", -40 - it, true) } +
+            NearbyAccessPoint("02:00:00:00:01:00", "", -90, false)
 
     /**
      * Builds the trail of a walk along a line with a lateral wobble.
@@ -124,6 +142,7 @@ object FusedLocationFixtures {
         ui = ui,
         trail = trail(trailPoints),
         calibrationAvailable = true,
+        nearby = plan?.let { nearby(it.accessPoints.size) },
         recording = ui.running && ui.rangeCount > 0,
         recordingPath = if (ui.running && ui.rangeCount > 0) "/sdcard/recordings/run1_fused.csv" else null,
         nextCheckpointId = plan?.checkpoints?.getOrNull(if (ui.rangeCount > 0) 2 else 0)?.id,

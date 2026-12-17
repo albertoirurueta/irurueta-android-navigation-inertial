@@ -441,7 +441,11 @@ fun FloorPlanCanvas(
                 modifier = Modifier.padding(16.dp)
             )
             FloorPlanStatus.NO_SIGNAL -> Text(
-                text = "Waiting for Wi-Fi ranges",
+                text = if (plan != null && !hasRealAccessPoints(plan)) {
+                    "Example plan: no range can be received"
+                } else {
+                    "Waiting for Wi-Fi ranges"
+                },
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)

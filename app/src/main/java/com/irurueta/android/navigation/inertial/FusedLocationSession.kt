@@ -520,6 +520,7 @@ class FusedLocationSession(
                 running, wifi, fused, height, heading, sigma, aiding, health,
                 lastRangeInnovation, lastFixInnovation, age, rateMeter.rateHz, rangeCount,
                 summary(CheckpointErrors.Source.WIFI), summary(CheckpointErrors.Source.FUSED),
+                latest.values.count { now - it.timestampNs <= options.solverWindowSeconds * NANOS_PER_SECOND },
                 recordingErrorCount
             )
         }

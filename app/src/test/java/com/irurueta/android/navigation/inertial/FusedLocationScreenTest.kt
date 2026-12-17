@@ -63,7 +63,7 @@ class FusedLocationScreenTest {
         var clicks = 0
         show(FusedLocationFixtures.screen(plan, FusedLocationUiState()), FusedLocationScreenActions(onStartStop = { clicks++ }))
 
-        composeRule.onNodeWithContentDescription("Start").assertIsEnabled().performClick()
+        composeRule.onNodeWithContentDescription("Start").performScrollTo().assertIsEnabled().performClick()
 
         assertEquals(1, clicks)
     }
@@ -76,7 +76,7 @@ class FusedLocationScreenTest {
             FusedLocationScreenActions(onStartStop = { clicks++ })
         )
 
-        composeRule.onNodeWithContentDescription("Stop").performClick()
+        composeRule.onNodeWithContentDescription("Stop").performScrollTo().performClick()
 
         assertEquals(1, clicks)
     }
@@ -90,8 +90,8 @@ class FusedLocationScreenTest {
             FusedLocationScreenActions(onReset = { reset++ }, onRecordToggle = { record++ })
         )
 
-        composeRule.onNodeWithContentDescription("Reset").performClick()
-        composeRule.onNodeWithContentDescription("Record").performClick()
+        composeRule.onNodeWithContentDescription("Reset").performScrollTo().performClick()
+        composeRule.onNodeWithContentDescription("Record").performScrollTo().performClick()
 
         assertEquals(1, reset)
         assertEquals(1, record)
@@ -203,6 +203,37 @@ class FusedLocationScreenTest {
     }
 
     @Test
+    fun examplePlan_saysThatNoPositionCanAppear() {
+        val text = javaClass.classLoader!!.getResource("assets/floor_plan_sample.txt")?.readText()
+            ?: java.io.File("src/main/assets/floor_plan_sample.txt").readText()
+        val example = FusedFloorPlanParser.parse(text)
+        show(FusedLocationFixtures.screen(example, FusedLocationFixtures.noSignal()), FusedLocationScreenActions())
+
+        composeRule.onNodeWithText("Example plan: no range can be received").assertExists()
+        composeRule.onNodeWithContentDescription("Fused location status")
+            .assertTextContains("only an example", substring = true)
+    }
+
+    @Test
+    fun nearbyAccessPoints_listsTheOnesThatCanBeRanged() {
+        show(FusedLocationFixtures.screen(plan, FusedLocationUiState()), FusedLocationScreenActions())
+
+        composeRule.onNodeWithText("4 of the 5 access points in range support Wi-Fi RTT").performScrollTo().assertExists()
+        composeRule.onNodeWithText("02:00:00:00:00:02  office  -42 dBm").performScrollTo().assertExists()
+        composeRule.onAllNodesWithText("02:00:00:00:01:00", substring = true).assertCountEquals(0)
+    }
+
+    @Test
+    fun nearbyAccessPoints_aboveTheLimit_countsTheRest() {
+        show(
+            FusedLocationFixtures.screen(FusedLocationFixtures.plan(40), FusedLocationUiState()),
+            FusedLocationScreenActions()
+        )
+
+        composeRule.onNodeWithText("and 20 more").performScrollTo().assertExists()
+    }
+
+    @Test
     fun healthPanel_exposesTheLinesAsOneElement() {
         show(FusedLocationFixtures.screen(plan, FusedLocationFixtures.running(), 30), FusedLocationScreenActions())
 
@@ -231,7 +262,10 @@ class FusedLocationScreenTest {
         val base = FusedLocationFixtures.screen(plan, FusedLocationUiState())
 
         assertEquals("boom", statusMessage(base.copy(message = "boom")))
-        assertEquals("Plan: Sample plan (4 access points)", statusMessage(base))
+        assertEquals(
+            "Plan: Sample plan (4 access points)\nAccess points of the plan: 4 of 4 in range, 4 with Wi-Fi RTT",
+            statusMessage(base)
+        )
         assertTrue(statusMessage(base.copy(rttSupported = false)).contains("no Wi-Fi RTT"))
         assertTrue(statusMessage(base.copy(permissionsGranted = false)).contains("Permission needed"))
         assertTrue(statusMessage(base.copy(plan = null)).startsWith("No floor plan"))

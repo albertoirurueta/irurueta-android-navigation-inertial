@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.dp
  * @property recordingPath absolute path of the recording, or `null`.
  * @property nextCheckpointId checkpoint the next tap marks, or `null`.
  * @property markedCheckpointIds checkpoints marked so far.
+ * @property nearby access points of the last Wi-Fi scan, strongest first, or `null` if there has been none.
  * @property message message to show (a plan that could not be read, a recording that could not
  * start), or `null`.
  */
@@ -74,6 +75,7 @@ data class FusedLocationScreenState(
     val recordingPath: String? = null,
     val nextCheckpointId: String? = null,
     val markedCheckpointIds: Set<String> = emptySet(),
+    val nearby: List<NearbyAccessPoint>? = null,
     val message: String? = null
 )
 
@@ -122,6 +124,8 @@ fun FusedLocationScreen(state: FusedLocationScreenState, actions: FusedLocationS
             Text(text = "Fused location", style = MaterialTheme.typography.headlineSmall)
             Text(
                 text = statusMessage(state),
+                // room for the longest advice, so that the buttons below do not move under the finger
+                minLines = STATUS_MIN_LINES,
                 modifier = Modifier.semantics { contentDescription = "Fused location status" }
             )
             FloorPlanCanvas(
@@ -169,6 +173,9 @@ fun FusedLocationScreen(state: FusedLocationScreenState, actions: FusedLocationS
             )
             FusionHealthPanel(state = state.ui)
             OptionsSection(state, actions)
+            if (state.rttSupported) {
+                NearbyAccessPointsPanel(nearby = state.nearby)
+            }
         }
     }
 }
@@ -177,8 +184,8 @@ fun FusedLocationScreen(state: FusedLocationScreenState, actions: FusedLocationS
  * Builds the status text.
  *
  * @param state state of the screen.
- * @return the message if there is one, else a sentence about the plan, the Wi-Fi hardware and the
- * permissions, and the recording path while recording.
+ * @return the message if there is one, else a sentence about the plan, the Wi-Fi hardware, the
+ * permissions and what is missing to get a position (see [positionAdvice]), and the recording path while recording.
  */
 fun statusMessage(state: FusedLocationScreenState): String {
     state.message?.let { return it }
@@ -194,6 +201,9 @@ fun statusMessage(state: FusedLocationScreenState): String {
         builder.append("\nThis device has no Wi-Fi RTT: no range can be received")
     } else if (!state.permissionsGranted) {
         builder.append("\nPermission needed to measure ranges")
+    }
+    if (state.plan != null && state.rttSupported) {
+        positionAdvice(state.plan, state.nearby, state.ui)?.let { builder.append("\n").append(it) }
     }
     state.recordingPath?.let {
         builder.append(if (state.recording) "\nRecording: $it" else "\nRecorded: $it")
@@ -278,6 +288,9 @@ private fun OptionSwitch(label: String, checked: Boolean, onChange: (Boolean) ->
         Switch(checked = checked, onCheckedChange = null)
     }
 }
+
+/** Lines reserved for the status text. */
+private const val STATUS_MIN_LINES = 5
 
 /** Height of the floor plan canvas, in dp. */
 private const val CANVAS_HEIGHT_DP = 300

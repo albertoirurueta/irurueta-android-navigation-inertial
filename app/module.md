@@ -55,5 +55,5 @@ position of a hand held phone in a floor plan (`FusedFloorPlan`, read by `FusedF
 inertial sensors and the Wi-Fi RTT ranges to the access points of the plan. `FusedLocationSession` wires
 the ranging source (`RttRangingSource`), the Wi-Fi only solver (`WifiPositionSolver`) and the estimator
 (`FusionEstimator`, adapted from `LocalPoseEstimator` by `LocalPoseFusionEstimator`), and publishes a
-`FusedLocationUiState` that `FusedLocationScreen` draws with `FloorPlanCanvas`, `FusionHealthPanel` and
-`CheckpointPanel`. Checkpoints of the plan are marked by hand and scored against both positions.
+`FusedLocationUiState` that `FusedLocationScreen` draws with `FloorPlanCanvas`, `FusionHealthPanel`,
+`CheckpointPanel` and `NearbyAccessPointsPanel` (access points found by `WifiAccessPointScanner`). Checkpoints of the plan are marked by hand and scored against both positions.

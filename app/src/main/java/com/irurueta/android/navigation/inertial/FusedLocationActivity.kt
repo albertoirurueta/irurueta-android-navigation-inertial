@@ -81,6 +81,11 @@ class FusedLocationActivity : AppCompatActivity(), SensorEventListener {
     private val rttExecutor: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
 
     /**
+     * Looks for nearby access points while the screen is visible, or `null` on a device without Wi-Fi RTT.
+     */
+    private var scanner: WifiAccessPointScanner? = null
+
+    /**
      * Trail of the fused position.
      */
     private val trail = PositionTrail()
@@ -140,6 +145,9 @@ class FusedLocationActivity : AppCompatActivity(), SensorEventListener {
             rttSupported = RttPermissions.isRttSupported(this),
             permissionsGranted = RttPermissions.hasAll(this)
         )
+        if (RttPermissions.isRttSupported(this)) {
+            scanner = WifiAccessPointScanner(this, { canScan() }) { screenState = screenState.copy(nearby = it) }
+        }
         setContentView(
             ComposeView(this).apply {
                 setContent {
@@ -156,11 +164,20 @@ class FusedLocationActivity : AppCompatActivity(), SensorEventListener {
     }
 
     /**
+     * Looks for access points again, if the permissions are granted.
+     */
+    override fun onResume() {
+        super.onResume()
+        refreshPermissions()
+    }
+
+    /**
      * Stops the run and the recording, so that nothing keeps running in the background.
      */
     override fun onPause() {
         stopRecording()
         session?.stop()
+        scanner?.stop()
         super.onPause()
     }
 
@@ -461,11 +478,24 @@ class FusedLocationActivity : AppCompatActivity(), SensorEventListener {
     }
 
     /**
-     * Updates the permission flag after the user answered.
+     * Updates the permission flag and, with the permissions, looks for access points.
      */
     private fun refreshPermissions() {
-        screenState = screenState.copy(permissionsGranted = RttPermissions.hasAll(this))
+        val granted = RttPermissions.hasAll(this)
+        screenState = screenState.copy(permissionsGranted = granted)
+        if (granted) {
+            scanner?.start()
+        }
     }
+
+    /**
+     * Tells whether a Wi-Fi scan is worth the ranges lost during it: not while enough access points answer
+     * to give a position.
+     *
+     * @return `true` to scan.
+     */
+    private fun canScan(): Boolean =
+        !screenState.ui.running || screenState.ui.answeringCount < PlanCoverage.MIN_ACCESS_POINTS
 
     /**
      * Identifier of the checkpoint the next tap marks.

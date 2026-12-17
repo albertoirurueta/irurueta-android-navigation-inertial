@@ -391,8 +391,8 @@ class AndroidRttRangingSource(
  * [RttRangingBackend] over the platform [WifiRttManager].
  *
  * Access points are resolved to [ScanResult] through the latest scan of the [WifiManager]; an access
- * point that is not in the scan is reported as a failed result, and a new scan is requested, at most once
- * every [SCAN_PERIOD_MS] because Android throttles them. Availability changes are received with
+ * point that is not in the scan is reported as a failed result. It does not ask for scans: a
+ * [WifiAccessPointScanner] has to keep them fresh. Availability changes are received with
  * [WifiRttManager.ACTION_WIFI_RTT_STATE_CHANGED].
  *
  * @property context context used to register the availability receiver.
@@ -409,9 +409,6 @@ class AndroidWifiRttBackend(
 
     /** Receiver of the availability changes, or `null` while not registered. */
     private var receiver: BroadcastReceiver? = null
-
-    /** Elapsed real time of the last scan requested, in milliseconds, or `null` if none. */
-    private var lastScanMs: Long? = null
 
     override val maxPeers: Int
         get() = RangingRequest.getMaxPeers()
@@ -436,9 +433,6 @@ class AndroidWifiRttBackend(
         val scan = wifiManager?.scanResults.orEmpty()
         val found = ids.mapNotNull { id -> scan.firstOrNull { it.BSSID.equals(id, true) } }
         val missing = ids.filter { id -> found.none { it.BSSID.equals(id, true) } }
-        if (missing.isNotEmpty()) {
-            requestScan()
-        }
         if (found.isEmpty()) {
             callback.onResults(missing.map { RttRawResult(it, false, 0, 0, 0L) })
             return
@@ -450,16 +444,7 @@ class AndroidWifiRttBackend(
             }
 
             override fun onRangingResults(results: MutableList<RangingResult>) {
-                val raw = results.map {
-                    val ok = it.status == RangingResult.STATUS_SUCCESS
-                    RttRawResult(
-                        it.macAddress?.toString() ?: "",
-                        ok,
-                        if (ok) it.distanceMm else 0,
-                        if (ok) it.distanceStdDevMm else 0,
-                        it.rangingTimestampMillis
-                    )
-                } + missing.map { RttRawResult(it, false, 0, 0, 0L) }
+                val raw = results.map { toRawResult(it) } + missing.map { RttRawResult(it, false, 0, 0, 0L) }
                 callback.onResults(raw)
             }
         })
@@ -467,20 +452,6 @@ class AndroidWifiRttBackend(
 
     override fun release() {
         unregister()
-    }
-
-    /**
-     * Asks the platform for a new Wi-Fi scan, unless one was requested less than [SCAN_PERIOD_MS] ago.
-     */
-    @SuppressLint("MissingPermission")
-    private fun requestScan() {
-        val now = SystemClock.elapsedRealtime()
-        val last = lastScanMs
-        if (last == null || now - last >= SCAN_PERIOD_MS) {
-            lastScanMs = now
-            @Suppress("DEPRECATION")
-            wifiManager?.startScan()
-        }
     }
 
     /** Registers the receiver of availability changes, if it is not registered. */
@@ -507,9 +478,6 @@ class AndroidWifiRttBackend(
     }
 
     companion object {
-        /** Smallest time between requested scans, in milliseconds (Android allows 4 every 2 minutes). */
-        const val SCAN_PERIOD_MS = 30_000L
-
         /**
          * Creates a backend for the given context, with the system services it needs.
          *
@@ -524,6 +492,35 @@ class AndroidWifiRttBackend(
                 app.getSystemService(WifiManager::class.java)
             )
         }
+
+        /**
+         * Converts a platform result. The measured values of a failed one, its timestamp included, must not
+         * be read: the platform throws an [IllegalStateException].
+         *
+         * A result can also be empty although its status is successful: no measurement of the burst
+         * succeeded, and the distance and its deviation are exactly zero (seen on a Pixel 7a with access
+         * points that are far). It is converted to a failed one; taken as a range, it would be the most precise.
+         *
+         * @param result platform result.
+         * @return the converted result.
+         */
+        fun toRawResult(result: RangingResult): RttRawResult {
+            val id = result.macAddress?.toString().orEmpty()
+            return if (result.status == RangingResult.STATUS_SUCCESS && !isEmpty(result)) {
+                RttRawResult(id, true, result.distanceMm, result.distanceStdDevMm, result.rangingTimestampMillis)
+            } else {
+                RttRawResult(id, false, 0, 0, 0L)
+            }
+        }
+
+        /**
+         * Tells whether a successful result has no measurement.
+         *
+         * @param result successful platform result.
+         * @return `true` if it must not be used.
+         */
+        private fun isEmpty(result: RangingResult): Boolean = result.numSuccessfulMeasurements <= 0 ||
+            (result.distanceMm == 0 && result.distanceStdDevMm == 0)
 
         /**
          * Current elapsed real time in nanoseconds, the clock of [RttRange.timestampNs].

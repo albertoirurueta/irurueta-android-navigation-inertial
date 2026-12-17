@@ -42,6 +42,10 @@ has a locked orientation like the pose screen (rotating must not recreate the sc
 |`Boolean`
 |Whether the phone has Wi-Fi RTT and the permissions are granted; they set the status text.
 
+|`state.nearby`
+|`List<NearbyAccessPoint>?`
+|Access points of the last Wi-Fi scan, or none yet. The status text compares them with the plan.
+
 |`state.recording`, `state.recordingPath`, `state.message`
 |`Boolean`, `String?`
 |Recording state and file, and a message that replaces the status text.
@@ -89,6 +93,8 @@ has a locked orientation like the pose screen (rotating must not recreate the sc
 * `FloorPlanCanvas`: draws the plan (y flip option), the access points, the Wi-Fi only and fused positions with ellipses from
   the eigen decomposition of their 2x2 covariances, the heading arrow, the trail and the checkpoints.
 * `CheckpointPanel`: the mark button and the error summary (count, RMS, 95 % and maximum) of each source.
+* `NearbyAccessPointsPanel`: how many access points in range support Wi-Fi RTT, and the address, network and signal of the
+  strongest 20 that do, as selectable text. Hidden on a phone without Wi-Fi RTT.
 * `FusionHealthPanel`: text readout of the heading and aiding state, the counters, the last normalised innovations, the age of
   the last range and the output rate; a value that is not available shows as `-`.
 
@@ -173,4 +179,4 @@ No plan is loaded: the status text asks to use the sample plan or open a plan fi
 
 The buttons (Start/Stop, Reset, Record, Mark checkpoint, plan buttons) and the option switches are at least 48 dp high and
 have content descriptions; the status text ("Fused location status"), the checkpoint errors and the health readout are
-single described elements. The automated check (level `report`) lists violations without failing the tests. No screen reader run was done and no device was used.
+single described elements. The automated check (level `report`) lists violations without failing the tests. No screen reader run was done.

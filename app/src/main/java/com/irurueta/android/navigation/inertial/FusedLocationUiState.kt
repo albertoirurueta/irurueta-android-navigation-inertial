@@ -93,6 +93,8 @@ data class CheckpointSummary(
  * @property rangeCount number of ranges received since start.
  * @property checkpointWifi checkpoint errors of the Wi-Fi only position.
  * @property checkpointFused checkpoint errors of the fused position.
+ * @property answeringCount access points of the plan that gave a range in the last seconds (the window of
+ * [WifiPositionSolver], see [FusedLocationOptions.solverWindowSeconds]).
  * @property recordingErrorCount lines of the recording that could not be written.
  */
 data class FusedLocationUiState(
@@ -111,5 +113,6 @@ data class FusedLocationUiState(
     val rangeCount: Long = 0L,
     val checkpointWifi: CheckpointSummary = CheckpointSummary(),
     val checkpointFused: CheckpointSummary = CheckpointSummary(),
+    val answeringCount: Int = 0,
     val recordingErrorCount: Long = 0L
 )

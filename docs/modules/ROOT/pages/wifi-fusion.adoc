@@ -3,7 +3,7 @@
 
 NOTE: This documentation was generated with the assistance of AI. Please report any inaccuracies.
 
-IMPORTANT: *Nothing on this page has been measured on a device.* The sample app screen, the recorder, the replay harness and
+IMPORTANT: *No accuracy on this page has been measured on a device.* The sample app screen, the recorder, the replay harness and
 the procedure exist so that a person with phones can measure; every cell of the results table is `not measured` until
 then. All figures of the fusion elsewhere in the documentation come from simulation
 (xref:external-measurements.adoc[External measurements], xref:pose-error-state-filter.adoc[Pose error-state filter]).
@@ -68,7 +68,22 @@ CHECKPOINT,c1,2.0,2.0
   (`line N: ...`).
 
 The file is read from the app storage (*Open plan file*) or from the bundled `assets/floor_plan_sample.txt` (*Sample plan*:
-a 20 m by 10 m room with four access points and four checkpoints). `FusedFloorPlanParser` reads and writes it.
+a 20 m by 10 m room with four access points and four checkpoints). The sample plan is only an example of the format: its
+access points (`ap1` to `ap4`) do not exist, so *no position can ever appear with it*, and the screen says so. `FusedFloorPlanParser` reads and writes it.
+
+To write a plan for a real place, open the screen there: *Nearby access points* lists the address (BSSID), network and signal
+of the access points in range that announce Wi-Fi RTT (IEEE 802.11mc or 802.11az), and the text can be selected to copy it. Use
+the address as the `id` of the `AP` line and measure its position. Different radios of one device have different addresses;
+they are at the same point, so they do not count as different positions.
+
+=== When no position appears
+
+The status text of the screen says what is missing. It compares the plan with the last Wi-Fi scan (in range, with Wi-Fi RTT) and,
+while running, counts the access points that are *answering*, which are fewer: in the first trial on a phone six were in range with
+Wi-Fi RTT and only two or three answered.
+
+. *Wi-Fi only position*: three access points that are not in a line have to answer within 3 s.
+. *Fused position*: after that, the map has to be aligned, which needs several meters of walking.
 
 == Recording format and checkpoint line
 
@@ -220,6 +235,12 @@ Whatever the figures show, they are to be recorded here, including the cases in 
 
 == Limits
 
+* *First trial on a phone.* On a Pixel 7a (Android 17), at rest and with an invented plan, ranging, the Wi-Fi only position and the
+  recorder work, about one ranging result per second. It says nothing about accuracy, and the fused position has not been seen.
+* *Empty results.* Android can report a successful result whose distance and deviation are exactly zero, for access points
+  that did not really answer. They are discarded (`AndroidWifiRttBackend.toRawResult`).
+* *Scans interrupt ranging.* A Wi-Fi scan stopped the ranges for up to 7.5 s in that trial, against 1.0 s without scans. The
+  screen scans every 30 s to find access points, but not while three or more answer; Android scans on its own too.
 * *RTT throttling.* Android limits the number of ranging requests per time window for foreground and, much more strictly,
   background apps, and access points answer at their own pace; the ranges per second per access point are therefore low and
   device dependent. The screen must stay in the foreground.
