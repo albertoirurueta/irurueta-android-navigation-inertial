@@ -308,7 +308,7 @@ class FusedLocationSession(
         val checkpoint = plan.checkpoints.firstOrNull { it.id == id } ?: return false
         val now = clockNs()
         synchronized(lock) {
-            if (wifi.isAvailable && (now - wifiTimestampNs) / NANOS_PER_SECOND <= MAX_WIFI_AGE_SECONDS) {
+            if (isWifiRecent(now)) {
                 checkpointErrors.add(CheckpointErrors.Source.WIFI, wifi.x, wifi.y, checkpoint.x, checkpoint.y)
             }
             val e = estimator
@@ -360,8 +360,7 @@ class FusedLocationSession(
             for (range in known) {
                 latest[range.id] = range
             }
-            solveWifi(newestNs)
-            wifi
+            if (solveWifi(newestNs)) wifi else MapEstimate()
         }
         synchronized(recorderLock) {
             val writer = recorder
@@ -422,11 +421,14 @@ class FusedLocationSession(
     /**
      * Solves the Wi-Fi only position from the latest ranges, dropping those older than
      * [FusedLocationOptions.solverWindowSeconds] with respect to [newestNs]. On success [wifi] is
-     * updated; on failure [wifi] is cleared. It must be called with [lock] held.
+     * updated; on failure it keeps the last position solved, which is shown and scored while it is at most
+     * [MAX_WIFI_AGE_SECONDS] old (the replay of a recording also scores the last fix). It must be called with
+     * [lock] held.
      *
      * @param newestNs timestamp in nanoseconds of the range that triggered the solve.
+     * @return `true` if a new position was solved.
      */
-    private fun solveWifi(newestNs: Long) {
+    private fun solveWifi(newestNs: Long): Boolean {
         val windowNs = (options.solverWindowSeconds * NANOS_PER_SECOND).toLong()
         latest.values.removeAll { newestNs - it.timestampNs > windowNs }
         solverRanges.clear()
@@ -438,9 +440,9 @@ class FusedLocationSession(
                 solver.x, solver.y, solver.covariance(0, 0), solver.covariance(0, 1), solver.covariance(1, 1)
             )
             wifiTimestampNs = newestNs
-        } else {
-            wifi = MapEstimate()
+            return true
         }
+        return false
     }
 
     /**
@@ -517,7 +519,7 @@ class FusedLocationSession(
                 (now - lastMeasurementNs) / NANOS_PER_SECOND
             }
             FusedLocationUiState(
-                running, wifi, fused, height, heading, sigma, aiding, health,
+                running, if (isWifiRecent(now)) wifi else MapEstimate(), fused, height, heading, sigma, aiding, health,
                 lastRangeInnovation, lastFixInnovation, age, rateMeter.rateHz, rangeCount,
                 summary(CheckpointErrors.Source.WIFI), summary(CheckpointErrors.Source.FUSED),
                 latest.values.count { now - it.timestampNs <= options.solverWindowSeconds * NANOS_PER_SECOND },
@@ -527,6 +529,15 @@ class FusedLocationSession(
         state = snapshot
         stateListener?.invoke(snapshot)
     }
+
+    /**
+     * Tells whether there is a Wi-Fi only position recent enough to show and score. Called with [lock] held.
+     *
+     * @param now session clock time in nanoseconds.
+     * @return `true` if [wifi] is at most [MAX_WIFI_AGE_SECONDS] old.
+     */
+    private fun isWifiRecent(now: Long): Boolean =
+        wifi.isAvailable && (now - wifiTimestampNs) / NANOS_PER_SECOND <= MAX_WIFI_AGE_SECONDS
 
     /**
      * Tells whether the position of the estimator is a position in the map. With heading aiding it is not

@@ -302,6 +302,32 @@ class FusedLocationSessionTest {
     }
 
     @Test
+    fun markCheckpoint_afterRangesThatCannotBeSolved_scoresTheLastRecentPosition() {
+        // found on a phone: with only two access points answering, each range cleared the last position
+        val s = session()
+        s.start()
+        emitAll(now)
+        val e = estimators[0]
+        val ap = plan.accessPoints[0]
+        now += 4_000_000_000L
+        source.emit(RttRange(ap.id, 5.0, 0.1, now))
+        assertEquals(1, e.fixes.size)
+        assertTrue(s.markCheckpoint("p1"))
+        assertEquals(1, s.state.checkpointWifi.count)
+        assertEquals(0.0, s.state.checkpointWifi.rms, 1e-5)
+    }
+
+    @Test
+    fun wifiPosition_olderThanTenSeconds_isNotShown() {
+        val s = session()
+        s.start()
+        emitAll(now)
+        now += 10_000_000_001L
+        estimators[0].poseListener!!.invoke(0L)
+        assertFalse(s.state.wifi.isAvailable)
+    }
+
+    @Test
     fun startAlignment_isAtTheDeviceHeightUnlessTheAlignmentIsKnown() {
         val alignment = MapAlignment().set(1.0, 2.0, 0.5, 0.1)
         assertEquals(1.2, FusedLocationOptions().startAlignment().height, 0.0)
