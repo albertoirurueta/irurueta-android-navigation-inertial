@@ -35,6 +35,9 @@ Walks recorded on a Pixel 7a with the fused location screen on 17 December 2026,
 | `walk-sigma-1m-20261217.csv.gz` | 3.5 min, plan with 1 m of uncertainty per access point |
 | `checkpoints-20261217.csv.gz` | 3 min, five checkpoints marked (`.truth.csv`), map never aligned |
 | `checkpoints-attic-first-20261217.csv.gz` | 2.5 min, aligned in the attic, then the five checkpoints (fused 36 m RMS with the defaults, 6.3 m replayed with pedestrian dead reckoning) |
+| `checkpoints-pdr-20261217.csv.gz` | 2.5 min, pedestrian dead reckoning switched on, aligned only at 126 s: one checkpoint scored per source (Wi-Fi 3.2 m, fused 15.9 m on the phone, 1.2 m replayed with pedestrian dead reckoning) |
+
+The options of the screen are not in the recording, so the replay cannot tell how a walk was made.
 
 `plan.txt` is the plan they were made with (each recording also carries its `ACCESS_POINT` lines). Three of the six
 access points answer Wi-Fi RTT; the map aligned only near the attic access point. They were recorded while the app was

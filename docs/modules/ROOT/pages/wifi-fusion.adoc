@@ -247,7 +247,10 @@ Whatever the figures show, they are to be recorded here, including the cases in 
   scored the fused position at five checkpoints with 38.9 m RMS on the phone (defaults of the screen): with only two access
   points answering after the attic, the filter estimated speeds of up to 5.6 m/s, rejected their ranges for about 40 s and
   drifted 70 m. Replayed with pedestrian dead reckoning the same walk gives 6.3 m RMS (8.2 m maximum), and with the floor
-  constraint 265 m. One walk, with checkpoints only as good as the access point positions (about 1 m): not an accuracy figure.
+  constraint 265 m. A third walk with the pedestrian dead reckoning switch on aligned the map only at 126 s (three Wi-Fi positions in the
+  attic were not enough) and scored one checkpoint per source: Wi-Fi 3.2 m, fused 15.9 m on the phone and 1.2 m replayed
+  with pedestrian dead reckoning. The options of the screen are not recorded, so the replay cannot confirm how the phone ran.
+  Few walks, with checkpoints only as good as the access point positions (about 1 m): not an accuracy figure.
 * *Scans interrupt ranging.* A Wi-Fi scan stopped the ranges for up to 7.5 s in that trial, against 1.0 s without scans. The
   screen scans every 30 s to find access points, but not while three or more answer; Android scans on its own too.
 * *RTT throttling.* Android limits the number of ranging requests per time window for foreground and, much more strictly,

@@ -138,7 +138,8 @@ class WifiDeviceRecordingReplayTest {
      * measure of the current app. The first checkpoint walk has one Wi-Fi position recent enough at a tap (at
      * `dormitorio`, 1.86 m away) and no fused score: the map was never aligned. The second one aligned the map
      * in the attic first and scores the fused position at the five checkpoints (36 m RMS with the defaults of
-     * the screen, 6.3 m with pedestrian dead reckoning, logged and not asserted).
+     * the screen, 6.3 m with pedestrian dead reckoning, logged and not asserted). The third one, made with the
+     * pedestrian dead reckoning switch on, aligned only at 126 s and scores one checkpoint of each source.
      */
     @Test
     fun homeRecordings_areReplayedAndTheCheckpointWalkIsScored() {
@@ -146,7 +147,7 @@ class WifiDeviceRecordingReplayTest {
         assertTrue("missing $HOME_FOLDER", folder != null)
         val files = File(checkNotNull(folder).toURI()).listFiles { f -> f.name.endsWith(GZIP_SUFFIX) }.orEmpty()
             .sortedBy { it.name }
-        assertEquals(4, files.size)
+        assertEquals(5, files.size)
         for (file in files) {
             val recording = read(file)
             val truth = truthOf(file)
@@ -160,6 +161,10 @@ class WifiDeviceRecordingReplayTest {
                     assertEquals(1, result.wifiCount)
                     assertEquals(1.86, result.wifiRms, 0.01)
                     assertEquals(0, result.fusedCount)
+                }
+                if (file.name == "checkpoints-pdr-20261217.csv.gz") {
+                    assertEquals(1, result.fusedCount)
+                    assertEquals(3.18, result.wifiRms, 0.01)
                 }
                 if (file.name == "checkpoints-attic-first-20261217.csv.gz") {
                     assertEquals(5, result.fusedCount)
