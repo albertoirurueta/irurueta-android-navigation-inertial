@@ -135,8 +135,10 @@ class WifiDeviceRecordingReplayTest {
      * Replays every walk recorded at home on a Pixel 7a with the fused location screen (`recordings/home`,
      * December 2026), with ranges and with fixes, and scores the ones that have checkpoints. They were made
      * with plan.txt of the same folder, while the app was being fixed, so they are data for analysis, not a
-     * measure of the current app. The checkpoint walk has one Wi-Fi position recent enough at a tap (at
-     * `dormitorio`, 1.86 m away) and no fused score: the map was never aligned.
+     * measure of the current app. The first checkpoint walk has one Wi-Fi position recent enough at a tap (at
+     * `dormitorio`, 1.86 m away) and no fused score: the map was never aligned. The second one aligned the map
+     * in the attic first and scores the fused position at the five checkpoints (36 m RMS with the defaults of
+     * the screen, 6.3 m with pedestrian dead reckoning, logged and not asserted).
      */
     @Test
     fun homeRecordings_areReplayedAndTheCheckpointWalkIsScored() {
@@ -144,7 +146,7 @@ class WifiDeviceRecordingReplayTest {
         assertTrue("missing $HOME_FOLDER", folder != null)
         val files = File(checkNotNull(folder).toURI()).listFiles { f -> f.name.endsWith(GZIP_SUFFIX) }.orEmpty()
             .sortedBy { it.name }
-        assertEquals(3, files.size)
+        assertEquals(4, files.size)
         for (file in files) {
             val recording = read(file)
             val truth = truthOf(file)
@@ -153,12 +155,22 @@ class WifiDeviceRecordingReplayTest {
                 val result = replay(recording, EXPERIMENTS.first(), truth, useRanges)
                 assertTrue("${file.name}: non finite position", result.finite)
                 log("home/${file.name.removeSuffix(GZIP_SUFFIX)}/${sourceName(useRanges)}", recording, result)
-                if (truth != null) {
+                if (file.name == "checkpoints-20261217.csv.gz") {
                     assertEquals(5, recording.checkpoints.size)
                     assertEquals(1, result.wifiCount)
                     assertEquals(1.86, result.wifiRms, 0.01)
                     assertEquals(0, result.fusedCount)
                 }
+                if (file.name == "checkpoints-attic-first-20261217.csv.gz") {
+                    assertEquals(5, result.fusedCount)
+                }
+            }
+            if (truth != null) {
+                val pedestrian = EXPERIMENTS.first { it.pedestrian }
+                log(
+                    "home/${file.name.removeSuffix(GZIP_SUFFIX)}/ranges+pdr", recording,
+                    replay(recording, pedestrian, truth, useRanges = true)
+                )
             }
         }
     }

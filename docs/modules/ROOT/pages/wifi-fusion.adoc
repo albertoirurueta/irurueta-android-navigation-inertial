@@ -243,7 +243,11 @@ Whatever the figures show, they are to be recorded here, including the cases in 
   and are replayed by the unit tests. Only three of the six access points ever answered, and the map aligned only near
   the one in the attic (72 s and 189 s into the two walks that aligned). A plan without position uncertainty made the Wi-Fi
   only positions jump 2.4 m between fixes while reporting 0.2 m; with 1 m per access point they jumped 1.3 m and reported
-  1.7 m. The checkpoint walk scored one Wi-Fi position (1.86 m) and no fused one. None of this is an accuracy figure.
+  1.7 m. The first checkpoint walk scored one Wi-Fi position (1.86 m) and no fused one. A second one, aligned in the attic first,
+  scored the fused position at five checkpoints with 38.9 m RMS on the phone (defaults of the screen): with only two access
+  points answering after the attic, the filter estimated speeds of up to 5.6 m/s, rejected their ranges for about 40 s and
+  drifted 70 m. Replayed with pedestrian dead reckoning the same walk gives 6.3 m RMS (8.2 m maximum), and with the floor
+  constraint 265 m. One walk, with checkpoints only as good as the access point positions (about 1 m): not an accuracy figure.
 * *Scans interrupt ranging.* A Wi-Fi scan stopped the ranges for up to 7.5 s in that trial, against 1.0 s without scans. The
   screen scans every 30 s to find access points, but not while three or more answer; Android scans on its own too.
 * *RTT throttling.* Android limits the number of ranging requests per time window for foreground and, much more strictly,
