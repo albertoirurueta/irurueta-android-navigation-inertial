@@ -197,6 +197,9 @@ fun statusMessage(state: FusedLocationScreenState): String {
     }
     state.recordingPath?.let {
         builder.append(if (state.recording) "\nRecording: $it" else "\nRecorded: $it")
+        if (state.ui.recordingErrorCount > 0L) {
+            builder.append("\n${state.ui.recordingErrorCount} lines could not be written")
+        }
     }
     return builder.toString()
 }

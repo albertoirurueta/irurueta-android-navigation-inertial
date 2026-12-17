@@ -237,6 +237,11 @@ class FusedLocationScreenTest {
         assertTrue(statusMessage(base.copy(plan = null)).startsWith("No floor plan"))
         assertTrue(statusMessage(base.copy(recordingPath = "/a.csv")).endsWith("Recorded: /a.csv"))
         assertTrue(statusMessage(base.copy(recordingPath = "/a.csv", recording = true)).endsWith("Recording: /a.csv"))
+        assertTrue(
+            statusMessage(
+                base.copy(recordingPath = "/a.csv", recording = true, ui = FusedLocationUiState(recordingErrorCount = 2L))
+            ).endsWith("2 lines could not be written")
+        )
     }
 
     @Test

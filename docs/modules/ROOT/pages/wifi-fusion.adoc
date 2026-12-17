@@ -106,7 +106,8 @@ distance meter from the same origin and axes as the access points.
 . Survey the access points (position and height) and at least four checkpoints, and write the plan file.
 . Start the screen, wait until the Wi-Fi only position is available, and start recording.
 . Walk to a checkpoint, stand on the mark, hold still and press *Mark checkpoint*. The tap scores the Wi-Fi only and the
-  fused positions at that moment and writes a `CHECKPOINT` line.
+  fused positions at that moment and writes a `CHECKPOINT` line. A Wi-Fi only position older than 10 s is not scored, and the
+  fused one is not shown nor scored until the map is aligned. Changing an option starts the checkpoints again.
 . Repeat for every checkpoint in the order of the screen, then stop recording.
 
 For a checkpoint with surveyed position latexmath:[p_c] and an estimate latexmath:[\hat{p}], the horizontal error is
@@ -175,7 +176,8 @@ paired experiments, and the screen of the app in the foreground (Android throttl
 == Results
 
 Horizontal error at the checkpoints of the Wi-Fi only position against the fused one, per experiment and device. Output rate is
-the rate at which the fused position is produced; latency is the time from the range timestamp to the screen update.
+the rate at which the fused position is produced, one per synchronised sample; latency is the mean time from the measurement of
+a range to its delivery to the app. The replay prints all of them.
 
 [cols="2,2,1,1,1,1,1,1,1,1,1,1",options="header"]
 |===

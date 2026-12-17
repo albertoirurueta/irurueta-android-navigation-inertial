@@ -102,13 +102,21 @@ class WifiPositionSolver(val threeDimensional: Boolean = false) {
     /** Number of unknowns: 2 or 3. */
     val dimension: Int = if (threeDimensional) 3 else 2
 
+    /** Position of the current iteration `(x, y, z)`. */
     private val position = DoubleArray(3)
+    /** Normal matrix `JᵀWJ`, row major. */
     private val normal = DoubleArray(9)
+    /** Inverse of [normal], row major: the covariance after the last iteration. */
     private val inverse = DoubleArray(9)
+    /** Right hand side `JᵀWr`. */
     private val rhs = DoubleArray(3)
+    /** Scatter matrix of the access points used, row major. */
     private val scatter = DoubleArray(9)
+    /** Step of the current iteration. */
     private val delta = DoubleArray(3)
+    /** Row of the Jacobian of one range, or the centred position of one access point. */
     private val row = DoubleArray(3)
+    /** Augmented matrix of the inversion. */
     private val work = DoubleArray(18)
 
     /**
@@ -198,6 +206,13 @@ class WifiPositionSolver(val threeDimensional: Boolean = false) {
         return x.isFinite() && y.isFinite() && z.isFinite()
     }
 
+    /**
+     * Tells whether a range can be used.
+     *
+     * @param r range to check.
+     * @param accessPoints located access points by id.
+     * @return `true` if its access point is known and its distance and deviation are valid.
+     */
     private fun isValid(r: WifiRange, accessPoints: Map<String, FusedAccessPoint>): Boolean =
         accessPoints.containsKey(r.id) && r.distanceMeters.isFinite() && r.distanceMeters >= 0.0 &&
             r.stdMeters.isFinite() && r.stdMeters > 0.0
@@ -326,13 +341,21 @@ class WifiPositionSolver(val threeDimensional: Boolean = false) {
     }
 
     private companion object {
+        /** Default value of [maxIterations]. */
         const val DEFAULT_MAX_ITERATIONS = 50
+        /** Default value of [convergenceThreshold], in meters. */
         const val DEFAULT_CONVERGENCE_THRESHOLD = 1e-6
+        /** Default value of [minimumGeometryMeasure]. */
         const val DEFAULT_MINIMUM_GEOMETRY_MEASURE = 1e-3
+        /** Ranges needed to solve the horizontal position. */
         const val MIN_RANGES_2D = 3
+        /** Ranges needed to solve the position with its height. */
         const val MIN_RANGES_3D = 4
+        /** Height of the first iteration over the mean height of the access points in 3D, in meters. */
         const val INITIAL_HEIGHT_OFFSET = 1.0
+        /** Distance to an access point, in meters, below which its direction is not defined. */
         const val MIN_DISTANCE = 1e-9
+        /** Pivot below which the normal matrix is taken as singular. */
         const val SINGULAR_PIVOT = 1e-12
     }
 }

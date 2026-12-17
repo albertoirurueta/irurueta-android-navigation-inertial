@@ -44,7 +44,9 @@ class CheckpointErrors {
         FUSED
     }
 
+    /** Horizontal errors per source in meters, indexed by [Source.ordinal]; grown when full. */
     private val errors = Array(Source.values().size) { DoubleArray(INITIAL_CAPACITY) }
+    /** Number of valid elements of each array of [errors]. */
     private val counts = IntArray(Source.values().size)
 
     /**
@@ -164,7 +166,9 @@ class CheckpointErrors {
     }
 
     private companion object {
+        /** Checkpoints per source that fit before the arrays grow. */
         const val INITIAL_CAPACITY = 16
+        /** Fraction of the 95th percentile. */
         const val PERCENTILE_95 = 0.95
     }
 }

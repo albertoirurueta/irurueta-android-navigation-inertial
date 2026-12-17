@@ -20,6 +20,7 @@ import android.os.SystemClock
 import com.irurueta.algebra.Matrix
 import com.irurueta.android.navigation.inertial.processors.external.ExternalMeasurementKind
 import com.irurueta.android.navigation.inertial.processors.external.ExternalMeasurementResult
+import com.irurueta.android.navigation.inertial.processors.external.HeadingAidingState
 import com.irurueta.android.navigation.inertial.processors.external.MeasurementStatus
 import kotlin.math.max
 
@@ -159,6 +160,9 @@ class FusedLocationSession(
     /** Latest Wi-Fi only position, not available until a solve succeeds. It is guarded by [lock]. */
     private var wifi = MapEstimate()
 
+    /** Timestamp in nanoseconds of the newest range used by the solve that produced [wifi]. */
+    private var wifiTimestampNs = 0L
+
     /** Session clock time of the last range, in nanoseconds, or [Long.MIN_VALUE] if none. */
     private var lastMeasurementNs = Long.MIN_VALUE
 
@@ -203,6 +207,7 @@ class FusedLocationSession(
         synchronized(recorderLock) {
             recorder = writer
             if (writer != null) {
+                recordingErrorCount = 0L
                 for (ap in plan.accessPoints) {
                     record {
                         writer.writeAccessPoint(ap.id, doubleArrayOf(ap.x, ap.y, ap.z), ap.sigmaMeters ?: 0.0)
@@ -286,7 +291,8 @@ class FusedLocationSession(
 
     /**
      * Scores the current Wi-Fi only and fused positions against a checkpoint of the plan and writes a
-     * checkpoint line to the recorder.
+     * checkpoint line to the recorder. A Wi-Fi only position older than [MAX_WIFI_AGE_SECONDS] is not scored,
+     * and neither is the fused one until the map is aligned, when it is not a position in the map.
      *
      * @param id checkpoint id.
      * @return `true` if the checkpoint exists in the plan.
@@ -295,11 +301,11 @@ class FusedLocationSession(
         val checkpoint = plan.checkpoints.firstOrNull { it.id == id } ?: return false
         val now = clockNs()
         synchronized(lock) {
-            if (wifi.isAvailable) {
+            if (wifi.isAvailable && (now - wifiTimestampNs) / NANOS_PER_SECOND <= MAX_WIFI_AGE_SECONDS) {
                 checkpointErrors.add(CheckpointErrors.Source.WIFI, wifi.x, wifi.y, checkpoint.x, checkpoint.y)
             }
             val e = estimator
-            if (e != null) {
+            if (e != null && isInMap(e)) {
                 e.getMapPosition(position)
                 if (position[0].isFinite() && position[1].isFinite()) {
                     checkpointErrors.add(
@@ -424,6 +430,7 @@ class FusedLocationSession(
             wifi = MapEstimate(
                 solver.x, solver.y, solver.covariance(0, 0), solver.covariance(0, 1), solver.covariance(1, 1)
             )
+            wifiTimestampNs = newestNs
         } else {
             wifi = MapEstimate()
         }
@@ -480,11 +487,13 @@ class FusedLocationSession(
             var aiding = state.headingAidingState
             var health = state.health
             if (e != null) {
-                e.getMapPosition(position)
-                height = position[2]
-                fused = MapEstimate(position[0], position[1])
-                if (e.getMapPositionCovariance(covariance)) {
-                    fused = MapEstimate(position[0], position[1], covariance[0], covariance[1], covariance[4])
+                if (isInMap(e)) {
+                    e.getMapPosition(position)
+                    height = position[2]
+                    fused = MapEstimate(position[0], position[1])
+                    if (e.getMapPositionCovariance(covariance)) {
+                        fused = MapEstimate(position[0], position[1], covariance[0], covariance[1], covariance[4])
+                    }
                 }
                 heading = e.getMapHeading()
                 sigma = e.getMapYawStandardDeviation()
@@ -501,12 +510,23 @@ class FusedLocationSession(
             FusedLocationUiState(
                 running, wifi, fused, height, heading, sigma, aiding, health,
                 lastRangeInnovation, lastFixInnovation, age, rateMeter.rateHz, rangeCount,
-                summary(CheckpointErrors.Source.WIFI), summary(CheckpointErrors.Source.FUSED)
+                summary(CheckpointErrors.Source.WIFI), summary(CheckpointErrors.Source.FUSED),
+                recordingErrorCount
             )
         }
         state = snapshot
         stateListener?.invoke(snapshot)
     }
+
+    /**
+     * Tells whether the position of the estimator is a position in the map. With heading aiding it is not
+     * until the alignment is found; without it the alignment is the one of the options.
+     *
+     * @param e estimator of the run.
+     * @return `true` if the position can be shown on the map and scored.
+     */
+    private fun isInMap(e: FusionEstimator): Boolean =
+        !options.headingAiding || e.headingAidingState != HeadingAidingState.UNALIGNED
 
     /**
      * Summarises the checkpoint errors of one source.
@@ -570,6 +590,9 @@ class FusedLocationSession(
 
         /** Smallest standard deviation of a range in meters, so that no range gets an infinite weight. */
         const val MIN_RANGE_STD = 0.05
+
+        /** Oldest Wi-Fi only position scored at a checkpoint, in seconds, as in the replay of a recording. */
+        const val MAX_WIFI_AGE_SECONDS = 10.0
 
         /** Variance in m² of the height recorded with a fix, which has no height of its own. */
         const val HEIGHT_VARIANCE = 1e-4

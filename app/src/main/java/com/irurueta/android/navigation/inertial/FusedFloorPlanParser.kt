@@ -40,9 +40,13 @@ import com.irurueta.android.navigation.inertial.processors.external.MapFrame
  */
 object FusedFloorPlanParser {
 
+    /** Header key of the direction of the map y axis. */
     private const val KEY_Y_DOWN = "yDown"
+    /** Header key of the height of the floor. */
     private const val KEY_FLOOR_HEIGHT = "floorHeight"
+    /** First column of an access point line. */
     private const val TAG_AP = "AP"
+    /** First column of a checkpoint line. */
     private const val TAG_CHECKPOINT = "CHECKPOINT"
 
     /**
@@ -140,6 +144,13 @@ object FusedFloorPlanParser {
         return sb.toString()
     }
 
+    /**
+     * Parses a finite number.
+     *
+     * @param value text of the number, with a dot as decimal separator.
+     * @return the number.
+     * @throws IllegalArgumentException if it is not a finite number.
+     */
     private fun number(value: String): Double {
         val result = value.toDoubleOrNull()
         require(result != null && result.isFinite()) { "invalid number '$value'" }

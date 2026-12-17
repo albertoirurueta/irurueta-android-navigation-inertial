@@ -156,7 +156,7 @@ interface FusionEstimator {
  * @property alignment alignment of the start frame in the map when it is known beforehand.
  * @property alignmentKnown true when [alignment] is trusted and not estimated.
  * @property deviceHeightMeters height of the device above the floor in meters, used by the Wi-Fi only
- * solver.
+ * solver and as the start height of the estimator when the alignment is not known.
  * @property solverWindowSeconds age after which the latest range of an access point is not used by
  * the Wi-Fi only solver.
  * @property calibration stored calibration applied to the estimator, or `null` for none. It is
@@ -177,6 +177,21 @@ data class FusedLocationOptions(
     init {
         require(deviceHeightMeters.isFinite()) { "deviceHeightMeters must be finite" }
         require(solverWindowSeconds > 0.0) { "solverWindowSeconds must be positive" }
+    }
+
+    /**
+     * Alignment given to the estimator when it starts. An alignment that is not known starts at
+     * [deviceHeightMeters]: the fixes are 2D and never correct the height, and from the floor the ranges
+     * to near access points would be predicted too long.
+     *
+     * @return a new instance: [alignment] when [alignmentKnown], else [alignment] at the device height.
+     */
+    fun startAlignment(): MapAlignment {
+        val result = MapAlignment().copyFrom(alignment)
+        if (!alignmentKnown) {
+            result.height = deviceHeightMeters
+        }
+        return result
     }
 
     companion object {
@@ -323,7 +338,7 @@ class LocalPoseFusionEstimator(private val estimator: LocalPoseEstimator) : Fusi
                 pedestrianSettings = if (options.pedestrian) PedestrianSettings() else null
             )
             estimator.mapFrame = plan.mapFrame
-            estimator.mapAlignment = options.alignment
+            estimator.mapAlignment = options.startAlignment()
             options.calibration?.let {
                 try {
                     estimator.calibration = it

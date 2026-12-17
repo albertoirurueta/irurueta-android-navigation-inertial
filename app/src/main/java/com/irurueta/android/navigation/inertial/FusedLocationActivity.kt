@@ -274,9 +274,12 @@ class FusedLocationActivity : AppCompatActivity(), SensorEventListener {
     private fun changeOptions(options: FusedLocationOptions) {
         screenState = screenState.copy(options = options)
         session?.options = options
-        // the session clears its state when the options change
+        // the session clears its state, with the errors of the checkpoints, when the options change
         trail.clear()
-        screenState = screenState.copy(trail = emptyList())
+        nextCheckpoint = 0
+        screenState = screenState.copy(
+            trail = emptyList(), markedCheckpointIds = emptySet(), nextCheckpointId = nextCheckpointId()
+        )
     }
 
     /**

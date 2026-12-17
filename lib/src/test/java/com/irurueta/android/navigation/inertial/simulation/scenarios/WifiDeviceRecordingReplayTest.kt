@@ -19,6 +19,7 @@ import com.irurueta.android.navigation.inertial.processors.attitude.KalmanAbsolu
 import com.irurueta.android.navigation.inertial.processors.external.ExternalMeasurementKind
 import com.irurueta.android.navigation.inertial.processors.external.ExternalMeasurementSettings
 import com.irurueta.android.navigation.inertial.processors.external.HeadingAidingSettings
+import com.irurueta.android.navigation.inertial.processors.external.HeadingAidingState
 import com.irurueta.android.navigation.inertial.processors.external.OnExternalMeasurementProcessedListener
 import com.irurueta.android.navigation.inertial.processors.external.PositionFixMeasurement
 import com.irurueta.android.navigation.inertial.processors.external.RangeMeasurement
@@ -65,15 +66,17 @@ import org.robolectric.RobolectricTestRunner
  * For every checkpoint two horizontal errors are computed against its surveyed position, in
  * meters in the map frame:
  *
- * - **Wi-Fi alone**: the latest recorded position fix at or before the tap, if it is at most
- *   [MAX_FIX_AGE_SECONDS] old. The fixes of a recording are the output of the solver of the
+ * - **Wi-Fi alone**: the latest recorded position fix delivered at or before the tap, if it is at
+ *   most [MAX_FIX_AGE_SECONDS] old. The fixes of a recording are the output of the solver of the
  *   recorder, so this is what the Wi-Fi alone gives.
- * - **Fused**: the map position of the processor at the first sample at or after the tap.
+ * - **Fused**: the map position of the processor at the first sample at or after the tap, once the
+ *   map is aligned (before that it is not a position in the map).
  *
  * The truth of a checkpoint is the surveyed position given in a file next to the recording,
  * `<name>.truth.csv`, with one `id,x,y` line per checkpoint (map frame, meters). Without it the
  * positions are logged and not scored. Per source the root mean square, the 95th percentile and
- * the maximum are logged (the definitions of [Metrics]) with a [Logger], in lines that start
+ * the maximum, with the number of checkpoints scored, the rate of the samples (which is the output
+ * rate) and the mean latency of the ranges (delivery minus measurement) are logged (the definitions of [Metrics]) with a [Logger], in lines that start
  * with `WIFI_FUSION|`.
  *
  * ## Replay
@@ -200,6 +203,8 @@ class WifiDeviceRecordingReplayTest {
         log("synthetic", parsed, actual)
 
         assertTrue(actual.finite)
+        assertEquals(RATE_HZ.toDouble(), actual.sampleRateHz, 0.1)
+        assertTrue(actual.latencySeconds >= 0.0)
         assertEquals(checkpoints.size, actual.fused.size)
         assertEquals(actual.fused.size, actual.wifi.size)
         assertEquals(expected.fusedRms, actual.fusedRms, TOLERANCE)
@@ -213,7 +218,7 @@ class WifiDeviceRecordingReplayTest {
         assertTrue("fused rms ${actual.fusedRms}", actual.fusedRms.isFinite())
         // the Wi-Fi errors of the recording are the ones of the simulated fixes
         for ((i, checkpoint) in checkpoints.withIndex()) {
-            val fix = scenario.rangeFixes.last { it.timestampNs <= checkpoint.timestampNs }
+            val fix = scenario.rangeFixes.last { it.deliveryTimestampNs <= checkpoint.timestampNs }
             val t = truth.getValue(checkpoint.id)
             assertEquals(hypot(fix.positionMap[0] - t[0], fix.positionMap[1] - t[1]), actual.wifi[i], TOLERANCE)
         }
@@ -347,6 +352,14 @@ class WifiDeviceRecordingReplayTest {
         var next = 0
         var nextCheckpoint = 0
         val position = DoubleArray(3)
+        if (frames.size > 1) {
+            result.sampleRateHz =
+                (frames.size - 1) * 1e9 / (frames.last().timestampNs - frames.first().timestampNs)
+        }
+        if (recording.ranges.isNotEmpty()) {
+            result.latencySeconds =
+                recording.ranges.map { (it.deliveryTimestampNs - it.timestampNs) * 1e-9 }.average()
+        }
         for (frame in frames) {
             val attitude = attitudeOf(kalman, frame) ?: continue
             while (next < pending.size && pending[next].deliveryNs <= frame.timestampNs) {
@@ -370,8 +383,14 @@ class WifiDeviceRecordingReplayTest {
                 nextCheckpoint++
                 result.fusedPositions.add(doubleArrayOf(position[0], position[1]))
                 val t = truth?.get(checkpoint.id) ?: continue
-                result.fused.add(hypot(position[0] - t[0], position[1] - t[1]))
-                val fix = recording.fixes.lastOrNull { it.timestampNs <= checkpoint.timestampNs }
+                result.fused.add(
+                    if (processor.headingAidingState == HeadingAidingState.UNALIGNED) {
+                        Double.NaN
+                    } else {
+                        hypot(position[0] - t[0], position[1] - t[1])
+                    }
+                )
+                val fix = recording.fixes.lastOrNull { it.deliveryTimestampNs <= checkpoint.timestampNs }
                 if (fix != null &&
                     (checkpoint.timestampNs - fix.timestampNs) * 1e-9 <= MAX_FIX_AGE_SECONDS
                 ) {
@@ -393,10 +412,11 @@ class WifiDeviceRecordingReplayTest {
 
     private fun log(name: String, recording: Recording, result: Result) {
         LOGGER.info(
-            "WIFI_FUSION|%s|device=%s|rate=%d Hz|checkpoints=%d|wifi rms=%.3f m|p95=%.3f m|max=%.3f m|fused rms=%.3f m|p95=%.3f m|max=%.3f m".format(
-                name, recording.deviceModel, recording.rateHz, recording.checkpoints.size,
-                result.wifiRms, result.wifiP95, result.wifiMax,
-                result.fusedRms, result.fusedP95, result.fusedMax
+            "WIFI_FUSION|%s|device=%s|rate=%d Hz|output=%.1f Hz|range latency=%.3f s|checkpoints=%d|wifi n=%d|rms=%.3f m|p95=%.3f m|max=%.3f m|fused n=%d|rms=%.3f m|p95=%.3f m|max=%.3f m".format(
+                name, recording.deviceModel, recording.rateHz, result.sampleRateHz,
+                result.latencySeconds, recording.checkpoints.size,
+                result.wifiCount, result.wifiRms, result.wifiP95, result.wifiMax,
+                result.fusedCount, result.fusedRms, result.fusedP95, result.fusedMax
             )
         )
     }
@@ -436,10 +456,14 @@ class WifiDeviceRecordingReplayTest {
     private class Result {
         var finite = true
         var appliedRanges = 0
+        var sampleRateHz = Double.NaN
+        var latencySeconds = Double.NaN
         val wifi = ArrayList<Double>()
         val fused = ArrayList<Double>()
         val fusedPositions = ArrayList<DoubleArray>()
 
+        val wifiCount get() = valid(wifi).size
+        val fusedCount get() = valid(fused).size
         val wifiRms get() = rms(wifi)
         val wifiP95 get() = percentile(wifi)
         val wifiMax get() = valid(wifi).maxOrNull() ?: Double.NaN

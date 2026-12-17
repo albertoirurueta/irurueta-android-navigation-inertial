@@ -78,7 +78,8 @@ data class CheckpointSummary(
  * @property running true while the session runs.
  * @property wifi Wi-Fi only position from [WifiPositionSolver]; not available until enough ranges
  * were received.
- * @property fused fused position in the map frame with its covariance.
+ * @property fused fused position in the map frame with its covariance; not available until the map is
+ * aligned.
  * @property fusedHeightMeters fused height above the floor.
  * @property headingRad fused heading in the map frame in radians.
  * @property headingSigmaRad standard deviation of the heading in radians, `NaN` while unaligned.
@@ -92,6 +93,7 @@ data class CheckpointSummary(
  * @property rangeCount number of ranges received since start.
  * @property checkpointWifi checkpoint errors of the Wi-Fi only position.
  * @property checkpointFused checkpoint errors of the fused position.
+ * @property recordingErrorCount lines of the recording that could not be written.
  */
 data class FusedLocationUiState(
     val running: Boolean = false,
@@ -108,5 +110,6 @@ data class FusedLocationUiState(
     val outputRateHz: Double = Double.NaN,
     val rangeCount: Long = 0L,
     val checkpointWifi: CheckpointSummary = CheckpointSummary(),
-    val checkpointFused: CheckpointSummary = CheckpointSummary()
+    val checkpointFused: CheckpointSummary = CheckpointSummary(),
+    val recordingErrorCount: Long = 0L
 )

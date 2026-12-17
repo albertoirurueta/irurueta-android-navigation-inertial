@@ -185,22 +185,31 @@ class AndroidRttRangingSource(
     private val scheduleRetry: (task: () -> Unit) -> Unit
 ) : RttRangingSource {
 
+    /** Guards the state below, shared by the caller and the callbacks of the platform. */
     private val lock = Any()
 
+    /** Whether the source is started. */
     private var started = false
 
+    /** Whether a request has been made and has not answered yet. */
     private var requestInFlight = false
 
+    /** Index of the chunk of access points of the next request. */
     private var nextChunk = 0
 
+    /** Incremented on every start and stop, so that answers to older requests are ignored. */
     private var generation = 0
 
+    /** Value of [rangeCount]. */
     private var validCount = 0L
 
+    /** Value of [failedCount]. */
     private var failed = 0L
 
+    /** Value of [errorCount]. */
     private var errors = 0L
 
+    /** Value of [roundCount]. */
     private var rounds = 0L
 
     /**
@@ -261,10 +270,15 @@ class AndroidRttRangingSource(
         backend.availabilityListener = null
     }
 
+    /** Resumes ranging when RTT becomes available. */
     private fun onAvailabilityChanged() {
         requestNext()
     }
 
+    /**
+     * Requests the next chunk of access points, starting a new round after the last one. Does nothing when
+     * stopped, when RTT is not available or while a request is in flight.
+     */
     private fun requestNext() {
         val ids: List<String>
         val gen: Int
@@ -298,6 +312,13 @@ class AndroidRttRangingSource(
         }
     }
 
+    /**
+     * Delivers the valid ranges of a request and makes the next one, at once or, without any valid range,
+     * later.
+     *
+     * @param gen generation of the request; the results of an older one are ignored.
+     * @param results results of the access points requested.
+     */
     private fun handleResults(gen: Int, results: List<RttRawResult>) {
         val toNotify = ArrayList<RttRange>(results.size)
         synchronized(lock) {
@@ -330,6 +351,11 @@ class AndroidRttRangingSource(
         }
     }
 
+    /**
+     * Counts a request that failed as a whole and retries later.
+     *
+     * @param gen generation of the request; the failure of an older one is ignored.
+     */
     private fun handleFailure(gen: Int) {
         synchronized(lock) {
             if (gen != generation) return
@@ -354,7 +380,9 @@ class AndroidRttRangingSource(
     }
 
     private companion object {
+        /** Millimeters in a meter. */
         const val MM_PER_METER = 1000.0
+        /** Nanoseconds in a millisecond. */
         const val NS_PER_MS = 1_000_000L
     }
 }
@@ -379,6 +407,7 @@ class AndroidWifiRttBackend(
     private val wifiManager: WifiManager?
 ) : RttRangingBackend {
 
+    /** Receiver of the availability changes, or `null` while not registered. */
     private var receiver: BroadcastReceiver? = null
 
     /** Elapsed real time of the last scan requested, in milliseconds, or `null` if none. */
@@ -454,6 +483,7 @@ class AndroidWifiRttBackend(
         }
     }
 
+    /** Registers the receiver of availability changes, if it is not registered. */
     private fun register() {
         if (receiver != null) return
         val r = object : BroadcastReceiver() {
@@ -465,6 +495,7 @@ class AndroidWifiRttBackend(
         context.registerReceiver(r, IntentFilter(WifiRttManager.ACTION_WIFI_RTT_STATE_CHANGED))
     }
 
+    /** Unregisters the receiver of availability changes, if it is registered. */
     private fun unregister() {
         val r = receiver ?: return
         receiver = null

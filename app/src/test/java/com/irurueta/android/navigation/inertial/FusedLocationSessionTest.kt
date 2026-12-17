@@ -20,6 +20,7 @@ import com.irurueta.algebra.Matrix
 import com.irurueta.android.navigation.inertial.processors.external.ExternalMeasurementKind
 import com.irurueta.android.navigation.inertial.processors.external.ExternalMeasurementResult
 import com.irurueta.android.navigation.inertial.processors.external.HeadingAidingState
+import com.irurueta.android.navigation.inertial.processors.external.MapAlignment
 import com.irurueta.android.navigation.inertial.processors.external.MeasurementStatus
 import com.irurueta.android.navigation.inertial.processors.external.OnExternalMeasurementProcessedListener
 import org.junit.Assert.assertEquals
@@ -52,7 +53,7 @@ class FusedLocationSessionTest {
         var y = 2.0
         override var poseListener: ((Long) -> Unit)? = null
         override var externalMeasurementListener: OnExternalMeasurementProcessedListener? = null
-        override var headingAidingState = HeadingAidingState.UNALIGNED
+        override var headingAidingState = HeadingAidingState.ALIGNED
         override var droppedCount = 0L
         override var staleCount = 0L
         override var rejectedCount = 0
@@ -278,6 +279,40 @@ class FusedLocationSessionTest {
     }
 
     @Test
+    fun markCheckpoint_whileUnaligned_doesNotShowNorScoreTheFusedPosition() {
+        val s = session()
+        s.start()
+        estimators[0].headingAidingState = HeadingAidingState.UNALIGNED
+        emitAll(1_000L)
+        assertTrue(s.markCheckpoint("p1"))
+        assertFalse(s.state.fused.isAvailable)
+        assertEquals(1, s.state.checkpointWifi.count)
+        assertEquals(0, s.state.checkpointFused.count)
+    }
+
+    @Test
+    fun markCheckpoint_oldWifiPosition_isNotScored() {
+        val s = session()
+        s.start()
+        emitAll(now)
+        now += 10_000_000_001L
+        assertTrue(s.markCheckpoint("p1"))
+        assertEquals(0, s.state.checkpointWifi.count)
+        assertEquals(1, s.state.checkpointFused.count)
+    }
+
+    @Test
+    fun startAlignment_isAtTheDeviceHeightUnlessTheAlignmentIsKnown() {
+        val alignment = MapAlignment().set(1.0, 2.0, 0.5, 0.1)
+        assertEquals(1.2, FusedLocationOptions().startAlignment().height, 0.0)
+        val estimated = FusedLocationOptions(alignment = alignment, deviceHeightMeters = 1.4)
+        assertEquals(1.4, estimated.startAlignment().height, 0.0)
+        assertEquals(1.0, estimated.startAlignment().x, 0.0)
+        assertEquals(0.5, estimated.copy(alignmentKnown = true).startAlignment().height, 0.0)
+        assertEquals(0.5, alignment.height, 0.0)
+    }
+
+    @Test
     fun recording_writesAccessPointsRangesAndFixes() {
         val s = session()
         s.options = FusedLocationOptions(source = FusionSource.FIXES, deviceHeightMeters = 0.0)
@@ -303,6 +338,8 @@ class FusedLocationSessionTest {
         emitAll(1_000L)
         // three ranges and their fix
         assertEquals(4L, s.recordingErrorCount)
+        s.stop()
+        assertEquals(4L, s.state.recordingErrorCount)
     }
 
     @Test
