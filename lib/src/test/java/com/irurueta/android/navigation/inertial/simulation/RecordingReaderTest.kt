@@ -320,6 +320,7 @@ class RecordingReaderTest {
             it.write(RecordedPositionFix(20L, 21L, 3, doubleArrayOf(1.0, 2.0, 3.0), COVARIANCE))
             it.write(RecordedCheckpoint(30L, "c1"))
             it.write(RecordedCheckpoint(30L, "c2"))
+            it.write(RecordedOption(40L, "pedestrian", "true"))
         }
 
         assertEquals(APP_GOLDEN, out.toString())
@@ -330,11 +331,24 @@ class RecordingReaderTest {
         assertEquals(1, recording.ranges.size)
         assertEquals(1, recording.fixes.size)
         assertEquals(listOf("c1", "c2"), recording.checkpoints.map { it.id })
+        assertEquals(1, recording.options.size)
+        assertEquals(40L, recording.options[0].timestampNs)
+        assertEquals("pedestrian", recording.options[0].name)
+        assertEquals("true", recording.options[0].value)
+        assertEquals("OPTION", RecordingReader.OPTION_ID)
         assertEquals("ACCESS_POINT", RecordingReader.ACCESS_POINT_ID)
         assertEquals("RANGE", RecordingReader.RANGE_ID)
         assertEquals("POSITION_FIX", RecordingReader.POSITION_FIX_ID)
         assertEquals("CHECKPOINT", RecordingReader.CHECKPOINT_ID)
         assertEquals(1, RecordingReader.SUPPORTED_FORMAT)
+    }
+
+    @Test
+    fun options_invalidLines_areRejected() {
+        assertThrows(IllegalArgumentException::class.java) { read(HEADER + "OPTION,20,a,1\nOPTION,10,b,2\n") }
+        assertThrows(IllegalArgumentException::class.java) { read(HEADER + "OPTION,1,a\n") }
+        assertThrows(IllegalArgumentException::class.java) { read(HEADER + "OPTION,1,,x\n") }
+        assertEquals("", read(HEADER + "OPTION,1,a,\n").options[0].value)
     }
 
     @Test
@@ -615,7 +629,8 @@ class RecordingReaderTest {
                 "RANGE,10,12,ap 1,4.5,0.2\n" +
                 "POSITION_FIX,20,21,3,1.0,2.0,3.0,0.04,0.01,-0.002,0.09,0.003,0.25\n" +
                 "CHECKPOINT,30,c1\n" +
-                "CHECKPOINT,30,c2\n"
+                "CHECKPOINT,30,c2\n" +
+                "OPTION,40,pedestrian,true\n"
 
         /** A symmetric row-major 3x3 covariance, in m². */
         val COVARIANCE = doubleArrayOf(

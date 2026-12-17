@@ -32,7 +32,8 @@ import java.io.OutputStream
  * (`ACCESS_POINT,id,x,y,z,positionStd`), Wi-Fi RTT ranges
  * (`RANGE,timestampNs,deliveryTimestampNs,accessPointId,distance,std`), position fixes
  * (`POSITION_FIX,timestampNs,deliveryTimestampNs,floor,x,y,z,c00,c01,c02,c11,c12,c22`, the upper
- * triangle of the 3x3 covariance by rows) and checkpoint taps (`CHECKPOINT,timestampNs,id`). The
+ * triangle of the 3x3 covariance by rows), checkpoint taps (`CHECKPOINT,timestampNs,id`) and the options the run
+ * used (`OPTION,timestampNs,name,value`). The
  * format version stays 1. Numbers are written with `Double.toString`, exactly as the library test
  * fixture `RecordingWriter` does, so both writers produce the same bytes for the same events.
  *
@@ -191,6 +192,27 @@ class SensorRecordingWriter(
     }
 
     /**
+     * Writes one option of the run, so that a replay can use the same settings.
+     *
+     * @param timestampNs time at which the option was set, in nanoseconds.
+     * @param name name of the option; not empty and without commas.
+     * @param value value of the option; without commas or line breaks.
+     * @throws IllegalArgumentException if [name] or [value] is invalid or the timestamp is lower than that of
+     * the previous option.
+     */
+    fun writeOption(timestampNs: Long, name: String, value: String) {
+        requireId(name, "option")
+        require(value.none { it == ',' || it == '\n' || it == '\r' }) { "invalid option value" }
+        val last = lastTimestamps[OPTION_ID]
+        require(last == null || timestampNs >= last) { "option timestamps must not decrease" }
+        lastTimestamps[OPTION_ID] = timestampNs
+        writeLine(
+            StringBuilder().append(OPTION_ID).append(',').append(timestampNs).append(',').append(name)
+                .append(',').append(value).append('\n')
+        )
+    }
+
+    /**
      * Flushes the underlying stream.
      */
     fun flush() = output.flush()
@@ -244,6 +266,11 @@ class SensorRecordingWriter(
          * Line type identifier of a checkpoint tap.
          */
         const val CHECKPOINT_ID = "CHECKPOINT"
+
+        /**
+         * Line type identifier of an option of the run (`OPTION,timestampNs,name,value`).
+         */
+        const val OPTION_ID = "OPTION"
 
         private const val POSITION_SIZE = 3
 

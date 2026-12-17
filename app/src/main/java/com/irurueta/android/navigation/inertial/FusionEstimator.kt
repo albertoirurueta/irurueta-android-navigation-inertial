@@ -180,6 +180,24 @@ data class FusedLocationOptions(
     }
 
     /**
+     * Options as `(name, value)` pairs, as they are written to a recording (see
+     * [SensorRecordingWriter.writeOption]). The replay of the library tests reads these names.
+     *
+     * @return the options that change how a run is estimated.
+     */
+    fun recordedValues(): List<Pair<String, String>> = listOf(
+        "source" to source.name,
+        "magnetometer" to useMagnetometer.toString(),
+        "floorConstraint" to floorConstraint.toString(),
+        "pedestrian" to pedestrian.toString(),
+        "headingAiding" to headingAiding.toString(),
+        "alignmentKnown" to alignmentKnown.toString(),
+        "deviceHeightMeters" to deviceHeightMeters.toString(),
+        "solverWindowSeconds" to solverWindowSeconds.toString(),
+        "calibration" to (calibration != null).toString()
+    )
+
+    /**
      * Alignment given to the estimator when it starts. An alignment that is not known starts at
      * [deviceHeightMeters]: the fixes are 2D and never correct the height, and from the floor the ranges
      * to near access points would be predicted too long.

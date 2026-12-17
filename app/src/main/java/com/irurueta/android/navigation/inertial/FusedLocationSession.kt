@@ -64,6 +64,9 @@ class FusedLocationSession(
                 stop()
             }
             field = value
+            synchronized(recorderLock) {
+                recorder?.let { recordOptions(it) }
+            }
             clearState()
             if (wasRunning) {
                 start()
@@ -203,9 +206,9 @@ class FusedLocationSession(
     }
 
     /**
-     * Sets the recorder that receives access points, ranges, fixes and checkpoints (and the
+     * Sets the recorder that receives the options, access points, ranges, fixes and checkpoints (and the
      * sensor lines given to [recordSensor]). It is owned by the caller, which closes it. The
-     * access points are written when it is set.
+     * options and the access points are written when it is set, and the options again when they change.
      *
      * @param writer recorder or `null` to stop recording.
      */
@@ -214,12 +217,25 @@ class FusedLocationSession(
             recorder = writer
             if (writer != null) {
                 recordingErrorCount = 0L
+                recordOptions(writer)
                 for (ap in plan.accessPoints) {
                     record {
                         writer.writeAccessPoint(ap.id, doubleArrayOf(ap.x, ap.y, ap.z), ap.sigmaMeters ?: 0.0)
                     }
                 }
             }
+        }
+    }
+
+    /**
+     * Writes the current options to a recorder. Called with [recorderLock] held.
+     *
+     * @param writer recorder.
+     */
+    private fun recordOptions(writer: SensorRecordingWriter) {
+        val now = clockNs()
+        for ((name, value) in options.recordedValues()) {
+            record { writer.writeOption(now, name, value) }
         }
     }
 

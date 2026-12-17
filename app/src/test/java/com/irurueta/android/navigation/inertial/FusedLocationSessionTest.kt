@@ -382,6 +382,22 @@ class FusedLocationSessionTest {
     }
 
     @Test
+    fun recording_writesTheOptionsWhenStartedAndWhenTheyChange() {
+        val s = session()
+        val out = ByteArrayOutputStream()
+        s.setRecorder(SensorRecordingWriter(out, "model", 100))
+        now += 1_000L
+        s.options = FusedLocationOptions(pedestrian = true)
+        val lines = out.toString(Charsets.UTF_8.name()).lines().filter { it.startsWith("OPTION,") }
+        assertEquals(18, lines.size)
+        assertTrue(lines.contains("OPTION,5000000000,pedestrian,false"))
+        assertTrue(lines.contains("OPTION,5000000000,deviceHeightMeters,0.0"))
+        assertTrue(lines.contains("OPTION,5000001000,pedestrian,true"))
+        assertTrue(lines.contains("OPTION,5000001000,source,RANGES"))
+        assertEquals(0L, s.recordingErrorCount)
+    }
+
+    @Test
     fun recording_nonIncreasingTimestampIsCountedNotThrown() {
         val s = session()
         s.setRecorder(SensorRecordingWriter(ByteArrayOutputStream(), "model", 100))

@@ -113,12 +113,6 @@ class RecordingWriter(private val writer: Writer, deviceModel: String, rateHz: I
     }
 
     /**
-     * Writes every event of a simulated stream as calibrated accelerometer, magnetometer and gyroscope events
-     * in that order per sample.
-     *
-     * @param samples simulated samples.
-     */
-    /**
      * Writes a checkpoint tap as `CHECKPOINT,timestampNs,id`.
      *
      * @param checkpoint checkpoint to write.
@@ -127,6 +121,21 @@ class RecordingWriter(private val writer: Writer, deviceModel: String, rateHz: I
         writer.write("${RecordingReader.CHECKPOINT_ID},${checkpoint.timestampNs},${checkpoint.id}\n")
     }
 
+    /**
+     * Writes an option of the run as `OPTION,timestampNs,name,value`.
+     *
+     * @param option option to write.
+     */
+    fun write(option: RecordedOption) {
+        writer.write("${RecordingReader.OPTION_ID},${option.timestampNs},${option.name},${option.value}\n")
+    }
+
+    /**
+     * Writes every event of a simulated stream as calibrated accelerometer, magnetometer and gyroscope events
+     * in that order per sample.
+     *
+     * @param samples simulated samples.
+     */
     fun writeSamples(samples: List<SimulatedSample>) {
         for (s in samples) {
             write(RecordedEvent(RecordedSensorType.ACCELEROMETER, s.timestampNs, s.accelerometer))

@@ -107,9 +107,16 @@ sensor lines:
 
 |`CHECKPOINT`
 |`CHECKPOINT,timestampNs,id`: the moment of a checkpoint tap
+
+|`OPTION`
+|`OPTION,timestampNs,name,value`: one option of the run (`source`, `magnetometer`, `floorConstraint`, `pedestrian`,
+`headingAiding`, `alignmentKnown`, `deviceHeightMeters`, `solverWindowSeconds`, `calibration`), written when the recording
+starts and again, all of them, when an option changes
 |===
 
-Timestamps are strictly increasing per range access point and per fix, and non-decreasing for checkpoints. The app writer
+Timestamps are strictly increasing per range access point and per fix, and non-decreasing for checkpoints and options.
+The replay uses the first value of each option (`recorded` in its output, besides `ranges` and `fixes`); recordings made
+before 18 December 2026 have no options. The app writer
 (`SensorRecordingWriter`) and the fixture writer (`RecordingWriter`) produce the same bytes for the same events, which is
 tested. Files go to `getExternalFilesDir(null)/recordings/<name>.csv`; copy them to `lib/src/test/resources/recordings`.
 
@@ -249,7 +256,8 @@ Whatever the figures show, they are to be recorded here, including the cases in 
   drifted 70 m. Replayed with pedestrian dead reckoning the same walk gives 6.3 m RMS (8.2 m maximum), and with the floor
   constraint 265 m. A third walk with the pedestrian dead reckoning switch on aligned the map only at 126 s (three Wi-Fi positions in the
   attic were not enough) and scored one checkpoint per source: Wi-Fi 3.2 m, fused 15.9 m on the phone and 1.2 m replayed
-  with pedestrian dead reckoning. The options of the screen are not recorded, so the replay cannot confirm how the phone ran.
+  with pedestrian dead reckoning. The options of the screen were not recorded yet, so the replay cannot confirm how the phone
+  ran.
   Few walks, with checkpoints only as good as the access point positions (about 1 m): not an accuracy figure.
 * *Scans interrupt ranging.* A Wi-Fi scan stopped the ranges for up to 7.5 s in that trial, against 1.0 s without scans. The
   screen scans every 30 s to find access points, but not while three or more answer; Android scans on its own too.

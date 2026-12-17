@@ -92,10 +92,11 @@ class SensorRecordingWriterTest {
         writer.writeFix(20L, 21L, 3, doubleArrayOf(1.0, 2.0, 3.0), COVARIANCE)
         writer.writeCheckpoint(30L, "c1")
         writer.writeCheckpoint(30L, "c2")
+        writer.writeOption(40L, "pedestrian", "true")
 
         // The same text is asserted against the fixture writer in RecordingReaderTest (lib).
         assertEquals(GOLDEN, out.toString("UTF-8"))
-        assertEquals(6L, writer.count)
+        assertEquals(7L, writer.count)
     }
 
     @Test
@@ -105,6 +106,19 @@ class SensorRecordingWriterTest {
         assertEquals("RANGE", SensorRecordingWriter.RANGE_ID)
         assertEquals("POSITION_FIX", SensorRecordingWriter.POSITION_FIX_ID)
         assertEquals("CHECKPOINT", SensorRecordingWriter.CHECKPOINT_ID)
+        assertEquals("OPTION", SensorRecordingWriter.OPTION_ID)
+    }
+
+    @Test
+    fun writeOption_rejectsInvalidValuesAndDecreasingTimestamps() {
+        val writer = SensorRecordingWriter(ByteArrayOutputStream(), "dev", 50)
+        writer.writeOption(10L, "a", "1")
+        writer.writeOption(10L, "b", "")
+
+        assertThrows(IllegalArgumentException::class.java) { writer.writeOption(9L, "c", "1") }
+        assertThrows(IllegalArgumentException::class.java) { writer.writeOption(11L, "", "1") }
+        assertThrows(IllegalArgumentException::class.java) { writer.writeOption(11L, "c", "1,2") }
+        assertEquals(2L, writer.count)
     }
 
     @Test
@@ -201,6 +215,7 @@ class SensorRecordingWriterTest {
                 "RANGE,10,12,ap 1,4.5,0.2\n" +
                 "POSITION_FIX,20,21,3,1.0,2.0,3.0,0.04,0.01,-0.002,0.09,0.003,0.25\n" +
                 "CHECKPOINT,30,c1\n" +
-                "CHECKPOINT,30,c2\n"
+                "CHECKPOINT,30,c2\n" +
+                "OPTION,40,pedestrian,true\n"
     }
 }

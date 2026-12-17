@@ -20,6 +20,7 @@ import com.irurueta.android.navigation.inertial.processors.external.ExternalMeas
 import com.irurueta.android.navigation.inertial.processors.external.ExternalMeasurementSettings
 import com.irurueta.android.navigation.inertial.processors.external.HeadingAidingSettings
 import com.irurueta.android.navigation.inertial.processors.external.HeadingAidingState
+import com.irurueta.android.navigation.inertial.processors.external.MapAlignment
 import com.irurueta.android.navigation.inertial.processors.external.OnExternalMeasurementProcessedListener
 import com.irurueta.android.navigation.inertial.processors.external.PositionFixMeasurement
 import com.irurueta.android.navigation.inertial.processors.external.RangeMeasurement
@@ -40,6 +41,7 @@ import com.irurueta.android.navigation.inertial.simulation.RecordingWriter
 import com.irurueta.android.navigation.inertial.simulation.SensorFrame
 import com.irurueta.android.navigation.inertial.simulation.SensorStreamSimulator
 import com.irurueta.android.navigation.inertial.simulation.RecordedEvent
+import com.irurueta.android.navigation.inertial.simulation.RecordedOption
 import com.irurueta.android.navigation.inertial.simulation.RecordedSensorType
 import com.irurueta.geometry.Quaternion
 import java.io.File
@@ -120,12 +122,7 @@ class WifiDeviceRecordingReplayTest {
         var replayed = 0
         for (experiment in EXPERIMENTS) {
             val file = findRecording(experiment.name) ?: continue
-            val recording = read(file)
-            for (useRanges in listOf(true, false)) {
-                val result = replay(recording, experiment, truthOf(file), useRanges)
-                assertTrue("${experiment.name}: non finite position", result.finite)
-                log("${experiment.name}/${sourceName(useRanges)}", recording, result)
-            }
+            replayAll(experiment.name, read(file), experiment, truthOf(file))
             replayed++
         }
         assumeTrue("no Wi-Fi fusion recording of any experiment", replayed > 0)
@@ -185,12 +182,7 @@ class WifiDeviceRecordingReplayTest {
         val path = System.getProperty(PROPERTY) ?: System.getenv(PROPERTY)
         val file = path?.let { File(it) }
         assumeTrue("no recording: set $PROPERTY", file != null && file.isFile)
-        val recording = read(checkNotNull(file))
-        for (useRanges in listOf(true, false)) {
-            val result = replay(recording, EXPERIMENTS.first(), truthOf(file), useRanges)
-            assertTrue("non finite position", result.finite)
-            log("device/${sourceName(useRanges)}", recording, result)
-        }
+        replayAll("device", read(checkNotNull(file)), EXPERIMENTS.first(), truthOf(file))
     }
 
     @Test
@@ -311,6 +303,36 @@ class WifiDeviceRecordingReplayTest {
     }
 
     @Test
+    fun recordedOptions_areReadAndUsedByTheReplay() {
+        val scenario = WalkingWifiScenario.standard(RATE_HZ)
+        val start = SensorStreamSimulator.START_TIMESTAMP_NS
+        val written = StringWriter()
+        RecordingWriter(written, "simulated", RATE_HZ).use { writer ->
+            for ((name, value) in listOf(
+                "source" to "FIXES", "magnetometer" to "false", "floorConstraint" to "false",
+                "pedestrian" to "true", "deviceHeightMeters" to "1.4"
+            )) {
+                writer.write(RecordedOption(start, name, value))
+            }
+            // a later change is not used
+            writer.write(RecordedOption(start + NS_PER_S, "pedestrian", "false"))
+            writer.writeFloorPlan(scenario.floorPlan)
+            writer.writeSamples(scenario.samples)
+            writer.writeRanges(scenario.ranges)
+            writer.writeFixes(scenario.rangeFixes)
+        }
+        val recording = RecordingReader.read(StringReader(written.toString()))
+
+        val settings = checkNotNull(recordedSettings(recording))
+        assertTrue(settings.experiment.pedestrian)
+        assertFalse(settings.experiment.magnetometer)
+        assertFalse(settings.useRanges)
+        assertEquals(1.4, settings.experiment.deviceHeightMeters, 0.0)
+        assertEquals(listOf("ranges", "fixes", RECORDED), replayAll("options", recording, EXPERIMENTS.first(), null).keys.toList())
+        assertEquals(null, recordedSettings(syntheticRecording(scenario, emptyList())))
+    }
+
+    @Test
     fun replay_floorOnAndPdrOn_runWithoutFailure() {
         val scenario = WalkingWifiScenario.standard(RATE_HZ)
         val truth = checkpointTruth(scenario)
@@ -366,6 +388,8 @@ class WifiDeviceRecordingReplayTest {
             headingAidingSettings = HeadingAidingSettings(useMagneticHeading = experiment.magnetometer),
             pedestrianSettings = if (experiment.pedestrian) PedestrianSettings() else null
         )
+        // the app starts the alignment at the height of the device when it is not known
+        processor.mapAlignment = MapAlignment().also { it.height = experiment.deviceHeightMeters }
         val kalman = KalmanAbsoluteAttitudeProcessor(
             useMagnetometer = experiment.magnetometer,
             computeExternalAcceleration = false,
@@ -455,6 +479,56 @@ class WifiDeviceRecordingReplayTest {
             }
         }
         return result
+    }
+
+    /**
+     * Reads the settings of the run from the options of a recording.
+     *
+     * @param recording recording.
+     * @return the settings, or `null` if the recording has no options.
+     */
+    private fun recordedSettings(recording: Recording): RecordedSettings? {
+        if (recording.options.isEmpty()) return null
+        val first = LinkedHashMap<String, String>()
+        for (option in recording.options) first.putIfAbsent(option.name, option.value)
+        val experiment = Experiment(
+            RECORDED,
+            magnetometer = first["magnetometer"]?.toBoolean() ?: true,
+            floor = first["floorConstraint"]?.toBoolean() ?: false,
+            pedestrian = first["pedestrian"]?.toBoolean() ?: false,
+            deviceHeightMeters = first["deviceHeightMeters"]?.toDouble() ?: DEFAULT_DEVICE_HEIGHT_METERS
+        )
+        return RecordedSettings(experiment, first["source"] != "FIXES")
+    }
+
+    /**
+     * Replays a recording with the ranges and with the fixes, and also with its recorded settings when it has them,
+     * and logs each result.
+     *
+     * @param name name logged.
+     * @param recording recording.
+     * @param experiment settings of the first two replays.
+     * @param truth surveyed checkpoints, or `null`.
+     * @return results by `ranges`, `fixes` and, with options, `recorded`.
+     */
+    private fun replayAll(
+        name: String,
+        recording: Recording,
+        experiment: Experiment,
+        truth: Map<String, DoubleArray>?
+    ): Map<String, Result> {
+        val results = LinkedHashMap<String, Result>()
+        for (useRanges in listOf(true, false)) {
+            results[sourceName(useRanges)] = replay(recording, experiment, truth, useRanges)
+        }
+        recordedSettings(recording)?.let {
+            results[RECORDED] = replay(recording, it.experiment, truth, it.useRanges)
+        }
+        for ((source, result) in results) {
+            assertTrue("$name/$source: non finite position", result.finite)
+            log("$name/$source", recording, result)
+        }
+        return results
     }
 
     private fun attitudeOf(kalman: KalmanAbsoluteAttitudeProcessor, frame: SensorFrame): Quaternion? =
@@ -560,13 +634,25 @@ class WifiDeviceRecordingReplayTest {
      * @property magnetometer `true` to use the magnetometer for the attitude and the heading.
      * @property floor `true` to apply the floor constraint.
      * @property pedestrian `true` to enable pedestrian dead reckoning.
+     * @property deviceHeightMeters height of the device above the floor at the start, in meters: the height of the
+     * map alignment, as the app sets it when the alignment is not known.
      */
     private class Experiment(
         val name: String,
         val magnetometer: Boolean = true,
         val floor: Boolean = false,
-        val pedestrian: Boolean = false
+        val pedestrian: Boolean = false,
+        val deviceHeightMeters: Double = DEFAULT_DEVICE_HEIGHT_METERS
     )
+
+    /**
+     * Settings of the run of a recording, from its `OPTION` lines (the first value of each option; a later change
+     * restarts the run on the phone, which the replay does not model).
+     *
+     * @property experiment settings of the filter.
+     * @property useRanges `true` if the ranges corrected the filter, `false` for the fixes.
+     */
+    private class RecordedSettings(val experiment: Experiment, val useRanges: Boolean)
 
     private companion object {
         val LOGGER: Logger = Logger.getLogger(WifiDeviceRecordingReplayTest::class.java.name)
@@ -574,6 +660,10 @@ class WifiDeviceRecordingReplayTest {
         const val PROPERTY = "WIFI_FUSION_RECORDING"
         const val HOME_FOLDER = "recordings/home"
         const val GZIP_SUFFIX = ".csv.gz"
+        const val RECORDED = "recorded"
+
+        /** Height of the device above the floor that the app assumes (`FusedLocationOptions`), in meters. */
+        const val DEFAULT_DEVICE_HEIGHT_METERS = 1.2
         const val RATE_HZ = 50
         const val NS_PER_S = 1_000_000_000L
         const val FIX_SOURCE_ID = 100
