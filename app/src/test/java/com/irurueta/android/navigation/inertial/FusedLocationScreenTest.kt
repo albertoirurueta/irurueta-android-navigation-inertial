@@ -35,6 +35,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import com.irurueta.android.navigation.inertial.processors.external.HeadingAidingState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -255,6 +256,14 @@ class FusedLocationScreenTest {
             )
             assertEquals(0, report.unnamedClickables)
         }
+    }
+
+    @Test
+    fun keepsScreenOn_whileRunningOrRecording() {
+        val idle = FusedLocationFixtures.screen(plan, FusedLocationUiState())
+        assertFalse(keepsScreenOn(idle))
+        assertTrue(keepsScreenOn(idle.copy(ui = FusedLocationUiState(running = true))))
+        assertTrue(keepsScreenOn(idle.copy(recording = true)))
     }
 
     @Test

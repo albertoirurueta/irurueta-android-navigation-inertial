@@ -181,6 +181,14 @@ fun FusedLocationScreen(state: FusedLocationScreenState, actions: FusedLocationS
 }
 
 /**
+ * Tells whether the display has to stay on: a run or a recording stops when the display turns off.
+ *
+ * @param state state of the screen.
+ * @return `true` while running or recording.
+ */
+fun keepsScreenOn(state: FusedLocationScreenState): Boolean = state.ui.running || state.recording
+
+/**
  * Builds the status text.
  *
  * @param state state of the screen.

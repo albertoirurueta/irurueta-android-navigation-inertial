@@ -25,6 +25,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
+import android.view.WindowManager
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -400,6 +401,19 @@ class FusedLocationActivity : AppCompatActivity(), SensorEventListener {
             trail.add(ui.fused.x, ui.fused.y)
         }
         screenState = screenState.copy(ui = ui, trail = trail.snapshot())
+        updateKeepScreenOn()
+    }
+
+    /**
+     * Keeps the display on while the screen runs or records (see [keepsScreenOn]): when the display
+     * turns off the screen is paused, which stops both.
+     */
+    private fun updateKeepScreenOn() {
+        if (keepsScreenOn(screenState)) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
     }
 
     /**
@@ -438,6 +452,7 @@ class FusedLocationActivity : AppCompatActivity(), SensorEventListener {
             }
         }
         screenState = screenState.copy(recording = true, recordingPath = file.absolutePath, message = null)
+        updateKeepScreenOn()
     }
 
     /**
@@ -462,6 +477,7 @@ class FusedLocationActivity : AppCompatActivity(), SensorEventListener {
             }
         }
         screenState = screenState.copy(recording = false)
+        updateKeepScreenOn()
     }
 
     /**
