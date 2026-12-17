@@ -136,7 +136,10 @@ class WifiDeviceRecordingReplayTest {
      * `dormitorio`, 1.86 m away) and no fused score: the map was never aligned. The second one aligned the map
      * in the attic first and scores the fused position at the five checkpoints (36 m RMS with the defaults of
      * the screen, 6.3 m with pedestrian dead reckoning, logged and not asserted). The third one, made with the
-     * pedestrian dead reckoning switch on, aligned only at 126 s and scores one checkpoint of each source.
+     * pedestrian dead reckoning switch on, aligned only at 126 s and scores one checkpoint of each source. The
+     * fourth one records its options (pedestrian dead reckoning on): 5.5 m RMS on the phone, and its replay with
+     * those options must score the five checkpoints within 10 m RMS (5.9 m when it was added; 12.2 m without
+     * pedestrian dead reckoning).
      */
     @Test
     fun homeRecordings_areReplayedAndTheCheckpointWalkIsScored() {
@@ -144,7 +147,7 @@ class WifiDeviceRecordingReplayTest {
         assertTrue("missing $HOME_FOLDER", folder != null)
         val files = File(checkNotNull(folder).toURI()).listFiles { f -> f.name.endsWith(GZIP_SUFFIX) }.orEmpty()
             .sortedBy { it.name }
-        assertEquals(5, files.size)
+        assertEquals(6, files.size)
         for (file in files) {
             val recording = read(file)
             val truth = truthOf(file)
@@ -166,6 +169,13 @@ class WifiDeviceRecordingReplayTest {
                 if (file.name == "checkpoints-attic-first-20261217.csv.gz") {
                     assertEquals(5, result.fusedCount)
                 }
+            }
+            recordedSettings(recording)?.let { settings ->
+                val result = replay(recording, settings.experiment, truth, settings.useRanges)
+                log("home/${file.name.removeSuffix(GZIP_SUFFIX)}/$RECORDED", recording, result)
+                assertTrue(settings.experiment.pedestrian)
+                assertEquals(5, result.fusedCount)
+                assertTrue("fused rms ${result.fusedRms}", result.fusedRms < MAX_PEDESTRIAN_RMS_METERS)
             }
             if (truth != null) {
                 val pedestrian = EXPERIMENTS.first { it.pedestrian }
@@ -661,6 +671,9 @@ class WifiDeviceRecordingReplayTest {
         const val HOME_FOLDER = "recordings/home"
         const val GZIP_SUFFIX = ".csv.gz"
         const val RECORDED = "recorded"
+
+        /** Largest fused RMS accepted for the home walk with pedestrian dead reckoning, in meters. */
+        const val MAX_PEDESTRIAN_RMS_METERS = 10.0
 
         /** Height of the device above the floor that the app assumes (`FusedLocationOptions`), in meters. */
         const val DEFAULT_DEVICE_HEIGHT_METERS = 1.2
