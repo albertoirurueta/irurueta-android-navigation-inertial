@@ -86,8 +86,8 @@ import com.irurueta.navigation.frames.FrameType
  * equivalent to the gyroscope PSD (Power Spectral Density) that can be obtained during calibration
  * or with noise estimators. If not provided
  * [KalmanAbsoluteAttitudeProcessor.DEFAULT_GYROSCOPE_NOISE_PSD] will be used.
- * @property accelerometerNoiseStandardDeviation Accelerometer standard deviation expressed in
- * m/s^2. If not provided
+ * @property accelerometerNoiseStandardDeviation Accelerometer standard deviation of one sample at
+ * 50 Hz expressed in m/s^2 (derived from the PSD by a noise profile). If not provided
  * [KalmanAbsoluteAttitudeProcessor.DEFAULT_ACCELEROMETER_NOISE_STANDARD_DEVIATION] will be used.
  * @property magnetometerNoiseStandardDeviation Magnetometer standard deviation expressed in
  * Teslas (T), for one sample at 50 Hz (the filter scales it with the sample rate). If not provided
@@ -523,6 +523,10 @@ class KalmanAbsoluteAttitudeEstimator(
          * ([com.irurueta.android.navigation.inertial.calibration.noise.SensorNoiseProfile.toKalmanNoiseParameters]).
          * A noise value that is given explicitly always wins over the one of the profile. When the
          * result has no noise profile, or a value of it is missing, the processor defaults are used.
+         * When the accelerometer or magnetometer noise comes from the PSD of the profile, the
+         * innovation gate of that sensor uses the white noise of one sample at the actual sample
+         * rate ([KalmanAbsoluteAttitudeProcessor.isAccelerometerNoiseMeasured] and
+         * [KalmanAbsoluteAttitudeProcessor.isMagnetometerNoiseMeasured]).
          *
          * @param context Android context.
          * @param calibration calibration result to apply.
@@ -590,9 +594,25 @@ class KalmanAbsoluteAttitudeEstimator(
                 attitudeAvailableListener,
                 accuracyChangedListener
             )
+            // the noise of the filter is the measured white noise only if it comes from a PSD
+            estimator.processor.isAccelerometerNoiseMeasured =
+                accelerometerNoiseStandardDeviation == null &&
+                        isValidPsd(calibration.noise?.accelerometerPsd)
+            estimator.processor.isMagnetometerNoiseMeasured =
+                magnetometerNoiseStandardDeviation == null &&
+                        isValidPsd(calibration.noise?.magnetometerPsd)
             estimator.calibration = calibration
             return estimator
         }
+
+        /**
+         * Indicates whether a PSD of a noise profile was measured.
+         *
+         * @param psd PSD to check, or null.
+         * @return true if it is finite and positive.
+         */
+        private fun isValidPsd(psd: Double?): Boolean =
+            psd != null && psd.isFinite() && psd > 0.0
     }
 
     /**

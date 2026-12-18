@@ -26,6 +26,7 @@ import com.irurueta.geometry.Quaternion
 import com.irurueta.geometry.Rotation3D
 import com.irurueta.navigation.inertial.calibration.AccelerationTriad
 import com.irurueta.navigation.inertial.calibration.AngularSpeedTriad
+import kotlin.math.max
 import kotlin.math.pow
 import kotlin.math.sqrt
 
@@ -46,9 +47,9 @@ import kotlin.math.sqrt
  * covariance `S = H P H' + Ra + Qab` where `Ra = sigma_a^2 * I` and `Qab` is the estimated
  * external acceleration covariance. When the squared Mahalanobis distance `z_a' S^-1 z_a` exceeds
  * 11.34 (chi squared, 3 degrees of freedom, 99%) the measurement noise is inflated by
- * `distance / 11.34`, so slow external accelerations that do not change the specific force norm
- * are not learned as gyroscope bias. Without a magnetometer set [restrictHeadingCorrection] so
- * that the unobservable heading is never corrected. After the update the error quaternion is
+ * `distance / 11.34` (see [isAccelerometerNoiseMeasured] for measured noise), so slow external
+ * accelerations that do not change the specific force norm are not learned as gyroscope bias.
+ * Without a magnetometer set [restrictHeadingCorrection] so that the unobservable heading is never corrected. After the update the error quaternion is
  * injected in the nominal attitude and reset to zero (the covariance is updated in Joseph form).
  * The norm gate on the specific force (0.3 g by default) is applied by the caller
  * ([com.irurueta.android.navigation.inertial.processors.attitude.KalmanAbsoluteAttitudeProcessor]).
@@ -62,7 +63,8 @@ import kotlin.math.sqrt
  * measurement and the reference negates `z_a` and the attitude block of `H_a`, so the attitude
  * correction is identical and only the accelerometer-bias state changes sign. The noise defaults
  * are library choices validated by the simulation scenarios, not values of the paper; the gates,
- * the innovation inflation, the rate scaling and the heading restriction are library additions.
+ * the innovation inflation, the rate scaling (not below 1 when the gate inflates) and the
+ * heading restriction are library additions.
  *
  * Usage, on every sample: the owner sets the inputs ([predictedBodyQ],
  * [nedBodyAccelerationTriad], [kalmanStatePostPredicted], [kalmanErrorCovPostPredicted],
@@ -105,8 +107,10 @@ class KalmanAccelerometerCorrector(
     /**
      * Time interval between this accelerometer sample and the previous one, expressed in
      * seconds. The measurement covariance is multiplied by
-     * [REFERENCE_TIME_INTERVAL_SECONDS] / [timeIntervalSeconds], see [correct]. Zero (default)
-     * or a non finite value disables the scaling.
+     * [REFERENCE_TIME_INTERVAL_SECONDS] / [timeIntervalSeconds], see [correct]; a factor below 1
+     * (an interval longer than 20 ms) is not applied when the innovation gate inflates the
+     * covariance of an inconsistent sample, so a gap does not give it more weight. Zero
+     * (default) or a non finite value disables the scaling.
      *
      * @throws IllegalArgumentException if provided value is negative.
      */
@@ -116,6 +120,22 @@ class KalmanAccelerometerCorrector(
             require(!(value < 0.0))
             field = value
         }
+
+    /**
+     * Indicates whether [accelerometerNoiseStandardDeviation] is the measured white noise of the
+     * sensor, expressed for one sample at 50 Hz, and not a tuning value.
+     *
+     * White noise has a larger deviation per sample at higher rates (`σ = sqrt(S / Δt)`), so above
+     * 50 Hz ordinary noise exceeds an innovation gate that uses the deviation at 50 Hz (about 76%
+     * of the samples at 500 Hz). When true, a sample above 50 Hz is only taken as inconsistent if
+     * its residual is not explained by the covariance scaled with the rate either. The inflation
+     * of an inconsistent sample does not change, so a disturbance does not pull the attitude more
+     * at higher rates.
+     *
+     * Keep it false (default) for a tuning value such as the default one: that second test would
+     * let external accelerations below the scaled noise be read as tilt at high rates.
+     */
+    var isAccelerometerNoiseMeasured: Boolean = false
 
     /**
      * Indicates whether the correction must leave the heading untouched.
@@ -443,7 +463,8 @@ class KalmanAccelerometerCorrector(
      * Computes the accelerometer measurement correction from the current inputs: builds `H_a`,
      * optionally removes the unobservable heading directions ([restrictHeadingCorrection]),
      * estimates the external acceleration covariance, applies the rate scaling and the
-     * innovation gate to the measurement covariance, computes the gain, updates the error state
+     * innovation gate (see [timeIntervalSeconds] and [isAccelerometerNoiseMeasured]) to the
+     * measurement covariance, computes the gain, updates the error state
      * and its covariance (Joseph form) and injects the attitude error into [bodyQ].
      * Suh (2010) eqs. 19a–19e, then 20a–20d for the injection (as cited by Bisogni's
      * implementation).
@@ -491,17 +512,29 @@ class KalmanAccelerometerCorrector(
         accelerometerResidual.add(accelerometerMeasurementError)
 
         Utils.inverse(sa, invSa)
-        // the innovation test uses the noise of one sample; the rate factor is applied on top
-        noiseScale = computeNoiseScale() * rateFactor()
-        if (noiseScale != 1.0) {
+        // inflation of an inconsistent sample, relative to the noise of one sample at 50 Hz
+        var gateScale = computeNoiseScale()
+        val rateScale = rateFactor()
+        // scale of the measurement covariance already included in sa
+        var appliedScale = 1.0
+        if (isAccelerometerNoiseMeasured && gateScale > 1.0 && rateScale > 1.0) {
+            // one sample at a rate above 50 Hz has more white noise than one at 50 Hz, so the sample
+            // is only inconsistent if the noise at its own rate does not explain the residual
+            addScaledMeasurementCovariance(rateScale - appliedScale)
+            appliedScale = rateScale
+            if (computeNoiseScale() <= 1.0) {
+                gateScale = 1.0
+            }
+        }
+        // the rate factor is applied on top of the inflation, but it must not cancel the inflation
+        // of an inconsistent sample that follows a long interval
+        noiseScale = if (gateScale > 1.0) gateScale * max(rateScale, 1.0) else rateScale
+        if (noiseScale != appliedScale) {
             // the residual is not explained by the covariances (e.g. slow external acceleration,
             // which is not visible in the norm of the specific force): the measurement noise is
             // inflated in proportion so that the gain, and hence the pull on the attitude and the
             // gyroscope bias, decreases
-            qab.add(ra, errorCovAccelerometerCorrectedTmp1)
-            errorCovAccelerometerCorrectedTmp1.multiplyByScalar(noiseScale - 1.0)
-            sa.add(errorCovAccelerometerCorrectedTmp1)
-            Utils.inverse(sa, invSa)
+            addScaledMeasurementCovariance(noiseScale - appliedScale)
         }
         kalmanErrorCovPostPredicted.multiply(haTransposed, ka)
         ka.multiply(invSa)
@@ -664,7 +697,8 @@ class KalmanAccelerometerCorrector(
      * at 500 Hz would follow the accelerometer 10 times faster than at 50 Hz. Multiplying the
      * measurement covariance by the sample rate relative to
      * 1 / [REFERENCE_TIME_INTERVAL_SECONDS] keeps the information per second, and hence the
-     * time constant of the correction, the same at any rate.
+     * time constant of the correction, the same at any rate. A factor below 1 (a long interval)
+     * is not applied when the innovation gate inflates the noise, see [correct].
      *
      * @return factor to apply to the measurement covariance, 1.0 when the time interval is not
      * known.
@@ -676,6 +710,18 @@ class KalmanAccelerometerCorrector(
         } else {
             1.0
         }
+    }
+
+    /**
+     * Adds `scale * (R_a + Q_ab)` to the residual covariance [sa] and updates its inverse [invSa].
+     *
+     * @param scale factor of the measurement covariance to add; a negative value removes it.
+     */
+    private fun addScaledMeasurementCovariance(scale: Double) {
+        qab.add(ra, errorCovAccelerometerCorrectedTmp1)
+        errorCovAccelerometerCorrectedTmp1.multiplyByScalar(scale)
+        sa.add(errorCovAccelerometerCorrectedTmp1)
+        Utils.inverse(sa, invSa)
     }
 
     /**

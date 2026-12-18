@@ -52,7 +52,8 @@ import kotlin.math.pow
  * The measurement covariance `R_m = σ²·I` is multiplied by `Δt_ref / Δt` (reference 50 Hz, as the
  * accelerometer one), so the information per second and the time constant of the heading
  * correction do not depend on the sample rate; the innovation gate tests the residual against the
- * unscaled covariance, see [timeIntervalSeconds].
+ * unscaled covariance, see [timeIntervalSeconds], and [isMagnetometerNoiseMeasured] for measured
+ * noise.
  * The magnetic dip gate is applied by the caller
  * ([com.irurueta.android.navigation.inertial.processors.attitude.KalmanAbsoluteAttitudeProcessor.magneticDipTolerance]).
  *
@@ -110,6 +111,21 @@ class KalmanMagnetometerCorrector {
      * or a non finite value disables the scaling.
      */
     var timeIntervalSeconds: Double = 0.0
+
+    /**
+     * Indicates whether [magnetometerNoiseStandardDeviation] is the measured white noise of the
+     * sensor, expressed for one sample at 50 Hz, and not a tuning value.
+     *
+     * White noise has a larger deviation per sample at higher rates (`σ = sqrt(S / Δt)`), so above
+     * 50 Hz ordinary noise exceeds an innovation gate that uses the deviation at 50 Hz. When true,
+     * a sample above 50 Hz is only taken as inconsistent if its residual is not explained by the
+     * covariance scaled with the rate either. The inflation of an inconsistent sample does not
+     * change, so a disturbance does not pull the heading more at higher rates.
+     *
+     * Keep it false (default) for a tuning value such as the default one: that second test would
+     * let magnetic disturbances below the scaled noise be read as heading at high rates.
+     */
+    var isMagnetometerNoiseMeasured: Boolean = false
 
     /**
      * Indicates whether the Kalman gain is restricted to the yaw component of the attitude error
@@ -522,17 +538,26 @@ class KalmanMagnetometerCorrector {
         // that keeps the norm and the dip of the field but rotates it), the measurement noise
         // is inflated in proportion, so that the gain decreases
         Utils.inverse(sm, invSm)
-        // the innovation test uses the noise of one sample; the rate factor is applied on top, but
-        // it must not cancel the inflation of an inconsistent sample that follows a long interval
-        val gateScale = computeNoiseScale()
+        // inflation of an inconsistent sample, relative to the noise of one sample at 50 Hz
+        var gateScale = computeNoiseScale()
         val rateScale = rateFactor()
-        noiseScale = if (gateScale > 1.0) gateScale * max(rateScale, 1.0) else rateScale
+        // measurement covariance already included in sm, and its scale
         rm.copyTo(scaledRm)
-        if (noiseScale != 1.0) {
-            scaledRm.multiplyByScalar(noiseScale)
-            sm.subtract(rm)
-            sm.add(scaledRm)
-            Utils.inverse(sm, invSm)
+        var appliedScale = 1.0
+        if (isMagnetometerNoiseMeasured && gateScale > 1.0 && rateScale > 1.0) {
+            // one sample at a rate above 50 Hz has more white noise than one at 50 Hz, so the sample
+            // is only inconsistent if the noise at its own rate does not explain the residual
+            replaceMeasurementCovariance(rateScale)
+            appliedScale = rateScale
+            if (computeNoiseScale() <= 1.0) {
+                gateScale = 1.0
+            }
+        }
+        // the rate factor is applied on top of the inflation, but it must not cancel the inflation
+        // of an inconsistent sample that follows a long interval
+        noiseScale = if (gateScale > 1.0) gateScale * max(rateScale, 1.0) else rateScale
+        if (noiseScale != appliedScale) {
+            replaceMeasurementCovariance(noiseScale)
         }
         km.multiply(invSm)
 
@@ -569,6 +594,20 @@ class KalmanMagnetometerCorrector {
 
         mTemp.multiply(errorCovMagnetometerCorrectedTmp3, kalmanErrorCovMagnetometerCorrected)
         kalmanErrorCovMagnetometerCorrected.add(errorCovMagnetometerCorrectedTmp2)
+    }
+
+    /**
+     * Replaces the measurement covariance [scaledRm] included in the residual covariance [sm] by
+     * `scale * R_m`, and updates [scaledRm] and the inverse [invSm].
+     *
+     * @param scale factor to apply to `R_m`.
+     */
+    private fun replaceMeasurementCovariance(scale: Double) {
+        sm.subtract(scaledRm)
+        rm.copyTo(scaledRm)
+        scaledRm.multiplyByScalar(scale)
+        sm.add(scaledRm)
+        Utils.inverse(sm, invSm)
     }
 
     /**

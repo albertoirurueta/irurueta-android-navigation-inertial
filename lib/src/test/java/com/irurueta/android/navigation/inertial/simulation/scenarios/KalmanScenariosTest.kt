@@ -18,6 +18,7 @@ package com.irurueta.android.navigation.inertial.simulation.scenarios
 
 import com.irurueta.algebra.Matrix
 import com.irurueta.android.navigation.inertial.ENUtoNEDConverter
+import com.irurueta.android.navigation.inertial.calibration.noise.SensorNoiseProfile
 import com.irurueta.android.navigation.inertial.processors.attitude.KalmanAbsoluteAttitudeProcessor
 import com.irurueta.android.navigation.inertial.processors.attitude.kalman.KalmanAccelerometerCorrector
 import com.irurueta.android.navigation.inertial.processors.attitude.kalman.KalmanMagnetometerCorrector
@@ -412,6 +413,182 @@ class KalmanScenariosTest {
         }
     }
 
+    @Test
+    fun inconsistentAccelerometerSample_afterGap_isNotWeightedMoreThanWithoutGap() {
+        val rate = 50
+        val dtNs = 1_000_000_000L / rate
+        val injectIndex = (INJECTION_SECONDS * rate).toInt()
+        for (useMagnetometer in booleanArrayOf(false, true)) {
+            for (extra in INJECTED_ACCELERATIONS) {
+                val errors = DoubleArray(2)
+                for ((i, gapSeconds) in doubleArrayOf(0.0, GAP_SECONDS).withIndex()) {
+                    val base = simulate(Trajectories.staticFlat(INJECTION_SECONDS + 3.0), rate)
+                    val shiftNs = if (gapSeconds > 0.0) (gapSeconds * 1e9).toLong() - dtNs else 0L
+                    val samples = base.mapIndexed { index, sample ->
+                        when {
+                            index == injectIndex -> sample.copy(
+                                timestampNs = sample.timestampNs + shiftNs,
+                                accelerometer = doubleArrayOf(
+                                    sample.accelerometer[0] + extra,
+                                    sample.accelerometer[1],
+                                    sample.accelerometer[2]
+                                )
+                            )
+                            index > injectIndex -> sample.copy(timestampNs = sample.timestampNs + shiftNs)
+                            else -> sample
+                        }
+                    }
+                    val processor = KalmanAbsoluteAttitudeProcessor(useMagnetometer = useMagnetometer)
+                    val adapter =
+                        if (useMagnetometer) AttitudeRunner.kalmanAbsolute(processor)
+                        else AttitudeRunner.kalmanRelative(processor)
+                    val result = AttitudeRunner.run(samples, adapter)
+                    val from = result.timestampsNs.indexOfFirst {
+                        it >= base[injectIndex].timestampNs + shiftNs
+                    }
+                    assertTrue(from >= 0)
+                    errors[i] = Math.toDegrees((from until result.size).maxOf { result.errorsRad[it] })
+                }
+                println(
+                    "KALMAN_GAP|$rate Hz|magnetometer=$useMagnetometer|extra=$extra m/s2|" +
+                            "noGap=${errors[0]} deg|gap${GAP_SECONDS}s=${errors[1]} deg"
+                )
+                assertTrue(
+                    "magnetometer=$useMagnetometer extra=$extra: error after the gap ${errors[1]} " +
+                            "deg vs ${errors[0]} deg without it",
+                    errors[1] <= 5.0 * errors[0] && errors[1] < 0.01
+                )
+            }
+        }
+    }
+
+    @Test
+    fun noiseProfileMeasuredAtDifferentRates_giveTheSameTiltError() {
+        // the same physical white noise (PSD S, per-sample deviation sqrt(S / dt)) measured at each rate
+        val psd = NOISE_PSD
+        val tilt = DoubleArray(ScenarioSupport.RATES_HZ.size)
+        for ((i, rate) in ScenarioSupport.RATES_HZ.withIndex()) {
+            val sigma = sqrt(psd * rate)
+            val profile = SensorNoiseProfile(
+                accelerometerStandardDeviation = sigma,
+                accelerometerPsd = sigma * sigma / rate
+            )
+            val parameters = profile.toKalmanNoiseParameters()
+            assertEquals(sqrt(psd / 0.02), parameters.accelerometerNoiseStandardDeviation, 1e-12)
+            val processor = KalmanAbsoluteAttitudeProcessor(
+                useMagnetometer = false,
+                accelerometerNoiseStandardDeviation = parameters.accelerometerNoiseStandardDeviation,
+                gyroscopeNoisePsd = parameters.gyroscopeNoisePsd
+            )
+            processor.isAccelerometerNoiseMeasured = true
+            val samples = simulate(
+                Trajectories.staticAt(ScenarioSupport.distinctStart(), 60.0), rate,
+                ImuErrorModel(accelerometerNoiseStd = sigma, gyroscopeNoiseStd = 1e-3)
+            )
+            val errors = relativeTiltErrorsDeg(processor, samples)
+            val settled = errors.drop(errors.size / 2)
+            tilt[i] = sqrt(settled.sumOf { it * it } / settled.size)
+            println(
+                "KALMAN_PROFILE|$rate Hz|sigma=$sigma m/s2|param=" +
+                        "${parameters.accelerometerNoiseStandardDeviation}|tiltRms=${tilt[i]} deg"
+            )
+        }
+        val lo = tilt.min()
+        val hi = tilt.max()
+        assertTrue("tilt rms differs between rates: ${tilt.toList()} deg", hi <= 2.0 * lo + 0.05)
+    }
+
+    @Test
+    fun whiteNoiseMatchingTheProfile_rarelyTriggersTheAccelerometerGateAtAnyRate() {
+        for (rate in ScenarioSupport.RATES_HZ) {
+            val sigma = sqrt(NOISE_PSD * rate)
+            val parameters = SensorNoiseProfile(
+                accelerometerStandardDeviation = sigma,
+                accelerometerPsd = NOISE_PSD
+            ).toKalmanNoiseParameters()
+            val processor = KalmanAbsoluteAttitudeProcessor(
+                useMagnetometer = false,
+                accelerometerNoiseStandardDeviation = parameters.accelerometerNoiseStandardDeviation
+            )
+            processor.isAccelerometerNoiseMeasured = true
+            val corrector: KalmanAccelerometerCorrector =
+                processor.getPrivateProperty("accelerometerCorrector")!!
+            val samples = simulate(
+                Trajectories.staticAt(ScenarioSupport.distinctStart(), 30.0), rate,
+                ImuErrorModel(accelerometerNoiseStd = sigma, gyroscopeNoiseStd = 1e-3)
+            )
+            var count = 0
+            var gated = 0
+            for (sample in samples) {
+                if (!processor.process(sample.toSyncedAccelerometerGyroscope())) continue
+                count++
+                val noiseScale: Double = corrector.getPrivateProperty("noiseScale")!!
+                // above the rate factor only when the gate inflates the noise
+                if (noiseScale > rate / 50.0 * (1.0 + 1e-3)) gated++
+            }
+            val share = gated.toDouble() / count
+            println("KALMAN_GATE|$rate Hz|gated=${100.0 * share} %")
+            // the gate is the 99% quantile, so about 1% of the samples exceed it
+            assertTrue("$rate Hz: ${100.0 * share} % of the samples gated", share < 0.03)
+        }
+    }
+
+    @Test
+    fun whiteNoiseMatchingTheProfile_rarelyTriggersTheMagnetometerGateAtAnyRate() {
+        for (rate in ScenarioSupport.RATES_HZ) {
+            // white noise of 0.15 uT per sample at 50 Hz
+            val sigmaMicroTesla = 0.15 * sqrt(rate / 50.0)
+            val sigmaTesla = sigmaMicroTesla * 1e-6
+            val parameters = SensorNoiseProfile(
+                magnetometerStandardDeviation = sigmaTesla,
+                magnetometerPsd = sigmaTesla * sigmaTesla / rate
+            ).toKalmanNoiseParameters()
+            assertEquals(0.15e-6, parameters.magnetometerNoiseStandardDeviation, 1e-15)
+
+            val trajectory = Trajectories.staticAt(ScenarioSupport.distinctStart(), 30.0)
+            // the magnetic reference is taken from the first sample, so that one has no noise
+            val samples = simulate(trajectory, rate).take(1) + simulate(
+                trajectory, rate,
+                ImuErrorModel(
+                    accelerometerNoiseStd = 0.015,
+                    gyroscopeNoiseStd = 1e-3,
+                    magnetometerNoiseStd = sigmaMicroTesla
+                )
+            ).drop(1)
+            val shares = booleanArrayOf(false, true).map { noiseIsMeasured ->
+                val processor = KalmanAbsoluteAttitudeProcessor(
+                    useMagnetometer = true,
+                    magnetometerNoiseStandardDeviation = parameters.magnetometerNoiseStandardDeviation
+                )
+                processor.isMagnetometerNoiseMeasured = noiseIsMeasured
+                val corrector: KalmanMagnetometerCorrector =
+                    processor.getPrivateProperty("magnetometerCorrector")!!
+                val adapter = AttitudeRunner.kalmanAbsolute(processor)
+                var count = 0
+                var gated = 0
+                val result = AttitudeRunner.run(samples) { sample ->
+                    val attitude = adapter.process(sample)
+                    if (attitude != null) {
+                        count++
+                        // above the rate factor only when the gate inflates the noise
+                        if (corrector.noiseScale > rate / 50.0 * (1.0 + 1e-3)) gated++
+                    }
+                    attitude
+                }
+                val settled = result.errorsRad.drop(result.size / 2)
+                val rms = Math.toDegrees(sqrt(settled.sumOf { it * it } / settled.size))
+                val share = gated.toDouble() / count
+                println(
+                    "KALMAN_MAG_GATE|$rate Hz|measured=$noiseIsMeasured|" +
+                            "gated=${100.0 * share} %|attitudeRms=$rms deg"
+                )
+                share
+            }
+            // the gate is the 99% quantile, so about 1% of the samples exceed it
+            assertTrue("$rate Hz: ${100.0 * shares[1]} % of the samples gated", shares[1] < 0.03)
+        }
+    }
+
     private fun simulate(
         trajectory: Trajectory,
         rateHz: Int,
@@ -751,6 +928,26 @@ class KalmanScenariosTest {
          * Duration of each half of the converged heading step scenario, in seconds.
          */
         const val STEP_SECONDS = 10.0
+
+        /**
+         * Instant of the extra accelerometer sample of the gap scenario, in seconds.
+         */
+        const val INJECTION_SECONDS = 5.0
+
+        /**
+         * Gap before the inconsistent accelerometer sample, in seconds.
+         */
+        const val GAP_SECONDS = 0.9
+
+        /**
+         * Extra horizontal accelerations of the gap scenario, in m/s².
+         */
+        val INJECTED_ACCELERATIONS = doubleArrayOf(0.5, 1.0, 2.0)
+
+        /**
+         * Accelerometer white noise PSD of the profile scenario, in m²/s³ (0.03 m/s² at 50 Hz).
+         */
+        const val NOISE_PSD = 0.03 * 0.03 * 0.02
 
         /**
          * Heading step of the converged heading step scenario, in degrees.

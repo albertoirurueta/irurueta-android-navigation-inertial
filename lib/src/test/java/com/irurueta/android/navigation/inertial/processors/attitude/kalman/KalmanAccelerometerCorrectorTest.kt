@@ -22,11 +22,14 @@ import com.irurueta.android.navigation.inertial.processors.attitude.ExternalAcce
 import com.irurueta.geometry.Quaternion
 import com.irurueta.navigation.inertial.calibration.AccelerationTriad
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.pow
 import kotlin.math.sin
+import kotlin.math.sqrt
 import kotlin.random.Random
 
 class KalmanAccelerometerCorrectorTest {
@@ -185,6 +188,69 @@ class KalmanAccelerometerCorrectorTest {
         assertTrue(atReference > 0.0)
         // ten samples at 500 Hz correct as much as one sample at 50 Hz
         assertEquals(atReference / 10.0, tenTimesFaster, 0.05 * atReference / 10.0)
+    }
+
+    @Test
+    fun correct_whenInconsistentSampleAfterGap_gapDoesNotGiveItMoreWeight() {
+        val noGap = correctionAngleWithExternalAcceleration(0.0, 2.0)
+        val reference = correctionAngleWithExternalAcceleration(
+            KalmanAccelerometerCorrector.REFERENCE_TIME_INTERVAL_SECONDS, 2.0
+        )
+        val afterGap = correctionAngleWithExternalAcceleration(0.9, 2.0)
+
+        assertTrue(noGap > 0.0)
+        assertEquals(noGap, reference, 1e-12)
+        // the factor 0.02 / 0.9 must not cancel the inflation of the gate
+        assertEquals(noGap, afterGap, 1e-12)
+    }
+
+    @Test
+    fun correct_whenConsistentSampleBelowReferenceRate_keepsReducedCovariance() {
+        val atReference = correctionAngle(KalmanAccelerometerCorrector.REFERENCE_TIME_INTERVAL_SECONDS)
+        val at20Hz = correctionAngle(0.05)
+        val at1Hz = correctionAngle(1.0)
+
+        // a smaller covariance gives a larger correction
+        assertTrue(at20Hz > atReference)
+        assertTrue(at1Hz > at20Hz)
+    }
+
+    @Test
+    fun correct_whenRateAbove50Hz_scalingIsUnchanged() {
+        val atReference = correctionAngle(KalmanAccelerometerCorrector.REFERENCE_TIME_INTERVAL_SECONDS)
+        assertEquals(atReference / 4.0, correctionAngle(0.005), 0.05 * atReference / 4.0)
+        assertEquals(atReference / 10.0, correctionAngle(0.002), 0.05 * atReference / 10.0)
+        assertEquals(atReference, correctionAngle(0.0), 1e-12)
+    }
+
+    @Test
+    fun correct_whenNoiseIsMeasuredAndResidualIsWithinTheNoiseOfTheRate_isNotInflated() {
+        for (dt in doubleArrayOf(0.02, 0.005, 0.002)) {
+            // deviation of one sample at this rate when that of one sample at 50 Hz is 0.015 m/s²
+            val sigma = 0.015 * sqrt(0.02 / dt)
+            val small = correctionAngleWithExternalAcceleration(dt, 0.2 * sigma, 0.0, true)
+            val twoSigma = correctionAngleWithExternalAcceleration(dt, 2.0 * sigma, 0.0, true)
+            val tenSigma = correctionAngleWithExternalAcceleration(dt, 10.0 * sigma, 0.0, true)
+
+            // without inflation the correction is proportional to the residual
+            assertEquals(10.0 * small, twoSigma, 1e-3 * twoSigma)
+            // an inconsistent residual is still inflated, by its distance relative to the noise of
+            // one sample at 50 Hz, so that a disturbance does not pull more at higher rates
+            val distance = 100.0 * 0.02 / dt
+            assertEquals(50.0 * small * 11.34 / distance, tenSigma, 1e-2 * tenSigma)
+        }
+    }
+
+    @Test
+    fun correct_whenNoiseIsNotMeasured_gateUsesTheNoiseOfOneSampleAt50Hz() {
+        assertFalse(KalmanAccelerometerCorrector().isAccelerometerNoiseMeasured)
+
+        // 2 deviations of one sample at 500 Hz, which are 6.3 of one sample at 50 Hz
+        val extra = 2.0 * 0.015 * sqrt(10.0)
+        val tuned = correctionAngleWithExternalAcceleration(0.002, extra, 0.0)
+        val measured = correctionAngleWithExternalAcceleration(0.002, extra, 0.0, true)
+
+        assertEquals(measured * 11.34 / 40.0, tuned, 1e-2 * tuned)
     }
 
     @Test
@@ -356,6 +422,47 @@ class KalmanAccelerometerCorrectorTest {
         val u = predicted.inverseAndReturnNew().asInhomogeneousMatrix().multiplyAndReturnNew(down)
         return sign * (delta.b * u.getElementAtIndex(0) + delta.c * u.getElementAtIndex(1) +
                 delta.d * u.getElementAtIndex(2))
+    }
+
+    /** Correction of a consistent sample (0.02 degrees of roll error, tiny prior). */
+    private fun correctionAngle(dt: Double): Double =
+        correctionAngleWithExternalAcceleration(dt, 0.0, 0.02)
+
+    /**
+     * Runs one correction of a level device whose predicted attitude has a roll error.
+     *
+     * @param dt time interval since the previous sample, in seconds (0 disables the rate scaling).
+     * @param extra external acceleration added to the x axis of the specific force, in m/s².
+     * @param rollErrorDegrees roll error of the predicted attitude, in degrees.
+     * @param noiseIsMeasured value of [KalmanAccelerometerCorrector.isAccelerometerNoiseMeasured].
+     * @return angle between the predicted and the corrected attitudes, in radians.
+     */
+    private fun correctionAngleWithExternalAcceleration(
+        dt: Double,
+        extra: Double,
+        rollErrorDegrees: Double = 1.0,
+        noiseIsMeasured: Boolean = false
+    ): Double {
+        val truth = Quaternion(1.0, 0.0, 0.0, 0.0)
+        val predicted = rollQuaternion(Math.toRadians(rollErrorDegrees))
+        val corrector = createCorrector()
+        corrector.isAccelerometerNoiseMeasured = noiseIsMeasured
+        feed(corrector, predicted, truth)
+        val triad = corrector.nedBodyAccelerationTriad
+        corrector.nedBodyAccelerationTriad =
+            AccelerationTriad(triad.valueX + extra, triad.valueY, triad.valueZ)
+        // small prior so that the gain is proportional to 1 / R
+        val p = Matrix.identity(9, 9)
+        p.multiplyByScalar(1e-9)
+        corrector.kalmanErrorCovPostPredicted = p
+        corrector.timeIntervalSeconds = dt
+        corrector.correct()
+        // distance between quaternions, accurate for tiny corrections (unlike acos)
+        val q = corrector.bodyQ
+        return 2.0 * sqrt(
+            (q.a - predicted.a).pow(2) + (q.b - predicted.b).pow(2) +
+                (q.c - predicted.c).pow(2) + (q.d - predicted.d).pow(2)
+        )
     }
 
     private fun createCorrector(sigma: Double = 0.015): KalmanAccelerometerCorrector {

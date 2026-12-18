@@ -151,7 +151,7 @@ class SensorNoiseProfileTest {
     }
 
     @Test
-    fun toKalmanNoiseParameters_whenMeasured_usesPsdForGyroscopeAndMagnetometerAndStdForAccelerometer() {
+    fun toKalmanNoiseParameters_whenMeasured_usesPsdForAllSensors() {
         val profile = SensorNoiseProfile(
             accelerometerStandardDeviation = 0.02,
             gyroscopeStandardDeviation = 0.5,
@@ -164,7 +164,8 @@ class SensorNoiseProfileTest {
         val params = profile.toKalmanNoiseParameters()
 
         assertEquals(2e-7, params.gyroscopeNoisePsd, 0.0)
-        assertEquals(0.02, params.accelerometerNoiseStandardDeviation, 0.0)
+        // sqrt(0.5 / 0.02): one sample at 50 Hz
+        assertEquals(5.0, params.accelerometerNoiseStandardDeviation, 1e-12)
         // sqrt(5e-15 / 0.02): one sample at 50 Hz
         assertEquals(5e-7, params.magnetometerNoiseStandardDeviation, 1e-18)
     }
@@ -180,6 +181,46 @@ class SensorNoiseProfileTest {
 
             assertEquals(5e-7, params.magnetometerNoiseStandardDeviation, 1e-18)
         }
+    }
+
+    @Test
+    fun toKalmanNoiseParameters_whenWhiteNoiseIsMeasuredAtAnyRate_accelerometerNoiseIsTheSame() {
+        val psd = 4.5e-6
+        val expected = sqrt(psd / 0.02)
+        for (rate in doubleArrayOf(50.0, 200.0, 500.0)) {
+            val params = SensorNoiseProfile(
+                accelerometerStandardDeviation = sqrt(psd * rate),
+                accelerometerPsd = psd
+            ).toKalmanNoiseParameters()
+
+            assertEquals(expected, params.accelerometerNoiseStandardDeviation, 1e-15)
+        }
+    }
+
+    @Test
+    fun toKalmanNoiseParameters_whenAccelerometerPsdIsNotValid_usesStandardDeviation() {
+        for (psd in arrayOf(null, 0.0, -1.0, Double.NaN)) {
+            val params = SensorNoiseProfile(
+                accelerometerStandardDeviation = 0.02,
+                accelerometerPsd = psd
+            ).toKalmanNoiseParameters()
+
+            assertEquals(0.02, params.accelerometerNoiseStandardDeviation, 0.0)
+        }
+    }
+
+    @Test
+    fun toKalmanNoiseParameters_whenNeitherAccelerometerValueIsValid_usesProcessorDefault() {
+        val params = SensorNoiseProfile(
+            accelerometerStandardDeviation = 0.0,
+            accelerometerPsd = Double.NaN
+        ).toKalmanNoiseParameters()
+
+        assertEquals(
+            KalmanAbsoluteAttitudeProcessor.DEFAULT_ACCELEROMETER_NOISE_STANDARD_DEVIATION,
+            params.accelerometerNoiseStandardDeviation,
+            0.0
+        )
     }
 
     @Test

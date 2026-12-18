@@ -4,6 +4,11 @@ NOTE: This documentation was generated with the assistance of AI. Please report 
 
 == Unreleased
 
+* 🐛 Kalman attitude filter: after a long interval between accelerometer samples the rate factor no longer cancels the inflation
+of the noise of an inconsistent sample (as already done for the magnetometer), and `SensorNoiseProfile.toKalmanNoiseParameters()`
+derives the accelerometer noise from its PSD at the 50 Hz reference. With a measured profile
+(`isAccelerometerNoiseMeasured`, `isMagnetometerNoiseMeasured`) the innovation gates do not take the larger white noise per sample above 50 Hz for a disturbance. A 0.9 s gap with 0.5 m/s^2^ of external acceleration moved the
+attitude 0.1511 deg and now moves it 0.0035 deg. See xref:kalman-attitude.adoc#rate-scaling[Rate scaling].
 * ✨ Fused location screen in the sample app (not measured on a device): Wi-Fi RTT ranging, the Wi-Fi only and the fused
 position with uncertainty ellipses on a floor plan, a recorder that also writes access points, ranges, fixes and checkpoint
 taps, checkpoint scoring and a replay harness. The results table is `not measured`. See

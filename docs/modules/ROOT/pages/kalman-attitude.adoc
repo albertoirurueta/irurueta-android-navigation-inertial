@@ -249,7 +249,8 @@ with innovation covariance
 
 [stem]
 ++++
-S = H_a P^- H_a^T + s \, (R_a + Q_{ab}), \qquad s = s_{rate} \, s_{gate}
+S = H_a P^- H_a^T + s \, (R_a + Q_{ab}), \qquad
+s = \begin{cases} s_{gate} \, \max(s_{rate}, 1) & \text{inconsistent sample} \\ s_{rate} & \text{otherwise} \end{cases}
 ++++
 
 stem:[R_a = \sigma_a^2 I] (`accelerometerNoiseStandardDeviation`) and stem:[Q_{ab}] the covariance of the external
@@ -272,7 +273,7 @@ of the accelerometer as a tilt reference is dominated by errors that are correla
 vibration, bias), not by white noise, so sampling faster adds no information. With a covariance fixed per sample, a
 filter fed at 500 Hz followed the accelerometer ten times faster than at 50 Hz. Multiplying the measurement covariance by
 the sample rate relative to 50 Hz keeps the information per second, and therefore the time constant of the correction,
-the same at any rate: `accelerometerNoiseStandardDeviation` is the standard deviation of one sample at 50 Hz.
+the same at any rate: `accelerometerNoiseStandardDeviation` is the standard deviation of one sample at 50 Hz (a noise profile derives it from the accelerometer PSD, stem:[\sqrt{S/0.02}]; see xref:noise-estimation.adoc[Noise estimation]).
 
 The magnetometer covariance is scaled in the same way, with the same reference interval. Its stem:[\Delta t] is the
 interval between the last two valid magnetometer measurements, not between filter steps, because the magnetometer can be
@@ -287,13 +288,55 @@ R_m' = R_m \, \frac{\Delta t_{ref}}{\Delta t}
 A magnetic disturbance (hard iron, a nearby magnet or a steel structure) is correlated in time, so sampling faster adds no
 information about it. Before the scaling the correction got stronger with the rate: with 15 uT of disturbance for 5 s on a
 still phone, the largest heading error was 2.24, 4.97 and 9.28 deg at 50, 200 and 500 Hz. With it, it is 2.24, 2.31 and
-2.28 deg. The innovation gate of the magnetometer tests the residual against the covariance of one sample (unscaled), as
-the accelerometer one does, and the rate factor is applied on top of the inflation it computes, so the decision to inflate
+2.28 deg. The innovation gate of the magnetometer tests the residual against the covariance of one sample at 50 Hz (unscaled), as
+the accelerometer one does by default, and the rate factor is applied on top of the inflation it computes, so the decision to inflate
 does not depend on the rate. After a gap the interval is long and the rate factor falls below 1 (0.02 after 1 s), which
 gives the only sample available the weight of the missing ones. That is right for a consistent sample, but it would cancel the
 inflation of a disturbed one, so a rate factor below 1 is not applied when the gate inflates the noise: one sample disturbed by
 15 uT after a gap of 0.9 s moves the heading by 0.003 deg, against 0.156 deg with the factor applied
-(`KalmanAbsoluteAttitudeProcessorTest`). The accelerometer correction does not have this protection.
+(`KalmanAbsoluteAttitudeProcessorTest`). The accelerometer correction has the same protection: when its innovation gate inflates
+the noise, a rate factor below 1 is not applied (`noiseScale = gate * max(rate, 1)`); otherwise `noiseScale` is the rate factor. The largest attitude
+error in degrees after one accelerometer sample with an injected external acceleration, at 50 Hz, without a gap and after a gap of 0.9 s
+(`KalmanScenariosTest`):
+
+[cols="2,1,1,1,1",options="header"]
+|===
+|External acceleration |No magnetometer, no gap |No magnetometer, gap 0.9 s |Magnetometer, no gap |Magnetometer, gap 0.9 s
+
+|0.5 m/s^2^ |0.001124 |0.003536 |0.001124 |0.003785
+|1.0 m/s^2^ |0.000572 |0.001797 |0.000572 |0.001932
+|2.0 m/s^2^ |0.000286 |0.000899 |0.000286 |0.000966
+|===
+
+One sample at a rate above 50 Hz has more white noise than one at 50 Hz (10 times the variance at 500 Hz), so a residual
+that only exceeds the gate with the unscaled covariance can be ordinary noise. When `isAccelerometerNoiseMeasured` is set
+(`KalmanAbsoluteAttitudeEstimator.fromCalibration` does it when the noise comes from the PSD of a profile), the accelerometer gate tests such a
+residual again with the covariance scaled by stem:[s_{rate}], and inflates the noise only if that does not explain it
+either. The inflation itself stays relative to the unscaled covariance, so a disturbance does not pull the attitude more at higher
+rates. With a noise profile that matches white noise of PSD 1.8e-5 m^2^/s^3^ and the device still, the share of gated samples is
+1.3, 1.0 and 1.0 % at 50, 200 and 500 Hz; with the unscaled test alone it was 1.3, 40 and 76 % (`KalmanScenariosTest`).
+The option is off by default because the default noise is a tuning value and not the measured white noise: with the second test,
+external accelerations below the scaled noise (about 0.16 m/s^2^ at 500 Hz) are read as tilt, and scenarios with real
+motion stop meeting their bounds, such as the slow translation of `AttitudeScenariosTest`. With a measured profile that limit also exists, because such an acceleration cannot be told from the noise of one sample.
+
+The magnetometer gate has the same option, `isMagnetometerNoiseMeasured`, which `fromCalibration` sets when the noise comes from the
+magnetometer PSD. With white noise of 0.15 uT per sample at 50 Hz, the device still and a magnetic reference without noise
+(`KalmanScenariosTest`):
+
+[cols="1,1,1,1,1",options="header"]
+|===
+|Rate |Gated, option off |Gated, option on |Attitude RMS, option off |Attitude RMS, option on
+
+|50 Hz |1.3 % |1.3 % |0.040 deg |0.040 deg
+|200 Hz |41 % |1.1 % |0.026 deg |0.028 deg
+|500 Hz |76 % |1.1 % |0.033 deg |0.031 deg
+|===
+
+The attitude error hardly changes with the device still: the option makes the weight of the magnetometer the intended one, it does not
+make the filter more accurate in this test. Its cost is that a magnetic disturbance below the scaled noise (about 1.6 uT at 500 Hz in this
+example) is read as heading.
+
+Before the change the 0.9 s gap with 0.5 m/s^2^ and no magnetometer gave 0.1511 deg, because the factor of 0.022 cancelled the inflation.
 `magnetometerNoiseStandardDeviation` is the standard deviation of one sample at 50 Hz.
 
 The cost of the scaling is a slower correction of a real heading error at high rates, since the filter no longer takes
@@ -315,8 +358,8 @@ Two gates protect the update:
   the gate above cannot see them, and without protection the filter learns them as gyroscope bias. When the squared
   Mahalanobis distance stem:[d^2 = r_a^T S_1^{-1} r_a] of the residual stem:[r_a = z_a - H_a x^-] exceeds 11.34
   (chi-squared, 3 degrees of freedom, 99 %), stem:[s_{gate} = d^2 / 11.34] (otherwise 1), so the filter coasts on the
-  gyroscope. The test uses the covariance of one sample, stem:[S_1 = H_a P^- H_a^T + R_a + Q_{ab}]; the rate factor is
-  applied on top. The attitude can still be disturbed by a fraction of the apparent tilt stem:[\arcsin(a / g)] (see
+  gyroscope. The test uses the covariance of one sample at 50 Hz, stem:[S_1 = H_a P^- H_a^T + R_a + Q_{ab}]; the rate factor is
+  applied on top. See <<rate-scaling>> for a second test that is used with measured noise. The attitude can still be disturbed by a fraction of the apparent tilt stem:[\arcsin(a / g)] (see
   <<limits>>).
 
 [[relative-restriction]]
@@ -376,7 +419,7 @@ sample rate as the accelerometer one (see <<rate-scaling>>). The update has four
   of freedom, 99 %), stem:[R_m] is multiplied by stem:[d^2 / 11.34], so such a
   measurement is no longer fused at full gain. The measurement is still used, with a smaller gain. The corrector's
   `noiseScale` is the product of this inflation (1 for a consistent residual) and the rate factor, so it is 10 at 500 Hz
-  without any disturbance.
+  without any disturbance. See <<rate-scaling>> for a second test that is used with measured noise.
 
 `isLastMagnetometerUpdateAccepted` reports whether the last sample passed the norm and dip gates.
 

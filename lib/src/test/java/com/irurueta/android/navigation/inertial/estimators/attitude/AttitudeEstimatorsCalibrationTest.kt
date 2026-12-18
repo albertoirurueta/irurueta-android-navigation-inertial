@@ -38,10 +38,12 @@ import io.mockk.impl.annotations.MockK
 import io.mockk.junit4.MockKRule
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -212,6 +214,47 @@ class AttitudeEstimatorsCalibrationTest {
             estimator.magnetometerNoiseStandardDeviation,
             0.0
         )
+    }
+
+    @Test
+    fun kalmanFromCalibration_accelerometerNoiseIsMeasuredOnlyIfItComesFromAPsd() {
+        fun isMeasured(noise: SensorNoiseProfile?, explicit: Double? = null): Boolean {
+            val estimator = KalmanAbsoluteAttitudeEstimator.fromCalibration(
+                context,
+                calibration(noise),
+                accelerometerNoiseStandardDeviation = explicit
+            )
+            val processor: KalmanAbsoluteAttitudeProcessor =
+                requireNotNull(estimator.getPrivateProperty("processor"))
+            return processor.isAccelerometerNoiseMeasured
+        }
+
+        assertTrue(isMeasured(SensorNoiseProfile(accelerometerPsd = 4.5e-6)))
+        assertFalse(isMeasured(SensorNoiseProfile(accelerometerPsd = 4.5e-6), explicit = 0.5))
+        assertFalse(isMeasured(SensorNoiseProfile(accelerometerPsd = Double.NaN)))
+        assertFalse(isMeasured(SensorNoiseProfile(accelerometerStandardDeviation = 0.02)))
+        assertFalse(isMeasured(null))
+    }
+
+    @Test
+    fun kalmanFromCalibration_magnetometerNoiseIsMeasuredOnlyIfItComesFromAPsd() {
+        fun isMeasured(noise: SensorNoiseProfile?, explicit: Double? = null): Boolean {
+            val estimator = KalmanAbsoluteAttitudeEstimator.fromCalibration(
+                context,
+                calibration(noise),
+                magnetometerNoiseStandardDeviation = explicit
+            )
+            val processor: KalmanAbsoluteAttitudeProcessor =
+                requireNotNull(estimator.getPrivateProperty("processor"))
+            assertFalse(processor.isAccelerometerNoiseMeasured)
+            return processor.isMagnetometerNoiseMeasured
+        }
+
+        assertTrue(isMeasured(SensorNoiseProfile(magnetometerPsd = 4.5e-16)))
+        assertFalse(isMeasured(SensorNoiseProfile(magnetometerPsd = 4.5e-16), explicit = 4e-7))
+        assertFalse(isMeasured(SensorNoiseProfile(magnetometerPsd = Double.NaN)))
+        assertFalse(isMeasured(SensorNoiseProfile(magnetometerStandardDeviation = 4e-7)))
+        assertFalse(isMeasured(null))
     }
 
     @Test
