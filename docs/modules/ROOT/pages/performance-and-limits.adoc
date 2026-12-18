@@ -3,8 +3,8 @@
 
 NOTE: This documentation was generated with the assistance of AI. Please report any inaccuracies.
 
-This page gathers, in one place, what has been measured for the three goals of the library (3DoF attitude, 6DoF pose,
-calibration) and what each of them cannot do. It adds no new measurement: every figure is copied from the page or the
+This page gathers, in one place, what has been measured for the goals of the library (3DoF attitude, 6DoF pose, aided
+6DoF pose, calibration) and what each of them cannot do. It adds no new measurement: every figure is copied from the page or the
 test named next to it, where the scenario and the method are described.
 
 IMPORTANT: *Every figure on this page comes from simulation* (the ground-truth fixture of

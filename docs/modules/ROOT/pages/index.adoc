@@ -15,6 +15,17 @@ dependencies), and adds the Android-specific part: reading sensors through `Sens
 measurements of several sensors, converting them from Android's ENU device coordinates to NED, and running
 attitude and pose estimators on them in real time.
 
+== Goals
+
+. *3DoF*: estimate the orientation of the device.
+. *6DoF*: estimate orientation and position from the inertial sensors, without a camera. Position from an IMU alone
+  drifts within seconds, so the aim is the best short-term result, not drift-free tracking.
+. *Aided 6DoF*: fuse that pose with external measurements, position fixes or ranges to located access points (for
+  example from Wi-Fi RTT), to bound the drift. The aim is a position and its uncertainty at the rate of the inertial
+  sensors, with a lower error than the external measurements alone. The application supplies the measurements; the
+  library depends on no location library. See xref:external-measurements.adoc[External measurements].
+. *Calibration*: only where it measurably improves the other three.
+
 == What the library offers
 
 * *Sensor collectors* -- collect measurements of a single sensor, or synchronize several sensors (for example
@@ -41,7 +52,7 @@ attitude and pose estimators on them in real time.
   handheld walk with a horizontal velocity pseudo-measurement per step. Simulation only. See
   xref:pedestrian-dead-reckoning.adoc[Pedestrian dead reckoning].
 * *Wi-Fi and inertial fused location* -- a sample app screen, a recorder and a replay harness to measure Wi-Fi RTT
-  fused with the inertial sensors on a phone. Nothing is measured on a device yet. See
+  fused with the inertial sensors on a phone. There are a few trial walks, but no accuracy figure yet. See
   xref:wifi-fusion.adoc[Wi-Fi and inertial fused location].
 * *Helpers and services* -- location, location permissions, sensor availability, gravity at a
   location, ENU/NED conversion and quaternion helpers. See xref:architecture.adoc[Architecture].
@@ -77,8 +88,9 @@ compensation are defined once, in xref:conventions.adoc[Conventions].
 
 Every algorithm page explains how the algorithm works (equations, data flow, parameters, limits, references). What
 they achieve is gathered in xref:performance-and-limits.adoc[Measured performance and limits]. All the evidence is
-simulation: nothing has been validated on a device, position from an IMU alone drifts within seconds, and the benefit
-of calibration on a phone is not measured.
+simulation, except for a few trial walks with Wi-Fi ranges that are not an accuracy figure
+(xref:wifi-fusion.adoc[Wi-Fi and inertial fused location]): nothing has been validated on a device, position from an IMU
+alone drifts within seconds, and the benefits of fusion and of calibration on a phone are not measured.
 
 == Next steps
 

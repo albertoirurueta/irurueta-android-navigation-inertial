@@ -1,19 +1,47 @@
 # irurueta-android-navigation-inertial
 
-Android library (Kotlin) for inertial navigation using only the phone's IMU sensors
-(accelerometer, gyroscope, magnetometer), with no camera.
+Android library (Kotlin) for inertial navigation using the phone's IMU sensors
+(accelerometer, gyroscope, magnetometer), with no camera, optionally aided by external position
+or range measurements supplied by the application.
 
 ## Goal
 
 1. **3DoF**: estimate device orientation.
 2. **6DoF**: estimate orientation + position, like a camera-less ARCore. Position from an IMU
    alone drifts within seconds; the aim is the best short-term result, not drift-free tracking.
-3. **Calibration**: only where it measurably improves 1 and 2. Phone sensors are already
+3. **Aided 6DoF**: fuse the 6DoF pose with external measurements (position fixes or ranges to
+   located access points, for example from Wi-Fi RTT) to bound that drift, with a position and its
+   uncertainty at the IMU rate and a lower error than the external measurements alone. It is an
+   option of the same pipeline, not another estimator, and the library depends on no location
+   library: the application converts the measurements. The benefit must be shown by a device
+   experiment, not assumed.
+4. **Calibration**: only where it measurably improves 1 to 3. Phone sensors are already
    factory-calibrated and Android removes most bias itself, so the benefit must be shown by a
    device experiment, not assumed.
 
-Anything that does not serve these three goals (experiments, duplicate variants, legacy
+Anything that does not serve these four goals (experiments, duplicate variants, legacy
 packages) should be removed rather than maintained.
+
+## Direction: a separate fusion library
+
+A future Android library, not this one, will combine this library with `irurueta-navigation-indoor`
+to give one fused position. It will use Wi-Fi ranges (RTT) and received power (RSSI), and possibly
+Bluetooth, and will also estimate the positions of the access points from measurements at known
+places. What this means here:
+
+- **Never add `irurueta-navigation-indoor` as a dependency**, of `lib` or of `app`. Accept primitives
+  and the irurueta types already in use; the fusion library converts.
+- Scanning, floor plans, access point surveying, persistence and radio-only position estimation
+  belong to the fusion library. The Wi-Fi code of `app` is only a measurement tool.
+- Keep the external measurement API independent of the technology: do not assume Wi-Fi RTT in names,
+  in settings or in the meaning of `sourceId`. One access point can give both ranges and power.
+- Readings of `irurueta-navigation-indoor` carry no timestamp; the caller supplies it, on the clock
+  of the inertial sensors.
+- Public API needed by that library is in scope even when the sample app does not use it.
+
+An old radio-only demo, `~/repositories/android/irurueta-android-navigation`, shows the likely shape
+of that library (maps, fingerprints, radio sources, position estimation). It is a reference for the
+workflow, not code to copy.
 
 ## Modules
 
