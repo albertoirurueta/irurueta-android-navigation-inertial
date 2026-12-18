@@ -466,6 +466,18 @@ class KalmanAbsoluteAttitudeProcessor(
         }
 
     /**
+     * Indicates whether [magnetometerNoiseStandardDeviation] is the measured white noise of the
+     * sensor (for one sample at 50 Hz) and not a tuning value, so that the innovation gate of the
+     * magnetometer takes into account that one sample has more noise at higher rates. Defaults to
+     * false. See [KalmanMagnetometerCorrector.isMagnetometerNoiseMeasured].
+     */
+    var isMagnetometerNoiseMeasured: Boolean
+        get() = magnetometerCorrector.isMagnetometerNoiseMeasured
+        set(value) {
+            magnetometerCorrector.isMagnetometerNoiseMeasured = value
+        }
+
+    /**
      * Returns magnetic flux density reference expressed in local NED reference system and in
      * Teslas (T).
      * This is estimated with the World Magnetic Model if a location is available, otherwise it is

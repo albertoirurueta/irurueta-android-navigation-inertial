@@ -237,6 +237,27 @@ class AttitudeEstimatorsCalibrationTest {
     }
 
     @Test
+    fun kalmanFromCalibration_magnetometerNoiseIsMeasuredOnlyIfItComesFromAPsd() {
+        fun isMeasured(noise: SensorNoiseProfile?, explicit: Double? = null): Boolean {
+            val estimator = KalmanAbsoluteAttitudeEstimator.fromCalibration(
+                context,
+                calibration(noise),
+                magnetometerNoiseStandardDeviation = explicit
+            )
+            val processor: KalmanAbsoluteAttitudeProcessor =
+                requireNotNull(estimator.getPrivateProperty("processor"))
+            assertFalse(processor.isAccelerometerNoiseMeasured)
+            return processor.isMagnetometerNoiseMeasured
+        }
+
+        assertTrue(isMeasured(SensorNoiseProfile(magnetometerPsd = 4.5e-16)))
+        assertFalse(isMeasured(SensorNoiseProfile(magnetometerPsd = 4.5e-16), explicit = 4e-7))
+        assertFalse(isMeasured(SensorNoiseProfile(magnetometerPsd = Double.NaN)))
+        assertFalse(isMeasured(SensorNoiseProfile(magnetometerStandardDeviation = 4e-7)))
+        assertFalse(isMeasured(null))
+    }
+
+    @Test
     fun calibration_whenSolvedWithAnotherSensorType_isRejected() {
         val kalman = KalmanAbsoluteAttitudeEstimator(
             context,

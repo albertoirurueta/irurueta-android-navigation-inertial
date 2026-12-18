@@ -318,7 +318,23 @@ rates. With a noise profile that matches white noise of PSD 1.8e-5 m^2^/s^3^ and
 The option is off by default because the default noise is a tuning value and not the measured white noise: with the second test,
 external accelerations below the scaled noise (about 0.16 m/s^2^ at 500 Hz) are read as tilt, and scenarios with real
 motion stop meeting their bounds, such as the slow translation of `AttitudeScenariosTest`. With a measured profile that limit also exists, because such an acceleration cannot be told from the noise of one sample.
-The magnetometer gate does not have this option.
+
+The magnetometer gate has the same option, `isMagnetometerNoiseMeasured`, which `fromCalibration` sets when the noise comes from the
+magnetometer PSD. With white noise of 0.15 uT per sample at 50 Hz, the device still and a magnetic reference without noise
+(`KalmanScenariosTest`):
+
+[cols="1,1,1,1,1",options="header"]
+|===
+|Rate |Gated, option off |Gated, option on |Attitude RMS, option off |Attitude RMS, option on
+
+|50 Hz |1.3 % |1.3 % |0.040 deg |0.040 deg
+|200 Hz |41 % |1.1 % |0.026 deg |0.028 deg
+|500 Hz |76 % |1.1 % |0.033 deg |0.031 deg
+|===
+
+The attitude error hardly changes with the device still: the option makes the weight of the magnetometer the intended one, it does not
+make the filter more accurate in this test. Its cost is that a magnetic disturbance below the scaled noise (about 1.6 uT at 500 Hz in this
+example) is read as heading.
 
 Before the change the 0.9 s gap with 0.5 m/s^2^ and no magnetometer gave 0.1511 deg, because the factor of 0.022 cancelled the inflation.
 `magnetometerNoiseStandardDeviation` is the standard deviation of one sample at 50 Hz.
@@ -403,7 +419,7 @@ sample rate as the accelerometer one (see <<rate-scaling>>). The update has four
   of freedom, 99 %), stem:[R_m] is multiplied by stem:[d^2 / 11.34], so such a
   measurement is no longer fused at full gain. The measurement is still used, with a smaller gain. The corrector's
   `noiseScale` is the product of this inflation (1 for a consistent residual) and the rate factor, so it is 10 at 500 Hz
-  without any disturbance.
+  without any disturbance. See <<rate-scaling>> for a second test that is used with measured noise.
 
 `isLastMagnetometerUpdateAccepted` reports whether the last sample passed the norm and dip gates.
 

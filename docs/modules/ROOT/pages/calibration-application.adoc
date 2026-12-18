@@ -119,7 +119,7 @@ not finish. Conversions reuse the existing factories:
 |`toKalmanNoiseParameters()` |`gyroscopeNoisePsd`, `accelerometerNoiseStandardDeviation` and
 `magnetometerNoiseStandardDeviation` (both of one sample at 50 Hz, `σ = sqrt(S / 0.02)` from the accelerometer and magnetometer PSDs; the
 measured standard deviation is used as it is when the PSD is missing), the processor defaults for the missing values.
-`KalmanAbsoluteAttitudeEstimator.fromCalibration` also sets `isAccelerometerNoiseMeasured` when the accelerometer PSD is valid, see
+`KalmanAbsoluteAttitudeEstimator.fromCalibration` also sets `isAccelerometerNoiseMeasured` and `isMagnetometerNoiseMeasured` when the PSD of that sensor is valid, see
 xref:kalman-attitude.adoc#rate-scaling[Rate scaling].
 |===
 

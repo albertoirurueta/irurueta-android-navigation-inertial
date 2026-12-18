@@ -397,6 +397,67 @@ class KalmanMagnetometerCorrectorTest {
         )
     }
 
+    @Test
+    fun correct_whenNoiseIsMeasuredAndResidualIsWithinTheNoiseOfTheRate_isNotInflated() {
+        assertFalse(KalmanMagnetometerCorrector().isMagnetometerNoiseMeasured)
+
+        // noise of one sample at 500 Hz when that of one sample at 50 Hz is the default one
+        val sigma = KalmanMagnetometerCorrector.DEFAULT_MAGNETOMETER_NOISE_STANDARD_DEVIATION *
+                sqrt(10.0)
+
+        // by default the gate uses the noise at 50 Hz: 2 deviations at 500 Hz are 6.3 at 50 Hz
+        val tuned = correctDisturbed(2.0 * sigma, noiseIsMeasured = false)
+        assertEquals(10.0 * 40.0 / 11.34, tuned.noiseScale, 1e-2 * tuned.noiseScale)
+
+        val measured = correctDisturbed(2.0 * sigma, noiseIsMeasured = true)
+        assertEquals(10.0, measured.noiseScale, 1e-12)
+    }
+
+    @Test
+    fun correct_whenNoiseIsMeasuredAndSampleIsInconsistent_inflationDoesNotChange() {
+        val sigma = KalmanMagnetometerCorrector.DEFAULT_MAGNETOMETER_NOISE_STANDARD_DEVIATION *
+                sqrt(10.0)
+        val tuned = correctDisturbed(5.0 * sigma, noiseIsMeasured = false)
+        val measured = correctDisturbed(5.0 * sigma, noiseIsMeasured = true)
+
+        assertTrue(tuned.noiseScale > 100.0)
+        assertEquals(tuned.noiseScale, measured.noiseScale, 0.0)
+        assertMatrixEquals(
+            "state",
+            tuned.kalmanStateMagnetometerCorrected,
+            measured.kalmanStateMagnetometerCorrected
+        )
+        assertMatrixEquals(
+            "covariance",
+            tuned.kalmanErrorCovMagnetometerCorrected,
+            measured.kalmanErrorCovMagnetometerCorrected
+        )
+    }
+
+    /**
+     * Runs one correction at 500 Hz with the right heading, a tiny prior and a disturbance along
+     * the vertical axis of the body.
+     *
+     * @param disturbance disturbance added to the measurement, in teslas.
+     * @param noiseIsMeasured value of [KalmanMagnetometerCorrector.isMagnetometerNoiseMeasured].
+     * @return the corrector after the update.
+     */
+    private fun correctDisturbed(
+        disturbance: Double,
+        noiseIsMeasured: Boolean
+    ): KalmanMagnetometerCorrector {
+        val corrector = buildCorrector(TRUE_YAW, TRUE_YAW)
+        val triad = corrector.nedBodyMagneticFluxDensityTriad
+        corrector.nedBodyMagneticFluxDensityTriad =
+            MagneticFluxDensityTriad(triad.valueX, triad.valueY, triad.valueZ + disturbance)
+        corrector.kalmanErrorCovAccelerometerCorrected =
+            Matrix.identity(STATE_SIZE, STATE_SIZE).multiplyByScalarAndReturnNew(1e-9)
+        corrector.timeIntervalSeconds = 0.002
+        corrector.isMagnetometerNoiseMeasured = noiseIsMeasured
+        corrector.correct()
+        return corrector
+    }
+
     private fun buildCorrector(
         estimatedYaw: Double,
         trueYaw: Double,

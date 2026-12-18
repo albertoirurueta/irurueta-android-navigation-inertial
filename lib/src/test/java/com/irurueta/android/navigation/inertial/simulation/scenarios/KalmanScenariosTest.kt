@@ -533,6 +533,62 @@ class KalmanScenariosTest {
         }
     }
 
+    @Test
+    fun whiteNoiseMatchingTheProfile_rarelyTriggersTheMagnetometerGateAtAnyRate() {
+        for (rate in ScenarioSupport.RATES_HZ) {
+            // white noise of 0.15 uT per sample at 50 Hz
+            val sigmaMicroTesla = 0.15 * sqrt(rate / 50.0)
+            val sigmaTesla = sigmaMicroTesla * 1e-6
+            val parameters = SensorNoiseProfile(
+                magnetometerStandardDeviation = sigmaTesla,
+                magnetometerPsd = sigmaTesla * sigmaTesla / rate
+            ).toKalmanNoiseParameters()
+            assertEquals(0.15e-6, parameters.magnetometerNoiseStandardDeviation, 1e-15)
+
+            val trajectory = Trajectories.staticAt(ScenarioSupport.distinctStart(), 30.0)
+            // the magnetic reference is taken from the first sample, so that one has no noise
+            val samples = simulate(trajectory, rate).take(1) + simulate(
+                trajectory, rate,
+                ImuErrorModel(
+                    accelerometerNoiseStd = 0.015,
+                    gyroscopeNoiseStd = 1e-3,
+                    magnetometerNoiseStd = sigmaMicroTesla
+                )
+            ).drop(1)
+            val shares = booleanArrayOf(false, true).map { noiseIsMeasured ->
+                val processor = KalmanAbsoluteAttitudeProcessor(
+                    useMagnetometer = true,
+                    magnetometerNoiseStandardDeviation = parameters.magnetometerNoiseStandardDeviation
+                )
+                processor.isMagnetometerNoiseMeasured = noiseIsMeasured
+                val corrector: KalmanMagnetometerCorrector =
+                    processor.getPrivateProperty("magnetometerCorrector")!!
+                val adapter = AttitudeRunner.kalmanAbsolute(processor)
+                var count = 0
+                var gated = 0
+                val result = AttitudeRunner.run(samples) { sample ->
+                    val attitude = adapter.process(sample)
+                    if (attitude != null) {
+                        count++
+                        // above the rate factor only when the gate inflates the noise
+                        if (corrector.noiseScale > rate / 50.0 * (1.0 + 1e-3)) gated++
+                    }
+                    attitude
+                }
+                val settled = result.errorsRad.drop(result.size / 2)
+                val rms = Math.toDegrees(sqrt(settled.sumOf { it * it } / settled.size))
+                val share = gated.toDouble() / count
+                println(
+                    "KALMAN_MAG_GATE|$rate Hz|measured=$noiseIsMeasured|" +
+                            "gated=${100.0 * share} %|attitudeRms=$rms deg"
+                )
+                share
+            }
+            // the gate is the 99% quantile, so about 1% of the samples exceed it
+            assertTrue("$rate Hz: ${100.0 * shares[1]} % of the samples gated", shares[1] < 0.03)
+        }
+    }
+
     private fun simulate(
         trajectory: Trajectory,
         rateHz: Int,
