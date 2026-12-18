@@ -117,8 +117,8 @@ not finish. Conversions reuse the existing factories:
 |`toPoseFilterSettings(base)` |`PoseFilterSettings` with the white-noise PSDs `S = σ² τ` of the profile.
 |`toStationarityDetectorSettings(base)` |Per-sample noise of the stationarity thresholds.
 |`toKalmanNoiseParameters()` |`gyroscopeNoisePsd`, `accelerometerNoiseStandardDeviation` and
-`magnetometerNoiseStandardDeviation` (of one sample at 50 Hz, from the magnetometer PSD), the processor defaults for the
-missing values.
+`magnetometerNoiseStandardDeviation` (both of one sample at 50 Hz, `σ = sqrt(S / 0.02)` from the accelerometer and magnetometer PSDs; the
+measured standard deviation is used as it is when the PSD is missing), the processor defaults for the missing values.
 |===
 
 When a `CalibrationResult` carrying a noise profile is set on a `LocalPoseEstimator`, the filter and detector settings

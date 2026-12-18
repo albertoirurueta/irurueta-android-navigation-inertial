@@ -26,6 +26,7 @@ import com.irurueta.geometry.Quaternion
 import com.irurueta.geometry.Rotation3D
 import com.irurueta.navigation.inertial.calibration.AccelerationTriad
 import com.irurueta.navigation.inertial.calibration.AngularSpeedTriad
+import kotlin.math.max
 import kotlin.math.pow
 import kotlin.math.sqrt
 
@@ -62,7 +63,8 @@ import kotlin.math.sqrt
  * measurement and the reference negates `z_a` and the attitude block of `H_a`, so the attitude
  * correction is identical and only the accelerometer-bias state changes sign. The noise defaults
  * are library choices validated by the simulation scenarios, not values of the paper; the gates,
- * the innovation inflation, the rate scaling and the heading restriction are library additions.
+ * the innovation inflation, the rate scaling (not below 1 when the gate inflates) and the
+ * heading restriction are library additions.
  *
  * Usage, on every sample: the owner sets the inputs ([predictedBodyQ],
  * [nedBodyAccelerationTriad], [kalmanStatePostPredicted], [kalmanErrorCovPostPredicted],
@@ -105,8 +107,10 @@ class KalmanAccelerometerCorrector(
     /**
      * Time interval between this accelerometer sample and the previous one, expressed in
      * seconds. The measurement covariance is multiplied by
-     * [REFERENCE_TIME_INTERVAL_SECONDS] / [timeIntervalSeconds], see [correct]. Zero (default)
-     * or a non finite value disables the scaling.
+     * [REFERENCE_TIME_INTERVAL_SECONDS] / [timeIntervalSeconds], see [correct]; a factor below 1
+     * (an interval longer than 20 ms) is not applied when the innovation gate inflates the
+     * covariance of an inconsistent sample, so a gap does not give it more weight. Zero
+     * (default) or a non finite value disables the scaling.
      *
      * @throws IllegalArgumentException if provided value is negative.
      */
@@ -442,7 +446,8 @@ class KalmanAccelerometerCorrector(
     /**
      * Computes the accelerometer measurement correction from the current inputs: builds `H_a`,
      * optionally removes the unobservable heading directions ([restrictHeadingCorrection]),
-     * estimates the external acceleration covariance, applies the rate scaling and the
+     * estimates the external acceleration covariance, applies the rate scaling (on top of the
+     * innovation gate, a factor below 1 is not applied when the gate inflates) and the
      * innovation gate to the measurement covariance, computes the gain, updates the error state
      * and its covariance (Joseph form) and injects the attitude error into [bodyQ].
      * Suh (2010) eqs. 19a–19e, then 20a–20d for the injection (as cited by Bisogni's
@@ -491,8 +496,11 @@ class KalmanAccelerometerCorrector(
         accelerometerResidual.add(accelerometerMeasurementError)
 
         Utils.inverse(sa, invSa)
-        // the innovation test uses the noise of one sample; the rate factor is applied on top
-        noiseScale = computeNoiseScale() * rateFactor()
+        // the innovation test uses the noise of one sample; the rate factor is applied on top, but
+        // it must not cancel the inflation of an inconsistent sample that follows a long interval
+        val gateScale = computeNoiseScale()
+        val rateScale = rateFactor()
+        noiseScale = if (gateScale > 1.0) gateScale * max(rateScale, 1.0) else rateScale
         if (noiseScale != 1.0) {
             // the residual is not explained by the covariances (e.g. slow external acceleration,
             // which is not visible in the norm of the specific force): the measurement noise is
@@ -664,7 +672,8 @@ class KalmanAccelerometerCorrector(
      * at 500 Hz would follow the accelerometer 10 times faster than at 50 Hz. Multiplying the
      * measurement covariance by the sample rate relative to
      * 1 / [REFERENCE_TIME_INTERVAL_SECONDS] keeps the information per second, and hence the
-     * time constant of the correction, the same at any rate.
+     * time constant of the correction, the same at any rate. A factor below 1 (a long interval)
+     * is not applied when the innovation gate inflates the noise, see [correct].
      *
      * @return factor to apply to the measurement covariance, 1.0 when the time interval is not
      * known.

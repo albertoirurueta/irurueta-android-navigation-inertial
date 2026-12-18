@@ -342,12 +342,12 @@ thresholds. Defaults replaced: `0.015` m/s² and `0.001` rad/s. The PSDs are not
 need the sample interval. See xref:stationarity-zero-updates.adoc[Stationarity detection and zero updates].
 
 |`toKalmanNoiseParameters()`
-|`gyroscopePsd`, `accelerometerStandardDeviation`, `magnetometerPsd` (or `magnetometerStandardDeviation`)
+|`gyroscopePsd`, `accelerometerPsd` (or `accelerometerStandardDeviation`), `magnetometerPsd` (or `magnetometerStandardDeviation`)
 |A `KalmanNoiseParameters` with `gyroscopeNoisePsd`, `accelerometerNoiseStandardDeviation` and
 `magnetometerNoiseStandardDeviation`. The magnetometer value is the deviation of one sample at 50 Hz, the reference of the
 filter, which scales it with the sample rate: it is stem:[\sqrt{S / 0.02}] from `magnetometerPsd`, whatever rate the noise was
 measured at. Without a valid PSD, `magnetometerStandardDeviation` is used as it is, which is only right if it was measured at
-50 Hz. The accelerometer value is the measured deviation per sample and is not converted. Defaults used for missing values: `1e-7` rad²/s, `0.015` m/s² and `0.5e-6` T
+50 Hz. The accelerometer value is derived in the same way, stem:[\sqrt{S / 0.02}] from `accelerometerPsd`; without a valid PSD, `accelerometerStandardDeviation` is used as it is, which is only right if it was measured at 50 Hz. With a profile of 1.8e-5 m²/s³ the tilt RMS is 0.02464, 0.02650 and 0.02060 deg at 50, 200 and 500 Hz. Defaults used for missing values: `1e-7` rad²/s, `0.015` m/s² and `0.5e-6` T
 (the constants of `KalmanAbsoluteAttitudeProcessor`). See xref:kalman-attitude.adoc[Kalman attitude filter].
 |===
 

@@ -18,6 +18,7 @@ package com.irurueta.android.navigation.inertial.simulation.scenarios
 
 import com.irurueta.algebra.Matrix
 import com.irurueta.android.navigation.inertial.ENUtoNEDConverter
+import com.irurueta.android.navigation.inertial.calibration.noise.SensorNoiseProfile
 import com.irurueta.android.navigation.inertial.processors.attitude.KalmanAbsoluteAttitudeProcessor
 import com.irurueta.android.navigation.inertial.processors.attitude.kalman.KalmanAccelerometerCorrector
 import com.irurueta.android.navigation.inertial.processors.attitude.kalman.KalmanMagnetometerCorrector
@@ -412,6 +413,90 @@ class KalmanScenariosTest {
         }
     }
 
+    @Test
+    fun inconsistentAccelerometerSample_afterGap_isNotWeightedMoreThanWithoutGap() {
+        val rate = 50
+        val dtNs = 1_000_000_000L / rate
+        val injectIndex = (INJECTION_SECONDS * rate).toInt()
+        for (useMagnetometer in booleanArrayOf(false, true)) {
+            for (extra in INJECTED_ACCELERATIONS) {
+                val errors = DoubleArray(2)
+                for ((i, gapSeconds) in doubleArrayOf(0.0, GAP_SECONDS).withIndex()) {
+                    val base = simulate(Trajectories.staticFlat(INJECTION_SECONDS + 3.0), rate)
+                    val shiftNs = if (gapSeconds > 0.0) (gapSeconds * 1e9).toLong() - dtNs else 0L
+                    val samples = base.mapIndexed { index, sample ->
+                        when {
+                            index == injectIndex -> sample.copy(
+                                timestampNs = sample.timestampNs + shiftNs,
+                                accelerometer = doubleArrayOf(
+                                    sample.accelerometer[0] + extra,
+                                    sample.accelerometer[1],
+                                    sample.accelerometer[2]
+                                )
+                            )
+                            index > injectIndex -> sample.copy(timestampNs = sample.timestampNs + shiftNs)
+                            else -> sample
+                        }
+                    }
+                    val processor = KalmanAbsoluteAttitudeProcessor(useMagnetometer = useMagnetometer)
+                    val adapter =
+                        if (useMagnetometer) AttitudeRunner.kalmanAbsolute(processor)
+                        else AttitudeRunner.kalmanRelative(processor)
+                    val result = AttitudeRunner.run(samples, adapter)
+                    val from = result.timestampsNs.indexOfFirst {
+                        it >= base[injectIndex].timestampNs + shiftNs
+                    }
+                    assertTrue(from >= 0)
+                    errors[i] = Math.toDegrees((from until result.size).maxOf { result.errorsRad[it] })
+                }
+                println(
+                    "KALMAN_GAP|$rate Hz|magnetometer=$useMagnetometer|extra=$extra m/s2|" +
+                            "noGap=${errors[0]} deg|gap${GAP_SECONDS}s=${errors[1]} deg"
+                )
+                assertTrue(
+                    "magnetometer=$useMagnetometer extra=$extra: error after the gap ${errors[1]} " +
+                            "deg vs ${errors[0]} deg without it",
+                    errors[1] <= 5.0 * errors[0] && errors[1] < 0.01
+                )
+            }
+        }
+    }
+
+    @Test
+    fun noiseProfileMeasuredAtDifferentRates_giveTheSameTiltError() {
+        // the same physical white noise (PSD S, per-sample deviation sqrt(S / dt)) measured at each rate
+        val psd = NOISE_PSD
+        val tilt = DoubleArray(ScenarioSupport.RATES_HZ.size)
+        for ((i, rate) in ScenarioSupport.RATES_HZ.withIndex()) {
+            val sigma = sqrt(psd * rate)
+            val profile = SensorNoiseProfile(
+                accelerometerStandardDeviation = sigma,
+                accelerometerPsd = sigma * sigma / rate
+            )
+            val parameters = profile.toKalmanNoiseParameters()
+            assertEquals(sqrt(psd / 0.02), parameters.accelerometerNoiseStandardDeviation, 1e-12)
+            val processor = KalmanAbsoluteAttitudeProcessor(
+                useMagnetometer = false,
+                accelerometerNoiseStandardDeviation = parameters.accelerometerNoiseStandardDeviation,
+                gyroscopeNoisePsd = parameters.gyroscopeNoisePsd
+            )
+            val samples = simulate(
+                Trajectories.staticAt(ScenarioSupport.distinctStart(), 60.0), rate,
+                ImuErrorModel(accelerometerNoiseStd = sigma, gyroscopeNoiseStd = 1e-3)
+            )
+            val errors = relativeTiltErrorsDeg(processor, samples)
+            val settled = errors.drop(errors.size / 2)
+            tilt[i] = sqrt(settled.sumOf { it * it } / settled.size)
+            println(
+                "KALMAN_PROFILE|$rate Hz|sigma=$sigma m/s2|param=" +
+                        "${parameters.accelerometerNoiseStandardDeviation}|tiltRms=${tilt[i]} deg"
+            )
+        }
+        val lo = tilt.min()
+        val hi = tilt.max()
+        assertTrue("tilt rms differs between rates: ${tilt.toList()} deg", hi <= 2.0 * lo + 0.05)
+    }
+
     private fun simulate(
         trajectory: Trajectory,
         rateHz: Int,
@@ -751,6 +836,26 @@ class KalmanScenariosTest {
          * Duration of each half of the converged heading step scenario, in seconds.
          */
         const val STEP_SECONDS = 10.0
+
+        /**
+         * Instant of the extra accelerometer sample of the gap scenario, in seconds.
+         */
+        const val INJECTION_SECONDS = 5.0
+
+        /**
+         * Gap before the inconsistent accelerometer sample, in seconds.
+         */
+        const val GAP_SECONDS = 0.9
+
+        /**
+         * Extra horizontal accelerations of the gap scenario, in m/s².
+         */
+        val INJECTED_ACCELERATIONS = doubleArrayOf(0.5, 1.0, 2.0)
+
+        /**
+         * Accelerometer white noise PSD of the profile scenario, in m²/s³ (0.03 m/s² at 50 Hz).
+         */
+        const val NOISE_PSD = 0.03 * 0.03 * 0.02
 
         /**
          * Heading step of the converged heading step scenario, in degrees.

@@ -86,8 +86,8 @@ import com.irurueta.navigation.frames.FrameType
  * equivalent to the gyroscope PSD (Power Spectral Density) that can be obtained during calibration
  * or with noise estimators. If not provided
  * [KalmanAbsoluteAttitudeProcessor.DEFAULT_GYROSCOPE_NOISE_PSD] will be used.
- * @property accelerometerNoiseStandardDeviation Accelerometer standard deviation expressed in
- * m/s^2. If not provided
+ * @property accelerometerNoiseStandardDeviation Accelerometer standard deviation of one sample at
+ * 50 Hz expressed in m/s^2 (derived from the PSD by a noise profile). If not provided
  * [KalmanAbsoluteAttitudeProcessor.DEFAULT_ACCELEROMETER_NOISE_STANDARD_DEVIATION] will be used.
  * @property magnetometerNoiseStandardDeviation Magnetometer standard deviation expressed in
  * Teslas (T), for one sample at 50 Hz (the filter scales it with the sample rate). If not provided

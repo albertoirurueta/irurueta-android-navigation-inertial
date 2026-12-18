@@ -272,7 +272,7 @@ of the accelerometer as a tilt reference is dominated by errors that are correla
 vibration, bias), not by white noise, so sampling faster adds no information. With a covariance fixed per sample, a
 filter fed at 500 Hz followed the accelerometer ten times faster than at 50 Hz. Multiplying the measurement covariance by
 the sample rate relative to 50 Hz keeps the information per second, and therefore the time constant of the correction,
-the same at any rate: `accelerometerNoiseStandardDeviation` is the standard deviation of one sample at 50 Hz.
+the same at any rate: `accelerometerNoiseStandardDeviation` is the standard deviation of one sample at 50 Hz (a noise profile derives it from the accelerometer PSD, stem:[\sqrt{S/0.02}]; see xref:noise-estimation.adoc[Noise estimation]).
 
 The magnetometer covariance is scaled in the same way, with the same reference interval. Its stem:[\Delta t] is the
 interval between the last two valid magnetometer measurements, not between filter steps, because the magnetometer can be
@@ -293,7 +293,21 @@ does not depend on the rate. After a gap the interval is long and the rate facto
 gives the only sample available the weight of the missing ones. That is right for a consistent sample, but it would cancel the
 inflation of a disturbed one, so a rate factor below 1 is not applied when the gate inflates the noise: one sample disturbed by
 15 uT after a gap of 0.9 s moves the heading by 0.003 deg, against 0.156 deg with the factor applied
-(`KalmanAbsoluteAttitudeProcessorTest`). The accelerometer correction does not have this protection.
+(`KalmanAbsoluteAttitudeProcessorTest`). The accelerometer correction has the same protection: when its innovation gate inflates
+the noise, a rate factor below 1 is not applied (`noiseScale = gate * max(rate, 1)`); otherwise `noiseScale` is the rate factor. The largest attitude
+error in degrees after one accelerometer sample with an injected external acceleration, at 50 Hz, without a gap and after a gap of 0.9 s
+(`KalmanScenariosTest`):
+
+[cols="2,1,1,1,1",options="header"]
+|===
+|External acceleration |No magnetometer, no gap |No magnetometer, gap 0.9 s |Magnetometer, no gap |Magnetometer, gap 0.9 s
+
+|0.5 m/s^2^ |0.001124 |0.003536 |0.001124 |0.003785
+|1.0 m/s^2^ |0.000572 |0.001797 |0.000572 |0.001932
+|2.0 m/s^2^ |0.000286 |0.000899 |0.000286 |0.000966
+|===
+
+Before the change the 0.9 s gap with 0.5 m/s^2^ and no magnetometer gave 0.1511 deg, because the factor of 0.022 cancelled the inflation.
 `magnetometerNoiseStandardDeviation` is the standard deviation of one sample at 50 Hz.
 
 The cost of the scaling is a slower correction of a real heading error at high rates, since the filter no longer takes
