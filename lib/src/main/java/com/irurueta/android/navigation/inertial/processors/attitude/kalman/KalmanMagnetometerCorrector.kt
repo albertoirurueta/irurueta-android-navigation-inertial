@@ -22,6 +22,7 @@ import com.irurueta.geometry.Quaternion
 import com.irurueta.geometry.Rotation3D
 import com.irurueta.navigation.inertial.calibration.MagneticFluxDensityTriad
 import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.pow
 
 /**
@@ -103,8 +104,10 @@ class KalmanMagnetometerCorrector {
     /**
      * Time interval between this magnetometer sample and the previous one, expressed in seconds.
      * The measurement covariance is multiplied by [KalmanAccelerometerCorrector.REFERENCE_TIME_INTERVAL_SECONDS]
-     * / [timeIntervalSeconds], see [correct]. Zero (default), a negative or a non finite value
-     * disables the scaling.
+     * / [timeIntervalSeconds], see [correct]. A long interval gives a factor below 1, which is
+     * only applied to a measurement that the innovation gate finds consistent: a single disturbed
+     * sample after a gap does not get more weight because of the gap. Zero (default), a negative
+     * or a non finite value disables the scaling.
      */
     var timeIntervalSeconds: Double = 0.0
 
@@ -131,7 +134,7 @@ class KalmanMagnetometerCorrector {
      * gain is shrunk by the tilt terms of `S_m`, more so at high magnetic dip, while the restricted
      * model is not, so its yaw gain does not fall with the dip as Suh's does (in a single update at
      * 70° dip it corrects about 98% of a heading error against 12% for Suh's form; in the running
-     * filter the heading recovers only 1% to 4% faster, because a smaller gain leaves a larger
+     * filter the heading recovers less than 1% faster, because a smaller gain leaves a larger
      * covariance for the following updates). Near a 90° dip
      * the horizontal field vanishes and neither form can observe the heading. In both forms the
      * gain uses only the attitude block of the covariance (`P_m = [P_aa, 0; 0, 0]`).
@@ -163,10 +166,12 @@ class KalmanMagnetometerCorrector {
         private set
 
     /**
-     * Factor applied to the measurement noise covariance in the last update by the innovation
-     * gate and the sample rate scaling: 1.0 when the residual was consistent with its covariance, larger when the residual
-     * was larger than expected (chi-squared test with 3 degrees of freedom at 99%) and the gain
-     * was reduced in proportion.
+     * Factor applied to the measurement noise covariance in the last update: the product of the
+     * sample rate factor `Δt_ref / Δt` (1.0 at 50 Hz, 10.0 at 500 Hz, see [timeIntervalSeconds])
+     * and the inflation of the innovation gate (1.0 when the residual was consistent with its
+     * covariance, larger in proportion when it was not, chi-squared test with 3 degrees of
+     * freedom at 99%). When the gate inflates the noise, a rate factor below 1.0 is not applied.
+     * It is 1.0 when the measurement was rejected by the norm gate.
      */
     var noiseScale: Double = 1.0
         private set
@@ -517,8 +522,11 @@ class KalmanMagnetometerCorrector {
         // that keeps the norm and the dip of the field but rotates it), the measurement noise
         // is inflated in proportion, so that the gain decreases
         Utils.inverse(sm, invSm)
-        // the innovation test uses the noise of one sample; the rate factor is applied on top
-        noiseScale = computeNoiseScale() * rateFactor()
+        // the innovation test uses the noise of one sample; the rate factor is applied on top, but
+        // it must not cancel the inflation of an inconsistent sample that follows a long interval
+        val gateScale = computeNoiseScale()
+        val rateScale = rateFactor()
+        noiseScale = if (gateScale > 1.0) gateScale * max(rateScale, 1.0) else rateScale
         rm.copyTo(scaledRm)
         if (noiseScale != 1.0) {
             scaledRm.multiplyByScalar(noiseScale)

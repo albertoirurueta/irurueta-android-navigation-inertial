@@ -375,6 +375,28 @@ class KalmanMagnetometerCorrectorTest {
         assertEquals(50.0, consistent.noiseScale, 1e-9)
     }
 
+    @Test
+    fun correct_whenInconsistentAfterLongInterval_intervalDoesNotCancelTheGateInflation() {
+        val rotation = Math.toRadians(30.0)
+        val covariance = Matrix.identity(STATE_SIZE, STATE_SIZE).multiplyByScalarAndReturnNew(1e-6)
+        val unscaled = buildCorrector(TRUE_YAW, TRUE_YAW + rotation)
+        unscaled.kalmanErrorCovAccelerometerCorrected = covariance
+        unscaled.correct()
+        assertTrue(unscaled.noiseScale > 1.0)
+
+        val afterGap = buildCorrector(TRUE_YAW, TRUE_YAW + rotation)
+        afterGap.kalmanErrorCovAccelerometerCorrected = covariance
+        afterGap.timeIntervalSeconds = 1.0
+        afterGap.correct()
+
+        assertEquals(unscaled.noiseScale, afterGap.noiseScale, 0.0)
+        assertMatrixEquals(
+            "state",
+            unscaled.kalmanStateMagnetometerCorrected,
+            afterGap.kalmanStateMagnetometerCorrected
+        )
+    }
+
     private fun buildCorrector(
         estimatedYaw: Double,
         trueYaw: Double,

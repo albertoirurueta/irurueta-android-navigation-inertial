@@ -286,9 +286,9 @@ ignoring it.
 The following is recorded as an `@Ignore`d test in `PedestrianScenariosTest` that asserts the correct behaviour:
 
 * *Kalman attitude without fixes* (all the figures of this item with `c0` 0.64 m). The mean drift is 81.89 % at 50 Hz (the attitude filter diverges in some runs, worst
-181 %), 4.59 % at 200 Hz and 5.52 % at 500 Hz (RMS 16.893, 2.003 and 2.445 m against 52.267, 28.055 and 20.041 m without
+181 %), 4.22 % at 200 Hz and 5.14 % at 500 Hz (RMS 16.893, 1.899 and 2.316 m against 52.267, 28.483 and 20.720 m without
 PDR). The heading error of the attitude source is not corrected by velocity updates: the update does not observe heading. With
-fixes every 3 s the error is 16.633, 2.031 and 2.820 m (20.939, 7.163 and 6.477 m without PDR) against fixes alone at 5.745 m.
+fixes every 3 s the error is 16.633, 2.005 and 2.789 m (20.939, 7.202 and 6.678 m without PDR) against fixes alone at 5.745 m.
 
 Other limits:
 

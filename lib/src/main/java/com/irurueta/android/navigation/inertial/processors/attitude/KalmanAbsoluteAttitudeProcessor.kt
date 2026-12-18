@@ -54,6 +54,7 @@ import kotlin.math.asin
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -107,7 +108,8 @@ import kotlin.math.sqrt
  * - The accelerometer measurement covariance is scaled with the sample rate (reference 50 Hz),
  * so the correction has the same time constant at any rate (see [KalmanAccelerometerCorrector]).
  * The magnetometer measurement covariance is scaled the same way (`Δt_ref / Δt`, reference
- * 50 Hz), so the heading correction does not get stronger as the rate rises (see
+ * 50 Hz, with `Δt` the interval between magnetometer measurements, which can be slower than the
+ * filter), so the heading correction does not get stronger as the rate rises (see
  * [KalmanMagnetometerCorrector]).
  * - Without magnetometer the uncertainty of the heading and of the gyroscope bias about gravity
  * is not tracked, so the reported yaw variance is not meaningful in that mode.
@@ -750,6 +752,20 @@ class KalmanAbsoluteAttitudeProcessor(
     private var previousTimestamp: Long = -1L
 
     /**
+     * Timestamp of the last sample that carried a valid magnetometer measurement, in nanoseconds,
+     * or -1 if there is none since the last reset. The magnetometer can be slower than the
+     * filter, so its interval is not [timeIntervalSeconds].
+     */
+    private var previousMagnetometerTimestamp: Long = -1L
+
+    /**
+     * Interval between the last two valid magnetometer measurements, in seconds, limited to
+     * [maxTimeIntervalSeconds]. Zero if there is no previous one. It scales the magnetometer
+     * measurement covariance. Measurements rejected by a gate count as measurements.
+     */
+    private var magnetometerTimeIntervalSeconds: Double = 0.0
+
+    /**
      * Contains attitude respect to body.
      * Because rotation is defined respect to body, rotation converts from body coordinates
      * to leveled local NED coordinates respect to Earth:
@@ -1193,6 +1209,9 @@ class KalmanAbsoluteAttitudeProcessor(
                 return false
             }
             previousTimestamp = timestamp
+            if (magnetometerValid) {
+                previousMagnetometerTimestamp = timestamp
+            }
             timeIntervalSeconds = 0.0
             isInitialized = true
             publish()
@@ -1205,6 +1224,9 @@ class KalmanAbsoluteAttitudeProcessor(
         }
         timeIntervalSeconds = dt
         previousTimestamp = timestamp
+        if (magnetometerValid) {
+            updateMagnetometerTimeInterval(timestamp)
+        }
 
         refreshMagneticReferenceIfStale()
 
@@ -1246,7 +1268,9 @@ class KalmanAbsoluteAttitudeProcessor(
         isLastAccelerometerUpdateAccepted = false
         isLastMagnetometerUpdateAccepted = false
         previousTimestamp = -1L
+        previousMagnetometerTimestamp = -1L
         timeIntervalSeconds = 0.0
+        magnetometerTimeIntervalSeconds = 0.0
 
         // attitude
         bodyQ.setFromEulerAngles(0.0, 0.0, 0.0)
@@ -1533,12 +1557,32 @@ class KalmanAbsoluteAttitudeProcessor(
     }
 
     /**
+     * Updates [magnetometerTimeIntervalSeconds] with a sample that carries a valid magnetometer
+     * measurement.
+     *
+     * @param timestamp timestamp of the sample, in nanoseconds.
+     */
+    private fun updateMagnetometerTimeInterval(timestamp: Long) {
+        magnetometerTimeIntervalSeconds = if (previousMagnetometerTimestamp >= 0L) {
+            min(
+                TimeConverter.nanosecondToSecond(
+                    (timestamp - previousMagnetometerTimestamp).toDouble()
+                ),
+                maxTimeIntervalSeconds
+            )
+        } else {
+            0.0
+        }
+        previousMagnetometerTimestamp = timestamp
+    }
+
+    /**
      * Corrects Kalman filter state using magnetometer measurements.
      */
     private fun correctMagnetometer() {
         magnetometerCorrector.magnetometerNoiseStandardDeviation =
             magnetometerNoiseStandardDeviation
-        magnetometerCorrector.timeIntervalSeconds = timeIntervalSeconds
+        magnetometerCorrector.timeIntervalSeconds = magnetometerTimeIntervalSeconds
         magnetometerCorrector.correctedBodyQ = bodyQ
         magnetometerCorrector.nedBodyMagneticFluxDensityTriad = nedBodyMagneticFluxDensityTriad
         magnetometerCorrector.magneticFluxDensity = magneticFluxDensity

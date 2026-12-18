@@ -17,8 +17,10 @@
 package com.irurueta.android.navigation.inertial.calibration.noise
 
 import com.irurueta.android.navigation.inertial.processors.attitude.KalmanAbsoluteAttitudeProcessor
+import com.irurueta.android.navigation.inertial.processors.attitude.kalman.KalmanAccelerometerCorrector
 import com.irurueta.android.navigation.inertial.processors.pose.PoseFilterSettings
 import com.irurueta.android.navigation.inertial.processors.pose.zupt.StationarityDetectorSettings
+import kotlin.math.sqrt
 
 /**
  * Noise levels of the accelerometer, gyroscope and magnetometer measured with the device at rest,
@@ -96,10 +98,17 @@ data class SensorNoiseProfile(
     /**
      * Builds the noise parameters of the Kalman attitude filters.
      *
-     * The gyroscope noise is a PSD (rad²/s) and the accelerometer and magnetometer noises are
-     * standard deviations per sample (m/s² and tesla), as expected by
-     * [KalmanAbsoluteAttitudeProcessor]. A missing or invalid value is replaced by the processor
-     * default.
+     * The gyroscope noise is a PSD (rad²/s) and the accelerometer noise is the measured standard
+     * deviation per sample (m/s²).
+     *
+     * The magnetometer noise (tesla) is the standard deviation of one sample at the reference rate
+     * of [KalmanAbsoluteAttitudeProcessor] (50 Hz), because the processor scales it with the sample
+     * rate. It is derived from the PSD, `σ = sqrt(S / Δt_ref)` with `Δt_ref = 0.02 s`, so that it
+     * does not depend on the rate at which the noise was measured. Without a valid
+     * [magnetometerPsd], [magnetometerStandardDeviation] is used as it is, which is only right if
+     * it was measured at 50 Hz.
+     *
+     * A missing or invalid value is replaced by the processor default.
      *
      * @return the Kalman noise parameters.
      */
@@ -108,7 +117,9 @@ data class SensorNoiseProfile(
             ?: KalmanAbsoluteAttitudeProcessor.DEFAULT_GYROSCOPE_NOISE_PSD,
         accelerometerNoiseStandardDeviation = validOrNull(accelerometerStandardDeviation)
             ?: KalmanAbsoluteAttitudeProcessor.DEFAULT_ACCELEROMETER_NOISE_STANDARD_DEVIATION,
-        magnetometerNoiseStandardDeviation = validOrNull(magnetometerStandardDeviation)
+        magnetometerNoiseStandardDeviation = validOrNull(magnetometerPsd)
+            ?.let { sqrt(it / KalmanAccelerometerCorrector.REFERENCE_TIME_INTERVAL_SECONDS) }
+            ?: validOrNull(magnetometerStandardDeviation)
             ?: KalmanAbsoluteAttitudeProcessor.DEFAULT_MAGNETOMETER_NOISE_STANDARD_DEVIATION
     )
 
@@ -170,8 +181,8 @@ data class SensorNoiseProfile(
      * @property gyroscopeNoisePsd gyroscope noise PSD, in rad²/s.
      * @property accelerometerNoiseStandardDeviation accelerometer noise standard deviation per
      * sample, in m/s².
-     * @property magnetometerNoiseStandardDeviation magnetometer noise standard deviation per
-     * sample, in tesla.
+     * @property magnetometerNoiseStandardDeviation magnetometer noise standard deviation of one
+     * sample at 50 Hz, in tesla.
      */
     data class KalmanNoiseParameters(
         val gyroscopeNoisePsd: Double,

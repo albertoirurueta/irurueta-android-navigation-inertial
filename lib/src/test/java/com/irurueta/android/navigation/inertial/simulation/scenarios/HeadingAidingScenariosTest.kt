@@ -118,7 +118,7 @@ import kotlin.math.sqrt
  *   true attitude, 12.5 to 15.5 s with the Kalman one). With the true attitude the yaw error is
  *   19.4 to 19.8° rms at 30 s and 15.5 to 15.9° at 60 s, about twice the information bound, and
  *   the reported sigma (26.5° and 14.8°) covers it; single seeds reach 48.6° and 36.9°. With the
- *   Kalman attitude it is 27.5 to 36.0° at 30 s and 19.5 to 28.1° at 60 s and not covered. The
+ *   Kalman attitude it is 27.4 to 35.8° at 30 s and 19.0 to 29.0° at 60 s and not covered. The
  *   error does not depend on the start yaw at all. The issue's "within 5° after 30 s" is not met
  *   (0.27 of the runs with the true attitude, 0.07 with the Kalman one).
  * - **Drift (Task 9.3).** The error with aiding does not grow with a drift of 3 or 10 °/min.
@@ -133,8 +133,8 @@ import kotlin.math.sqrt
  *   defaults were chosen for another scenario. The convergence is also run with the default
  *   [PoseFilterSettings]: with the true attitude nothing changes (19.1 to 19.4° rms at 30 s,
  *   15.1 to 15.6° at 60 s, covered, mean position error 3.3 to 3.5 m); with the Kalman attitude it
- *   is worse at 50 and 200 Hz (18.4 to 33.3° at 60 s against 19.5 to 29.0°, mean position error
- *   6.7 to 53.9 m against 4.6 to 34.6 m), an `@Ignore`d test.
+ *   is worse at 50 and 200 Hz (18.2 to 33.9° at 60 s against 19.0 to 29.0°, mean position error
+ *   6.6 to 53.9 m against 4.6 to 34.6 m), an `@Ignore`d test.
  * - **Complementary attitude and geo-reference (Task 9.6).** With the complementary attitude the
  *   yaw does not converge (known limit). With a geo-referenced map the NED frame is valid once
  *   aligned and its heading error is minus the map yaw error.
@@ -182,7 +182,7 @@ class HeadingAidingScenariosTest {
 
     @Ignore(
         "Known limit (#58, Task 9.2): with the Kalman attitude the yaw error is neither below 3 " +
-                "times the information bound (rms 27.5 to 36.0 degrees at 30 s against 29.3 at 50 " +
+                "times the information bound (rms 27.4 to 35.8 degrees at 30 s against 29.3 at 50 " +
                 "and 200 Hz, up to 56.9 degrees in one seed at 60 s against 22.5) nor covered by " +
                 "the reported sigma (0.6 to 1.0 of the seeds within 2 sigma). The attitude filter " +
                 "takes the accelerations of the walk as tilt, so the inertial track of the 12.5 to " +
@@ -268,10 +268,10 @@ class HeadingAidingScenariosTest {
 
     @Ignore(
         "Known limit (#59 on top of #58): with the Kalman attitude and the default gate of the " +
-                "fixes the yaw error is 27.0 to 36.9 degrees rms at 30 s and 18.4 to 33.3 at 60 s " +
-                "(27.5 to 36.0 and 19.5 to 29.0 with the gate open), above 3 times the information " +
-                "bound at 50 and 200 Hz and not covered by the reported sigma (0.5 to 0.8 of the " +
-                "seeds within 2 sigma at 60 s), and the mean position error at 60 s is 6.7 to " +
+                "fixes the yaw error is 26.8 to 36.7 degrees rms at 30 s and 18.2 to 33.9 at 60 s " +
+                "(27.4 to 35.8 and 19.0 to 29.0 with the gate open), above 3 times the information " +
+                "bound at 50 and 200 Hz and not covered by the reported sigma (0.4 to 0.8 of the " +
+                "seeds within 2 sigma at 60 s), and the mean position error at 60 s is 6.6 to " +
                 "53.9 m (4.6 to 34.6 m with the gate open). The inertial track of this source is " +
                 "wrong by metres per second (the attitude filter takes the accelerations of the " +
                 "walk as tilt), so correct fixes fall outside the gate and are dropped."

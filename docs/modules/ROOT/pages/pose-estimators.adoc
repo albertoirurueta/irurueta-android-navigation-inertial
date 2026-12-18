@@ -183,7 +183,7 @@ What it achieves, in simulation with consumer-grade sensor errors (accelerometer
 
 |Move 0.5 m and stop, 30 s (steady or with a hand tremor of 0.2° at 5 Hz)
 |5 to 373 m
-|The position settles (it changes at most 1.9 mm over the last 10 s). Error at 30 s: 0.3 to 3.2 cm, except with the
+|The position settles (it changes at most 1.9 mm over the last 10 s). Error at 30 s: 0.3 to 3.0 cm, except with the
 complementary attitude source, 0.27 to 0.29 m.
 |===
 
@@ -450,8 +450,8 @@ each row holds for the four of them. Cells are 50 / 200 / 500 Hz.
 
 |Kalman
 |15.5 / 15.5 / 12.5 s
-|31.1° / 36.0° / 27.5° (27.1° / 22.6° / 29.1°; 1.00 / 0.60 / 1.00)
-|28.1° / 21.5° / 19.5° (10.7° / 11.8° / 14.1°; 0.60 / 0.70 / 0.80)
+|31.1° / 35.8° / 27.4° (27.1° / 22.5° / 29.0°; 1.00 / 0.60 / 1.00)
+|29.0° / 22.0° / 19.0° (11.2° / 11.8° / 14.3°; 0.60 / 0.60 / 0.80)
 
 |Complementary
 |6.5 to 9.5 s
@@ -471,7 +471,7 @@ each row holds for the four of them. Cells are 50 / 200 / 500 Hz.
 * *Kalman attitude.* The error is larger, biased (mean −20° to −33° at 30 s) and *not consistent* with the reported
   standard deviation (shares within 2σ of 0.60 to 1.00, 0.60 to 0.80 at 60 s). The inertial track is already 9.4 to 17.9 m off when the alignment is taken, because the
   Kalman attitude takes the acceleration of walking as tilt, and the fit absorbs that error as a rotation. At 50 Hz
-  the position error in the map at 60 s is 31.8 m on average (4.6 m and 5.9 m at 200 and 500 Hz).
+  the position error in the map at 60 s is 34.6 m on average (4.6 m and 5.7 m at 200 and 500 Hz).
 * *Complementary attitude.* The yaw *does not converge* (rms 131° to 157°) while the filter reports 8° to 17°: the same
   limit of that source as in the rest of the 6DoF pipeline, here not usable at all.
 * *The 5° of the issue is not met.* The yaw error is within 5° at 30 s in 32 of 120 runs with the true attitude
@@ -486,7 +486,7 @@ each row holds for the four of them. Cells are 50 / 200 / 500 Hz.
 *Drifting attitude source.* A constant yaw drift of 0, 3 and 10 °/min is added to the true attitude. Without aiding
 (true start alignment given, no fixes) the yaw error at 60 s is the accumulated drift: 0.00°, −2.98° and −9.95°. With
 aiding it does not grow with the drift: 15.7°, 15.4° and 15.2° rms at 60 s over 30 runs. `estimateHeadingDrift = true`
-is never better (17.9°, 17.5° and 16.9°; Kalman attitude without drift 38.9° against 23.3°) and the difference is
+is never better (17.9°, 17.5° and 16.9°; Kalman attitude without drift 36.8° against 23.7°) and the difference is
 within the spread of the runs, so its default stays `false`.
 
 *Decision rule of the initialisation: failed.* The plan of #58 fixed the rule beforehand: the simple initialisation
@@ -529,7 +529,7 @@ The selected hypothesis is within 30° of the truth in only 0.475 / 0.375 of the
 30 s: a wrong hypothesis adds little to its innovations, because the fix noise dominates the innovation covariance and
 the filter moves position and velocity to the fixes. Selected at 15 s or 30 s the bank is worse than the simple
 initialisation by 3.5 to 5.4 standard errors; re-selected with every fix it is not different at 60 s (0.9 to 1.4
-standard errors). With the Kalman attitude it is worse as well (56.9° / 57.0° at 30 s against 37.3°), and re-selecting
+standard errors). With the Kalman attitude it is worse as well (57.0° at 30 s against 37.2°), and re-selecting
 is better only at 200 Hz. Selecting by the likelihood (adding stem:[\ln\det S]) changes no share by more than 0.03.
 *Recommendation: no production filter bank.* The limit is not the start but the use the filter makes of the fixes for
 the heading afterwards: a hypothesis that starts 15° off is still 14.3° off on average at 30 s.

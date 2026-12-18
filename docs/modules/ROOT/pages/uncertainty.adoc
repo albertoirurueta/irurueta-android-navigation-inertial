@@ -330,8 +330,8 @@ correct behaviour. Figures are the share inside the 95% region at 50 / 200 / 500
 |0.000 in all three (`@Ignore`d)
 
 |Kalman attitude, rotation 2 deg/s about the body z axis, 30 s
-|0.827 / 0.924 / 0.907 (thin at 50 Hz)
-|0.374 / 0.370 / 0.385 (`@Ignore`d)
+|0.827 / 0.924 / 0.911 (thin at 50 Hz)
+|0.374 / 0.372 / 0.396 (`@Ignore`d)
 |0.000 in all three (`@Ignore`d)
 |===
 
@@ -385,8 +385,8 @@ because the attitude error comes from linear acceleration read as tilt, which th
 |14.7° to 14.8°, 15.5° to 15.9°, 0.90
 
 |Kalman
-|22.6° to 29.1°, 27.5° to 36.0°, 1.00 / 0.60 / 1.00
-|10.7° to 14.1°, 19.5° to 28.1°, 0.60 / 0.70 / 0.80 (`@Ignore`d)
+|22.5° to 29.0°, 27.4° to 35.8°, 1.00 / 0.60 / 1.00
+|11.2° to 14.3°, 19.0° to 29.0°, 0.60 / 0.60 / 0.80 (`@Ignore`d)
 
 |Complementary
 |16.0° to 16.6°, 139.8° to 156.7°, 0.00 / 0.00 / 0.10

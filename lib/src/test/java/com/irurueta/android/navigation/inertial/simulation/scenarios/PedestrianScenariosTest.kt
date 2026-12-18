@@ -173,7 +173,7 @@ class PedestrianScenariosTest {
     }
 
     @Ignore(
-        "with the Kalman attitude and the true c0 the mean drift is 81.89 % at 50 Hz (the attitude filter diverges in some runs, worst 181.16 %), 4.59 % at 200 Hz and 5.52 % at 500 Hz (rms 16.893 / 2.003 / 2.445 m against 52.267 / 28.055 / 20.041 m without pedestrian dead reckoning): the heading error of the attitude source is not corrected by velocity updates"
+        "with the Kalman attitude and the true c0 the mean drift is 81.89 % at 50 Hz (the attitude filter diverges in some runs, worst 181.16 %), 4.22 % at 200 Hz and 5.14 % at 500 Hz (rms 16.893 / 1.899 / 2.316 m against 52.267 / 28.483 / 20.720 m without pedestrian dead reckoning): the heading error of the attitude source is not corrected by velocity updates"
     )
     @Test
     fun noWifi_kalmanAttitudeOracleStepLength_driftIsBelowFivePercentOfTheDistance() {

@@ -274,8 +274,10 @@ filter fed at 500 Hz followed the accelerometer ten times faster than at 50 Hz. 
 the sample rate relative to 50 Hz keeps the information per second, and therefore the time constant of the correction,
 the same at any rate: `accelerometerNoiseStandardDeviation` is the standard deviation of one sample at 50 Hz.
 
-The magnetometer covariance is scaled in the same way, with the same reference interval and the same `timeIntervalSeconds`
-(set by the processor on every sample, 0 or non finite means unscaled):
+The magnetometer covariance is scaled in the same way, with the same reference interval. Its stem:[\Delta t] is the
+interval between the last two valid magnetometer measurements, not between filter steps, because the magnetometer can be
+slower than the filter (`null` in the `process` overload that accepts it). It is limited to `maxTimeIntervalSeconds` and is 0
+when there is no previous measurement; 0 or non finite means unscaled:
 
 [stem]
 ++++
@@ -287,7 +289,15 @@ information about it. Before the scaling the correction got stronger with the ra
 still phone, the largest heading error was 2.24, 4.97 and 9.28 deg at 50, 200 and 500 Hz. With it, it is 2.24, 2.31 and
 2.28 deg. The innovation gate of the magnetometer tests the residual against the covariance of one sample (unscaled), as
 the accelerometer one does, and the rate factor is applied on top of the inflation it computes, so the decision to inflate
-does not depend on the rate. `magnetometerNoiseStandardDeviation` is the standard deviation of one sample at 50 Hz.
+does not depend on the rate. After a gap the interval is long and the rate factor falls below 1 (0.02 after 1 s), which
+gives the only sample available the weight of the missing ones. That is right for a consistent sample, but it would cancel the
+inflation of a disturbed one, so a rate factor below 1 is not applied when the gate inflates the noise: one sample disturbed by
+15 uT after a gap of 0.9 s moves the heading by 0.003 deg, against 0.156 deg with the factor applied
+(`KalmanAbsoluteAttitudeProcessorTest`). The accelerometer correction does not have this protection.
+`magnetometerNoiseStandardDeviation` is the standard deviation of one sample at 50 Hz.
+
+The cost of the scaling is a slower correction of a real heading error at high rates, since the filter no longer takes
+more information per second from a faster magnetometer (see the heading step in <<deliberate-differences>>).
 
 Suh's residual windows are still counted in samples (the covariance of the last 3 residuals, tested over the last
 2 + 1 samples, that is 60 ms at 50 Hz and 6 ms at 500 Hz). They only decide how quickly an external acceleration is
@@ -363,8 +373,10 @@ sample rate as the accelerometer one (see <<rate-scaling>>). The update has four
 * *Innovation gate with noise inflation.* A disturbance can keep the norm and the dip of the field and still rotate it
   horizontally, which the two gates above cannot see. As for the accelerometer, when the squared Mahalanobis distance of
   the residual, stem:[d^2 = r_m^T S_m^{-1} r_m] with stem:[S_m = H_m P H_m^T + R_m], exceeds 11.34 (chi-squared, 3 degrees
-  of freedom, 99 %), stem:[R_m] is multiplied by stem:[d^2 / 11.34] (the corrector's `noiseScale`, 1 otherwise), so such a
-  measurement is no longer fused at full gain. The measurement is still used, with a smaller gain.
+  of freedom, 99 %), stem:[R_m] is multiplied by stem:[d^2 / 11.34], so such a
+  measurement is no longer fused at full gain. The measurement is still used, with a smaller gain. The corrector's
+  `noiseScale` is the product of this inflation (1 for a consistent residual) and the rate factor, so it is 10 at 500 Hz
+  without any disturbance.
 
 `isLastMagnetometerUpdateAccepted` reports whether the last sample passed the norm and dip gates.
 
@@ -525,13 +537,14 @@ xref:simulation-tests.adoc[Simulation tests] for the benchmark against the other
   afterwards (limit 1e-3 rad/s); the final tilt error is below 0.05°. Noise-free it is below 1e-9 rad/s.
 * *Gyroscope bias with magnetometer*: every axis converges, within 7e-5 rad/s with the same gyroscope and accelerometer noise plus
   magnetometer noise, and within 2e-5 rad/s noise-free, after 120 s (limit 2e-3 rad/s).
-* With the magnetometer a 90° heading error is below 1° after 0.06 s, 0.015 s and 0.006 s at 50, 200 and 500 Hz, that is
-  three sample intervals at every rate. Before the magnetometer innovation gate it took 41 samples (0.82 s at 50 Hz): the
+* With the magnetometer a 90° heading error is below 1° after 0.06 s, 0.015 s and 0.010 s at 50, 200 and 500 Hz, that is
+  three sample intervals at 50 and 200 Hz and five at 500 Hz. Before the magnetometer innovation gate it took 41 samples (0.82 s at 50 Hz): the
   first update is a linearised correction of a 90° error, so it removes only part of it (to 37°), yet it collapsed the
   attitude variance from 0.6 to 1e-4 and left the remaining error to be corrected at a low gain. The gate inflates the
   magnetometer noise for such an inconsistent residual, so the variance stays in proportion to the real error (0.02 after
-  the first update) and the next two updates still have a high gain. The magnetometer covariance is per sample, so the
-  count of samples, not the time, is what stays constant across rates.
+  the first update) and the next two updates still have a high gain. The start-up variance is so large that the rate scaling hardly
+  matters in these first updates, so the recovery is counted in samples more than in time; once the filter has converged it is the
+  time that is the same at every rate (see the heading step in <<deliberate-differences>>).
 * The covariance of 10 minute runs at 50 and 500 Hz, with and without magnetometer, stays symmetric and positive
   semi-definite. The smallest relative eigenvalue is 1.5e-5 with the magnetometer; without it the covariance is singular
   by construction (see <<relative-restriction>>) and the smallest relative eigenvalue is zero to rounding (-3e-19, limit
@@ -658,8 +671,8 @@ The heading error at 1 s is:
 |===
 |Rate |Library |Suh projection
 |50 Hz |0.01223° |0.01248°
-|200 Hz |0.00305° |0.00314°
-|500 Hz |0.00121° |0.00126°
+|200 Hz |0.00337° |0.00341°
+|500 Hz |0.00160° |0.00162°
 |===
 +
 Both are about 6.8e-7° at 60 s. Because the start-up case cannot separate the two forms, a second scenario
@@ -671,11 +684,13 @@ heading error stays below 0.2° is:
 |===
 |Rate |Library |Suh projection
 |50 Hz |7.92 s |7.98 s
-|200 Hz |4.88 s |4.98 s
-|500 Hz |3.55 s |3.70 s
+|200 Hz |7.93 s |7.98 s
+|500 Hz |7.93 s |7.98 s
 |===
 +
-So in the running filter the advantage is small, 1 % to 4 %: a smaller gain per update leaves a larger covariance, which
+The time is the same at every rate since the covariance is scaled with the sample rate (#65). Before, the library form took
+4.88 s at 200 Hz and 3.55 s at 500 Hz: the slower recovery at high rates is the cost of not following a disturbance faster
+there. In the running filter the advantage of the library form is small, below 1 %: a smaller gain per update leaves a larger covariance, which
 raises the gain of the following updates. The large single-update difference above does not carry over. Both scenarios
 assert only that the library form is no slower; the main reasons for the form are the two given above, not speed.
 

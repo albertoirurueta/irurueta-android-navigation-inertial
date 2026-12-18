@@ -380,13 +380,13 @@ maximum is 1.1 cm. The same streams drift 51 to 2499 m without the filter.
 |200 Hz |`trueAttitude` |90.0 |0.0008 |0.0102
 |200 Hz |`relativeGyroscope` |2499.0 |0.0007 |0.0106
 |200 Hz |`complementary` |130.7 |0.0095 |0.0095
-|200 Hz |`kalmanAbsolute` |67.7 |0.0041 |0.0057
+|200 Hz |`kalmanAbsolute` |68.0 |0.0042 |0.0057
 |200 Hz |`kalmanRelative` |67.4 |0.0040 |0.0109
 |200 Hz |`geomagnetic` |51.9 |0.0014 |0.0056
 |500 Hz |`trueAttitude` |90.1 |0.0007 |0.0104
 |500 Hz |`relativeGyroscope` |2499.2 |0.0007 |0.0108
 |500 Hz |`complementary` |130.9 |0.0093 |0.0093
-|500 Hz |`kalmanAbsolute` |67.8 |0.0044 |0.0060
+|500 Hz |`kalmanAbsolute` |68.3 |0.0046 |0.0060
 |500 Hz |`kalmanRelative` |67.0 |0.0045 |0.0110
 |500 Hz |`geomagnetic` |52.0 |0.0011 |0.0058
 |===
@@ -417,13 +417,13 @@ for tilt, and the zero-velocity updates after the stop cannot recover position l
 |200 Hz |`trueAttitude` |22.4 |12.5 |0.0044 |0.0190 |0.0001 |90.7 %
 |200 Hz |`relativeGyroscope` |373.0 |262.3 |0.0032 |0.0190 |0.0001 |90.7 %
 |200 Hz |`complementary` |35.0 |19.9 |0.2776 |0.3787 |0.0000 |90.7 %
-|200 Hz |`kalmanAbsolute` |9.4 |4.7 |0.0174 |0.0572 |0.0001 |90.7 %
+|200 Hz |`kalmanAbsolute` |9.5 |4.7 |0.0150 |0.0573 |0.0001 |90.7 %
 |200 Hz |`kalmanRelative` |21.3 |11.8 |0.0112 |0.0603 |0.0001 |90.7 %
 |200 Hz |`geomagnetic` |5.4 |3.0 |0.0049 |0.0340 |0.0004 |90.7 %
 |500 Hz |`trueAttitude` |22.5 |12.5 |0.0029 |0.0177 |0.0001 |90.7 %
 |500 Hz |`relativeGyroscope` |373.1 |262.3 |0.0041 |0.0259 |0.0002 |90.7 %
 |500 Hz |`complementary` |35.0 |20.0 |0.2749 |0.3706 |0.0000 |90.7 %
-|500 Hz |`kalmanAbsolute` |9.2 |4.5 |0.0318 |0.0700 |0.0000 |90.7 %
+|500 Hz |`kalmanAbsolute` |9.4 |4.7 |0.0266 |0.0699 |0.0000 |90.7 %
 |500 Hz |`kalmanRelative` |21.5 |11.9 |0.0220 |0.0731 |0.0000 |90.7 %
 |500 Hz |`geomagnetic` |5.5 |3.0 |0.0069 |0.0284 |0.0002 |90.7 %
 |===
@@ -447,13 +447,13 @@ the steady case.
 |200 Hz |`trueAttitude` |22.4 |12.5 |0.0046 |0.0180 |0.0002 |90.6 %
 |200 Hz |`relativeGyroscope` |373.0 |262.3 |0.0031 |0.0309 |0.0001 |90.6 %
 |200 Hz |`complementary` |35.0 |19.9 |0.2875 |0.3790 |0.0001 |90.6 %
-|200 Hz |`kalmanAbsolute` |8.8 |4.3 |0.0172 |0.0537 |0.0002 |90.6 %
+|200 Hz |`kalmanAbsolute` |8.9 |4.4 |0.0148 |0.0538 |0.0003 |90.6 %
 |200 Hz |`kalmanRelative` |22.2 |12.3 |0.0115 |0.0571 |0.0003 |90.6 %
 |200 Hz |`geomagnetic` |5.4 |3.0 |0.0047 |0.0319 |0.0005 |90.6 %
 |500 Hz |`trueAttitude` |22.5 |12.5 |0.0027 |0.0164 |0.0001 |90.7 %
 |500 Hz |`relativeGyroscope` |373.1 |262.3 |0.0042 |0.0437 |0.0001 |90.7 %
 |500 Hz |`complementary` |35.0 |20.0 |0.2881 |0.3723 |0.0001 |90.7 %
-|500 Hz |`kalmanAbsolute` |8.4 |4.0 |0.0324 |0.0652 |0.0001 |90.7 %
+|500 Hz |`kalmanAbsolute` |8.6 |4.1 |0.0266 |0.0651 |0.0001 |90.7 %
 |500 Hz |`kalmanRelative` |22.7 |12.7 |0.0220 |0.0685 |0.0001 |90.7 %
 |500 Hz |`geomagnetic` |5.5 |3.0 |0.0073 |0.0262 |0.0002 |90.7 %
 |===
@@ -509,7 +509,7 @@ stands in for a barometer: a scalar update of the down position with the true he
 |Zero position-displacement update
 |Kept, off by default
 |It does not hurt rest (every source ends at 4.0 to 4.6 mm) and with the Kalman attitude sources it lowers the error
-after the move from 21–39 mm to 7–12 mm (with the current code it stays under 2 cm, against up to 3.2 cm). It is not the default because the gain is millimetres, it changes no
+after the move from 21–39 mm to 7–12 mm (with the current code it stays under 2 cm, against up to 3.0 cm). It is not the default because the gain is millimetres, it changes no
 acceptance outcome (`complementary` stays at 0.28 m), three sources end 1 to 4 mm worse at rest and nothing is
 validated on a device. It is a candidate for the default once device figures exist.
 
