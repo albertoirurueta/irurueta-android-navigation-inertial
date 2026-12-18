@@ -179,7 +179,7 @@ data class HeadingAidingSettings(
          * fixes of 4 m every 3 s, 50 to 500 Hz, 30 runs per case): removing it does not reduce
          * the yaw error at 60 s. With the true attitude and a source drift of 0, 3 and 10 °/min
          * the error is 15.7, 15.4 and 15.2° rms without the removal and 17.9, 17.5 and 16.9° with
-         * it; with the Kalman attitude 23.3° and 38.9°. The differences are within the spread of
+         * it; with the Kalman attitude 23.7° and 36.8°. The differences are within the spread of
          * the runs (15° and 23°), so the default stays `false`: one minute with a heading sigma
          * above 10° is too short to observe a drift of a few degrees per minute. Not measured on
          * a device.

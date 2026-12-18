@@ -31,6 +31,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
+import kotlin.math.sqrt
 
 class SensorNoiseProfileTest {
 
@@ -150,21 +151,47 @@ class SensorNoiseProfileTest {
     }
 
     @Test
-    fun toKalmanNoiseParameters_whenMeasured_usesPsdForGyroscopeAndStdForOthers() {
+    fun toKalmanNoiseParameters_whenMeasured_usesPsdForGyroscopeAndMagnetometerAndStdForAccelerometer() {
         val profile = SensorNoiseProfile(
             accelerometerStandardDeviation = 0.02,
             gyroscopeStandardDeviation = 0.5,
             magnetometerStandardDeviation = 1e-6,
             accelerometerPsd = 0.5,
             gyroscopePsd = 2e-7,
-            magnetometerPsd = 0.5
+            magnetometerPsd = 5e-15
         )
 
         val params = profile.toKalmanNoiseParameters()
 
         assertEquals(2e-7, params.gyroscopeNoisePsd, 0.0)
         assertEquals(0.02, params.accelerometerNoiseStandardDeviation, 0.0)
-        assertEquals(1e-6, params.magnetometerNoiseStandardDeviation, 0.0)
+        // sqrt(5e-15 / 0.02): one sample at 50 Hz
+        assertEquals(5e-7, params.magnetometerNoiseStandardDeviation, 1e-18)
+    }
+
+    @Test
+    fun toKalmanNoiseParameters_whenWhiteNoiseIsMeasuredAtAnyRate_magnetometerNoiseIsTheSame() {
+        val psd = 5e-15
+        for (rate in doubleArrayOf(50.0, 200.0, 500.0)) {
+            val params = SensorNoiseProfile(
+                magnetometerStandardDeviation = sqrt(psd * rate),
+                magnetometerPsd = psd
+            ).toKalmanNoiseParameters()
+
+            assertEquals(5e-7, params.magnetometerNoiseStandardDeviation, 1e-18)
+        }
+    }
+
+    @Test
+    fun toKalmanNoiseParameters_whenMagnetometerPsdIsNotValid_usesStandardDeviation() {
+        for (psd in arrayOf(null, 0.0, -1.0, Double.NaN)) {
+            val params = SensorNoiseProfile(
+                magnetometerStandardDeviation = 1e-6,
+                magnetometerPsd = psd
+            ).toKalmanNoiseParameters()
+
+            assertEquals(1e-6, params.magnetometerNoiseStandardDeviation, 0.0)
+        }
     }
 
     @Test

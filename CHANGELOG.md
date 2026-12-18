@@ -35,7 +35,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   1.84 % without PDR at 50 / 200 / 500 Hz) and the fused RMS with fixes of 4 m every 3 s is 2.29 to 2.37 m with `c0` estimated online or the
   default, against 5.0 m without PDR; a boresight of 35 degrees is estimated with 11.9 degrees of error after 59 s (reported 12.0) and
   the fused RMS is 4.3 m against 4.8 m ignoring it; handheld non-walking motion gives no steps. Known limit, recorded as an
-  `@Ignore`d test: with the Kalman attitude and no fixes the drift is 81.89 % at 50 Hz (4.59 and 5.52 % at 200 and 500 Hz). A
+  `@Ignore`d test: with the Kalman attitude and no fixes the drift is 81.89 % at 50 Hz (4.22 and 5.14 % at 200 and 500 Hz). A
   position increment per step was about 30 % better with fixes but worse without them and was removed, as was a constant-heading
   constraint that did not help. Not measured on a device (the replay of a 20 m line and a loop is skipped without recordings).
   See `docs/modules/ROOT/pages/pedestrian-dead-reckoning.adoc`.
@@ -62,7 +62,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   Measured in simulation only (walking scenario, `RangeScenariosTest`, seeds 1 to 10, true attitude and known map alignment
   unless stated, horizontal RMS): with 3, 5 and 8 access points ranges give 1.056, 0.684 and 0.600 m against 1.894, 1.279 and
   1.105 m fused with the fixes of the same ranges, and with drawn offsets of 0.5 to 2 m 1.492, 1.064 and 0.980 m against 34.5, 2.88
-  and 12.2 m; with the Kalman attitude 1.340, 0.706 and 0.732 m at 50, 200 and 500 Hz (20.1, 1.736 and 4.361 m with the fixes) and
+  and 12.2 m; with the Kalman attitude 1.340, 0.707 and 0.714 m at 50, 200 and 500 Hz (20.1, 1.740 and 4.129 m with the fixes) and
   with the complementary one 0.92 m; with only one or two access points visible for 20 s the largest error is 3.9 and 2.7 m
   (11.2 m with the inertial sensors alone); after a start 15 m away the RMS is 2.6 to 2.9 m; 1.5 m of offset on one access point is
   estimated with 0.22 m rms after 60 s, within 0.3 m in 9 of 10 runs. Known limits, recorded as 3 `@Ignore`d tests of
@@ -124,7 +124,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   passes the widened gate before the count is reached and corrupts velocity, tilt and biases, of which the
   re-initialisation only recovers the velocity: 2 to 32 m at the end from 30 m, 7 to 189 m from 80 m), the heading aiding
   scenarios of #58 with the default gate keep their figures with the true attitude but are worse with the Kalman attitude
-  (18.4 to 33.3 degrees at 60 s against 19.5 to 29.0), and the fused error at the stop of a walk is worse than
+  (18.2 to 33.9 degrees at 60 s against 19.0 to 29.0), and the fused error at the stop of a walk is worse than
   without fixes (0.45 to 3.1 m against 0.08 to 0.93 m). Not measured on a device. The range update (#60) and the floor
   constraint (#61) remain.
 - Map-frame alignment and an observable heading for the aided 6DoF pipeline (issue #58): `LocalPoseEstimator` and
@@ -142,8 +142,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   no heading gain.
   Measured in simulation only (walking scenario, fixes of 4 m every 3 s): the yaw information bound is 9.77° at 30 s
   and 7.50° at 60 s; with the true attitude the yaw error is 19.4 to 19.8° rms at 30 s and 15.5 to 15.9° at 60 s,
-  covered by the reported standard deviation, for any start yaw; with the Kalman attitude 27.5 to 36.0° and 19.5 to
-  28.1°, not covered; with the complementary attitude it does not converge. The "within 5° after 30 s" of the issue is
+  covered by the reported standard deviation, for any start yaw; with the Kalman attitude 27.4 to 35.8° and 19.0 to
+  29.0°, not covered; with the complementary attitude it does not converge. The "within 5° after 30 s" of the issue is
   not met. Known limits, recorded in the docs and, where the library should behave otherwise, as 6 `@Ignore`d tests: the coarse initialisation fails its decision rule (below 45°
   at alignment in 0.925 of the runs, 0.95 required), a test-only bank of 12 yaw hypotheses is worse or no better (no
   production bank was added), `estimateHeadingDrift` does not help (default `false`), the heading correction moves by
@@ -173,6 +173,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Kalman attitude filter: the magnetometer correction got stronger as the sample rate rose (issue #65). Its measurement
+  covariance is now scaled with the interval between magnetometer measurements (reference 50 Hz), like the accelerometer one.
+  `magnetometerNoiseStandardDeviation` is now the noise of one sample at 50 Hz, and
+  `SensorNoiseProfile.toKalmanNoiseParameters()` derives it from the magnetometer PSD. Above 50 Hz a heading error is
+  corrected more slowly than before. Simulation only, not measured on a device.
 - `MapGeoReference.trueNorthYawRad` (issue #57) returned `-northAngleRad`; the yaw of true north with the equations of
   `MapFrame` is `+northAngleRad`, the bearing of the map x axis. With a map whose x axis is not along true north the
   geo-referenced NED and ECEF frames and `HeadingAidingSettings.useMagneticHeading` were mirrored. Both values agree for

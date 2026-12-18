@@ -90,7 +90,7 @@ import com.irurueta.navigation.frames.FrameType
  * m/s^2. If not provided
  * [KalmanAbsoluteAttitudeProcessor.DEFAULT_ACCELEROMETER_NOISE_STANDARD_DEVIATION] will be used.
  * @property magnetometerNoiseStandardDeviation Magnetometer standard deviation expressed in
- * Teslas (T). If not provided
+ * Teslas (T), for one sample at 50 Hz (the filter scales it with the sample rate). If not provided
  * [KalmanAbsoluteAttitudeProcessor.DEFAULT_MAGNETOMETER_NOISE_STANDARD_DEVIATION] will be used
  * @property gyroscopeBiasNoisePsd PSD of the gyroscope bias random walk expressed in (rad/s)^2/s.
  * Larger values let the estimated bias change faster, and follow the sensor noise more.
@@ -539,7 +539,7 @@ class KalmanAbsoluteAttitudeEstimator(
          * @param accelerometerNoiseStandardDeviation explicit accelerometer standard deviation in
          * m/s^2, or null to take it from the profile.
          * @param magnetometerNoiseStandardDeviation explicit magnetometer standard deviation in
-         * Teslas, or null to take it from the profile.
+         * Teslas for one sample at 50 Hz, or null to take it from the profile.
          * @param gyroscopeBiasNoisePsd PSD of the gyroscope bias random walk.
          * @param accelerometerBiasNoisePsd PSD of the accelerometer bias random walk.
          * @param attitudeAvailableListener listener to notify new attitudes.

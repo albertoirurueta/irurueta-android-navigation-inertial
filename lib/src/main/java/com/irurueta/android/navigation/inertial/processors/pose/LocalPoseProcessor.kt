@@ -418,8 +418,8 @@ import kotlin.math.sqrt
  * start yaw). The information bound of the yaw is 9.77° at 30 s and 7.50° at 60 s. With the
  * true attitude the alignment is taken at 12.5 s with an error of 24.2° rms, and the yaw error
  * is 19.4 to 19.8° rms at 30 s and 15.5 to 15.9° at 60 s, covered by
- * [mapYawStandardDeviation]; one run reaches 48.6°. With the Kalman attitude it is 27.5 to 36.0°
- * and 19.5 to 28.1°, biased and not covered; with the complementary attitude the yaw does not
+ * [mapYawStandardDeviation]; one run reaches 48.6°. With the Kalman attitude it is 27.4 to 35.8°
+ * and 19.0 to 29.0°, biased and not covered; with the complementary attitude the yaw does not
  * converge. "Within 5° after 30 s" (issue #58) is not met. The error does not grow with a
  * heading drift of the source of up to 10 °/min. The initialisation is above 45° in 3 of 40
  * runs, and a bank of 12 yaw hypotheses, evaluated in test code, does not improve it. Every

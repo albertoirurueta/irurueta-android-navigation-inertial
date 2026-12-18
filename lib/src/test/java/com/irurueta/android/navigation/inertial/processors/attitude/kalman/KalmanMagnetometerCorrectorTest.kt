@@ -30,6 +30,7 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 class KalmanMagnetometerCorrectorTest {
 
@@ -256,6 +257,144 @@ class KalmanMagnetometerCorrectorTest {
     @Test
     fun correct_whenFullGain_matchesSuhEquations21WithoutYawRestriction() {
         assertMatchesReference(yawOnlyGain = false, MagnetometerUpdateReference.Form.FULL)
+    }
+
+    @Test
+    fun timeIntervalSeconds_isZeroByDefault() {
+        assertEquals(0.0, KalmanMagnetometerCorrector().timeIntervalSeconds, 0.0)
+    }
+
+    @Test
+    fun correct_whenTimeIntervalIs500Hz_matchesUnscaledCorrectorWithSigmaTimesSqrt10() {
+        val estimatedYaw = TRUE_YAW + Math.toRadians(10.0)
+        val scaled = buildCorrector(estimatedYaw, TRUE_YAW)
+        scaled.timeIntervalSeconds = 0.002
+        scaled.correct()
+
+        val reference = buildCorrector(estimatedYaw, TRUE_YAW)
+        reference.magnetometerNoiseStandardDeviation =
+            reference.magnetometerNoiseStandardDeviation * sqrt(10.0)
+        reference.correct()
+
+        assertEquals(1.0, reference.noiseScale, 0.0)
+        assertEquals(10.0, scaled.noiseScale, 1e-12)
+        assertMatrixEquals(
+            "state",
+            reference.kalmanStateMagnetometerCorrected,
+            scaled.kalmanStateMagnetometerCorrected
+        )
+        assertMatrixEquals(
+            "covariance",
+            reference.kalmanErrorCovMagnetometerCorrected,
+            scaled.kalmanErrorCovMagnetometerCorrected
+        )
+    }
+
+    @Test
+    fun correct_whenTimeIntervalIs50Hz_matchesUnscaledCorrector() {
+        val estimatedYaw = TRUE_YAW + Math.toRadians(10.0)
+        val scaled = buildCorrector(estimatedYaw, TRUE_YAW)
+        scaled.timeIntervalSeconds = KalmanAccelerometerCorrector.REFERENCE_TIME_INTERVAL_SECONDS
+        scaled.correct()
+
+        val reference = buildCorrector(estimatedYaw, TRUE_YAW)
+        reference.correct()
+
+        assertEquals(1.0, scaled.noiseScale, 1e-12)
+        assertMatrixEquals(
+            "state",
+            reference.kalmanStateMagnetometerCorrected,
+            scaled.kalmanStateMagnetometerCorrected
+        )
+        assertMatrixEquals(
+            "covariance",
+            reference.kalmanErrorCovMagnetometerCorrected,
+            scaled.kalmanErrorCovMagnetometerCorrected
+        )
+    }
+
+    @Test
+    fun correct_whenTimeIntervalIsLongerThanReference_scalesCovarianceBelowOne() {
+        val estimatedYaw = TRUE_YAW + Math.toRadians(10.0)
+        val slow = buildCorrector(estimatedYaw, TRUE_YAW)
+        slow.timeIntervalSeconds = 0.04
+        slow.correct()
+
+        // a covariance below the unscaled one at rates under 50 Hz
+        assertEquals(0.5, slow.noiseScale, 1e-12)
+        assertTrue(slow.kalmanStateMagnetometerCorrected.getElementAtIndex(2).isFinite())
+    }
+
+    @Test
+    fun correct_whenTimeIntervalIsNotValid_matchesUnscaledCorrector() {
+        val estimatedYaw = TRUE_YAW + Math.toRadians(10.0)
+        val reference = buildCorrector(estimatedYaw, TRUE_YAW)
+        reference.correct()
+
+        for (dt in doubleArrayOf(0.0, Double.NaN, -0.01, Double.POSITIVE_INFINITY)) {
+            val corrector = buildCorrector(estimatedYaw, TRUE_YAW)
+            corrector.timeIntervalSeconds = dt
+            corrector.correct()
+
+            assertEquals(1.0, corrector.noiseScale, 0.0)
+            assertMatrixEquals(
+                "state $dt",
+                reference.kalmanStateMagnetometerCorrected,
+                corrector.kalmanStateMagnetometerCorrected
+            )
+            assertMatrixEquals(
+                "covariance $dt",
+                reference.kalmanErrorCovMagnetometerCorrected,
+                corrector.kalmanErrorCovMagnetometerCorrected
+            )
+        }
+    }
+
+    @Test
+    fun correct_whenTimeIntervalChanges_innovationGateDecisionIsUnaffected() {
+        val rotation = Math.toRadians(30.0)
+        val unscaled = buildCorrector(TRUE_YAW, TRUE_YAW + rotation)
+        unscaled.kalmanErrorCovAccelerometerCorrected =
+            Matrix.identity(STATE_SIZE, STATE_SIZE).multiplyByScalarAndReturnNew(1e-6)
+        unscaled.correct()
+        assertTrue(unscaled.noiseScale > 1.0)
+
+        val scaled = buildCorrector(TRUE_YAW, TRUE_YAW + rotation)
+        scaled.kalmanErrorCovAccelerometerCorrected =
+            Matrix.identity(STATE_SIZE, STATE_SIZE).multiplyByScalarAndReturnNew(1e-6)
+        scaled.timeIntervalSeconds = 0.002
+        scaled.correct()
+
+        // the gate tests against the unscaled covariance, the rate factor is applied on top
+        assertEquals(unscaled.noiseScale * 10.0, scaled.noiseScale, 1e-9 * scaled.noiseScale)
+
+        // a consistent residual stays consistent at any rate
+        val consistent = buildCorrector(TRUE_YAW - Math.toRadians(10.0), TRUE_YAW)
+        consistent.timeIntervalSeconds = 0.0004
+        consistent.correct()
+        assertEquals(50.0, consistent.noiseScale, 1e-9)
+    }
+
+    @Test
+    fun correct_whenInconsistentAfterLongInterval_intervalDoesNotCancelTheGateInflation() {
+        val rotation = Math.toRadians(30.0)
+        val covariance = Matrix.identity(STATE_SIZE, STATE_SIZE).multiplyByScalarAndReturnNew(1e-6)
+        val unscaled = buildCorrector(TRUE_YAW, TRUE_YAW + rotation)
+        unscaled.kalmanErrorCovAccelerometerCorrected = covariance
+        unscaled.correct()
+        assertTrue(unscaled.noiseScale > 1.0)
+
+        val afterGap = buildCorrector(TRUE_YAW, TRUE_YAW + rotation)
+        afterGap.kalmanErrorCovAccelerometerCorrected = covariance
+        afterGap.timeIntervalSeconds = 1.0
+        afterGap.correct()
+
+        assertEquals(unscaled.noiseScale, afterGap.noiseScale, 0.0)
+        assertMatrixEquals(
+            "state",
+            unscaled.kalmanStateMagnetometerCorrected,
+            afterGap.kalmanStateMagnetometerCorrected
+        )
     }
 
     private fun buildCorrector(

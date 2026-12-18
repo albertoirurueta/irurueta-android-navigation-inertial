@@ -89,11 +89,11 @@ class UncertaintyScenariosTest {
 
     /**
      * Known limit, not met today: asserts the correct behaviour. Measured share of samples with
-     * the pitch error inside the 95% margin: 0.374 (50 Hz), 0.370 (200 Hz), 0.385 (500 Hz).
+     * the pitch error inside the 95% margin: 0.374 (50 Hz), 0.372 (200 Hz), 0.396 (500 Hz).
      */
     @Ignore(
         "Known limit (#51): during a slow rotation the pitch margin contains the error in only " +
-                "0.37 to 0.39 of the samples (50, 200 and 500 Hz); the filter probably does not model " +
+                "0.37 to 0.40 of the samples (50, 200 and 500 Hz); the filter probably does not model " +
                 "the gyroscope scale factor and cross-coupling errors that act while rotating."
     )
     @Test

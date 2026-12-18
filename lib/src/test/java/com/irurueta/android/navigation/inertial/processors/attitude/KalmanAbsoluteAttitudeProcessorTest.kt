@@ -25,6 +25,7 @@ import com.irurueta.android.navigation.inertial.ENUtoNEDConverter
 import com.irurueta.android.navigation.inertial.processors.uncertainty.AttitudeCovariance
 import com.irurueta.android.navigation.inertial.processors.uncertainty.AttitudeErrorFrame
 import com.irurueta.android.navigation.inertial.simulation.AttitudeRunner
+import com.irurueta.android.navigation.inertial.processors.attitude.kalman.KalmanMagnetometerCorrector
 import com.irurueta.android.testutils.getPrivateProperty
 import com.irurueta.android.navigation.inertial.simulation.ImuErrorModel
 import com.irurueta.android.navigation.inertial.simulation.Metrics
@@ -47,6 +48,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import java.util.Date
+import kotlin.math.abs
 
 /**
  * Tests [KalmanAbsoluteAttitudeProcessor] with ground-truth streams from the simulation fixture.
@@ -993,6 +995,128 @@ class KalmanAbsoluteAttitudeProcessorTest {
         }
     }
 
+    @Test
+    fun process_whenMagnetometerIsDisturbed_headingCorrectionIsOfTheSameOrderAtAllRates() {
+        // hard-iron-like offset of 15 uT on the device x axis from 1 s to 4 s on a still phone:
+        // the magnetometer covariance is scaled with the sample rate, so the heading pulled by
+        // the disturbance does not grow with the rate
+        val errorModel = ImuErrorModel(
+            magnetometerDisturbance = doubleArrayOf(15.0, 0.0, 0.0),
+            magnetometerDisturbanceStartSeconds = 1.0,
+            magnetometerDisturbanceEndSeconds = 4.0
+        )
+        val maxHeadingErrorDeg = HashMap<Int, Double>()
+        for (rate in intArrayOf(50, 200, 500)) {
+            val samples = SensorStreamSimulator.simulate(
+                Trajectories.staticFlat(5.0), rate, errorModel, seed = 17L
+            )
+            val processor = KalmanAbsoluteAttitudeProcessor()
+
+            var max = 0.0
+            for (sample in samples) {
+                if (feed(processor, sample)) {
+                    val error = Math.toDegrees(
+                        Metrics.headingErrorRad(enu(processor), sample.truth.attitude)
+                    )
+                    max = kotlin.math.max(max, kotlin.math.abs(error))
+                }
+            }
+            maxHeadingErrorDeg[rate] = max
+        }
+
+        val low = maxHeadingErrorDeg.values.min()
+        val high = maxHeadingErrorDeg.values.max()
+        assertTrue("heading errors $maxHeadingErrorDeg", low > 0.0)
+        assertTrue("heading errors $maxHeadingErrorDeg", high / low < 2.0)
+    }
+
+    @Test
+    fun process_whenMagnetometerIsSlowerThanTheFilter_scalesWithTheMagnetometerInterval() {
+        // 500 Hz filter with a 50 Hz magnetometer (null in between): the covariance is the one of
+        // a sample at 50 Hz, so the factor is 1, and not the 10 of the filter interval
+        val samples = SensorStreamSimulator.simulate(
+            Trajectories.staticFlat(1.0), 500, ImuErrorModel(), seed = 17L
+        )
+        val processor = KalmanAbsoluteAttitudeProcessor()
+        val corrector: KalmanMagnetometerCorrector =
+            requireNotNull(processor.getPrivateProperty("magnetometerCorrector"))
+
+        var checked = 0
+        for ((i, sample) in samples.withIndex()) {
+            val synced = sample.toSyncedAccelerometerGyroscopeMagnetometer()
+            val hasMagnetometer = i % 10 == 0
+            processor.process(
+                requireNotNull(synced.accelerometerMeasurement),
+                requireNotNull(synced.gyroscopeMeasurement),
+                if (hasMagnetometer) synced.magnetometerMeasurement else null,
+                synced.timestamp
+            )
+            assertEquals(hasMagnetometer && i > 0, processor.isLastMagnetometerUpdateAccepted)
+            if (hasMagnetometer && i > 0) {
+                assertEquals(0.02, corrector.timeIntervalSeconds, 1e-9)
+                assertEquals(1.0, corrector.noiseScale, 1e-6)
+                checked++
+            }
+        }
+        assertTrue("$checked magnetometer updates", checked > 40)
+    }
+
+    @Test
+    fun process_whenMagnetometerReturnsAfterLongTime_limitsItsIntervalAndResetClearsIt() {
+        val samples = SensorStreamSimulator.simulate(
+            Trajectories.staticFlat(4.0), 50, ImuErrorModel(), seed = 17L
+        )
+        val processor = KalmanAbsoluteAttitudeProcessor()
+        val corrector: KalmanMagnetometerCorrector =
+            requireNotNull(processor.getPrivateProperty("magnetometerCorrector"))
+        for ((i, sample) in samples.withIndex()) {
+            val synced = sample.toSyncedAccelerometerGyroscopeMagnetometer()
+            processor.process(
+                requireNotNull(synced.accelerometerMeasurement),
+                requireNotNull(synced.gyroscopeMeasurement),
+                if (i == 0 || i == samples.size - 1) synced.magnetometerMeasurement else null,
+                synced.timestamp
+            )
+        }
+        assertTrue(processor.isLastMagnetometerUpdateAccepted)
+        assertEquals(processor.maxTimeIntervalSeconds, corrector.timeIntervalSeconds, 0.0)
+
+        processor.reset()
+        feed(processor, samples[0])
+        feed(processor, samples[1])
+
+        assertEquals(0.02, corrector.timeIntervalSeconds, 1e-9)
+    }
+
+    @Test
+    fun process_whenSampleAfterGapIsDisturbed_headingIsNotPulledMuchMoreThanWithoutGap() {
+        // clean samples until 5 s, then one disturbed sample right after them or after 0.9 s
+        val errorModel = ImuErrorModel(
+            magnetometerDisturbance = doubleArrayOf(15.0, 0.0, 0.0),
+            magnetometerDisturbanceStartSeconds = 5.01,
+            magnetometerDisturbanceEndSeconds = 10.0
+        )
+        val samples = SensorStreamSimulator.simulate(
+            Trajectories.staticFlat(8.0), 50, errorModel, seed = 17L
+        )
+        val start = samples[0].timestampNs
+        fun seconds(sample: SimulatedSample) = (sample.timestampNs - start) * 1e-9
+
+        val errors = doubleArrayOf(0.02, 0.9).map { gap ->
+            val processor = KalmanAbsoluteAttitudeProcessor()
+            samples.filter { seconds(it) < 5.005 }.forEach { feed(processor, it) }
+            val disturbed = samples.first { seconds(it) > 5.0 + gap - 0.005 }
+            assertTrue(feed(processor, disturbed))
+            assertTrue(processor.isLastMagnetometerUpdateAccepted)
+            Math.toDegrees(
+                abs(Metrics.headingErrorRad(enu(processor), disturbed.truth.attitude))
+            )
+        }
+
+        println("KALMAN_GAP|without gap ${errors[0]} deg|after 0.9 s ${errors[1]} deg")
+        assertTrue("heading errors $errors", errors[1] < GAP_HEADING_BOUND_DEG)
+    }
+
     private fun enu(processor: KalmanAbsoluteAttitudeProcessor): Quaternion {
         val result = Quaternion()
         ENUtoNEDConverter.convert(processor.bodyAttitude, result)
@@ -1075,5 +1199,13 @@ class KalmanAbsoluteAttitudeProcessorTest {
 
     private fun assertThrowsIae(block: () -> Unit) {
         org.junit.Assert.assertThrows(IllegalArgumentException::class.java) { block() }
+    }
+
+    companion object {
+        /**
+         * Bound of the heading error after one disturbed sample that follows a gap, in degrees:
+         * measured 0.0035 (0.0027 without gap, 0.156 when the gap reduces the gated covariance).
+         */
+        private const val GAP_HEADING_BOUND_DEG = 0.02
     }
 }

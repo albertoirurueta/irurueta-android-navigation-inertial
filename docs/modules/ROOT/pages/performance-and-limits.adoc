@@ -88,8 +88,9 @@ The Kalman filter's noise at rest with typical phone errors is 0.03° to 0.24° 
 
 *Lag.* The complementary filter reaches 90 % of a 30° step in at most one sample
 (xref:complementary-attitude.adoc[Complementary attitude filter], section "Tuning evidence"). With the magnetometer the
-Kalman filter brings a 90° heading error below 1° in three sample intervals: 0.06 s, 0.015 s and 0.006 s at 50, 200
-and 500 Hz (xref:kalman-attitude.adoc#measured[Kalman attitude filter, measured behaviour]).
+Kalman filter brings a 90° heading error below 1° in 0.06 s, 0.015 s and 0.010 s at 50, 200
+and 500 Hz from the start; once converged, a 2° heading step is below 0.2° after 7.9 s at every rate, before #65 4.88 s at 200 Hz
+and 3.55 s at 500 Hz (xref:kalman-attitude.adoc#measured[Kalman attitude filter, measured behaviour]).
 
 === Noise and lag versus the Android rotation vector
 
@@ -143,7 +144,7 @@ problem: with the true attitude and ideal sensors the position error after 10 s 
 
 |Move 0.5 m and stop, 30 s, steady attitude or hand tremor of 0.2° at 5 Hz
 |5 to 373 m
-|The position settles: it changes at most 1.9 mm over the last 10 s. Error at 30 s: 0.3 to 3.2 cm, except with the
+|The position settles: it changes at most 1.9 mm over the last 10 s. Error at 30 s: 0.3 to 3.0 cm, except with the
 complementary attitude source, 0.27 to 0.29 m.
 
 |Device, either scenario
@@ -163,7 +164,7 @@ Figures at 200 Hz from the same tables; the other rates are within the ranges ab
 |True attitude |90.0 |0.0102 |22.4 |0.0044
 |Gyroscope integration only |2499.0 |0.0106 |373.0 |0.0032
 |Complementary |130.7 |0.0095 |35.0 |0.2776
-|Kalman with magnetometer |67.7 |0.0057 |9.4 |0.0174
+|Kalman with magnetometer |68.0 |0.0057 |9.5 |0.0150
 |Kalman without magnetometer |67.4 |0.0109 |21.3 |0.0112
 |Geomagnetic (simulated gravity sensor, which flatters it) |51.9 |0.0056 |5.4 |0.0049
 |Android rotation vector (default of `LocalPoseEstimator`) |cannot be simulated |cannot be simulated |cannot be simulated |cannot be simulated
@@ -192,7 +193,7 @@ Optional (`PedestrianSettings`, off by default). In simulation (`WalkingWifiScen
 the step detector counts the 100 steps exactly, the drift without fixes is 2.8 % of the distance with the default step
 length, 2.4 % with `c0` estimated in a walk of 60 s with fixes and 1.9 % in one of 5 minutes (3.1, 1.8 and 1.8 % without PDR at 50,
 200 and 500 Hz, although with a worse RMS), and the fused RMS with fixes of 4 m every 3 s goes from about 5.0 m to about 2.3 m. With
-the Kalman attitude the drift is 4.6 to 81.9 % without fixes, because the heading error of the attitude source is
+the Kalman attitude the drift is 4.2 to 81.9 % without fixes, because the heading error of the attitude source is
 not observed by a velocity update. A boresight of 35 degrees is estimated with 12 degrees of error after a minute. Nothing is measured on a device. Details and
 limits: xref:pedestrian-dead-reckoning.adoc[Pedestrian dead reckoning].
 
@@ -218,8 +219,8 @@ any start yaw (0°, 90°, 179° and −135° give identical figures).
 |15.5° to 15.9°
 
 |Kalman attitude
-|27.5° to 36.0°
-|19.5° to 28.1°
+|27.4° to 35.8°
+|19.0° to 29.0°
 
 |Complementary attitude
 |does not converge (140° to 157°)
@@ -384,8 +385,8 @@ x axis from t = 5 s to 10 s in a 20 s run, field about 44 uT. Largest heading er
 
 |Without magnetometer
 |1.754 deg
-|1.723 deg
-|1.710 deg
+|1.724 deg
+|1.711 deg
 
 |Complementary `TILT_AND_HEADING`
 |22.91 deg
@@ -394,18 +395,20 @@ x axis from t = 5 s to 10 s in a 20 s run, field about 44 uT. Largest heading er
 
 |Kalman with magnetometer
 |2.239 deg
-|4.967 deg
-|9.280 deg
+|2.313 deg
+|2.284 deg
 |===
 
 Caveats. The heading of the sources without magnetometer is aligned to the true heading at the first estimate (heading
-only), so the comparison does not include an initial heading error. The error of the Kalman filter with magnetometer
-grows with the sample rate, against the rule that gains are derived from `dt`: its magnetometer measurement covariance is
-per sample, while the accelerometer one is scaled with the sample rate. This is tracked in
-https://github.com/albertoirurueta/irurueta-android-navigation-inertial/issues/65[#65]. The comparison depends on the
-disturbance (`strongDisturbance_kalmanWithMagnetometerBeatsWithoutOnlyAtLowRate`): with 30 uT the Kalman filter rejects
-more of the disturbed samples and its largest error is 1.467 deg at 50 Hz, below the drift without magnetometer, but
-2.830 deg at 200 Hz and 4.917 deg at 500 Hz; the complementary filter reaches 36.6 deg.
+only), so the comparison does not include an initial heading error. Since #65 the magnetometer measurement covariance of the
+Kalman filter is scaled with the sample rate like the accelerometer one (reference 50 Hz), so the error of the Kalman filter with
+magnetometer no longer grows with the rate (before: 2.24, 4.97 and 9.28 deg at 50, 200 and 500 Hz). The comparison depends on the
+disturbance (`strongDisturbance_kalmanWithMagnetometerBeatsWithoutAtAllRates`): with 30 uT the Kalman filter rejects
+more of the disturbed samples and its largest error is 1.467, 1.537 and 1.508 deg at 50, 200 and 500 Hz (before: 1.47, 2.83 and
+4.92 deg), below the drift without magnetometer at every rate; the complementary filter reaches 36.6 deg. Without disturbance the
+final heading error of the Kalman filter with magnetometer is 0.344, 0.324 and 0.326 deg (largest 0.597 deg), so the accuracy
+without disturbance is kept. A disturbance of 15 uT still costs about 2.3 deg against 0.3 deg undisturbed; the figures are
+simulation only and not measured on a device.
 
 *Translation.* In the ideal-sensor translation scenarios of `PoseScenariosTest` (10 s), the position error without
 the magnetometer is the same as with it:
@@ -467,7 +470,7 @@ true errors (xref:calibration-experiment.adoc[Calibration experiment], which has
 |5.957 / 5.940 / 5.935 |0.808 / 0.700 / 0.685 |0.010 / 0.012 / 0.017
 
 |Attitude error after 300 s at rest, Kalman (deg), 50 / 200 / 500 Hz
-|5.854 / 5.845 / 5.832 |0.811 / 0.695 / 0.672 |0.011 / 0.006 / 0.008
+|5.854 / 5.863 / 5.858 |0.811 / 0.695 / 0.672 |0.011 / 0.006 / 0.008
 
 |6DoF largest drift over 60 s at rest, true attitude (m), 50 / 200 / 500 Hz
 |0.0110 / 0.0111 / 0.0114 |0.0038 / 0.0036 / 0.0032 |0.0023 / 0.0011 / 0.0009

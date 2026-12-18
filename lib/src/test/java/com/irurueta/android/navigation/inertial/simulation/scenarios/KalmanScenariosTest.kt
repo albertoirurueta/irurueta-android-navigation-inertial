@@ -19,6 +19,7 @@ package com.irurueta.android.navigation.inertial.simulation.scenarios
 import com.irurueta.algebra.Matrix
 import com.irurueta.android.navigation.inertial.ENUtoNEDConverter
 import com.irurueta.android.navigation.inertial.processors.attitude.KalmanAbsoluteAttitudeProcessor
+import com.irurueta.android.navigation.inertial.processors.attitude.kalman.KalmanAccelerometerCorrector
 import com.irurueta.android.navigation.inertial.processors.attitude.kalman.KalmanMagnetometerCorrector
 import com.irurueta.android.navigation.inertial.processors.attitude.kalman.MagnetometerUpdateReference
 import com.irurueta.android.navigation.inertial.releaseMocks
@@ -478,6 +479,15 @@ class KalmanScenariosTest {
     }
 
     /**
+     * Factor applied to the magnetometer covariance by the library (reference 50 Hz, #65), so the
+     * reference form is compared with the same measurement covariance.
+     */
+    private fun rateFactor(timeIntervalSeconds: Double) =
+        if (timeIntervalSeconds > 0.0 && timeIntervalSeconds.isFinite())
+            KalmanAccelerometerCorrector.REFERENCE_TIME_INTERVAL_SECONDS / timeIntervalSeconds
+        else 1.0
+
+    /**
      * Replaces the magnetometer corrector of [processor] with a test-only variant that applies
      * Suh's gain projection (eqs. 21b and 22a, `K_m = (r_3 r_3' (+) 0) P_m H_m' S_m^-1` with the
      * unrestricted `H_m` in `S_m`, the residual and the Joseph update) to the same inputs, with
@@ -501,7 +511,7 @@ class KalmanScenariosTest {
                     measured,
                     spy.kalmanStateAccelerometerCorrected,
                     spy.kalmanErrorCovAccelerometerCorrected,
-                    spy.magnetometerNoiseStandardDeviation
+                    spy.magnetometerNoiseStandardDeviation * sqrt(rateFactor(spy.timeIntervalSeconds))
                 )
                 spy.kalmanStateMagnetometerCorrected.copyFrom(result.state)
                 spy.kalmanErrorCovMagnetometerCorrected.copyFrom(result.covariance)

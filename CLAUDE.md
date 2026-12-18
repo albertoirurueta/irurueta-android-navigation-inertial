@@ -149,7 +149,7 @@ before changing an area.
   while one `StationarityDetector` reports rest; the estimator enables it by default and the old
   `Zupt*` family is gone. In simulation with consumer-grade errors and default settings, rest for
   60 s drifts at most 1.1 cm (51 to 2499 m unfiltered) and a 0.5 m move and stop settles within
-  3 mm with an error of 0.3 to 3.2 cm at 30 s. Known limits, recorded as `@Ignore`d tests or in the
+  3 mm with an error of 0.3 to 3.0 cm at 30 s. Known limits, recorded as `@Ignore`d tests or in the
   docs:
   - with the complementary attitude source the error after the move is 0.27 to 0.29 m, because
     the attitude filter reads linear acceleration as tilt, and zero updates cannot recover it;
@@ -190,7 +190,7 @@ before changing an area.
     still apply no heading gain. In simulation (`WalkingWifiScenario.standard`, fixes of 4 m every 3 s, any start yaw) the
     yaw information bound is 9.77 degrees at 30 s and 7.50 at 60 s, and the yaw error with the true attitude is 19.4 to
     19.8 degrees rms at 30 s and 15.5 to 15.9 at 60 s (covered by the reported sigma); the issue's 5 degrees at 30 s is
-    not met. Known limits (6 `@Ignore`d tests): Kalman attitude 27.5 to 36.0 and 19.5 to 28.1 degrees, biased and not
+    not met. Known limits (6 `@Ignore`d tests): Kalman attitude 27.4 to 35.8 and 19.0 to 29.0 degrees, biased and not
     covered; complementary does not converge; ideal sensors give the same error, so the limit is how the filter uses the
     fixes for heading, unexplained; the coarse initialisation fails its decision rule (below 45 degrees at alignment in
     0.925 of the runs, 0.95 required) and a test-only bank of 12 yaw hypotheses is worse or no better (no production
@@ -215,7 +215,7 @@ before changing an area.
     1 of 10 runs (the issue's criterion is not met); a burst of 5 outliers at 20 m does not re-initialise; a start 30 m away
     is not recovered reliably with count 5 (count 2 works; a far fix passes the widened gate first and corrupts velocity, tilt
     and biases: 2 to 32 m at the end from 30 m, 7 to 189 m from 80 m); the #58 heading scenarios run with the gate open, and
-    with the default gate the true attitude keeps its figures but the Kalman one is worse (18.4 to 33.3 degrees at 60 s); the fused error at the stop of a walk is worse than without
+    with the default gate the true attitude keeps its figures but the Kalman one is worse (18.2 to 33.9 degrees at 60 s); the fused error at the stop of a walk is worse than without
     fixes (0.45 to 3.1 m against 0.08 to 0.93 m). Defaults chosen by a sweep over a persistent non-line-of-sight bias;
     unvalidated, not measured on a device.
   - range updates to located access points (#60, `PoseFilterSettings`, `RangeOffsetStates`, applies to the built-in updater only):
@@ -234,7 +234,7 @@ before changing an area.
     horizontal RMS) with 3 / 5 / 8 access
     points ranges give 1.056 / 0.684 / 0.600 m (NEES 0.4, conservative) against 1.894 / 1.279 / 1.105 m fused with
     the fixes of the same ranges, and with drawn offsets of 0.5 to 2 m 1.492 / 1.064 / 0.980 m against 34.5 / 2.88 / 12.2 m; with the
-    Kalman attitude 1.340 / 0.706 / 0.732 m at 50 / 200 / 500 Hz (fixes 20.1 / 1.736 / 4.361) and with the complementary one 0.92 m; an
+    Kalman attitude 1.340 / 0.707 / 0.714 m at 50 / 200 / 500 Hz (fixes 20.1 / 1.740 / 4.129) and with the complementary one 0.92 m; an
     estimated alignment gives 0.87 to 1.78 m; with only one or two access points visible from 20 to 40 s the largest error is 3.9 and
     2.7 m (11.2 m with the inertial sensors alone); a start 15 m away gives 2.6 to 2.9 m (6.9 to 11.0 without re-initialisation); 1.5 m
     of offset on one access point is estimated with 0.22 m rms after 60 s (9 of 10 runs within 0.3 m, largest 0.47 m). Known limits
@@ -285,8 +285,8 @@ before changing an area.
     against 7.2 m); `c0` after 437 m of laps with fixes is 0.56 m (the target is 0.60 m, rms error 0.046, sigma 0.052); boresight of 35
     degrees 11.9 degrees off at 59 s (sigma 12.0), fused RMS 4.3 m against 4.8 ignoring it; handheld swing, rotation and tremor give 0 steps and an identical position
     (acceptance 3 met). Known limits (1 `@Ignore`d test in `PedestrianScenariosTest`, 2 `Assume`d device replays): with the Kalman
-    attitude, `c0` 0.64 m and no fixes the drift is 81.89 % at 50 Hz (worst run 181 %), 4.59 % at 200 Hz and 5.52 % at 500 Hz (heading error of
-    the attitude is not observed by velocity updates; with fixes every 3 s 16.6 / 2.03 / 2.82 m at 50 / 200 / 500 Hz); with `estimateBoresight` and no fixes PDR does nothing; the position increment was
+    attitude, `c0` 0.64 m and no fixes the drift is 81.89 % at 50 Hz (worst run 181 %), 4.22 % at 200 Hz and 5.14 % at 500 Hz (heading error of
+    the attitude is not observed by velocity updates; with fixes every 3 s 16.6 / 2.01 / 2.79 m at 50 / 200 / 500 Hz); with `estimateBoresight` and no fixes PDR does nothing; the position increment was
     better than the velocity update with fixes every 3 s (0.71 to 0.76 against 1.32 m) but 2 to 3 times worse without them;
     the default `c0` leaves the distance 13 % short; pocket, running and stairs are not modelled; defaults are unvalidated and
     nothing is measured on a device (the 20 m line and loop replays are skipped without recordings).
