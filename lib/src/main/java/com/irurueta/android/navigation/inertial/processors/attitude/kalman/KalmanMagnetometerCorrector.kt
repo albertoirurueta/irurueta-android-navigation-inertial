@@ -48,6 +48,10 @@ import kotlin.math.pow
  * A measurement that passes the norm gate but whose residual is larger than its covariance
  * explains (chi-squared test, 3 degrees of freedom, 99%) is fused with its noise inflated in
  * proportion, see [noiseScale].
+ * The measurement covariance `R_m = σ²·I` is multiplied by `Δt_ref / Δt` (reference 50 Hz, as the
+ * accelerometer one), so the information per second and the time constant of the heading
+ * correction do not depend on the sample rate; the innovation gate tests the residual against the
+ * unscaled covariance, see [timeIntervalSeconds].
  * The magnetic dip gate is applied by the caller
  * ([com.irurueta.android.navigation.inertial.processors.attitude.KalmanAbsoluteAttitudeProcessor.magneticDipTolerance]).
  *
@@ -77,9 +81,10 @@ import kotlin.math.pow
  */
 class KalmanMagnetometerCorrector {
     /**
-     * Standard deviation of the magnetometer noise of one sample, per axis, in Teslas (T). It
-     * defines the measurement covariance `R_m = σ²·I`: a smaller value gives a larger heading
-     * gain. Unlike the accelerometer covariance it is not scaled with the sample rate. Defaults
+     * Standard deviation of the magnetometer noise of one sample at the reference rate of 50 Hz,
+     * per axis, in Teslas (T). It defines the measurement covariance `R_m = σ²·I`: a smaller
+     * value gives a larger heading gain. Like the accelerometer covariance, `R_m` is scaled with
+     * the sample rate by `Δt_ref / Δt` (see [timeIntervalSeconds]). Defaults
      * to [DEFAULT_MAGNETOMETER_NOISE_STANDARD_DEVIATION] (0.5 µT).
      *
      * @throws IllegalArgumentException if provided value is negative or NaN.
@@ -94,6 +99,14 @@ class KalmanMagnetometerCorrector {
             }
             field = value
         }
+
+    /**
+     * Time interval between this magnetometer sample and the previous one, expressed in seconds.
+     * The measurement covariance is multiplied by [KalmanAccelerometerCorrector.REFERENCE_TIME_INTERVAL_SECONDS]
+     * / [timeIntervalSeconds], see [correct]. Zero (default), a negative or a non finite value
+     * disables the scaling.
+     */
+    var timeIntervalSeconds: Double = 0.0
 
     /**
      * Indicates whether the Kalman gain is restricted to the yaw component of the attitude error
@@ -151,7 +164,7 @@ class KalmanMagnetometerCorrector {
 
     /**
      * Factor applied to the measurement noise covariance in the last update by the innovation
-     * gate: 1.0 when the residual was consistent with its covariance, larger when the residual
+     * gate and the sample rate scaling: 1.0 when the residual was consistent with its covariance, larger when the residual
      * was larger than expected (chi-squared test with 3 degrees of freedom at 99%) and the gain
      * was reduced in proportion.
      */
@@ -504,9 +517,10 @@ class KalmanMagnetometerCorrector {
         // that keeps the norm and the dip of the field but rotates it), the measurement noise
         // is inflated in proportion, so that the gain decreases
         Utils.inverse(sm, invSm)
-        noiseScale = computeNoiseScale()
+        // the innovation test uses the noise of one sample; the rate factor is applied on top
+        noiseScale = computeNoiseScale() * rateFactor()
         rm.copyTo(scaledRm)
-        if (noiseScale > 1.0) {
+        if (noiseScale != 1.0) {
             scaledRm.multiplyByScalar(noiseScale)
             sm.subtract(rm)
             sm.add(scaledRm)
@@ -566,6 +580,25 @@ class KalmanMagnetometerCorrector {
         }
         return if (mahalanobis.isFinite() && mahalanobis > INNOVATION_GATE) {
             mahalanobis / INNOVATION_GATE
+        } else {
+            1.0
+        }
+    }
+
+    /**
+     * Computes the factor by which the measurement covariance is multiplied to keep the
+     * information per second constant at any sample rate: [KalmanAccelerometerCorrector.REFERENCE_TIME_INTERVAL_SECONDS]
+     * / [timeIntervalSeconds]. Magnetic disturbances are correlated in time, so sampling faster
+     * adds no information and, with a covariance fixed per sample, the heading correction at
+     * 500 Hz would be ten times faster than at 50 Hz.
+     *
+     * @return factor to apply to the measurement covariance, 1.0 when the time interval is not
+     * known.
+     */
+    private fun rateFactor(): Double {
+        val dt = timeIntervalSeconds
+        return if (dt > 0.0 && dt.isFinite()) {
+            KalmanAccelerometerCorrector.REFERENCE_TIME_INTERVAL_SECONDS / dt
         } else {
             1.0
         }

@@ -106,6 +106,9 @@ import kotlin.math.sqrt
  * than [maxTimeIntervalSeconds] newer, resets the filter, which starts again from that sample.
  * - The accelerometer measurement covariance is scaled with the sample rate (reference 50 Hz),
  * so the correction has the same time constant at any rate (see [KalmanAccelerometerCorrector]).
+ * The magnetometer measurement covariance is scaled the same way (`Δt_ref / Δt`, reference
+ * 50 Hz), so the heading correction does not get stronger as the rate rises (see
+ * [KalmanMagnetometerCorrector]).
  * - Without magnetometer the uncertainty of the heading and of the gyroscope bias about gravity
  * is not tracked, so the reported yaw variance is not meaningful in that mode.
  * - If no location is available the magnetic reference is derived from the first magnetometer
@@ -198,7 +201,8 @@ import kotlin.math.sqrt
  * scaled with the sample rate). A smaller value gives a larger accelerometer gain. Defaults to
  * [DEFAULT_ACCELEROMETER_NOISE_STANDARD_DEVIATION] (0.015 m/s^2).
  * @property magnetometerNoiseStandardDeviation magnetometer noise standard deviation expressed in
- * Teslas (T), per sample. A smaller value gives a larger heading gain. Defaults to
+ * Teslas (T), for one sample at 50 Hz (the measurement covariance is scaled with the sample
+ * rate). A smaller value gives a larger heading gain. Defaults to
  * [DEFAULT_MAGNETOMETER_NOISE_STANDARD_DEVIATION] (0.5e-6 T).
  * @property gyroscopeBiasNoisePsd PSD of the gyroscope bias random walk expressed in (rad/s)^2/s:
  * the standard deviation of the bias change after `t` seconds is `sqrt(psd * t)`.
@@ -1534,6 +1538,7 @@ class KalmanAbsoluteAttitudeProcessor(
     private fun correctMagnetometer() {
         magnetometerCorrector.magnetometerNoiseStandardDeviation =
             magnetometerNoiseStandardDeviation
+        magnetometerCorrector.timeIntervalSeconds = timeIntervalSeconds
         magnetometerCorrector.correctedBodyQ = bodyQ
         magnetometerCorrector.nedBodyMagneticFluxDensityTriad = nedBodyMagneticFluxDensityTriad
         magnetometerCorrector.magneticFluxDensity = magneticFluxDensity

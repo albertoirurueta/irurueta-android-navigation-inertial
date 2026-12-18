@@ -61,14 +61,17 @@ import kotlin.math.abs
  * gyroscope bias of [ImuErrorModel.TYPICAL_PHONE] (0.0015 rad/s = 0.086 deg/s). Disturbance of
  * [DISTURBANCE_MICRO_TESLA] µT during 5 s in a 20 s run: without magnetometer the maximum heading
  * error is the drift alone, 1.71 to 1.75 deg; with it, `complementaryHeading` reaches 22.9 deg and
- * `kalmanMagnetometer` 2.24 deg (50 Hz), 4.97 deg (200 Hz) and 9.28 deg (500 Hz), both back to
- * 2.4 deg or less at the end. The disturbance is chosen inside the magnetometer norm gate: a
+ * `kalmanMagnetometer` 2.24 deg (50 Hz), 2.31 deg (200 Hz) and 2.28 deg (500 Hz) since its
+ * magnetometer covariance is scaled with the sample rate (it was 2.24, 4.97 and 9.28 deg before),
+ * both back to 2.4 deg or less at the end. The disturbance is chosen inside the magnetometer norm gate: a
  * stronger one is better rejected by the Kalman filter, whose error at 50 Hz then falls below
  * the drift without magnetometer, since with an undisturbed magnetometer the heading error is
- * only 0.2 to 0.4 deg. The advantage therefore depends on the magnitude: at
- * [STRONG_DISTURBANCE_MICRO_TESLA] µT the Kalman filter with magnetometer reaches 1.47 deg at
- * 50 Hz (below the 1.75 deg without), 2.83 deg at 200 Hz and 4.92 deg at 500 Hz, recorded by
- * [strongDisturbance_kalmanWithMagnetometerBeatsWithoutOnlyAtLowRate].
+ * 0.32 to 0.34 deg at the end of the run (0.60 deg largest, start-up transient), the same at
+ * every rate ([noDisturbance_kalmanWithMagnetometer_headingErrorStaysSmallAtAllRates]). The
+ * advantage therefore depends on the magnitude: at [STRONG_DISTURBANCE_MICRO_TESLA] µT the Kalman
+ * filter with magnetometer reaches 1.47 deg (50 Hz), 1.54 deg (200 Hz) and 1.51 deg (500 Hz), all
+ * below the 1.71 to 1.75 deg without, recorded by
+ * [strongDisturbance_kalmanWithMagnetometerBeatsWithoutAtAllRates].
  */
 @RunWith(RobolectricTestRunner::class)
 class NoMagnetometerScenariosTest {
@@ -104,15 +107,72 @@ class NoMagnetometerScenariosTest {
     }
 
     /**
-     * Records that the advantage of the sources without magnetometer depends on the magnitude of
-     * the disturbance (measured bound, not a desired behaviour). With [STRONG_DISTURBANCE_MICRO_TESLA]
-     * µT the Kalman filter with magnetometer rejects more of the disturbed samples and, at 50 Hz,
-     * its maximum heading error (1.47 deg) falls below the drift without magnetometer (1.75 deg);
-     * at 200 and 500 Hz it stays above it (2.83 and 4.92 deg). The complementary filter with
-     * magnetometer is worse at every rate (36.6 deg).
+     * The magnetometer measurement covariance is scaled with the sample rate (reference 50 Hz,
+     * like the accelerometer one), so the largest heading error of the Kalman filter with
+     * magnetometer under a [DISTURBANCE_MICRO_TESLA] µT disturbance is about the same at 50, 200
+     * and 500 Hz: the ratio between the largest and the smallest is below
+     * [RATE_INVARIANCE_MAX_RATIO]. Before the scaling the error grew with the rate (2.24, 4.97 and
+     * 9.28 deg).
      */
     @Test
-    fun strongDisturbance_kalmanWithMagnetometerBeatsWithoutOnlyAtLowRate() {
+    fun disturbance_kalmanWithMagnetometer_headingErrorSimilarAtAllRates() {
+        val maxima = DoubleArray(ScenarioSupport.RATES_HZ.size)
+        for ((i, rate) in ScenarioSupport.RATES_HZ.withIndex()) {
+            val samples = SensorStreamSimulator.simulate(
+                Trajectories.staticFlat(DISTURBANCE_SECONDS), rate,
+                disturbed(DISTURBANCE_MICRO_TESLA), seed = SEED
+            )
+            val errors = headingErrorsDeg(samples, AttitudeRunner.kalmanAbsolute())
+            maxima[i] = errors.maxOf { abs(it) }
+            println(
+                "HEADING_DISTURBANCE|%d Hz|%s max=%.3f deg final=%.3f deg|rate invariance".format(
+                    rate, KALMAN_MAGNETOMETER, maxima[i], errors.last()
+                )
+            )
+            assertTrue(
+                "$rate Hz: heading error ${maxima[i]} deg",
+                maxima[i] < RATE_INVARIANCE_BOUND_DEG
+            )
+        }
+        val ratio = maxima.max() / maxima.min()
+        assertTrue("max/min heading error $ratio", ratio < RATE_INVARIANCE_MAX_RATIO)
+    }
+
+    /**
+     * Without disturbance the heading error of the Kalman filter with magnetometer stays within
+     * [UNDISTURBED_HEADING_BOUND_DEG] at every rate (the issue states 0.2 to 0.4 deg), so the
+     * rate scaling of the covariance did not cost heading accuracy.
+     */
+    @Test
+    fun noDisturbance_kalmanWithMagnetometer_headingErrorStaysSmallAtAllRates() {
+        for (rate in ScenarioSupport.RATES_HZ) {
+            val samples = SensorStreamSimulator.simulate(
+                Trajectories.staticFlat(DISTURBANCE_SECONDS), rate, disturbed(0.0), seed = SEED
+            )
+            val errors = headingErrorsDeg(samples, AttitudeRunner.kalmanAbsolute())
+            val max = errors.maxOf { abs(it) }
+            println(
+                "HEADING_UNDISTURBED|%d Hz|%s max=%.3f deg final=%.3f deg".format(
+                    rate, KALMAN_MAGNETOMETER, max, errors.last()
+                )
+            )
+            assertTrue("$rate Hz: heading error $max deg", max < UNDISTURBED_HEADING_BOUND_DEG)
+            assertTrue(
+                "$rate Hz: final heading error ${errors.last()} deg",
+                abs(errors.last()) < UNDISTURBED_FINAL_HEADING_BOUND_DEG
+            )
+        }
+    }
+
+    /**
+     * Under a [STRONG_DISTURBANCE_MICRO_TESLA] µT disturbance the Kalman filter with magnetometer
+     * rejects more of the disturbed samples, and since its covariance is scaled with the sample
+     * rate its maximum heading error is about the same at every rate and below the drift without
+     * magnetometer. The complementary
+     * filter with magnetometer is worse at every rate (36.6 deg).
+     */
+    @Test
+    fun strongDisturbance_kalmanWithMagnetometerBeatsWithoutAtAllRates() {
         for (rate in ScenarioSupport.RATES_HZ) {
             val samples = SensorStreamSimulator.simulate(
                 Trajectories.staticFlat(DISTURBANCE_SECONDS), rate,
@@ -137,11 +197,7 @@ class NoMagnetometerScenariosTest {
                 )
             )
             val message = "$rate Hz: without $maxWithout deg, Kalman with $maxKalman deg"
-            if (rate == ScenarioSupport.RATES_HZ.first()) {
-                assertTrue(message, maxKalman < maxWithout)
-            } else {
-                assertTrue(message, maxKalman > maxWithout)
-            }
+            assertTrue(message, maxKalman < maxWithout)
             assertTrue(message, maxKalman < STRONG_DISTURBANCE_KALMAN_BOUND_DEG)
             assertTrue("$rate Hz: complementary $maxComplementary deg", maxComplementary > maxWithout)
         }
@@ -260,9 +316,21 @@ class NoMagnetometerScenariosTest {
 
         /**
          * Bound of the maximum heading error of the Kalman filter with magnetometer under the
-         * stronger disturbance, in degrees: measured 1.47 to 4.92 deg, plus a margin of about 20 %.
+         * stronger disturbance, in degrees: measured 1.47 to 1.54 deg, plus a margin of about 30 %.
          */
-        const val STRONG_DISTURBANCE_KALMAN_BOUND_DEG = 6.0
+        const val STRONG_DISTURBANCE_KALMAN_BOUND_DEG = 2.0
+
+        /** Bound of the largest heading error under the 15 µT disturbance: measured 2.24 to 2.31 deg. */
+        const val RATE_INVARIANCE_BOUND_DEG = 3.0
+
+        /** Bound of max/min of the largest heading error over the rates: measured 1.03. */
+        const val RATE_INVARIANCE_MAX_RATIO = 1.15
+
+        /** Bound of the largest undisturbed heading error: measured 0.597 deg (start-up transient). */
+        const val UNDISTURBED_HEADING_BOUND_DEG = 0.7
+
+        /** Bound of the undisturbed heading error at the end: measured 0.324 to 0.344 deg. */
+        const val UNDISTURBED_FINAL_HEADING_BOUND_DEG = 0.4
 
         /**
          * [ImuErrorModel.TYPICAL_PHONE] without magnetometer errors but with a disturbance of

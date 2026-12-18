@@ -993,6 +993,41 @@ class KalmanAbsoluteAttitudeProcessorTest {
         }
     }
 
+    @Test
+    fun process_whenMagnetometerIsDisturbed_headingCorrectionIsOfTheSameOrderAtAllRates() {
+        // hard-iron-like offset of 15 uT on the device x axis from 1 s to 4 s on a still phone:
+        // the magnetometer covariance is scaled with the sample rate, so the heading pulled by
+        // the disturbance does not grow with the rate
+        val errorModel = ImuErrorModel(
+            magnetometerDisturbance = doubleArrayOf(15.0, 0.0, 0.0),
+            magnetometerDisturbanceStartSeconds = 1.0,
+            magnetometerDisturbanceEndSeconds = 4.0
+        )
+        val maxHeadingErrorDeg = HashMap<Int, Double>()
+        for (rate in intArrayOf(50, 200, 500)) {
+            val samples = SensorStreamSimulator.simulate(
+                Trajectories.staticFlat(5.0), rate, errorModel, seed = 17L
+            )
+            val processor = KalmanAbsoluteAttitudeProcessor()
+
+            var max = 0.0
+            for (sample in samples) {
+                if (feed(processor, sample)) {
+                    val error = Math.toDegrees(
+                        Metrics.headingErrorRad(enu(processor), sample.truth.attitude)
+                    )
+                    max = kotlin.math.max(max, kotlin.math.abs(error))
+                }
+            }
+            maxHeadingErrorDeg[rate] = max
+        }
+
+        val low = maxHeadingErrorDeg.values.min()
+        val high = maxHeadingErrorDeg.values.max()
+        assertTrue("heading errors $maxHeadingErrorDeg", low > 0.0)
+        assertTrue("heading errors $maxHeadingErrorDeg", high / low < 2.0)
+    }
+
     private fun enu(processor: KalmanAbsoluteAttitudeProcessor): Quaternion {
         val result = Quaternion()
         ENUtoNEDConverter.convert(processor.bodyAttitude, result)

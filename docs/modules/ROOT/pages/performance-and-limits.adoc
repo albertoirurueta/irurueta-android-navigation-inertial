@@ -384,8 +384,8 @@ x axis from t = 5 s to 10 s in a 20 s run, field about 44 uT. Largest heading er
 
 |Without magnetometer
 |1.754 deg
-|1.723 deg
-|1.710 deg
+|1.724 deg
+|1.711 deg
 
 |Complementary `TILT_AND_HEADING`
 |22.91 deg
@@ -394,18 +394,20 @@ x axis from t = 5 s to 10 s in a 20 s run, field about 44 uT. Largest heading er
 
 |Kalman with magnetometer
 |2.239 deg
-|4.967 deg
-|9.280 deg
+|2.313 deg
+|2.284 deg
 |===
 
 Caveats. The heading of the sources without magnetometer is aligned to the true heading at the first estimate (heading
-only), so the comparison does not include an initial heading error. The error of the Kalman filter with magnetometer
-grows with the sample rate, against the rule that gains are derived from `dt`: its magnetometer measurement covariance is
-per sample, while the accelerometer one is scaled with the sample rate. This is tracked in
-https://github.com/albertoirurueta/irurueta-android-navigation-inertial/issues/65[#65]. The comparison depends on the
-disturbance (`strongDisturbance_kalmanWithMagnetometerBeatsWithoutOnlyAtLowRate`): with 30 uT the Kalman filter rejects
-more of the disturbed samples and its largest error is 1.467 deg at 50 Hz, below the drift without magnetometer, but
-2.830 deg at 200 Hz and 4.917 deg at 500 Hz; the complementary filter reaches 36.6 deg.
+only), so the comparison does not include an initial heading error. Since #65 the magnetometer measurement covariance of the
+Kalman filter is scaled with the sample rate like the accelerometer one (reference 50 Hz), so the error of the Kalman filter with
+magnetometer no longer grows with the rate (before: 2.24, 4.97 and 9.28 deg at 50, 200 and 500 Hz). The comparison depends on the
+disturbance (`strongDisturbance_kalmanWithMagnetometerBeatsWithoutAtAllRates`): with 30 uT the Kalman filter rejects
+more of the disturbed samples and its largest error is 1.467, 1.537 and 1.508 deg at 50, 200 and 500 Hz (before: 1.47, 2.83 and
+4.92 deg), below the drift without magnetometer at every rate; the complementary filter reaches 36.6 deg. Without disturbance the
+final heading error of the Kalman filter with magnetometer is 0.344, 0.324 and 0.326 deg (largest 0.597 deg), so the accuracy
+without disturbance is kept. A disturbance of 15 uT still costs about 2.3 deg against 0.3 deg undisturbed; the figures are
+simulation only and not measured on a device.
 
 *Translation.* In the ideal-sensor translation scenarios of `PoseScenariosTest` (10 s), the position error without
 the magnetometer is the same as with it:

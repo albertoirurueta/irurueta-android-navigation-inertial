@@ -274,6 +274,21 @@ filter fed at 500 Hz followed the accelerometer ten times faster than at 50 Hz. 
 the sample rate relative to 50 Hz keeps the information per second, and therefore the time constant of the correction,
 the same at any rate: `accelerometerNoiseStandardDeviation` is the standard deviation of one sample at 50 Hz.
 
+The magnetometer covariance is scaled in the same way, with the same reference interval and the same `timeIntervalSeconds`
+(set by the processor on every sample, 0 or non finite means unscaled):
+
+[stem]
+++++
+R_m' = R_m \, \frac{\Delta t_{ref}}{\Delta t}
+++++
+
+A magnetic disturbance (hard iron, a nearby magnet or a steel structure) is correlated in time, so sampling faster adds no
+information about it. Before the scaling the correction got stronger with the rate: with 15 uT of disturbance for 5 s on a
+still phone, the largest heading error was 2.24, 4.97 and 9.28 deg at 50, 200 and 500 Hz. With it, it is 2.24, 2.31 and
+2.28 deg. The innovation gate of the magnetometer tests the residual against the covariance of one sample (unscaled), as
+the accelerometer one does, and the rate factor is applied on top of the inflation it computes, so the decision to inflate
+does not depend on the rate. `magnetometerNoiseStandardDeviation` is the standard deviation of one sample at 50 Hz.
+
 Suh's residual windows are still counted in samples (the covariance of the last 3 residuals, tested over the last
 2 + 1 samples, that is 60 ms at 50 Hz and 6 ms at 500 Hz). They only decide how quickly an external acceleration is
 detected; the rate at which the accelerometer corrects the attitude does not depend on them, because stem:[Q_{ab}] is
@@ -333,7 +348,8 @@ date, in NED) rotated to the body frame:
 z_m = y_m - C \, m_n, \qquad H_m = \begin{bmatrix} 2 \left[ C m_n \right]_\times & 0 & 0 \end{bmatrix}
 ++++
 
-`magnetometerNoiseStandardDeviation` (tesla, default 0.5 µT) gives stem:[R_m]. The update has four protections:
+`magnetometerNoiseStandardDeviation` (tesla, default 0.5 µT, one sample at 50 Hz) gives stem:[R_m], which is scaled with the
+sample rate as the accelerometer one (see <<rate-scaling>>). The update has four protections:
 
 * *Norm gate* (`magnetometerNormTolerance`, the corrector's `maxRelativeNormDeviation`, default 0.5):
   the measurement is rejected when stem:[\left| \lVert y_m \rVert - \lVert m_n \rVert \right| > 0.5 \lVert m_n \rVert]. It rejects
@@ -411,7 +427,7 @@ larger accelerometer gain.
 
 |`magnetometerNoiseStandardDeviation`
 |0.5e-6 T
-|Magnetometer noise, in tesla.
+|Magnetometer noise of one sample at 50 Hz, in tesla (the covariance is scaled with the sample rate, see <<rate-scaling>>).
 
 |`accelerationGate` (processor)
 |0.3 g
@@ -682,7 +698,7 @@ assert only that the library form is no slower; the main reasons for the form ar
 
 . *Noise defaults and stem:[Q_d].* The noise values are not taken from the paper: in Bisogni's implementation they are
   per-dataset tuning as well. The library defaults (`gyroscopeNoisePsd` 1e-7 (rad/s)^2^/Hz,
-  `accelerometerNoiseStandardDeviation` 0.015 m/s^2^, `magnetometerNoiseStandardDeviation` 0.5 µT) are library choices
+  `accelerometerNoiseStandardDeviation` 0.015 m/s^2^, `magnetometerNoiseStandardDeviation` 0.5 µT, both of one sample at 50 Hz) are library choices
   validated by the simulation scenarios. By default the filter uses the exact stem:[\Phi] and stem:[Q_d] of eq. post-15
   (`PrecisePhiMatrixEstimator` and `PreciseProcessNoiseCovarianceIntegrator`). Eq. 16b is used only with
   `ProcessNoiseCovarianceMethod.BETTER`, and the eq. 16a approximation of stem:[\Phi] is not offered. Bisogni writes
@@ -696,7 +712,7 @@ assert only that the library form is no slower; the main reasons for the form ar
   negative. The library does not, since stem:[q] and stem:[-q] are the same rotation.
 
 The library also adds features that are in neither reference: the norm, dip and innovation gates and the innovation
-inflation of both correctors, the rate scaling of the accelerometer covariance, the restriction of the gain and the
+inflation of both correctors, the rate scaling of the accelerometer and magnetometer covariances, the restriction of the gain and the
 covariance in relative mode, the conditioning of stem:[P], the bias priors and random walks, the leveling initialisation
 and its gate, and the reset on timestamp gaps. They are described in the sections above.
 
