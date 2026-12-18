@@ -480,6 +480,7 @@ class KalmanScenariosTest {
                 accelerometerNoiseStandardDeviation = parameters.accelerometerNoiseStandardDeviation,
                 gyroscopeNoisePsd = parameters.gyroscopeNoisePsd
             )
+            processor.isAccelerometerNoiseMeasured = true
             val samples = simulate(
                 Trajectories.staticAt(ScenarioSupport.distinctStart(), 60.0), rate,
                 ImuErrorModel(accelerometerNoiseStd = sigma, gyroscopeNoiseStd = 1e-3)
@@ -495,6 +496,41 @@ class KalmanScenariosTest {
         val lo = tilt.min()
         val hi = tilt.max()
         assertTrue("tilt rms differs between rates: ${tilt.toList()} deg", hi <= 2.0 * lo + 0.05)
+    }
+
+    @Test
+    fun whiteNoiseMatchingTheProfile_rarelyTriggersTheAccelerometerGateAtAnyRate() {
+        for (rate in ScenarioSupport.RATES_HZ) {
+            val sigma = sqrt(NOISE_PSD * rate)
+            val parameters = SensorNoiseProfile(
+                accelerometerStandardDeviation = sigma,
+                accelerometerPsd = NOISE_PSD
+            ).toKalmanNoiseParameters()
+            val processor = KalmanAbsoluteAttitudeProcessor(
+                useMagnetometer = false,
+                accelerometerNoiseStandardDeviation = parameters.accelerometerNoiseStandardDeviation
+            )
+            processor.isAccelerometerNoiseMeasured = true
+            val corrector: KalmanAccelerometerCorrector =
+                processor.getPrivateProperty("accelerometerCorrector")!!
+            val samples = simulate(
+                Trajectories.staticAt(ScenarioSupport.distinctStart(), 30.0), rate,
+                ImuErrorModel(accelerometerNoiseStd = sigma, gyroscopeNoiseStd = 1e-3)
+            )
+            var count = 0
+            var gated = 0
+            for (sample in samples) {
+                if (!processor.process(sample.toSyncedAccelerometerGyroscope())) continue
+                count++
+                val noiseScale: Double = corrector.getPrivateProperty("noiseScale")!!
+                // above the rate factor only when the gate inflates the noise
+                if (noiseScale > rate / 50.0 * (1.0 + 1e-3)) gated++
+            }
+            val share = gated.toDouble() / count
+            println("KALMAN_GATE|$rate Hz|gated=${100.0 * share} %")
+            // the gate is the 99% quantile, so about 1% of the samples exceed it
+            assertTrue("$rate Hz: ${100.0 * share} % of the samples gated", share < 0.03)
+        }
     }
 
     private fun simulate(

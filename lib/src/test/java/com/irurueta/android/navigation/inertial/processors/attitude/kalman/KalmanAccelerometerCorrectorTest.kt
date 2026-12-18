@@ -22,6 +22,7 @@ import com.irurueta.android.navigation.inertial.processors.attitude.ExternalAcce
 import com.irurueta.geometry.Quaternion
 import com.irurueta.navigation.inertial.calibration.AccelerationTriad
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.abs
@@ -223,6 +224,36 @@ class KalmanAccelerometerCorrectorTest {
     }
 
     @Test
+    fun correct_whenNoiseIsMeasuredAndResidualIsWithinTheNoiseOfTheRate_isNotInflated() {
+        for (dt in doubleArrayOf(0.02, 0.005, 0.002)) {
+            // deviation of one sample at this rate when that of one sample at 50 Hz is 0.015 m/s²
+            val sigma = 0.015 * sqrt(0.02 / dt)
+            val small = correctionAngleWithExternalAcceleration(dt, 0.2 * sigma, 0.0, true)
+            val twoSigma = correctionAngleWithExternalAcceleration(dt, 2.0 * sigma, 0.0, true)
+            val tenSigma = correctionAngleWithExternalAcceleration(dt, 10.0 * sigma, 0.0, true)
+
+            // without inflation the correction is proportional to the residual
+            assertEquals(10.0 * small, twoSigma, 1e-3 * twoSigma)
+            // an inconsistent residual is still inflated, by its distance relative to the noise of
+            // one sample at 50 Hz, so that a disturbance does not pull more at higher rates
+            val distance = 100.0 * 0.02 / dt
+            assertEquals(50.0 * small * 11.34 / distance, tenSigma, 1e-2 * tenSigma)
+        }
+    }
+
+    @Test
+    fun correct_whenNoiseIsNotMeasured_gateUsesTheNoiseOfOneSampleAt50Hz() {
+        assertFalse(KalmanAccelerometerCorrector().isAccelerometerNoiseMeasured)
+
+        // 2 deviations of one sample at 500 Hz, which are 6.3 of one sample at 50 Hz
+        val extra = 2.0 * 0.015 * sqrt(10.0)
+        val tuned = correctionAngleWithExternalAcceleration(0.002, extra, 0.0)
+        val measured = correctionAngleWithExternalAcceleration(0.002, extra, 0.0, true)
+
+        assertEquals(measured * 11.34 / 40.0, tuned, 1e-2 * tuned)
+    }
+
+    @Test
     fun correct_whenRestrictHeadingCorrection_headingUncertaintyDoesNotInflateTiltGain() {
         // truth is level, prediction has a 1 degree roll error and a huge heading variance
         val truth = Quaternion(1.0, 0.0, 0.0, 0.0)
@@ -403,16 +434,19 @@ class KalmanAccelerometerCorrectorTest {
      * @param dt time interval since the previous sample, in seconds (0 disables the rate scaling).
      * @param extra external acceleration added to the x axis of the specific force, in m/s².
      * @param rollErrorDegrees roll error of the predicted attitude, in degrees.
+     * @param noiseIsMeasured value of [KalmanAccelerometerCorrector.isAccelerometerNoiseMeasured].
      * @return angle between the predicted and the corrected attitudes, in radians.
      */
     private fun correctionAngleWithExternalAcceleration(
         dt: Double,
         extra: Double,
-        rollErrorDegrees: Double = 1.0
+        rollErrorDegrees: Double = 1.0,
+        noiseIsMeasured: Boolean = false
     ): Double {
         val truth = Quaternion(1.0, 0.0, 0.0, 0.0)
         val predicted = rollQuaternion(Math.toRadians(rollErrorDegrees))
         val corrector = createCorrector()
+        corrector.isAccelerometerNoiseMeasured = noiseIsMeasured
         feed(corrector, predicted, truth)
         val triad = corrector.nedBodyAccelerationTriad
         corrector.nedBodyAccelerationTriad =

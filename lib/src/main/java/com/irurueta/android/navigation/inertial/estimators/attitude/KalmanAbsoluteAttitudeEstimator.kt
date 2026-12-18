@@ -523,6 +523,9 @@ class KalmanAbsoluteAttitudeEstimator(
          * ([com.irurueta.android.navigation.inertial.calibration.noise.SensorNoiseProfile.toKalmanNoiseParameters]).
          * A noise value that is given explicitly always wins over the one of the profile. When the
          * result has no noise profile, or a value of it is missing, the processor defaults are used.
+         * When the accelerometer noise comes from the PSD of the profile, the innovation gate of the
+         * accelerometer uses the white noise of one sample at the actual sample rate
+         * ([KalmanAbsoluteAttitudeProcessor.isAccelerometerNoiseMeasured]).
          *
          * @param context Android context.
          * @param calibration calibration result to apply.
@@ -590,6 +593,11 @@ class KalmanAbsoluteAttitudeEstimator(
                 attitudeAvailableListener,
                 accuracyChangedListener
             )
+            // the noise of the filter is the measured white noise only if it comes from a PSD
+            val psd = calibration.noise?.accelerometerPsd
+            estimator.processor.isAccelerometerNoiseMeasured =
+                accelerometerNoiseStandardDeviation == null &&
+                        psd != null && psd.isFinite() && psd > 0.0
             estimator.calibration = calibration
             return estimator
         }
