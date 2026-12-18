@@ -156,6 +156,36 @@ class RecordedAccessPoint(
 }
 
 /**
+ * One checkpoint tap of a recording: the instant at which the person carrying the device marked a
+ * surveyed point (ground truth) of the floor plan.
+ *
+ * @property timestampNs time of the tap in nanoseconds, in the time base of the sensor events.
+ * @property id identifier of the surveyed checkpoint; not empty and without commas.
+ */
+class RecordedCheckpoint(val timestampNs: Long, val id: String) {
+    init {
+        require(id.isNotEmpty()) { "checkpoint id cannot be empty" }
+        require(!id.contains(',')) { "checkpoint id cannot contain a comma: $id" }
+    }
+}
+
+/**
+ * One option of the run that a recording was made with, as the sample app writes it (the names of
+ * `FusedLocationOptions.recordedValues` of the app). A change of options while recording writes them all again
+ * with a later timestamp.
+ *
+ * @property timestampNs time at which the option was set, in nanoseconds, in the time base of the sensor events.
+ * @property name name of the option; not empty and without commas.
+ * @property value value of the option, as text.
+ */
+class RecordedOption(val timestampNs: Long, val name: String, val value: String) {
+    init {
+        require(name.isNotEmpty()) { "option name cannot be empty" }
+        require(!name.contains(',') && !value.contains(',')) { "option name and value cannot contain commas" }
+    }
+}
+
+/**
  * A parsed recording.
  *
  * @property formatVersion format version found in the header.
@@ -165,6 +195,9 @@ class RecordedAccessPoint(
  * @property ranges Wi-Fi RTT ranges in file order; empty if the recording has none.
  * @property fixes position fixes in file order; empty if the recording has none.
  * @property accessPoints access points in file order; empty if the recording has none.
+ * @property checkpoints checkpoint taps in file order; empty if the recording has none.
+ * @property options options of the run in file order; empty if the recording has none (recordings made before
+ * they were written).
  */
 class Recording(
     val formatVersion: Int,
@@ -173,7 +206,9 @@ class Recording(
     val events: List<RecordedEvent>,
     val ranges: List<RecordedRange> = emptyList(),
     val fixes: List<RecordedPositionFix> = emptyList(),
-    val accessPoints: List<RecordedAccessPoint> = emptyList()
+    val accessPoints: List<RecordedAccessPoint> = emptyList(),
+    val checkpoints: List<RecordedCheckpoint> = emptyList(),
+    val options: List<RecordedOption> = emptyList()
 )
 
 /**
@@ -187,6 +222,8 @@ class Recording(
  * ACCESS_POINT,id,x,y,z,positionStd
  * RANGE,timestampNs,deliveryTimestampNs,accessPointId,distance,std
  * POSITION_FIX,timestampNs,deliveryTimestampNs,floor,x,y,z,c00,c01,c02,c11,c12,c22
+ * CHECKPOINT,timestampNs,id
+ * OPTION,timestampNs,name,value
  * ```
  *
  * - *Sensor event* ([RecordedEvent]): `sensorType` is a [RecordedSensorType.id]; values are in
@@ -200,22 +237,27 @@ class Recording(
  * - *Position fix* ([RecordedPositionFix]): `floor` is the integer index of the floor, `x,y,z` the
  *   position in the map frame in meters, and `c00..c22` the upper triangle of its symmetric 3x3
  *   covariance in m², by rows; the reader mirrors it into the lower triangle.
+ * - *Checkpoint* ([RecordedCheckpoint]): the tap of the person at a surveyed point; `id` names the
+ *   checkpoint of the floor plan. Timestamps may repeat but must not decrease.
+ * - *Option* ([RecordedOption]): one setting of the run the recording was made with. Timestamps may repeat but
+ *   must not decrease.
  *
  * All timestamps are integer nanoseconds in one time base, that of the sensor events (for a
  * simulated recording, [SensorStreamSimulator.START_TIMESTAMP_NS] plus the trajectory time). A range
  * and a fix have two: when the quantity was measured and when the application received it.
  *
- * The three radio line types were added without changing the format version: each has its own
+ * The three radio line types, the checkpoint line and the option line were added without changing the format version: each has its own
  * column count, and a recording without them is read as before, with empty lists.
  *
  * A radio line is rejected, with its line number in the message, if:
- * - its column count is not the one above (6, 6 and 13 columns);
+ * - its column count is not the one above (6, 6, 13 and 3 columns);
  * - a timestamp or the floor is not an integer, or a number is not finite;
  * - a standard deviation (`positionStd`, `std`) is negative;
  * - the delivery time is before the measurement time;
  * - the measurement time of a range is not strictly greater than that of the previous range of
  *   the same access point (ranges of different access points may interleave in any order);
  * - the measurement time of a fix is not strictly greater than that of the previous fix;
+ * - the timestamp of a checkpoint is lower than that of the previous checkpoint, or its id is empty;
  * - an access point identifier is empty or repeats that of a previous `ACCESS_POINT` line.
  *
  * A range may name an access point that has no `ACCESS_POINT` line: a device may measure a range
@@ -244,6 +286,16 @@ object RecordingReader {
      */
     const val POSITION_FIX_ID = "POSITION_FIX"
 
+    /**
+     * Identifier of the line type of a checkpoint tap: `CHECKPOINT,timestampNs,id`.
+     */
+    const val CHECKPOINT_ID = "CHECKPOINT"
+
+    /**
+     * Identifier of the line type of an option of the run: `OPTION,timestampNs,name,value`.
+     */
+    const val OPTION_ID = "OPTION"
+
     /** Number of columns of an `ACCESS_POINT` line. */
     private const val ACCESS_POINT_COLUMNS = 6
 
@@ -252,6 +304,12 @@ object RecordingReader {
 
     /** Number of columns of a `POSITION_FIX` line. */
     private const val POSITION_FIX_COLUMNS = 13
+
+    /** Number of columns of a `CHECKPOINT` line. */
+    private const val CHECKPOINT_COLUMNS = 3
+
+    /** Number of columns of an `OPTION` line. */
+    private const val OPTION_COLUMNS = 4
 
     /**
      * Parses a recording.
@@ -279,6 +337,9 @@ object RecordingReader {
         val ranges = ArrayList<RecordedRange>()
         val fixes = ArrayList<RecordedPositionFix>()
         val accessPoints = ArrayList<RecordedAccessPoint>()
+        val checkpoints = ArrayList<RecordedCheckpoint>()
+        var lastCheckpoint: Long? = null
+        val options = ArrayList<RecordedOption>()
         for (i in 1 until lines.size) {
             val line = lines[i].trim()
             if (line.isEmpty()) continue
@@ -314,6 +375,26 @@ object RecordingReader {
                     fixes.add(fix)
                 }
 
+                CHECKPOINT_ID -> {
+                    val checkpoint = parseCheckpoint(fields, lineNumber)
+                    val previous = lastCheckpoint
+                    require(previous == null || checkpoint.timestampNs >= previous) {
+                        "line $lineNumber: decreasing checkpoint timestamp"
+                    }
+                    lastCheckpoint = checkpoint.timestampNs
+                    checkpoints.add(checkpoint)
+                }
+
+                OPTION_ID -> {
+                    requireColumns(fields, OPTION_COLUMNS, lineNumber)
+                    require(fields[2].isNotEmpty()) { "line $lineNumber: empty option name" }
+                    val option = RecordedOption(parseTimestamp(fields[1], lineNumber), fields[2], fields[3])
+                    require(options.isEmpty() || option.timestampNs >= options.last().timestampNs) {
+                        "line $lineNumber: decreasing option timestamp"
+                    }
+                    options.add(option)
+                }
+
                 else -> {
                     val event = parseEvent(fields, lineNumber)
                     val previous = last[event.sensorType]
@@ -326,7 +407,8 @@ object RecordingReader {
             }
         }
         return Recording(
-            header.first, header.second, header.third, events, ranges, fixes, accessPoints
+            header.first, header.second, header.third, events, ranges, fixes, accessPoints,
+            checkpoints, options
         )
     }
 
@@ -440,6 +522,13 @@ object RecordingReader {
             c[2], c[4], c[5]
         )
         return RecordedPositionFix(timestamp, delivery, floor, position, covariance)
+    }
+
+    private fun parseCheckpoint(fields: List<String>, lineNumber: Int): RecordedCheckpoint {
+        requireColumns(fields, CHECKPOINT_COLUMNS, lineNumber)
+        val id = fields[2]
+        require(id.isNotEmpty()) { "line $lineNumber: empty checkpoint id" }
+        return RecordedCheckpoint(parseTimestamp(fields[1], lineNumber), id)
     }
 
     private fun requireColumns(fields: List<String>, expected: Int, lineNumber: Int) {

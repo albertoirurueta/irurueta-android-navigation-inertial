@@ -11,6 +11,11 @@
     -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <!-- Wi-Fi RTT ranging (fused location screen); the hardware is optional -->
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES" />
+    <uses-feature android:name="android.hardware.wifi.rtt" android:required="false" />
     <uses-permission android:name="android.permission.HIGH_SAMPLING_RATE_SENSORS"
         tools:ignore="HighSamplingRate" />
 
@@ -39,6 +44,11 @@
         <activity android:name="com.irurueta.android.navigation.inertial.AttitudeActivity"/>
         <activity android:name="com.irurueta.android.navigation.inertial.SensorRecorderActivity"/>
         <activity android:name="com.irurueta.android.navigation.inertial.CalibrationExperimentActivity"/>
+        <!-- locked: rotating the device must not recreate the screen and reset the run -->
+        <activity
+            android:name="com.irurueta.android.navigation.inertial.FusedLocationActivity"
+            android:screenOrientation="locked"
+            tools:ignore="DiscouragedApi,LockedOrientationActivity"/>
     </application>
 
 </manifest>

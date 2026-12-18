@@ -1,0 +1,182 @@
+= Fused location screen
+
+NOTE: This documentation was generated with the assistance of AI. Please report any inaccuracies.
+
+`FusedLocationScreen` (Compose, hosted by `FusedLocationActivity`) shows Wi-Fi RTT ranging fused with the inertial sensors on a
+floor plan: the access points, the Wi-Fi only position and the fused position, each with its 95 % uncertainty ellipse, the
+heading, the trail and the surveyed checkpoints. It also records the run and scores both positions at checkpoints. What it
+measures, the file formats and the experiments are in xref:wifi-fusion.adoc[Wi-Fi and inertial fused location].
+
+== Where it is used
+
+Reached from the *Fused Location* button of `MainActivity` (see xref:ui/navigation.adoc[Navigation flows]). The activity
+has a locked orientation like the pose screen (rotating must not recreate the screen and reset the run) and pads its content by the system-bar, display-cutout and keyboard insets
+(see xref:sample-app.adoc#edge-to-edge[Edge-to-edge and system bars]).
+
+== Inputs
+
+[cols="2,2,4",options="header"]
+|===
+|Name
+|Type
+|Meaning
+
+|`state.ui`
+|`FusedLocationUiState`
+|Snapshot of the run: Wi-Fi only and fused positions with covariance, heading and its sigma, heading aiding state, counters
+(accepted, rejected, skipped, stale, dropped), last innovations, age of the last range, output rate and checkpoint errors.
+
+|`state.plan`, `state.planName`
+|`FusedFloorPlan?`, `String?`
+|Plan being shown (access points and checkpoints), or none.
+
+|`state.trail`, `state.markedCheckpointIds`
+|lists
+|Recent fused positions and the checkpoints already marked.
+
+|`state.options`
+|`FusedLocationOptions`
+|Source (ranges or fixes), magnetometer, floor constraint, pedestrian dead reckoning (on by default), stored calibration.
+
+|`state.rttSupported`, `state.permissionsGranted`
+|`Boolean`
+|Whether the phone has Wi-Fi RTT and the permissions are granted; they set the status text.
+
+|`state.nearby`
+|`List<NearbyAccessPoint>?`
+|Access points of the last Wi-Fi scan, or none yet. The status text compares them with the plan.
+
+|`state.recording`, `state.recordingPath`, `state.message`
+|`Boolean`, `String?`
+|Recording state and file, and a message that replaces the status text.
+|===
+
+== Events
+
+[cols="2,2,4",options="header"]
+|===
+|Name
+|Payload
+|When it fires
+
+|`onStartStop`
+|none
+|The user presses Start or Stop. Start asks for the missing permissions first.
+
+|`onReset`
+|none
+|The user presses Reset: positions, counters, checkpoint errors and the rate are cleared.
+
+|`onRecordToggle`
+|none
+|The user presses Record or Stop rec.
+
+|`onMarkCheckpoint`
+|none
+|The user presses *Mark checkpoint <id>* while standing on that surveyed point.
+
+|`onUseSamplePlan`, `onOpenPlan`
+|none
+|The user loads the bundled plan or opens a plan file.
+
+|`onOptionsChange`
+|`FusedLocationOptions`
+|The user toggles a switch (submit ranges or fixes, magnetometer, floor constraint, pedestrian dead reckoning).
+
+|`onCalibrationChange`
+|`Boolean`
+|The user toggles *Use stored calibration* (visible only when a calibration was saved).
+|===
+
+== Components
+
+* `FloorPlanCanvas`: draws the plan (y flip option), the access points, the Wi-Fi only and fused positions with ellipses from
+  the eigen decomposition of their 2x2 covariances, the heading arrow, the trail and the checkpoints.
+* `CheckpointPanel`: the mark button and the error summary (count, RMS, 95 % and maximum) of each source.
+* `NearbyAccessPointsPanel`: how many access points in range support Wi-Fi RTT, and the address, network and signal of the
+  strongest 20 that do, as selectable text. Hidden on a phone without Wi-Fi RTT.
+* `FusionHealthPanel`: text readout of the heading and aiding state, the counters, the last normalised innovations, the age of
+  the last range and the output rate; a value that is not available shows as `-`.
+
+The Wi-Fi only and fused values and the state refresh are published at a coalesced rate (see
+xref:sample-app.adoc#fused-location-threading[Threading of the fused location screen]).
+
+== States
+
+=== Default (typical plan)
+
+A plan with several access points, a running estimate and the health readout.
+
+[cols="1h,2a,2a",options="header",frame=none,grid=none]
+|===
+| | Light | Dark
+| Left-to-right
+| image::ui/screen/FusedLocationScreen/default--ltr--light--typical.png[Fused location screen, default state, typical plan, left-to-right, light theme]
+| image::ui/screen/FusedLocationScreen/default--ltr--dark--typical.png[Fused location screen, default state, typical plan, left-to-right, dark theme]
+| Right-to-left
+| image::ui/screen/FusedLocationScreen/default--rtl--light--typical.png[Fused location screen, default state, typical plan, right-to-left, light theme]
+| image::ui/screen/FusedLocationScreen/default--rtl--dark--typical.png[Fused location screen, default state, typical plan, right-to-left, dark theme]
+|===
+
+=== Default (many access points)
+
+[cols="1h,2a,2a",options="header",frame=none,grid=none]
+|===
+| | Light | Dark
+| Left-to-right
+| image::ui/screen/FusedLocationScreen/default--ltr--light--many.png[Fused location screen, default state, many access points, left-to-right, light theme]
+| image::ui/screen/FusedLocationScreen/default--ltr--dark--many.png[Fused location screen, default state, many access points, left-to-right, dark theme]
+| Right-to-left
+| image::ui/screen/FusedLocationScreen/default--rtl--light--many.png[Fused location screen, default state, many access points, right-to-left, light theme]
+| image::ui/screen/FusedLocationScreen/default--rtl--dark--many.png[Fused location screen, default state, many access points, right-to-left, dark theme]
+|===
+
+=== No signal
+
+The plan is loaded but no range has been received: the Wi-Fi only position and the ellipses are absent and the readout shows
+`-`.
+
+[cols="1h,2a,2a",options="header",frame=none,grid=none]
+|===
+| | Light | Dark
+| Left-to-right
+| image::ui/screen/FusedLocationScreen/no-signal--ltr--light--typical.png[Fused location screen, no signal, left-to-right, light theme]
+| image::ui/screen/FusedLocationScreen/no-signal--ltr--dark--typical.png[Fused location screen, no signal, left-to-right, dark theme]
+| Right-to-left
+| image::ui/screen/FusedLocationScreen/no-signal--rtl--light--typical.png[Fused location screen, no signal, right-to-left, light theme]
+| image::ui/screen/FusedLocationScreen/no-signal--rtl--dark--typical.png[Fused location screen, no signal, right-to-left, dark theme]
+|===
+
+=== Long trail
+
+[cols="1h,2a,2a",options="header",frame=none,grid=none]
+|===
+| | Light | Dark
+| Left-to-right
+| image::ui/screen/FusedLocationScreen/long-trail--ltr--light--typical.png[Fused location screen, long trail, left-to-right, light theme]
+| image::ui/screen/FusedLocationScreen/long-trail--ltr--dark--typical.png[Fused location screen, long trail, left-to-right, dark theme]
+| Right-to-left
+| image::ui/screen/FusedLocationScreen/long-trail--rtl--light--typical.png[Fused location screen, long trail, right-to-left, light theme]
+| image::ui/screen/FusedLocationScreen/long-trail--rtl--dark--typical.png[Fused location screen, long trail, right-to-left, dark theme]
+|===
+
+=== No plan
+
+No plan is loaded: the status text asks to use the sample plan or open a plan file.
+
+[cols="1h,2a,2a",options="header",frame=none,grid=none]
+|===
+| | Light | Dark
+| Left-to-right
+| image::ui/screen/FusedLocationScreen/no-plan--ltr--light--minimal.png[Fused location screen, no plan, left-to-right, light theme]
+| image::ui/screen/FusedLocationScreen/no-plan--ltr--dark--minimal.png[Fused location screen, no plan, left-to-right, dark theme]
+| Right-to-left
+| image::ui/screen/FusedLocationScreen/no-plan--rtl--light--minimal.png[Fused location screen, no plan, right-to-left, light theme]
+| image::ui/screen/FusedLocationScreen/no-plan--rtl--dark--minimal.png[Fused location screen, no plan, right-to-left, dark theme]
+|===
+
+== Accessibility
+
+The buttons (Start/Stop, Reset, Record, Mark checkpoint, plan buttons) and the option switches are at least 48 dp high and
+have content descriptions; the status text ("Fused location status"), the checkpoint errors and the health readout are
+single described elements. The automated check (level `report`) lists violations without failing the tests. No screen reader run was done.

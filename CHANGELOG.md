@@ -9,6 +9,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Fused location screen in the sample app (issue #63): Wi-Fi RTT ranging (`AndroidRttRangingSource`, `RttPermissions`), a
+  weighted Gauss-Newton Wi-Fi only position (`WifiPositionSolver`), a floor plan file format (`FusedFloorPlanParser`), a
+  `FusedLocationSession` that feeds ranges or fixes to `LocalPoseEstimator`, a Compose floor plan with 95 % ellipses, heading
+  and fusion health, checkpoint scoring (`CheckpointErrors`) and a recorder that writes access points, ranges, fixes and
+  `CHECKPOINT` lines (format 1). The screen lists the nearby access points that support Wi-Fi RTT (`NearbyAccessPointsPanel`,
+  `WifiAccessPointScanner`) and explains why no position appears. Pedestrian dead reckoning is on by default on that screen. The test fixture reads and writes the `CHECKPOINT` line and has a replay harness
+  (`WifiDeviceRecordingReplayTest`) with one entry per experiment. Documented in `wifi-fusion.adoc`; nothing is measured on a
+  device (every figure is `not measured`) apart from a first trial at rest on one phone. `lib` production code
+  does not change.
 - Pedestrian dead reckoning for handheld walking in the 6DoF pipeline (issue #62, off by default): `LocalPoseProcessor` and
   `LocalPoseEstimator` accept a `PedestrianSettings` (immutable, with `toBuilder()` and `PedestrianSettings.Builder`) that
   enables, in the new package `processors.pose.pdr`, a `StepDetector` (band-passed specific force norm, adaptive peak

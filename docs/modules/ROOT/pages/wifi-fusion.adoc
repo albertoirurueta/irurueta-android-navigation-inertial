@@ -1,0 +1,293 @@
+= Wi-Fi and inertial fused location: device validation
+:stem: latexmath
+
+NOTE: This documentation was generated with the assistance of AI. Please report any inaccuracies.
+
+IMPORTANT: *No accuracy on this page has been measured on a device.* The sample app screen, the recorder, the replay harness and
+the procedure exist so that a person with phones can measure; every cell of the results table is `not measured` until
+then. All figures of the fusion elsewhere in the documentation come from simulation
+(xref:external-measurements.adoc[External measurements], xref:pose-error-state-filter.adoc[Pose error-state filter]).
+
+The *Fused location* screen of the sample app (xref:ui/screens/FusedLocationScreen.adoc[Fused location screen]) runs
+`LocalPoseEstimator` with Wi-Fi RTT ranges to located access points, shows the Wi-Fi only position next to the fused one,
+records the run, and scores both against surveyed checkpoints. The library (`lib`) does not change and does not depend on
+a Wi-Fi library: the app calls `WifiRttManager` directly.
+
+== How the pieces fit
+
+[mermaid]
+....
+flowchart LR
+    RTT["AndroidRttRangingSource\n(WifiRttManager, chunks of getMaxPeers)"] -->|"RttRange(id, distance, std, timestampNs)"| S["FusedLocationSession"]
+    IMU["Sensor events\n(accelerometer, gyroscope, magnetometer)"] --> E["LocalPoseEstimator\n(via FusionEstimator)"]
+    S -->|"submitRange, submitPositionFix"| E
+    S --> W["WifiPositionSolver\n(weighted Gauss-Newton)"]
+    W -->|"Wi-Fi only position"| S
+    E -->|"fused position, covariance, heading"| S
+    S --> U["FusedLocationUiState\n(coalesced to the UI thread)"]
+    S --> R["SensorRecordingWriter\n(CSV, format 1)"]
+    U --> UI["FusedLocationScreen\nfloor plan, health, checkpoints"]
+    UI -->|"checkpoint tap"| S
+....
+
+* `RttRangingSource` requests ranges in a loop in chunks of at most `RangingRequest.getMaxPeers()` access points, one request
+  at a time (the platform throttles overlapping requests), and converts the platform timestamp
+  (`getRangingTimestampMillis`, `elapsedRealtime` milliseconds) to nanoseconds of the same clock as the sensors. After a
+  failed request, or one without any valid range, it tries again after 1 s.
+* `FusedLocationSession` takes the ranges of each ranging result together, solves one Wi-Fi only position, writes the lines to
+  the recorder and submits them to the estimator. The filter is corrected with the *ranges* (default) or with the solver
+  *fixes*, never with both, which would count the same information twice. The fixes are submitted also with the ranges
+  (`RangeUpdateMode.RANGES`): they only find the alignment of the map, and until then every range is ignored.
+* `WifiPositionSolver` is a weighted Gauss-Newton least squares over the ranges of the last `solverWindowSeconds` (3 s) to
+  access points with known positions. It needs at least 3 ranges, returns the covariance `(JᵀWJ)⁻¹` and rejects diverging
+  or collinear geometry. It mirrors the fix simulator of the test fixture.
+* The estimator is the same `LocalPoseEstimator` as the pose screen, with `ExternalMeasurementSettings`, optional
+  `HeadingAidingSettings`, `PedestrianSettings` and the floor constraint (see
+  xref:pose-estimators.adoc#heading-aiding[Heading aiding], xref:pedestrian-dead-reckoning.adoc[Pedestrian dead reckoning]).
+
+== Floor plan format
+
+A UTF-8 text file in the map frame, units in meters, decimal point. Blank lines and lines starting with `#` are ignored.
+
+[source,text]
+----
+yDown=false
+floorHeight=0.0
+# AP,id,x,y,z[,sigma]
+AP,ap1,0.0,0.0,2.5,0.1
+# CHECKPOINT,id,x,y
+CHECKPOINT,c1,2.0,2.0
+----
+
+* Header lines `key=value`: `yDown` (`true` when the map y axis points down, as in image coordinates; default `false`) and
+  `floorHeight` (height of the floor above the geo-reference, default `0`). Both are optional.
+* `AP` has the access point `id` (its BSSID; upper and lower case are the same), `x`, `y`, `z` (height) and an optional `sigma`,
+  the standard deviation of the surveyed position.
+* `CHECKPOINT` has an `id` and `x`, `y`: the surveyed points of the ground truth.
+* Ids are unique per kind; a wrong column count, a non-finite number or a duplicate raises an error with the line number
+  (`line N: ...`).
+
+The file is read from the app storage (*Open plan file*) or from the bundled `assets/floor_plan_sample.txt` (*Sample plan*:
+a 20 m by 10 m room with four access points and four checkpoints). The sample plan is only an example of the format: its
+access points (`ap1` to `ap4`) do not exist, so *no position can ever appear with it*, and the screen says so. `FusedFloorPlanParser` reads and writes it.
+
+To write a plan for a real place, open the screen there: *Nearby access points* lists the address (BSSID), network and signal
+of the access points in range that announce Wi-Fi RTT (IEEE 802.11mc or 802.11az), and the text can be selected to copy it. Use
+the address as the `id` of the `AP` line and measure its position. Different radios of one device have different addresses;
+they are at the same point, so they do not count as different positions.
+
+=== When no position appears
+
+The status text of the screen says what is missing. It compares the plan with the last Wi-Fi scan (in range, with Wi-Fi RTT) and,
+while running, counts the access points that are *answering*, which are fewer: in the first trial on a phone six were in range with
+Wi-Fi RTT and only two or three answered.
+
+. *Wi-Fi only position*: three access points that are not in a line have to answer within 3 s.
+. *Fused position*: after that, the map has to be aligned, which needs several meters of walking.
+
+== Recording format and checkpoint line
+
+The recorder writes the format of xref:simulation-tests.adoc#_recordings[Recordings] (`format=1`, one header line, then one line
+per event), so the same file is read by `RecordingReader` in the unit tests. A fused run adds, in the same time base as the
+sensor lines:
+
+[cols="2,4",options="header"]
+|===
+|Line
+|Columns
+
+|`ACCESS_POINT`
+|`ACCESS_POINT,id,x,y,z,positionStd`
+
+|`RANGE`
+|`RANGE,timestampNs,deliveryTimestampNs,accessPointId,distance,std`
+
+|`POSITION_FIX`
+|`POSITION_FIX,timestampNs,deliveryTimestampNs,floor,x,y,z,c00,c01,c02,c11,c12,c22` (upper triangle of the covariance)
+
+|`CHECKPOINT`
+|`CHECKPOINT,timestampNs,id`: the moment of a checkpoint tap
+
+|`OPTION`
+|`OPTION,timestampNs,name,value`: one option of the run (`source`, `magnetometer`, `floorConstraint`, `pedestrian`,
+`headingAiding`, `alignmentKnown`, `deviceHeightMeters`, `solverWindowSeconds`, `calibration`), written when the recording
+starts and again, all of them, when an option changes
+|===
+
+Timestamps are strictly increasing per range access point and per fix, and non-decreasing for checkpoints and options.
+The replay uses the first value of each option (`recorded` in its output, besides `ranges` and `fixes`); recordings made
+before 18 December 2026 have no options. The app writer
+(`SensorRecordingWriter`) and the fixture writer (`RecordingWriter`) produce the same bytes for the same events, which is
+tested. Files go to `getExternalFilesDir(null)/recordings/<name>.csv`; copy them to `lib/src/test/resources/recordings`.
+
+== Ground-truth protocol
+
+The reference is a set of *surveyed checkpoints*: floor marks whose map coordinates are measured with a tape or a laser
+distance meter from the same origin and axes as the access points.
+
+. Survey the access points (position and height) and at least four checkpoints, and write the plan file.
+. Start the screen, wait until the Wi-Fi only position is available, and start recording.
+. Walk to a checkpoint, stand on the mark, hold still and press *Mark checkpoint*. The tap scores the Wi-Fi only and the
+  fused positions at that moment and writes a `CHECKPOINT` line. A Wi-Fi only position older than 10 s is not scored, and the
+  fused one is not shown nor scored until the map is aligned. Changing an option starts the checkpoints again.
+. Repeat for every checkpoint in the order of the screen, then stop recording.
+
+For a checkpoint with surveyed position latexmath:[p_c] and an estimate latexmath:[\hat{p}], the horizontal error is
+
+[latexmath]
+++++
+e = \sqrt{(\hat{x}-x_c)^2 + (\hat{y}-y_c)^2}
+++++
+
+and for latexmath:[n] checkpoints of one source
+
+[latexmath]
+++++
+\mathrm{RMS} = \sqrt{\tfrac{1}{n}\textstyle\sum_i e_i^2}, \qquad e_{95} = e_{(h)}\ \text{with}\ h = 0.95\,(n-1),\qquad e_{\max} = \max_i e_i
+++++
+
+with linear interpolation between the two nearest order statistics for the percentile. They are the definitions of `Metrics` in
+the test fixture, implemented in the app by `CheckpointErrors` (sources `WIFI` and `FUSED`) and shown on the screen. A replay
+scores a recording offline the same way (`WifiDeviceRecordingReplayTest`, surveyed truth in an optional `<name>.truth.csv`
+with `id,x,y` lines).
+
+== Experiments and procedure
+
+Each experiment is run on each phone, recorded, and replayed. File names are resolved by `WifiDeviceRecordingReplayTest` (see
+`lib/src/test/resources/recordings/README.md`); a test is skipped when its file is missing.
+
+[cols="2,1,4",options="header"]
+|===
+|Experiment
+|File
+|Procedure
+
+|Corridor
+|`corridor.csv`
+|Straight walk of 20 m or more along a corridor, a checkpoint every few meters, default options.
+
+|Loop
+|`loop.csv`
+|Closed loop back to the start, the first checkpoint repeated at the end.
+
+|Stops
+|`stops.csv`
+|Walk with stops of 5 s or more at checkpoints (zero-velocity updates).
+
+|Few access points
+|`few_aps.csv`
+|A walk that starts with three or more access points in range, until the aiding is `ALIGNED`, and then has a stretch with only
+one or two.
+
+|Magnetometer on and off
+|`magnetometer_on.csv`, `magnetometer_off.csv`
+|Same walk with the *Magnetometer* switch on and off.
+
+|Floor constraint on and off
+|`floor_on.csv`, `floor_off.csv`
+|Same walk with the *Floor constraint* switch on and off.
+
+|Pedestrian dead reckoning on and off
+|`pdr_on.csv`, `pdr_off.csv`
+|Same walk with the *Pedestrian dead reckoning* switch on and off.
+|===
+
+Run each on a Wi-Fi 6 phone and on a Wi-Fi 7 phone, with the phone held as when walking, the same route and checkpoints for
+paired experiments, and the screen of the app in the foreground (Android throttles background ranging).
+
+== Results
+
+Horizontal error at the checkpoints of the Wi-Fi only position against the fused one, per experiment and device. Output rate is
+the rate at which the fused position is produced, one per synchronised sample; latency is the mean time from the measurement of
+a range to its delivery to the app. The replay prints all of them.
+
+[cols="2,2,1,1,1,1,1,1,1,1,1,1",options="header"]
+|===
+|Experiment
+|Device
+|Wi-Fi RMS
+|Fused RMS
+|Wi-Fi 95 %
+|Fused 95 %
+|Wi-Fi max
+|Fused max
+|Output rate
+|Latency
+|Checkpoints
+|Recording
+
+|Corridor |Wi-Fi 6 phone |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_
+|Corridor |Wi-Fi 7 phone |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_
+|Loop |Wi-Fi 6 phone |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_
+|Loop |Wi-Fi 7 phone |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_
+|Stops |Wi-Fi 6 phone |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_
+|Stops |Wi-Fi 7 phone |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_
+|Few access points |Wi-Fi 6 phone |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_
+|Few access points |Wi-Fi 7 phone |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_
+|Magnetometer on |Wi-Fi 6 phone |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_
+|Magnetometer on |Wi-Fi 7 phone |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_
+|Magnetometer off |Wi-Fi 6 phone |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_
+|Magnetometer off |Wi-Fi 7 phone |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_
+|Floor constraint on |Wi-Fi 6 phone |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_
+|Floor constraint on |Wi-Fi 7 phone |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_
+|Floor constraint off |Wi-Fi 6 phone |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_
+|Floor constraint off |Wi-Fi 7 phone |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_
+|Pedestrian on |Wi-Fi 6 phone |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_
+|Pedestrian on |Wi-Fi 7 phone |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_
+|Pedestrian off |Wi-Fi 6 phone |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_
+|Pedestrian off |Wi-Fi 7 phone |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_
+|===
+
+Whatever the figures show, they are to be recorded here, including the cases in which fusion is no better than Wi-Fi alone.
+
+== Limits
+
+* *First trial on a phone.* On a Pixel 7a (Android 17), at rest and with an invented plan, ranging, the Wi-Fi only position and the
+  recorder work, about one ranging result per second. It says nothing about accuracy, and the fused position has not been seen.
+* *Empty results.* Android can report a successful result whose distance and deviation are exactly zero, for access points
+  that did not really answer. They are discarded (`AndroidWifiRttBackend.toRawResult`).
+* *First walks at home.* Three walks of 3 to 4 minutes on the same phone are in `lib/src/test/resources/recordings/home`
+  and are replayed by the unit tests. Only three of the six access points ever answered, and the map aligned only near
+  the one in the attic (72 s and 189 s into the two walks that aligned). A plan without position uncertainty made the Wi-Fi
+  only positions jump 2.4 m between fixes while reporting 0.2 m; with 1 m per access point they jumped 1.3 m and reported
+  1.7 m. The first checkpoint walk scored one Wi-Fi position (1.86 m) and no fused one. A second one, aligned in the attic first,
+  scored the fused position at five checkpoints with 38.9 m RMS on the phone (defaults of the screen): with only two access
+  points answering after the attic, the filter estimated speeds of up to 5.6 m/s, rejected their ranges for about 40 s and
+  drifted 70 m. Replayed with pedestrian dead reckoning the same walk gives 6.3 m RMS (8.2 m maximum), and with the floor
+  constraint 265 m. A third walk with the pedestrian dead reckoning switch on aligned the map only at 126 s (three Wi-Fi positions in the
+  attic were not enough) and scored one checkpoint per source: Wi-Fi 3.2 m, fused 15.9 m on the phone and 1.2 m replayed
+  with pedestrian dead reckoning. The options of the screen were not recorded yet, so the replay cannot confirm how the phone
+  ran.
+  A fourth walk, the first that records its options, confirms pedestrian dead reckoning on the phone: fused 5.5 m RMS
+  (8.1 m maximum) at the five checkpoints, 5.9 m when replayed with its recorded options and 12.2 m replayed without it. Wi-Fi
+  alone scored one checkpoint (3.0 m): three access points answered together only in the attic and near the end.
+  Since then the *Pedestrian dead reckoning* switch of the screen is on by default.
+  Few walks, with checkpoints only as good as the access point positions (about 1 m): not an accuracy figure.
+* *Scans interrupt ranging.* A Wi-Fi scan stopped the ranges for up to 7.5 s in that trial, against 1.0 s without scans. The
+  screen scans every 30 s to find access points, but not while three or more answer; Android scans on its own too.
+* *RTT throttling.* Android limits the number of ranging requests per time window for foreground and, much more strictly,
+  background apps, and access points answer at their own pace; the ranges per second per access point are therefore low and
+  device dependent. The screen must stay in the foreground.
+* *Hardware and permissions.* Wi-Fi RTT (IEEE 802.11mc/az) needs a phone and access points that support it
+  (`android.hardware.wifi.rtt`, declared as optional, so the app installs without it and the screen says that no range can be
+  received). It needs `ACCESS_FINE_LOCATION` and, since Android 13, `NEARBY_WIFI_DEVICES`, with Wi-Fi and location enabled.
+* *Alignment.* Nothing is fused until the map is aligned, which needs fixes (3 ranges or more) along several meters of
+  walking: walk until the screen shows `ALIGNED` before the first checkpoint.
+* *Solver geometry.* Fewer than 3 ranges give no Wi-Fi only position; collinear access points, or a device far outside their
+  hull, give a poorly conditioned fix (the reported covariance shows it). The solver assumes the access point positions
+  and heights are right, and a non-line-of-sight bias in a range is not modelled.
+* *Manual tap latency.* The checkpoint is marked by a person: the tap comes a fraction of a second after standing on the
+  mark, and a person walking at 1.2 m/s moves 0.1 to 0.3 m in that time. The figures include that error and the error of the
+  survey; it cannot be removed, only made small by stopping on the mark before tapping.
+* *Single device and unmeasured defaults.* The filter defaults are unvalidated orders of magnitude; the simulation figures do not
+  transfer to a phone.
+* The sample app does not request ranging in the background and does not persist the plan.
+
+== Follow-up (manual)
+
+. Run each experiment of the table on a Wi-Fi 6 phone and on a Wi-Fi 7 phone.
+. Commit the recordings under `lib/src/test/resources/recordings` (one per experiment, named as in the table, with their
+  `.truth.csv`).
+. Fill the results table above with the figures printed by `WifiDeviceRecordingReplayTest` (lines starting with
+  `WIFI_FUSION|`).
+. Update the Known state of `CLAUDE.md` with the measured figures.

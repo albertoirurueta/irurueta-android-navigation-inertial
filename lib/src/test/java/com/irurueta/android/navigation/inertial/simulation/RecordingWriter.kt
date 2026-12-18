@@ -113,6 +113,24 @@ class RecordingWriter(private val writer: Writer, deviceModel: String, rateHz: I
     }
 
     /**
+     * Writes a checkpoint tap as `CHECKPOINT,timestampNs,id`.
+     *
+     * @param checkpoint checkpoint to write.
+     */
+    fun write(checkpoint: RecordedCheckpoint) {
+        writer.write("${RecordingReader.CHECKPOINT_ID},${checkpoint.timestampNs},${checkpoint.id}\n")
+    }
+
+    /**
+     * Writes an option of the run as `OPTION,timestampNs,name,value`.
+     *
+     * @param option option to write.
+     */
+    fun write(option: RecordedOption) {
+        writer.write("${RecordingReader.OPTION_ID},${option.timestampNs},${option.name},${option.value}\n")
+    }
+
+    /**
      * Writes every event of a simulated stream as calibrated accelerometer, magnetometer and gyroscope events
      * in that order per sample.
      *

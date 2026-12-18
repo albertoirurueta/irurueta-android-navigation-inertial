@@ -47,6 +47,10 @@ import java.util.Locale
  * Sensor callbacks are delivered on a dedicated background thread, which also writes the file,
  * so the main thread never does I/O. The file is flushed on stop and in [onPause] (which also
  * stops an ongoing recording). Output goes to `getExternalFilesDir(null)/recordings/`.
+ *
+ * It records sensor lines only and its behaviour does not change: Wi-Fi ranges, fixes and
+ * checkpoints are recorded by the fused location screen, which uses the same
+ * [SensorRecordingFiles] naming with [SensorRecordingFiles.FUSED_SUFFIX].
  */
 class SensorRecorderActivity : AppCompatActivity(), SensorEventListener {
 
@@ -256,9 +260,10 @@ class SensorRecorderActivity : AppCompatActivity(), SensorEventListener {
         private const val STATUS_PERIOD_MS = 500L
 
         /**
-         * Sensor types recorded, mapped to the label each one has in the file.
+         * Sensor types recorded, mapped to the label each one has in the file. Shared with the
+         * fused location screen, which records the same sensors.
          */
-        private val SENSOR_TYPES = mapOf(
+        internal val SENSOR_TYPES = mapOf(
             Sensor.TYPE_ACCELEROMETER to "ACCELEROMETER",
             Sensor.TYPE_GYROSCOPE to "GYROSCOPE",
             Sensor.TYPE_MAGNETIC_FIELD to "MAGNETOMETER",

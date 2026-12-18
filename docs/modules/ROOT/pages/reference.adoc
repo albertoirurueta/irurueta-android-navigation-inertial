@@ -113,6 +113,9 @@ The figures measured for these algorithms, and what is not measured, are in
 xref:performance-and-limits.adoc[Measured performance and limits]; classes of earlier versions that no longer exist
 are in xref:migration.adoc[Migration].
 
+The sample app is explained in xref:sample-app.adoc[Sample app]; the procedure, formats and (still unmeasured) results of
+the Wi-Fi and inertial fused location on a phone are in xref:wifi-fusion.adoc[Wi-Fi and inertial fused location].
+
 == Links of interest
 
 [cols="1,3",options="header"]

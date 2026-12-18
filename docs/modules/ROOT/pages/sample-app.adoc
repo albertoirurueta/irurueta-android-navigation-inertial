@@ -15,7 +15,7 @@ install it from source:
 
 == Screens
 
-`MainActivity` shows four buttons, one per screen. Every screen is started without `Intent` extras: its options are
+`MainActivity` shows five buttons, one per screen. Every screen is started without `Intent` extras: its options are
 chosen on the screen itself.
 
 [cols="2,4",options="header"]
@@ -48,6 +48,14 @@ xref:ui/screens/SensorRecorderScreen.adoc[Sensor recorder screen].
 |Runs a static interval calibrator and compares, on the same motion, Android calibrated sensors, the Android bias and
 the library calibration. See xref:ui/screens/CalibrationExperimentScreen.adoc[Calibration experiment screen] and
 xref:calibration-experiment.adoc[Calibration experiment].
+
+|`FusedLocationActivity`
+|Wi-Fi RTT ranging fused with the inertial sensors on a floor plan (Compose Canvas): the access points, the Wi-Fi only
+position and the fused position with 95 % ellipses, the heading, the fusion health (counters, innovations, rate), a
+recorder that also writes access points, ranges, fixes and checkpoint taps, and checkpoint scoring (RMS, 95 % and maximum
+of each source). Options: plan (bundled sample or a file), ranges or fixes, magnetometer, floor constraint, pedestrian dead
+reckoning and stored calibration. It is how fusion is to be measured on a phone: see
+xref:wifi-fusion.adoc[Wi-Fi and inertial fused location] and xref:ui/screens/FusedLocationScreen.adoc[Fused location screen].
 |===
 
 The app used to have one screen per estimator configuration (36 launcher buttons). The leveling, geomagnetic, relative
@@ -117,7 +125,7 @@ keyboard shown or hidden) replaces it.
 The padding is checked by Robolectric tests that dispatch synthetic insets (`SystemBarInsetsTest` and the
 `*ActivityTest` classes), which also check that the theme has no action bar and that only the two 3D screens hide the
 system bars. The launcher check of `ScreensSmokeTest` asserts on a device that the first button is completely displayed
-below the status bar; that instrumented test has been compiled but not run.
+below the status bar.
 
 *Light and dark theme on the pose screen.* Both pose renderers draw on a dark background in either theme: the scene
 clears to `PoseSceneRenderer.CLEAR_COLOR` (0.07, 0.08, 0.10), the single-cube `CubeTextureView` is given the same colour
@@ -350,11 +358,25 @@ actually delivers.
 The *Reset pose* button, a change of the attitude source and the calibration switch restart the estimator, which starts
 the pose, the anchors, the sample rate and the time since reset again. Changing the renderer does not.
 
+[#fused-location-threading]
+=== Threading of the fused location screen
+
+Three threads meet in `FusedLocationSession`. Wi-Fi RTT callbacks arrive on a single-thread executor owned by
+`FusedLocationActivity` (`AndroidRttRangingSource` requests one chunk of at most `getMaxPeers` access points at a time and
+converts the platform timestamp to `elapsedRealtimeNanos`); the range is stored, solved, recorded and submitted to the
+estimator there, and `LocalPoseEstimator` queues it for the sensor thread, which applies it at its own timestamp. Sensor
+and pose callbacks run on the collector thread. The recorder writes on its own `HandlerThread`, so the main thread does no
+I/O. The state shown by the screen is an immutable `FusedLocationUiState` built under a lock and posted to the main thread
+through `UiThreadCoalescer`, which keeps only the latest one, so bursts of ranges and poses do not flood the UI.
+
 == Permissions
 
 The app manifest declares the permissions it uses instead of relying on the merge of the library manifest: fine and
-coarse location (optional; only the pose screen uses a location, to show the absolute position) and
-`HIGH_SAMPLING_RATE_SENSORS` (sensors are read above 200 Hz).
+coarse location (optional for the pose screen, which uses a location to show the absolute position; required by Wi-Fi RTT
+up to Android 12), `HIGH_SAMPLING_RATE_SENSORS` (sensors are read above 200 Hz), and for the fused location screen
+`NEARBY_WIFI_DEVICES` (Android 13 and later), `ACCESS_WIFI_STATE` and `CHANGE_WIFI_STATE`, with `android.hardware.wifi.rtt`
+declared as an optional feature so the app installs on phones without it. The screen asks for the missing permissions
+(`RttPermissions`) when Start is pressed; without RTT support or permission it says so and no range is received.
 
 == Tests
 
@@ -370,8 +392,11 @@ check a key view, resume, close), run with a device or emulator connected:
 
 == Limits
 
-* Nothing in the app has been validated on a device. The instrumented smoke tests need a device; they have been compiled
-  but not run.
+* The fused location screen has only been tried at rest on one phone: its figures are `not measured` (see
+  xref:wifi-fusion.adoc[Wi-Fi and inertial fused location]). Its instrumented smoke test runs on an emulator, without Wi-Fi RTT, so
+  no range was ever received.
+* Nothing in the app has been validated on a phone. The instrumented smoke tests run on an emulator, which only shows that
+  the screens open and survive.
 * The floor is drawn 1.2 m below the start position. That height is assumed, not measured, so the grid does not match
   the real floor.
 * The scene shows the estimated pose with its drift (see xref:pose-estimators.adoc[Pose estimators]): the cubes stay in
