@@ -49,19 +49,23 @@ jobs:
           restore-keys: |
             robolectric-runtime-${{ runner.os }}-
 
-      - name: Run tests
+      # The instrumented tests run alone: the emulator is stopped when this step ends, before the unit
+      # tests start. Run at the same time, the unit tests starved the emulator, whose activity windows
+      # then did not get the focus in time (ScreensSmokeTest), and the idle emulator takes memory and
+      # CPU from the unit tests.
+      - name: Run instrumented tests
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
           target: google_apis
           arch: x86_64
-          # Two invocations, so that the instrumented tests do not run at the same time as the unit
-          # tests: with the configuration cache Gradle runs the tasks of both modules in parallel,
-          # and the unit tests (a JVM with a 2 GB heap that uses every core) starved the emulator,
-          # whose activity windows then did not get the focus in time (ScreensSmokeTest).
-          script: |
-            ./gradlew clean connectedAndroidTest
-            ./gradlew test lint lib:dokkaGenerate
+          script: ./gradlew clean connectedAndroidTest
+
+      # lib runs its unit tests in two processes of this machine (maxParallelForks in
+      # lib/build.gradle.kts). Gradle returns when both have ended, so the steps below (test results,
+      # coverage, SonarCloud and documentation) always see the complete results.
+      - name: Run unit tests, lint and API docs
+        run: ./gradlew test lint lib:dokkaGenerate
 
       - name: Publish test results
         uses: EnricoMi/publish-unit-test-result-action@v2

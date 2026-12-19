@@ -57,6 +57,11 @@ android {
         unitTests {
             isIncludeAndroidResources = true
             all {
+                // two test processes on the same machine: most of the time goes to simulations that
+                // use one or two threads, so a single process leaves cores of a 4-core CI runner idle.
+                // Each process has its own heap (see maxHeapSize in the root build file). The test
+                // task ends when both processes have ended, and both append to one coverage file.
+                it.maxParallelForks = 2
                 // classes loaded by Robolectric's sandbox class loader have no code source and
                 // are otherwise missing from the unit test coverage report
                 it.extensions.configure(JacocoTaskExtension::class.java) {
