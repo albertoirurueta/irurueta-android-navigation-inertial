@@ -1000,7 +1000,12 @@ failure are kept in the class documentation. The measurement
 every seed aligned and finite figures) prints `HEADING|pause|` lines for the tilt pause (off, 4, 10 and 20 s), the
 window (`initDistanceMeters` 8 and 4; `maxInitialYawStandardDeviationRad` 0.5 and 0.35; `initBufferCapacity` 32 and 3)
 and the inertial track error before the alignment; the figures are in
-xref:pose-estimators.adoc#heading-measured[Measured convergence].
+xref:pose-estimators.adoc#heading-measured[Measured convergence]. The same convergence runs with the step model of #62
+(`Config.stepLengthC0`): `convergence_stepModel_isMeasuredForTheTrueAndKalmanAttitudes` prints `HEADING|steps|` lines
+(off, default and true step length), `convergence_stepModel_trueAttitude_...` and
+`convergence_stepModel_kalmanAttitude_alignsBefore30sAndIsConsistentWithTheReportedSigma` assert the alignment, the
+consistency and the rms bound for every start yaw and rate, and two `@Ignore`d tests record the limits (the error of
+single seeds at 60 s and the position at 50 Hz).
 
 |`HeadingHypothesisBankScenariosTest` (6 tests, none `@Ignore`d; about 150 s on 6 threads)
 |A test-only bank of 12 processors with `alignmentKnown` and yaws every 30°, selected by the accumulated normalised

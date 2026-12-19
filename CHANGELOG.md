@@ -172,6 +172,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   when `headingAidingSettings` without `alignmentKnown` is given with `AttitudeSource.COMPLEMENTARY` (the map yaw does not converge, 131 to 157 degrees rms
   in simulation). With the Kalman source the tilt pause and shorter initialisation windows were measured and do not fix the
   biased yaw (27 to 36 degrees at 30 s), so its two scenario tests stay `@Ignore`d with the new figures.
+- Heading aiding with the Kalman attitude source and pedestrian dead reckoning (issue #81, tests and documentation only):
+  with `PedestrianSettings` (issue #62) the yaw error in simulation goes from 27 to 36 degrees rms at 30 s and 19 to 29 at
+  60 s to 13.4 to 16.5 and 14.1 to 16.1 degrees, the same as with the true attitude, covered by the reported sigma and below
+  3 times the information bound (new asserting scenario tests). Two limits are `@Ignore`d tests: single seeds reach 31 to
+  38 degrees at 60 s, and at 50 Hz the position at 60 s is worse with the step model (47.4 m against 34.6 m).
 - Build tooling: Gradle wrapper 9.9.4 (from 9.9.3) and dokka 2.3.1 (from 2.3.0), which clears the two remaining
   Android Lint version notices.
 

@@ -64,7 +64,10 @@ package com.irurueta.android.navigation.inertial.processors.external
  * walk that starts moving never rests before the alignment, so the pause never arms and nothing
  * changes, and a pause armed after 2 s of convergence is no better (31 to 53° rms at 30 s); shorter
  * initialisation windows ([initDistanceMeters] 6 or 4 m) give identical results, so the defaults
- * are unchanged. With a complementary attitude the yaw does not converge (131 to 157° rms; 22 to
+ * are unchanged. What does fix it in simulation is the pedestrian dead reckoning (`PedestrianSettings` of
+ * `LocalPoseProcessor`): with it the Kalman attitude gives 13.4 to 16.5° rms at 30 s and 14.1 to 16.1° at
+ * 60 s, covered by the reported standard deviation, as the true attitude does (at 50 Hz the position is
+ * worse with it). With a complementary attitude the yaw does not converge (131 to 157° rms; 22 to
  * 26° at 30 s and 25 to 32° at 60 s only with a pause armed from the first sample, which a real
  * start does not provide), so `LocalPoseEstimator` rejects that combination with an
  * [IllegalArgumentException] at construction unless [alignmentKnown] is true (the processor itself accepts any injected

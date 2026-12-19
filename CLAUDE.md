@@ -219,8 +219,10 @@ before changing an area.
     still apply no heading gain. In simulation (`WalkingWifiScenario.standard`, fixes of 4 m every 3 s, any start yaw) the
     yaw information bound is 9.77 degrees at 30 s and 7.50 at 60 s, and the yaw error with the true attitude is 19.4 to
     19.8 degrees rms at 30 s and 15.5 to 15.9 at 60 s (covered by the reported sigma); the issue's 5 degrees at 30 s is
-    not met. Known limits (5 `@Ignore`d tests): Kalman attitude 27.4 to 35.8 and 19.0 to 29.0 degrees, biased and not
-    covered, and neither the tilt pause of #53 (`maxTiltCorrectionPauseSeconds`: the walk moves from the first sample, so the
+    not met. Known limits (7 `@Ignore`d tests): Kalman attitude 27.4 to 35.8 and 19.0 to 29.0 degrees, biased and not
+    covered; with `PedestrianSettings` (#62, default step length) it is 13.4 to 16.5 and 14.1 to 16.1 degrees, covered, as with
+    the true attitude (13.4 to 13.7 and 14.4 to 15.0), but single seeds reach 31 to 38 degrees at 60 s and at 50 Hz the position
+    at 60 s is worse (47.4 m against 34.6 m), tests and documentation only (#81); neither the tilt pause of #53 (`maxTiltCorrectionPauseSeconds`: the walk moves from the first sample, so the
     pause never arms before the first stop, and armed after 2 s of convergence it is no better, 31 to 53 degrees at 30 s; pausing from the
     very first sample is not valid, the magnetometer update then corrupts the tilt by tens of degrees) nor shorter windows
     (`initDistanceMeters` 8 / 6 / 4 identical) fix it (#81, production unchanged); the complementary attitude does not converge

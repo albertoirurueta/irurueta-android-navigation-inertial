@@ -4,6 +4,10 @@ NOTE: This documentation was generated with the assistance of AI. Please report 
 
 == Unreleased
 
+* ✅ Heading aiding with the Kalman attitude source (#81): measured in simulation with the pedestrian dead reckoning of
+#62 enabled (`PedestrianSettings`). The yaw error goes from 27 to 36° rms at 30 s to 13.4 to 16.5°, the same as with the
+true attitude, and the reported sigma covers it. At 50 Hz the position is worse with the step model. No production code
+changes. See xref:pose-estimators.adoc#heading-measured[Measured convergence].
 * 🐛 Heading aiding with the attitude sources (#81): `LocalPoseEstimator` now throws `IllegalArgumentException` at
 construction when `headingAidingSettings` without `alignmentKnown` is given with the `COMPLEMENTARY` attitude source (the map yaw does not
 converge, 131 to 157° rms in simulation). With the Kalman source the pause `maxTiltCorrectionPauseSeconds` and shorter
