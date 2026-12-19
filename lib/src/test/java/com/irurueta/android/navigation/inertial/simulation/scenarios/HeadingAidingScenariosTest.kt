@@ -15,6 +15,8 @@
  */
 package com.irurueta.android.navigation.inertial.simulation.scenarios
 
+import com.irurueta.android.navigation.inertial.ENUtoNEDConverter
+import com.irurueta.android.navigation.inertial.processors.attitude.KalmanAbsoluteAttitudeProcessor
 import com.irurueta.android.navigation.inertial.processors.external.ExternalMeasurementSettings
 import com.irurueta.android.navigation.inertial.processors.external.HeadingAidingSettings
 import com.irurueta.android.navigation.inertial.processors.external.HeadingAidingState
@@ -22,6 +24,8 @@ import com.irurueta.android.navigation.inertial.processors.external.MapFrame
 import com.irurueta.android.navigation.inertial.processors.external.MapGeoReference
 import com.irurueta.android.navigation.inertial.processors.pose.LocalPoseProcessor
 import com.irurueta.android.navigation.inertial.processors.pose.PoseFilterSettings
+import com.irurueta.android.navigation.inertial.processors.pose.TiltCorrectionPause
+import com.irurueta.android.navigation.inertial.simulation.AttitudeRunner
 import com.irurueta.android.navigation.inertial.simulation.HeadingOffsets
 import com.irurueta.android.navigation.inertial.simulation.ImuErrorModel
 import com.irurueta.android.navigation.inertial.simulation.Metrics
@@ -135,8 +139,17 @@ import kotlin.math.sqrt
  *   15.1 to 15.6° at 60 s, covered, mean position error 3.3 to 3.5 m); with the Kalman attitude it
  *   is worse at 50 and 200 Hz (18.2 to 33.9° at 60 s against 19.0 to 29.0°, mean position error
  *   6.6 to 53.9 m against 4.6 to 34.6 m), an `@Ignore`d test.
- * - **Complementary attitude and geo-reference (Task 9.6).** With the complementary attitude the
- *   yaw does not converge (known limit). With a geo-referenced map the NED frame is valid once
+ * - **Complementary attitude (#58 Task 9.6, #81 Task 5): rejected.** With the complementary
+ *   attitude the map yaw does not converge: 131 to 157° rms at 30 s and 60 s, at most 0.1 of the
+ *   runs within 2 sigma, because its tilt error under the accelerations of the walk (the same
+ *   that leaves 0.27 m after a 0.5 m move) puts the inertial track 23 to 36 m off before the
+ *   alignment, so the coarse initialisation fits noise and that error is not in any covariance.
+ *   Pausing its tilt correction (the Kalman pause of #81 applied through its `accelerationGate`)
+ *   does nothing before the first stop of the walk and only a pause armed from the first sample
+ *   converges, with 22 to 26° rms at 30 s and 25 to 32° at 60 s, above the 22.5° (3 times the
+ *   information bound) criterion at every rate; without it 134 to 157°. `LocalPoseEstimator`
+ *   therefore refuses the combination of [Source.COMPLEMENTARY] and heading aiding, and the
+ *   scenario tests of that configuration were removed. With a geo-referenced map the NED frame is valid once
  *   aligned and its heading error is minus the map yaw error.
  *
  * The streams and the attitude sources of each rate and seed are simulated once and shared by
@@ -144,6 +157,167 @@ import kotlin.math.sqrt
  */
 @RunWith(RobolectricTestRunner::class)
 class HeadingAidingScenariosTest {
+
+    /**
+     * The closed-loop run of the Kalman attitude (#81): `tiltPauseSeconds = 0.0` keeps the
+     * precomputed attitude, so the run does not depend on whether the attitudes were cached or
+     * computed anew; a pause that was never armed by a rest does nothing before the first stop
+     * of the walk (the scenario starts moving at once); and a pause armed at the start changes
+     * the run.
+     */
+    @Test
+    fun run_tiltPause_zeroKeepsThePrecomputedAttitudeAndAPositiveValueChangesTheRun() {
+        val rate = ScenarioSupport.RATES_HZ.first()
+        val config = Config(Source.KALMAN, START_YAWS_DEG.first())
+        val cached = streams(rate, 1L, false, ALIGNMENT_RUN_SECONDS)
+        cached.attitudes(Source.KALMAN)
+        val fresh = streams(rate, 1L, false, ALIGNMENT_RUN_SECONDS)
+
+        val withCache = run(cached, config, untilAligned = true)
+        val withoutCache = run(fresh, config, untilAligned = true)
+        val neverRested = run(cached, config.copy(tiltPauseSeconds = 4.0), untilAligned = true)
+        val armed = run(
+            cached, config.copy(tiltPauseSeconds = 4.0, pauseArmedAtStart = true), untilAligned = true
+        )
+
+        assertFalse(withCache.alignTime.isNaN())
+        assertEquals(withCache.alignTime, withoutCache.alignTime, 0.0)
+        assertEquals(withCache.alignYawError, withoutCache.alignYawError, 0.0)
+        assertEquals(withCache.alignTrackError, withoutCache.alignTrackError, 0.0)
+        assertEquals(withCache.alignTime, neverRested.alignTime, 0.0)
+        assertEquals(withCache.alignYawError, neverRested.alignYawError, 0.0)
+        assertEquals(withCache.alignTrackError, neverRested.alignTrackError, 0.0)
+        assertTrue(
+            "the armed pause changed nothing",
+            armed.alignTime != withCache.alignTime ||
+                    armed.alignYawError != withCache.alignYawError ||
+                    armed.alignTrackError != withCache.alignTrackError
+        )
+    }
+
+    /**
+     * Measures heading aiding with the Kalman attitude when its accelerometer correction is paused
+     * while the processor is not stationary, and with shorter initialisation windows (#81). It
+     * prints `HEADING|pause|...` lines and asserts only what always holds: no run throws, the
+     * default configuration aligns every seed and every printed figure that exists is finite.
+     * Decision and figures: see the documentation of the class and `HeadingAidingSettings`.
+     *
+     * The complementary filter (`ComplementaryAttitudeProcessor`, the filter of
+     * [Source.COMPLEMENTARY]) was also measured with this pause, by setting its mutable
+     * `accelerationGate` to a value no sample passes while paused (exactly "no tilt correction"),
+     * and is rejected with heading aiding; see "Complementary attitude" in the documentation of
+     * the class. Those cells were removed with the rejection.
+     *
+     * Another finding: the walk of the scenario starts moving at once, so the stationarity
+     * detector never reports rest before the first stop (20 to 35 s) and `TiltCorrectionPause`,
+     * which pauses only after a first rest, does nothing before the alignment. The cells with
+     * `armed` start the pause after [PAUSE_WARM_UP_SECONDS], as if the device had been at rest before;
+     * the cells with `unarmed` show that without it nothing changes.
+     */
+    @Test
+    fun convergence_tiltPauseAndInitialisationWindows_isMeasuredForTheKalmanAttitude() {
+        val cells = pauseCells()
+        val start = System.nanoTime()
+        val converged = gather(SEEDS) { rate, seed ->
+            val streams = streams(rate, seed, false)
+            cells.map { Key(rate, it) to run(streams, it) }
+        }
+        val aligned = gather(DECISION_SEEDS) { rate, seed ->
+            val streams = streams(rate, seed, false, ALIGNMENT_RUN_SECONDS)
+            cells.map { Key(rate, it) to run(streams, it, untilAligned = true) }
+        }
+        println(
+            "HEADING|pause|measurement|%d cells|%.1f s".format(cells.size, (System.nanoTime() - start) * 1e-9)
+        )
+        println(
+            "HEADING|pause|columns|cell|rate|initialisation: runs, aligned, never aligned, median alignment " +
+                    "time, yaw error rms at alignment, share below 45 deg, inertial track error before the " +
+                    "alignment (rms and max over the fixes)|convergence: runs, aligned, yaw error rms at " +
+                    "30 s and 60 s, share within 2 sigma at 30 s and 60 s, horizontal position error mean " +
+                    "at 30 s and 60 s"
+        )
+        for (config in cells) {
+            for (rate in ScenarioSupport.RATES_HZ) {
+                val alignment = checkNotNull(aligned[Key(rate, config)])
+                val convergence = checkNotNull(converged[Key(rate, config)])
+                println(pauseLine(config, rate, alignment, convergence))
+                if (config == cells.first()) {
+                    assertTrue("$rate Hz: not every seed aligned", convergence.none { it.alignTime.isNaN() })
+                }
+                for (run in convergence.filter { !it.alignTime.isNaN() }) {
+                    assertTrue(run.at30.yawError.isFinite() && run.end.yawError.isFinite())
+                }
+            }
+        }
+    }
+
+    /** Combinations of the measurement of the tilt pause, the first one being the default one. */
+    private fun pauseCells(): List<Config> {
+        val base = Config(Source.KALMAN, START_YAWS_DEG.first())
+        val armed = base.copy(tiltPauseSeconds = 10.0, pauseArmedAtStart = true)
+        return listOf(
+            base,
+            armed.copy(tiltPauseSeconds = 4.0),
+            armed,
+            armed.copy(tiltPauseSeconds = 20.0),
+            // a pause that no rest has armed
+            base.copy(tiltPauseSeconds = 10.0),
+            // the windows, one at a time, without and with the pause
+            base.copy(initDistanceMeters = 4.0),
+            base.copy(maxInitialYawStandardDeviationRad = 0.35),
+            base.copy(initBufferCapacity = 3),
+            armed.copy(maxInitialYawStandardDeviationRad = 0.35),
+            armed.copy(initBufferCapacity = 3)
+        )
+    }
+
+    /**
+     * One line of the measurement of the tilt pause: a combination (one start yaw) at a rate, with
+     * the runs until the alignment (one per seed of [DECISION_SEEDS]) and the runs of the whole
+     * scenario (one per seed of [SEEDS]).
+     */
+    private fun pauseLine(
+        config: Config,
+        rate: Int,
+        alignment: List<RunResult>,
+        convergence: List<RunResult>
+    ): String {
+        val times = alignment.filter { !it.alignTime.isNaN() }.map { it.alignTime }
+        val errors = alignment.filter { !it.alignTime.isNaN() }.map { abs(it.alignYawError) }
+        val fixes = alignment.sumOf { it.preTrackCount }
+        val trackRms = if (fixes == 0) Double.NaN else sqrt(alignment.sumOf { it.preTrackSumSquares } / fixes)
+        val ok = convergence.filter { !it.alignTime.isNaN() }
+        val at30 = ok.map { it.at30 }
+        val end = ok.map { it.end }
+        return ("HEADING|pause|%s|%s|start yaw=%.0f deg|%d Hz|init: n=%d aligned=%d never=%d " +
+                "median t=%.1f s yaw rms=%.1f deg below 45 deg=%.3f track rms=%.2f m max=%.2f m|" +
+                "conv: n=%d aligned=%d 30 s rms=%.1f deg 60 s rms=%.1f deg within 2 sigma=%.2f/%.2f " +
+                "position error mean=%.2f/%.2f m").format(
+            config.source.label, pauseLabel(config), config.startYawDeg, rate, alignment.size,
+            times.size, alignment.size - times.size,
+            if (times.isEmpty()) Double.NaN else median(times),
+            if (errors.isEmpty()) Double.NaN else deg(rms(errors)),
+            belowDecisionYaw(alignment).toDouble() / alignment.size, trackRms,
+            alignment.maxOf { it.preTrackMax }, convergence.size, ok.size,
+            if (ok.isEmpty()) Double.NaN else deg(rms(at30.map { it.yawError })),
+            if (ok.isEmpty()) Double.NaN else deg(rms(end.map { it.yawError })),
+            if (ok.isEmpty()) Double.NaN else shareWithin(at30),
+            if (ok.isEmpty()) Double.NaN else shareWithin(end),
+            if (ok.isEmpty()) Double.NaN else at30.map { it.positionError }.average(),
+            if (ok.isEmpty()) Double.NaN else end.map { it.positionError }.average()
+        )
+    }
+
+    /** Name of the settings of a combination of the measurement of the tilt pause. */
+    private fun pauseLabel(config: Config) =
+        ("pause=%s|init distance=%.0f m|max yaw sigma=%.2f rad|buffer=%d").format(
+            if (config.tiltPauseSeconds == 0.0) "off" else
+                "%.0f s %s".format(
+                    config.tiltPauseSeconds, if (config.pauseArmedAtStart) "armed" else "unarmed"
+                ),
+            config.initDistanceMeters, config.maxInitialYawStandardDeviationRad,
+            config.initBufferCapacity
+        )
 
     /**
      * What holds of Task 9.2 with the true attitude: every seed is aligned before 30 s, at least
@@ -187,32 +361,17 @@ class HeadingAidingScenariosTest {
                 "the reported sigma (0.6 to 1.0 of the seeds within 2 sigma). The attitude filter " +
                 "takes the accelerations of the walk as tilt, so the inertial track of the 12.5 to " +
                 "15.5 s before the alignment is wrong by 9 to 18 m and the rigid fit of the coarse " +
-                "initialisation is taken from it; that error is not in its predicted sigma."
+                "initialisation is taken from it; that error is not in its predicted sigma. Measured in " +
+                "#81 (test convergence_tiltPauseAndInitialisationWindows_isMeasuredForTheKalmanAttitude): " +
+                "the tilt pause of maxTiltCorrectionPauseSeconds does not arm before the first stop " +
+                "of the walk, so it changes nothing before the alignment; armed after 2 s of " +
+                "convergence it is no better (31 to 53 degrees rms at 30 s against 27 to 36 off); " +
+                "initDistanceMeters 8, 6 and 4 give identical results, a maxInitialYawStandardDeviationRad " +
+                "of 0.35 only delays the alignment and a smaller initBufferCapacity is mixed or worse."
     )
     @Test
     fun convergence_kalmanAttitude_yawErrorIsBelowThreeTimesTheInformationBoundAndConsistent() {
         val verdict = convergence(Source.KALMAN)
-
-        assertNone(verdict.aboveBound)
-        assertNone(verdict.inconsistent)
-    }
-
-    @Test
-    fun convergence_complementaryAttitude_alignsBefore30s() {
-        assertNone(convergence(Source.COMPLEMENTARY).notAligned)
-    }
-
-    @Ignore(
-        "Known limit (#58, Task 9.6): with the complementary attitude the map yaw does not " +
-                "converge (rms 131 to 157 degrees at 30 s and 60 s, at most 0.1 within 2 sigma). Its tilt " +
-                "error under the accelerations of the walk (the same that leaves 0.27 m after a " +
-                "0.5 m move) puts the inertial track 23 to 36 m off after the 6.5 to 9.5 s before " +
-                "the alignment, so the coarse initialisation fits noise, and that error is not in " +
-                "any covariance."
-    )
-    @Test
-    fun convergence_complementaryAttitude_yawErrorIsBelowThreeTimesTheInformationBoundAndConsistent() {
-        val verdict = convergence(Source.COMPLEMENTARY)
 
         assertNone(verdict.aboveBound)
         assertNone(verdict.inconsistent)
@@ -617,7 +776,10 @@ class HeadingAidingScenariosTest {
                 "(500 Hz) of 40 seeds (0.95 needed), for every start yaw. The inertial track of the " +
                 "12.5 to 15.5 s before the alignment is wrong by 9 to 17 m, because the attitude " +
                 "filter takes the accelerations of the walk as tilt, and the rigid fit is taken " +
-                "from it (mean yaw error of -23 to -44 degrees)."
+                "from it (mean yaw error of -23 to -44 degrees). Measured in #81: the tilt pause does not " +
+                "arm before the first stop of the walk (no change before the alignment) and armed after " +
+                "2 s of convergence the share below 45 degrees is 0.125 to 0.650; shorter " +
+                "initialisation windows do not help (see the convergence test of this source)."
     )
     @Test
     fun initialisation_kalmanAttitude_yawErrorAtAlignmentIsBelow45DegreesInAtLeast95PercentOfTheSeeds() {
@@ -854,7 +1016,7 @@ class HeadingAidingScenariosTest {
         campaign?.let { return it }
         val start = System.nanoTime()
         val configs = LinkedHashSet<Config>()
-        for (source in Source.entries) {
+        for (source in HEADING_AIDING_SOURCES) {
             for (yaw in START_YAWS_DEG) {
                 configs.add(Config(source, yaw))
             }
@@ -1018,6 +1180,9 @@ class HeadingAidingScenariosTest {
             externalSettings = ExternalMeasurementSettings(),
             headingAidingSettings = if (config.aided) {
                 HeadingAidingSettings(
+                    initDistanceMeters = config.initDistanceMeters,
+                    maxInitialYawStandardDeviationRad = config.maxInitialYawStandardDeviationRad,
+                    initBufferCapacity = config.initBufferCapacity,
                     aidingTimeoutSeconds = config.timeoutSeconds,
                     estimateHeadingDrift = config.estimateDrift
                 )
@@ -1053,13 +1218,50 @@ class HeadingAidingScenariosTest {
         var checkpointDone = false
         val last = attitudes.size - 1
 
+        // closed loop: the attitude is advanced here, sample by sample, so that its accelerometer
+        // correction can be paused while the processor is not stationary
+        val closedLoop = config.tiltPauseSeconds > 0.0
+        val kalman = KalmanAbsoluteAttitudeProcessor(useMagnetometer = true)
+        val closedLoopAdapter = if (!closedLoop) {
+            null
+        } else {
+            when (config.source) {
+                Source.KALMAN -> AttitudeRunner.kalmanAbsolute(kalman)
+                Source.COMPLEMENTARY, Source.TRUE ->
+                    error("the tilt pause applies to the Kalman attitude only")
+            }
+        }
+        val pause = TiltCorrectionPause()
+        if (closedLoop) {
+            // samples before the first output only warm the filter up
+            for (i in 0 until first) {
+                checkNotNull(closedLoopAdapter).process(streams.simulatedSamples[i])
+            }
+        }
+        var fixDelivered = false
+
         for (i in first..last) {
-            val attitude = attitudes[i] ?: continue
+            val attitude = if (closedLoopAdapter != null) {
+                // a rest before the walk also lets the filter converge: pausing from its first sample
+                // leaves the large initial covariance, and the magnetometer then corrupts the tilt
+                val warmingUp = config.pauseArmedAtStart &&
+                        streams.times[i] - streams.times[first] < PAUSE_WARM_UP_SECONDS
+                val paused = pause.update(
+                    processor.isStationary || warmingUp, streams.timestamps[i],
+                    config.tiltPauseSeconds
+                )
+                kalman.isAccelerometerCorrectionEnabled = !paused
+                closedLoopAdapter.process(streams.simulatedSamples[i])
+                    ?.let { ENUtoNEDConverter.convertAndReturnNew(it) } ?: continue
+            } else {
+                attitudes[i] ?: continue
+            }
             val time = streams.times[i]
             while (nextFix < fixes.size && fixes[nextFix].deliveryNs <= streams.timestamps[i]) {
                 val fix = fixes[nextFix]
                 if (config.aided && i > first && config.fixes.delivers(fix.deliverySeconds, streams)) {
                     assertTrue("fix not queued at $time s", processor.enqueue(fix.measurement))
+                    fixDelivered = true
                 }
                 nextFix++
             }
@@ -1068,6 +1270,22 @@ class HeadingAidingScenariosTest {
             processor.process(injected, streams.accelerometer[i], streams.gyroscope[i], streams.timestamps[i])
 
             val state = processor.headingAidingState
+            if (fixDelivered) {
+                fixDelivered = false
+                if (config.aided && state == HeadingAidingState.UNALIGNED) {
+                    // error of the inertial track at the delivery of a fix before the alignment
+                    processor.getNedDisplacement(position)
+                    val north = position[0] * cos(yawOffset) + position[1] * sin(yawOffset)
+                    val east = -position[0] * sin(yawOffset) + position[1] * cos(yawOffset)
+                    val error = hypot(
+                        north - (streams.trueMapY[i] - streams.trueMapY[first]),
+                        east - (streams.trueMapX[i] - streams.trueMapX[first])
+                    )
+                    result.preTrackSumSquares += error * error
+                    result.preTrackCount++
+                    result.preTrackMax = max(result.preTrackMax, error)
+                }
+            }
             val aligned = !config.aided || state != HeadingAidingState.UNALIGNED
             val yawError = if (aligned) {
                 Metrics.angleDifferenceRad(
@@ -1274,6 +1492,19 @@ class HeadingAidingScenariosTest {
      * @property fixNoise seeds of the error of the fixes.
      * @property defaultGate `true` to gate the position fixes with the default
      * [PoseFilterSettings] (#59) instead of the practically open gate of the other runs.
+     * @property tiltPauseSeconds `0.0` to take the attitude of [source] computed beforehand; a
+     * positive value (with [Source.KALMAN]) advances that attitude
+     * inside the run and pauses its accelerometer correction up to that long after the last rest
+     * while the processor is not stationary (`TiltCorrectionPause`, as
+     * `LocalPoseEstimator.maxTiltCorrectionPauseSeconds`).
+     * @property pauseArmedAtStart `true` to start the pause after [PAUSE_WARM_UP_SECONDS] as if the device
+     * had been at rest until then. The walk of the scenario starts moving at once, so the detector
+     * is never stationary before the first stop (20 to 35 s) and without this the pause does
+     * nothing before the alignment.
+     * @property initDistanceMeters value of [HeadingAidingSettings.initDistanceMeters].
+     * @property maxInitialYawStandardDeviationRad value of
+     * [HeadingAidingSettings.maxInitialYawStandardDeviationRad].
+     * @property initBufferCapacity value of [HeadingAidingSettings.initBufferCapacity].
      */
     private data class Config(
         val source: Source,
@@ -1285,7 +1516,13 @@ class HeadingAidingScenariosTest {
         val timeoutSeconds: Double = HeadingAidingSettings.DEFAULT_AIDING_TIMEOUT_SECONDS,
         val idealSensors: Boolean = false,
         val fixNoise: FixNoise = FixNoise.INDEPENDENT,
-        val defaultGate: Boolean = false
+        val defaultGate: Boolean = false,
+        val tiltPauseSeconds: Double = 0.0,
+        val pauseArmedAtStart: Boolean = false,
+        val initDistanceMeters: Double = HeadingAidingSettings.DEFAULT_INIT_DISTANCE_METERS,
+        val maxInitialYawStandardDeviationRad: Double =
+            HeadingAidingSettings.DEFAULT_MAX_INITIAL_YAW_STANDARD_DEVIATION_RAD,
+        val initBufferCapacity: Int = HeadingAidingSettings.DEFAULT_INIT_BUFFER_CAPACITY
     )
 
     /**
@@ -1347,6 +1584,15 @@ class HeadingAidingScenariosTest {
         var alignTrackError = Double.NaN
         /** Filter faults the processor counts at the end of the run. */
         var filterFaults = 0
+        /** Sum of the squares of the track errors at the fixes delivered before the alignment. */
+        var preTrackSumSquares = 0.0
+        /** Number of fixes delivered before the alignment (or in the whole run if never aligned). */
+        var preTrackCount = 0
+        /** Largest track error at those fixes, in meters. */
+        var preTrackMax = 0.0
+        /** Root mean square of the track error at those fixes, in meters; `NaN` without fixes. */
+        val preTrackRms: Double
+            get() = if (preTrackCount == 0) Double.NaN else sqrt(preTrackSumSquares / preTrackCount)
 
         /** Number of samples at the stop of the scenario. */
         var stopSamples = 0
@@ -1480,6 +1726,9 @@ class HeadingAidingScenariosTest {
         /** Attitude sources that are also run with ideal inertial sensors. */
         val IDEAL_SOURCES = listOf(Source.TRUE, Source.KALMAN)
 
+        /** Attitude sources that heading aiding supports (the complementary one is rejected). */
+        val HEADING_AIDING_SOURCES = listOf(Source.TRUE, Source.KALMAN)
+
         /** Start yaw of the runs with ideal inertial sensors, in degrees. */
         const val IDEAL_START_YAW_DEG = 0.0
 
@@ -1595,6 +1844,9 @@ class HeadingAidingScenariosTest {
          * by then counts as not aligned.
          */
         const val ALIGNMENT_RUN_SECONDS = 31.0
+
+        /** Time for which the attitude filter converges before an armed tilt pause starts, in seconds. */
+        const val PAUSE_WARM_UP_SECONDS = 2.0
 
         /** Runs in which no fix is delivered for a while after 30 s. */
         val LOSS_CASES = listOf(

@@ -397,7 +397,11 @@ private val DEFAULT_STATIONARITY_DETECTOR_SETTINGS = StationarityDetectorSetting
  * @property headingAidingSettings settings of the heading aiding (see *Heading aiding*): the
  * estimation of [mapAlignment] from position fixes and the correction of the heading with them, or
  * `null` (default) for none, which leaves every result unchanged. They are passed to every pose
- * processor this estimator builds. They need [externalSettings] and [poseFilterSettings].
+ * processor this estimator builds. They need [externalSettings] and [poseFilterSettings], and they
+ * are not accepted with [AttitudeSource.COMPLEMENTARY]: its tilt error under linear acceleration
+ * leaves the map yaw without convergence (131 to 157 degrees rms in simulation), so the
+ * constructor throws [IllegalArgumentException]. Use [AttitudeSource.KALMAN] (or
+ * [AttitudeSource.ROTATION_VECTOR]).
  * @property pedestrianSettings settings of the pedestrian dead reckoning (see *Pedestrian dead
  * reckoning*): step detection, activity state, step length and a velocity pseudo-measurement per
  * step, or `null` (default) for none, which leaves every result unchanged. They are passed to every
@@ -405,8 +409,9 @@ private val DEFAULT_STATIONARITY_DETECTOR_SETTINGS = StationarityDetectorSetting
  * @property poseAvailableListener listener notified when a new pose is available.
  * @property accuracyChangedListener listener notified when the accuracy of a sensor changes.
  * @throws IllegalArgumentException if [attitudeSource] is [AttitudeSource.COMPLEMENTARY] and
- * [tiltTimeConstant], [accelerationGate], or (when [useMagnetometer] is `true`)
- * [headingTimeConstant] or [magnetometerNormTolerance] is not valid (zero, negative or not
+ * [headingAidingSettings] is given (the combination is rejected, see *Heading aiding*), or if
+ * [attitudeSource] is [AttitudeSource.COMPLEMENTARY] and [tiltTimeConstant], [accelerationGate],
+ * or (when [useMagnetometer] is `true`) [headingTimeConstant] or [magnetometerNormTolerance] is not valid (zero, negative or not
  * finite), or if [headingAidingSettings] is given and [externalSettings] or [poseFilterSettings]
  * is `null`, or if [pedestrianSettings] is given and [poseFilterSettings] is `null`.
  * @see "Pose estimators" page (pose-estimators.adoc) of the documentation site.
@@ -446,6 +451,16 @@ class LocalPoseEstimator(
     val headingAidingSettings: HeadingAidingSettings? = null,
     val pedestrianSettings: PedestrianSettings? = null
 ) {
+    init {
+        require(headingAidingSettings == null || attitudeSource != AttitudeSource.COMPLEMENTARY) {
+            "heading aiding (headingAidingSettings) is not supported with the " +
+                    "AttitudeSource.COMPLEMENTARY attitude source: its tilt error under linear " +
+                    "acceleration (the filter reads acceleration as tilt) leaves the map yaw " +
+                    "without convergence (131 to 157 degrees rms in simulation); use " +
+                    "AttitudeSource.KALMAN or AttitudeSource.ROTATION_VECTOR, or no heading aiding"
+        }
+    }
+
     /**
      * Velocity of the device when the estimator starts, in the local navigation frame (NED) and
      * m/s.
@@ -612,6 +627,11 @@ class LocalPoseEstimator(
      * It only has effect with [AttitudeSource.KALMAN] and when [isFilterEnabled] is `true` (the
      * rest is detected by the drift filter). It has not been validated on a device. It can be
      * changed at any time.
+     *
+     * It does not help the heading aiding (#81): the pause only starts after a first rest, and a
+     * walk that moves from the first sample does not rest before the map alignment, so it changes
+     * nothing there; a pause armed after 2 s of convergence did not improve the map yaw in
+     * simulation (31 to 53° rms at 30 s against 27 to 36° without it).
      *
      * @throws IllegalArgumentException if the value is negative or not finite.
      */

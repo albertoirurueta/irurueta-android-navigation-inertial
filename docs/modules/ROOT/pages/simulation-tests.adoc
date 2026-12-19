@@ -965,6 +965,13 @@ xref:pose-estimators.adoc#heading-measured[Measured convergence]; this section i
   `AttitudeRunner`) and the seeds of the fix errors (`FixNoise`). Both test classes below share it, so a run of one can
   be compared with the same run of the other.
 
+*Closed-loop run with the tilt pause (#81).* The attitudes of `Streams.attitudes(source)` are computed once for every
+sample, before the processor exists, so they cannot follow a pause driven by `LocalPoseProcessor.isStationary`. With
+`Config.tiltPauseSeconds` greater than zero `run(...)` advances the Kalman attitude sample by sample from
+`Streams.simulatedSamples` and sets `isAccelerometerCorrectionEnabled` from `TiltCorrectionPause.update(...)`, as
+`LocalPoseEstimator` does; zero keeps the precomputed attitude (bit-identical). `Config.pauseArmedAtStart` simulates a
+start at rest (the pause starts after 2 s, for the filter to converge), because the walk moves from the first sample and the pause would otherwise never arm.
+
 *Seeds of the fixes.* `WalkingWifiScenario` seeds its synthetic fixes with consecutive values of a `java.util.Random`
 seed, and the first values of generators with consecutive seeds are correlated: over the seeds 1 to 40 the east error
 of the first fix has a mean of +1.3σ instead of 0. That fix is one end of the short track of the coarse initialisation,
@@ -982,11 +989,18 @@ at or after its delivery time. The yaw error is `getMapHeading()` minus the true
 |Test class
 |What it covers
 
-|`HeadingAidingScenariosTest` (18 tests, 5 `@Ignore`d; about 85 s on 4 threads)
+|`HeadingAidingScenariosTest` (21 tests, 5 `@Ignore`d; the measurement of the tilt pause takes about 3 minutes)
 |Convergence at 30 s and 60 s for the start yaws 0°, 90°, 179° and −135°, three attitude sources and three rates
 (10 seeds), against the bound and the reported standard deviation; independence of the start yaw; a drifting source
 with and without `estimateHeadingDrift`; the heading correction during the stop; loss of aiding and recovery; the
-decision rule of the initialisation (40 seeds); ideal sensors; a geo-referenced map.
+decision rule of the initialisation (40 seeds); ideal sensors; a geo-referenced map. The scenarios of the complementary
+attitude were removed (#81): `LocalPoseEstimator` rejects that source with heading aiding, and the figures of its
+failure are kept in the class documentation. The measurement
+`convergence_tiltPauseAndInitialisationWindows_isMeasuredForTheKalmanAttitude` (#81, asserts only what always holds:
+every seed aligned and finite figures) prints `HEADING|pause|` lines for the tilt pause (off, 4, 10 and 20 s), the
+window (`initDistanceMeters` 8 and 4; `maxInitialYawStandardDeviationRad` 0.5 and 0.35; `initBufferCapacity` 32 and 3)
+and the inertial track error before the alignment; the figures are in
+xref:pose-estimators.adoc#heading-measured[Measured convergence].
 
 |`HeadingHypothesisBankScenariosTest` (6 tests, none `@Ignore`d; about 150 s on 6 threads)
 |A test-only bank of 12 processors with `alignmentKnown` and yaws every 30°, selected by the accumulated normalised
@@ -1000,8 +1014,8 @@ oracles. No production code.
 
 Every figure is printed with the prefix `HEADING|`. Nothing is tuned to make a figure pass: the five expectations of the library
 that do not hold are `@Ignore`d tests that assert the expected behaviour (the per-seed bound of 3 times the information
-bound, the consistency with the Kalman and the complementary attitude, and the decision rule with the true and the
-Kalman attitude). What was expected of the bank and did not hold (selection within 30° in 95% of the runs, better than
+bound, the consistency with the Kalman attitude, and the decision rule with the true and the Kalman attitude; two of them
+are the Kalman tests of #81, which stay `@Ignore`d because neither the tilt pause nor a shorter window fixes them). What was expected of the bank and did not hold (selection within 30° in 95% of the runs, better than
 the simple initialisation, within 5° at 30 s) is reported in its figures only: it is a rejected design with no
 production code. The geo-referenced scenario uses a map whose x axis is along true north; an x axis
 off true north (`MapGeoReference.trueNorthYawRad` other than zero) is covered by a unit test of

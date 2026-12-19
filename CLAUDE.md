@@ -219,8 +219,13 @@ before changing an area.
     still apply no heading gain. In simulation (`WalkingWifiScenario.standard`, fixes of 4 m every 3 s, any start yaw) the
     yaw information bound is 9.77 degrees at 30 s and 7.50 at 60 s, and the yaw error with the true attitude is 19.4 to
     19.8 degrees rms at 30 s and 15.5 to 15.9 at 60 s (covered by the reported sigma); the issue's 5 degrees at 30 s is
-    not met. Known limits (6 `@Ignore`d tests): Kalman attitude 27.4 to 35.8 and 19.0 to 29.0 degrees, biased and not
-    covered; complementary does not converge; ideal sensors give the same error, so the limit is how the filter uses the
+    not met. Known limits (5 `@Ignore`d tests): Kalman attitude 27.4 to 35.8 and 19.0 to 29.0 degrees, biased and not
+    covered, and neither the tilt pause of #53 (`maxTiltCorrectionPauseSeconds`: the walk moves from the first sample, so the
+    pause never arms before the first stop, and armed after 2 s of convergence it is no better, 31 to 53 degrees at 30 s; pausing from the
+    very first sample is not valid, the magnetometer update then corrupts the tilt by tens of degrees) nor shorter windows
+    (`initDistanceMeters` 8 / 6 / 4 identical) fix it (#81, production unchanged); the complementary attitude does not converge
+    (131 to 157 degrees; 22 to 26 at 30 s and 25 to 32 at 60 s only with a pause armed from the start) and `LocalPoseEstimator`
+    rejects it with heading aiding (`IllegalArgumentException` at construction; the processor accepts any attitude); ideal sensors give the same error, so the limit is how the filter uses the
     fixes for heading, unexplained; the coarse initialisation fails its decision rule (below 45 degrees at alignment in
     0.925 of the runs, 0.95 required) and a test-only bank of 12 yaw hypotheses is worse or no better (no production
     bank); `estimateHeadingDrift` does not help (default `false`); the heading correction moves up to 2.45e-4 rad in a
