@@ -67,7 +67,7 @@ package com.irurueta.android.navigation.inertial.processors.external
  * are unchanged. With a complementary attitude the yaw does not converge (131 to 157° rms; 22 to
  * 26° at 30 s and 25 to 32° at 60 s only with a pause armed from the first sample, which a real
  * start does not provide), so `LocalPoseEstimator` rejects that combination with an
- * [IllegalArgumentException] at construction (the processor itself accepts any injected
+ * [IllegalArgumentException] at construction unless [alignmentKnown] is true (the processor itself accepts any injected
  * attitude). See `LocalPoseProcessor`.
  *
  * Every default is an unvalidated order of magnitude: none has been measured on a device.

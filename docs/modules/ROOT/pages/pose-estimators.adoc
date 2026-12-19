@@ -417,7 +417,8 @@ variance of the filter, `NaN` while `UNALIGNED`; see xref:uncertainty.adoc#map-y
 attitude for a few seconds after a rest. It helps a short move for the distance of #53, but it *does not help the heading
 aiding* (#81): it only starts after a first rest, and a walk that moves from the first sample never rests before the
 alignment, so it changes nothing there; armed after 2 s of convergence it does not improve the map yaw (31° to 53° rms
-at 30 s, against 27° to 36°). Leave it off with heading aiding. Use the `KALMAN` or `ROTATION_VECTOR` source; `COMPLEMENTARY` is rejected.
+at 30 s, against 27° to 36°). Leave it off with heading aiding. Use the `KALMAN` or `ROTATION_VECTOR` source; `COMPLEMENTARY` is
+rejected unless the alignment is given (`alignmentKnown`).
 
 [#heading-measured]
 === Measured convergence (simulation only)
@@ -484,7 +485,8 @@ each row holds for the four of them. Cells are 50 / 200 / 500 Hz.
 * *Complementary attitude.* The yaw *does not converge* (rms 131° to 157°) while the filter reports 8° to 17°: the same
   limit of that source as in the rest of the 6DoF pipeline, here not usable at all. `LocalPoseEstimator` therefore
   *rejects* the combination: a complementary `attitudeSource` with `headingAidingSettings` throws
-  `IllegalArgumentException` at construction (#81). `LocalPoseProcessor` does not know the source of the attitude it is
+  `IllegalArgumentException` at construction (#81), unless `alignmentKnown` is `true`: a given alignment skips the fit
+  that fails, and with it the ranges stay bounded with this source (`RangeScenariosTest`). `LocalPoseProcessor` does not know the source of the attitude it is
   given and accepts any.
 * *The tilt pause and the window (#81).* Both attitude filters take the acceleration of walking as tilt, so the
   inertial track before the alignment is off, and the fit of the coarse initialisation takes that error as a yaw.
@@ -675,7 +677,7 @@ rendered scene turns visibly at each fix. Smoothing it is not done.
   off by 49° at 30 s and 37° at 60 s.
 * *Attitude source.* With the Kalman attitude the error is larger, biased and not covered by the reported standard
   deviation, and neither the tilt pause nor a shorter window changes that (<<heading-measured>>); with the complementary
-  attitude the yaw does not converge and `LocalPoseEstimator` refuses the combination. Both take the acceleration of
+  attitude the yaw does not converge and `LocalPoseEstimator` refuses the combination unless the alignment is given. Both take the acceleration of
   walking as tilt, which the filter does not model.
 * *Only while moving.* A fix at rest says nothing about the heading, and nothing is observable at the pivot.
 * *The initialisation fails its own rule* (error above 45° at alignment in 7.5% of the runs with the true attitude and

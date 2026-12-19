@@ -994,7 +994,7 @@ at or after its delivery time. The yaw error is `getMapHeading()` minus the true
 (10 seeds), against the bound and the reported standard deviation; independence of the start yaw; a drifting source
 with and without `estimateHeadingDrift`; the heading correction during the stop; loss of aiding and recovery; the
 decision rule of the initialisation (40 seeds); ideal sensors; a geo-referenced map. The scenarios of the complementary
-attitude were removed (#81): `LocalPoseEstimator` rejects that source with heading aiding, and the figures of its
+attitude were removed (#81): `LocalPoseEstimator` rejects that source with heading aiding unless the alignment is given, and the figures of its
 failure are kept in the class documentation. The measurement
 `convergence_tiltPauseAndInitialisationWindows_isMeasuredForTheKalmanAttitude` (#81, asserts only what always holds:
 every seed aligned and finite figures) prints `HEADING|pause|` lines for the tilt pause (off, 4, 10 and 20 s), the

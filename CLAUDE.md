@@ -225,7 +225,7 @@ before changing an area.
     very first sample is not valid, the magnetometer update then corrupts the tilt by tens of degrees) nor shorter windows
     (`initDistanceMeters` 8 / 6 / 4 identical) fix it (#81, production unchanged); the complementary attitude does not converge
     (131 to 157 degrees; 22 to 26 at 30 s and 25 to 32 at 60 s only with a pause armed from the start) and `LocalPoseEstimator`
-    rejects it with heading aiding (`IllegalArgumentException` at construction; the processor accepts any attitude); ideal sensors give the same error, so the limit is how the filter uses the
+    rejects it with heading aiding unless `alignmentKnown` (`IllegalArgumentException` at construction; the processor accepts any attitude); ideal sensors give the same error, so the limit is how the filter uses the
     fixes for heading, unexplained; the coarse initialisation fails its decision rule (below 45 degrees at alignment in
     0.925 of the runs, 0.95 required) and a test-only bank of 12 yaw hypotheses is worse or no better (no production
     bank); `estimateHeadingDrift` does not help (default `false`); the heading correction moves up to 2.45e-4 rad in a

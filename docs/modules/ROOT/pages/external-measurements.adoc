@@ -135,7 +135,8 @@ alignment. A value written by the caller while `UNALIGNED` restarts the initiali
 `start()` restores the alignment the caller set (the start frame changes with it, so an estimated alignment is
 discarded). The algorithm, its measured accuracy (about 16° rms after 60 s of walking with fixes of 4 m; simulation
 only) and its limits are in xref:pose-estimators.adoc#heading-aiding[Heading aiding and the map alignment]. The
-`LocalPoseEstimator` does not accept it with the `COMPLEMENTARY` attitude source (the yaw does not converge).
+`LocalPoseEstimator` does not accept it with the `COMPLEMENTARY` attitude source (the yaw does not converge) unless
+`alignmentKnown` is `true`.
 
 [#time-base]
 == Time base and latency

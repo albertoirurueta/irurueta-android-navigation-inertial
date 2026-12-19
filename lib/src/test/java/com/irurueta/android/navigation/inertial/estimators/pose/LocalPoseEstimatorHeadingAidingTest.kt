@@ -147,9 +147,23 @@ class LocalPoseEstimatorHeadingAidingTest {
                 attitudeSource = LocalPoseEstimator.AttitudeSource.COMPLEMENTARY,
                 useMagnetometer = false,
                 externalSettings = ExternalMeasurementSettings(),
-                headingAidingSettings = HeadingAidingSettings(alignmentKnown = true)
+                headingAidingSettings = HeadingAidingSettings()
             )
         }
+    }
+
+    @Test
+    fun constructor_withComplementaryAttitudeAndKnownAlignment_isAllowed() {
+        val settings = HeadingAidingSettings(alignmentKnown = true)
+        val estimator = LocalPoseEstimator(
+            context,
+            attitudeSource = LocalPoseEstimator.AttitudeSource.COMPLEMENTARY,
+            externalSettings = ExternalMeasurementSettings(),
+            headingAidingSettings = settings
+        )
+
+        assertSame(settings, estimator.headingAidingSettings)
+        assertEquals(HeadingAidingState.ALIGNED, estimator.headingAidingState)
     }
 
     @Test

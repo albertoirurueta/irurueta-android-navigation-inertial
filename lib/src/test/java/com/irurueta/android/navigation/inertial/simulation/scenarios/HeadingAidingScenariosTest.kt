@@ -148,7 +148,7 @@ import kotlin.math.sqrt
  *   does nothing before the first stop of the walk and only a pause armed from the first sample
  *   converges, with 22 to 26° rms at 30 s and 25 to 32° at 60 s, above the 22.5° (3 times the
  *   information bound) criterion at every rate; without it 134 to 157°. `LocalPoseEstimator`
- *   therefore refuses the combination of [Source.COMPLEMENTARY] and heading aiding, and the
+ *   therefore refuses [Source.COMPLEMENTARY] with heading aiding unless the alignment is given, and the
  *   scenario tests of that configuration were removed. With a geo-referenced map the NED frame is valid once
  *   aligned and its heading error is minus the map yaw error.
  *

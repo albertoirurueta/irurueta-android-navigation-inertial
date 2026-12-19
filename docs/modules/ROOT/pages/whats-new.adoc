@@ -5,7 +5,7 @@ NOTE: This documentation was generated with the assistance of AI. Please report 
 == Unreleased
 
 * 🐛 Heading aiding with the attitude sources (#81): `LocalPoseEstimator` now throws `IllegalArgumentException` at
-construction when `headingAidingSettings` is given with the `COMPLEMENTARY` attitude source (the map yaw does not
+construction when `headingAidingSettings` without `alignmentKnown` is given with the `COMPLEMENTARY` attitude source (the map yaw does not
 converge, 131 to 157° rms in simulation). With the Kalman source the pause `maxTiltCorrectionPauseSeconds` and shorter
 initialisation windows were measured and do not fix the biased yaw (27 to 36° rms at 30 s; an armed pause
 gives 31 to 53°), so production is unchanged and the two Kalman scenario tests stay `@Ignore`d with the new figures. See
