@@ -144,8 +144,11 @@ import kotlin.math.sqrt
  * - **Step model (#81).** With the pedestrian dead reckoning of #62 (default step length) the
  *   Kalman attitude gives 16.5 / 14.6 / 13.4° rms at 30 s and 14.1 / 16.1 / 15.8° at 60 s (50 /
  *   200 / 500 Hz, every start yaw), within 2 sigma in at least 0.9 of the runs, as the true
- *   attitude does (13.4 to 13.7° and 14.4 to 15.0°). Two `@Ignore`d tests: single seeds reach
- *   31 to 38° at 60 s, and at 50 Hz the position at 60 s is worse (47.4 m against 34.6 m).
+ *   attitude does (13.4 to 13.7° and 14.4 to 15.0°). With the default gate of the fixes (#59),
+ *   which is what a caller gets, it holds too: Kalman 16.1 / 13.7 / 12.5° at 30 s and 9.1 / 15.3 /
+ *   16.1° at 60 s, true 12.4 to 12.6° and 13.7 to 14.2°, covered. Three `@Ignore`d tests: single
+ *   seeds reach 31 to 38° at 60 s, the error is not smaller at 60 s than at 30 s, and at 50 Hz
+ *   the position at 60 s is worse (47.4 m against 34.6 m; 53.9 m with the default gate).
  * - **Complementary attitude (#58 Task 9.6, #81 Task 5): rejected.** With the complementary
  *   attitude the map yaw does not converge: 131 to 157° rms at 30 s and 60 s, at most 0.1 of the
  *   runs within 2 sigma, because its tilt error under the accelerations of the walk (the same
@@ -527,6 +530,54 @@ class HeadingAidingScenariosTest {
             }
         }
         assertNone(failures)
+    }
+
+    /**
+     * The step model must keep the convergence: the yaw error over the seeds (rms) at 60 s must be
+     * below the one at 30 s, as it is without the step model with the true attitude.
+     */
+    @Ignore(
+        "Known limit (#81): with the step model of #62 the yaw error over the seeds (rms) is not " +
+                "smaller at 60 s than at 30 s: 13.4 / 13.6 / 13.7 degrees at 30 s and 14.4 / 14.9 / " +
+                "15.0 at 60 s with the true attitude (50 / 200 / 500 Hz), 14.6 and 13.4 against " +
+                "16.1 and 15.8 with the Kalman one at 200 and 500 Hz (at 50 Hz it improves, 16.5 to " +
+                "14.1). Without the step model it improves (19.4 to 19.8 against 15.5 to 15.9 with " +
+                "the true attitude), from a larger error at 30 s. Not explained."
+    )
+    @Test
+    fun convergence_stepModel_yawErrorIsSmallerAt60sThanAt30s() {
+        val failures = ArrayList<String>()
+        for (source in HEADING_AIDING_SOURCES) {
+            failures.addAll(convergence(source, stepLengthC0 = StepLengthSettings.DEFAULT_C0).notImproving)
+        }
+        assertNone(failures)
+    }
+
+    /**
+     * The step model with the default [PoseFilterSettings] (the gate of the position fixes of #59
+     * as a caller gets it) and the true attitude: aligned before 30 s, consistent with the reported
+     * sigma and below 3 times the information bound (rms).
+     */
+    @Test
+    fun convergence_stepModel_defaultGateOfTheFixes_trueAttitude_alignsBefore30sAndIsConsistentWithTheReportedSigma() {
+        val verdict = convergence(Source.TRUE, defaultGate = true, stepLengthC0 = StepLengthSettings.DEFAULT_C0)
+
+        assertNone(verdict.notAligned)
+        assertNone(verdict.inconsistent)
+        assertNone(verdict.rmsAboveBound)
+    }
+
+    /**
+     * The step model with the default [PoseFilterSettings] and the Kalman attitude: what a caller
+     * that follows the documentation runs.
+     */
+    @Test
+    fun convergence_stepModel_defaultGateOfTheFixes_kalmanAttitude_alignsBefore30sAndIsConsistentWithTheReportedSigma() {
+        val verdict = convergence(Source.KALMAN, defaultGate = true, stepLengthC0 = StepLengthSettings.DEFAULT_C0)
+
+        assertNone(verdict.notAligned)
+        assertNone(verdict.inconsistent)
+        assertNone(verdict.rmsAboveBound)
     }
 
     /**
@@ -1200,6 +1251,9 @@ class HeadingAidingScenariosTest {
         for (source in HEADING_AIDING_SOURCES) {
             for (yaw in START_YAWS_DEG) {
                 configs.add(Config(source, yaw, stepLengthC0 = StepLengthSettings.DEFAULT_C0))
+                configs.add(
+                    Config(source, yaw, stepLengthC0 = StepLengthSettings.DEFAULT_C0, defaultGate = true)
+                )
             }
         }
 
