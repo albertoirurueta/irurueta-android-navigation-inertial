@@ -29,7 +29,8 @@ of an Android device: accelerometer, gyroscope, magnetometer, and the derived An
 sensors. It builds on the pure-Java `com.irurueta:irurueta-navigation`, `irurueta-navigation-inertial` and
 `irurueta-navigation-inertial-extra` libraries and adds the Android-specific part: reading sensors through
 `SensorManager`, synchronizing several sensors, converting from Android's ENU device frame to NED, and running
-attitude and pose estimators on the measurements in real time.
+attitude and pose estimators on the measurements in real time. The pose can optionally be aided with external position
+fixes or ranges to located access points supplied by the application.
 
 ## Project Status
 
@@ -125,12 +126,13 @@ estimator.stop()
 
 ## Sample app
 
-The app in `app/` has four screens behind its launcher:
+The app in `app/` has five screens behind its launcher:
 
 | Screen | What it shows |
 | --- | --- |
 | 3DoF attitude (`AttitudeActivity`) | The attitude as a rotating cube, from the Android rotation vector, the complementary filter or the Kalman filter, with the sample rate and the angle to the Android rotation vector (a distance to Android, not an error). |
 | 6DoF pose (`LocalPoseEstimatorActivity`) | The pose of `LocalPoseEstimator` as a world-fixed scene (floor grid and cubes) or a single cube, with position, velocity, stationarity, position standard deviation and time since reset. |
+| Fused location (`FusedLocationActivity`) | The position from Wi-Fi RTT ranges alone and fused with the inertial sensors on a floor plan, with 95 % ellipses, heading, the state of the fusion and checkpoints. |
 | Sensor recorder (`SensorRecorderActivity`) | Records the raw sensor streams to CSV files that the library tests replay. |
 | Calibration experiment (`CalibrationExperimentActivity`) | Runs a calibrator and compares, on the same motion, Android calibrated sensors, the Android bias and the library calibration. |
 
@@ -138,7 +140,8 @@ The attitude and pose screens can apply the calibration stored by the experiment
 
 ## Experimental status and measured limits
 
-**All the evidence is simulation; nothing has been validated on a device.** The figures below come from the
+**All the evidence is simulation, except for a few trial walks with Wi-Fi ranges that are not an accuracy figure;
+nothing has been validated on a device.** The figures below come from the
 ground-truth simulation tests with consumer-grade sensor errors and default settings at 50, 200 and 500 Hz; see
 [Measured performance and limits](docs/modules/ROOT/pages/performance-and-limits.adoc) for the scenarios and the
 complete list.
@@ -151,6 +154,10 @@ complete list.
   corrected while the device is detected at rest; constant velocity cannot be detected with an IMU, slow moves can be
   taken for rest, heading is not observable from zero-velocity updates, and every default is an unvalidated order of
   magnitude.
+- **Aided 6DoF.** Optional position fixes or ranges to located access points bound the drift. On a simulated walk with
+  fixes of 4 m every 3 s and the true attitude, the horizontal RMS is about 5.0 m fused and 2.3 m with pedestrian dead
+  reckoning, against 5.7 m of the fixes alone; with a fix every 5 s the fusion is worse than the fixes (7.2 against
+  6.0 m), and it is worse with an estimated attitude. Whether it improves on Wi-Fi alone on a phone is not measured.
 - **Calibration.** In simulation, applying a calibration result cuts the attitude error from about 5.9 to 0.7 degrees
   and the 6DoF drift at rest to about a third. Whether it helps on a phone, whose sensors are factory calibrated, is
   not measured.

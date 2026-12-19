@@ -1,19 +1,47 @@
 # irurueta-android-navigation-inertial
 
-Android library (Kotlin) for inertial navigation using only the phone's IMU sensors
-(accelerometer, gyroscope, magnetometer), with no camera.
+Android library (Kotlin) for inertial navigation using the phone's IMU sensors
+(accelerometer, gyroscope, magnetometer), with no camera, optionally aided by external position
+or range measurements supplied by the application.
 
 ## Goal
 
 1. **3DoF**: estimate device orientation.
 2. **6DoF**: estimate orientation + position, like a camera-less ARCore. Position from an IMU
    alone drifts within seconds; the aim is the best short-term result, not drift-free tracking.
-3. **Calibration**: only where it measurably improves 1 and 2. Phone sensors are already
+3. **Aided 6DoF**: fuse the 6DoF pose with external measurements (position fixes or ranges to
+   located access points, for example from Wi-Fi RTT) to bound that drift, with a position and its
+   uncertainty at the IMU rate and a lower error than the external measurements alone. It is an
+   option of the same pipeline, not another estimator, and the library depends on no Wi-Fi or
+   indoor positioning library: the application converts the measurements. The benefit must be shown by a device
+   experiment, not assumed.
+4. **Calibration**: only where it measurably improves 1 to 3. Phone sensors are already
    factory-calibrated and Android removes most bias itself, so the benefit must be shown by a
    device experiment, not assumed.
 
-Anything that does not serve these three goals (experiments, duplicate variants, legacy
+Anything that does not serve these four goals (experiments, duplicate variants, legacy
 packages) should be removed rather than maintained.
+
+## Direction: a separate fusion library
+
+A future Android library, not this one, will combine this library with `irurueta-navigation-indoor`
+to give one fused position. It will use Wi-Fi ranges (RTT) and received power (RSSI), and possibly
+Bluetooth, and will also estimate the positions of the access points from measurements at known
+places. What this means here:
+
+- **Never add `irurueta-navigation-indoor` as a dependency**, of `lib` or of `app`. Accept primitives
+  and the irurueta types already in use; the fusion library converts.
+- Scanning, floor plans, access point surveying, persistence and radio-only position estimation
+  belong to the fusion library. The Wi-Fi code of `app` is only a measurement tool.
+- Keep the external measurement API independent of the technology: do not assume Wi-Fi RTT in names,
+  in settings or in the meaning of `sourceId`. One access point can give both ranges and power.
+- Readings of `irurueta-navigation-indoor` carry no timestamp; the caller supplies it, on the clock
+  of the inertial sensors.
+- Public API needed by that library is in scope even when the sample app does not use it.
+
+An old radio-only demo, `~/repositories/android/irurueta-android-navigation`, shows the likely shape
+of that library (maps, fingerprints, radio sources, position estimation). It is a reference for the
+workflow, not code to copy.
 
 ## Modules
 
@@ -24,11 +52,12 @@ packages) should be removed rather than maintained.
     sensor access, so they are unit-testable with synthetic data.
   - `estimators`: wire a collector to a processor and expose listeners.
   - `calibration`: noise estimation, static-interval detection, sensor calibrators.
-- `app`: sample app with four screens behind `MainActivity`: `AttitudeActivity` (3DoF as a rotating
+- `app`: sample app with five screens behind `MainActivity`: `AttitudeActivity` (3DoF as a rotating
   cube; source rotation vector, complementary or Kalman), `LocalPoseEstimatorActivity` (6DoF as a
   world-fixed scene: a floor grid with cubes drawn on a `GLTextureView` of
   `irurueta-android-glutils`, or the single cube of `irurueta-android-gl-cube`; both take the
-  same pinhole camera), the sensor recorder and the calibration experiment. The pose to
+  same pinhole camera), the fused location screen (`FusedLocationActivity`, Wi-Fi RTT ranges fused
+  with the inertial sensors), the sensor recorder and the calibration experiment. The pose to
   view conversion is `PoseViewTransform` (`V = D(displayRotation)·T⁻¹`); see
   `docs/modules/ROOT/pages/sample-app.adoc`.
 - `docs`: Antora documentation site.
@@ -305,13 +334,15 @@ before changing an area.
   reach the oracle (0.7 to 0.8 degrees remain, an `@Ignore`d test). The benefit on a device is not measured, so the
   removal of calibrators that do not help is deferred to a follow-up issue (rule in
   `docs/modules/ROOT/pages/calibration-experiment.adoc`).
-- **Device.** None of the above has been validated on a device; the evidence is simulation only. Since #20 the sample
-  app has four screens (3DoF attitude, 6DoF pose, sensor recorder, calibration experiment) and shows on screen what is
+- **Device.** None of the above has been validated on a device; the evidence is simulation, except for a
+  few trial walks with Wi-Fi ranges on one phone (#63, "Limits" of `docs/modules/ROOT/pages/wifi-fusion.adoc`) that are
+  not an accuracy figure. The sample app has five screens (3DoF attitude, 6DoF pose, fused location, sensor recorder,
+  calibration experiment) and shows on screen what is
   needed to judge a device run: sample rate, velocity and speed, stationarity, position standard deviation and time
   since reset on the pose screen, and the angle to the Android rotation vector on the attitude screen (a distance to
   Android, not an error); both screens can apply the stored calibration. Its rendering (cube in front at start,
   world-fixed, atomic handoff to the GL thread) is checked by unit tests on the matrices only, and the instrumented smoke
-  tests (`app/src/androidTest`) are compiled but have not been run. The calibration experiment screen
+  tests (`app/src/androidTest`) run in CI on an emulator only. The calibration experiment screen
   (`CalibrationExperimentScreen`) measures the variants on a phone; its device columns in the docs are still
   "not measured".
 

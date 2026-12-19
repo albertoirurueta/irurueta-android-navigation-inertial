@@ -392,9 +392,9 @@ check a key view, resume, close), run with a device or emulator connected:
 
 == Limits
 
-* The fused location screen has only been tried at rest on one phone: its figures are `not measured` (see
-  xref:wifi-fusion.adoc[Wi-Fi and inertial fused location]). Its instrumented smoke test runs on an emulator, without Wi-Fi RTT, so
-  no range was ever received.
+* The fused location screen has only been tried at rest and in a few walks on one phone, which are not an accuracy figure: its
+  results are `not measured` (see xref:wifi-fusion.adoc[Wi-Fi and inertial fused location]). Its instrumented smoke test runs on an emulator, without Wi-Fi RTT, so
+  that test never receives a range.
 * Nothing in the app has been validated on a phone. The instrumented smoke tests run on an emulator, which only shows that
   the screens open and survive.
 * The floor is drawn 1.2 m below the start position. That height is assumed, not measured, so the grid does not match

@@ -15,6 +15,19 @@ dependencies), and adds the Android-specific part: reading sensors through `Sens
 measurements of several sensors, converting them from Android's ENU device coordinates to NED, and running
 attitude and pose estimators on them in real time.
 
+== Goals
+
+. *3DoF*: estimate the orientation of the device.
+. *6DoF*: estimate orientation and position from the inertial sensors, without a camera. Position from an IMU alone
+  drifts within seconds, so the aim is the best short-term result, not drift-free tracking.
+. *Aided 6DoF*: fuse that pose with external measurements, position fixes or ranges to located access points (for
+  example from Wi-Fi RTT), to bound the drift. The aim is a position and its uncertainty at the rate of the inertial
+  sensors, with a lower error than the external measurements alone. The application supplies the measurements; the
+  library depends on no Wi-Fi or indoor positioning library. See xref:external-measurements.adoc[External measurements].
+. *Calibration*: only where it measurably improves the other three.
+
+The benefit of the last two must be shown by an experiment on a device, not assumed. It has not been measured yet.
+
 == What the library offers
 
 * *Sensor collectors* -- collect measurements of a single sensor, or synchronize several sensors (for example
@@ -38,10 +51,14 @@ attitude and pose estimators on them in real time.
   xref:pose-error-state-filter.adoc[Pose error-state Kalman filter] and
   xref:stationarity-zero-updates.adoc[Stationarity detection and zero updates].
 * *Pedestrian dead reckoning* -- optional step detection, step length and activity state that bound the drift of a
-  handheld walk with a horizontal velocity pseudo-measurement per step. Simulation only. See
+  handheld walk with a horizontal velocity pseudo-measurement per step. Accuracy measured in simulation only. See
   xref:pedestrian-dead-reckoning.adoc[Pedestrian dead reckoning].
+* *External measurements (aided 6DoF)* -- optional position fixes and ranges to located access points in a map frame,
+  with the alignment of the map, heading aiding, outlier gates and a floor constraint. Accuracy measured in simulation
+  only. See xref:external-measurements.adoc[External measurements] and
+  xref:pose-error-state-filter.adoc#position-fix-gate[Absolute position fixes].
 * *Wi-Fi and inertial fused location* -- a sample app screen, a recorder and a replay harness to measure Wi-Fi RTT
-  fused with the inertial sensors on a phone. Nothing is measured on a device yet. See
+  fused with the inertial sensors on a phone. There are a few trial walks, but no accuracy figure yet. See
   xref:wifi-fusion.adoc[Wi-Fi and inertial fused location].
 * *Helpers and services* -- location, location permissions, sensor availability, gravity at a
   location, ENU/NED conversion and quaternion helpers. See xref:architecture.adoc[Architecture].
@@ -77,8 +94,9 @@ compensation are defined once, in xref:conventions.adoc[Conventions].
 
 Every algorithm page explains how the algorithm works (equations, data flow, parameters, limits, references). What
 they achieve is gathered in xref:performance-and-limits.adoc[Measured performance and limits]. All the evidence is
-simulation: nothing has been validated on a device, position from an IMU alone drifts within seconds, and the benefit
-of calibration on a phone is not measured.
+simulation, except for a few trial walks with Wi-Fi ranges that are not an accuracy figure
+(xref:wifi-fusion.adoc[Wi-Fi and inertial fused location]): nothing has been validated on a device, position from an IMU
+alone drifts within seconds, and the benefits of fusion and of calibration on a phone are not measured.
 
 == Next steps
 
