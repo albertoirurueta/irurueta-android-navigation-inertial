@@ -168,6 +168,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Heading aiding with the attitude sources (issue #81): `LocalPoseEstimator` throws `IllegalArgumentException` at construction
+  when `headingAidingSettings` without `alignmentKnown` is given with `AttitudeSource.COMPLEMENTARY` (the map yaw does not converge, 131 to 157 degrees rms
+  in simulation). With the Kalman source the tilt pause and shorter initialisation windows were measured and do not fix the
+  biased yaw (27 to 36 degrees at 30 s), so its two scenario tests stay `@Ignore`d with the new figures.
 - Build tooling: Gradle wrapper 9.9.4 (from 9.9.3) and dokka 2.3.1 (from 2.3.0), which clears the two remaining
   Android Lint version notices.
 

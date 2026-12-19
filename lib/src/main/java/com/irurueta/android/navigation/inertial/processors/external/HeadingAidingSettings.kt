@@ -57,8 +57,18 @@ package com.irurueta.android.navigation.inertial.processors.external
  * 3 s, default values): with the true attitude the alignment is taken after 12.5 s with a yaw
  * error of 24.2° rms, and the yaw error is 19.4 to 19.8° rms at 30 s and 15.5 to 15.9° at 60 s,
  * about twice the information bound of those fixes (9.77° and 7.50°); with a Kalman attitude it
- * is larger and not covered by the reported standard deviation, and with a complementary
- * attitude it does not converge. See `LocalPoseProcessor`.
+ * is 27.4 to 35.8° at 30 s and 19.0 to 29.0° at 60 s, biased and not covered by the reported
+ * standard deviation (the alignment is taken with a yaw error of 35 to 48° rms and an inertial
+ * track 2.3 to 6.1 m off, because the attitude filter reads the acceleration of walking as tilt).
+ * The tilt pause of `LocalPoseEstimator.maxTiltCorrectionPauseSeconds` does not fix it (#81): a
+ * walk that starts moving never rests before the alignment, so the pause never arms and nothing
+ * changes, and a pause armed after 2 s of convergence is no better (31 to 53° rms at 30 s); shorter
+ * initialisation windows ([initDistanceMeters] 6 or 4 m) give identical results, so the defaults
+ * are unchanged. With a complementary attitude the yaw does not converge (131 to 157° rms; 22 to
+ * 26° at 30 s and 25 to 32° at 60 s only with a pause armed from the first sample, which a real
+ * start does not provide), so `LocalPoseEstimator` rejects that combination with an
+ * [IllegalArgumentException] at construction unless [alignmentKnown] is true (the processor itself accepts any injected
+ * attitude). See `LocalPoseProcessor`.
  *
  * Every default is an unvalidated order of magnitude: none has been measured on a device.
  *

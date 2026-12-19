@@ -123,6 +123,76 @@ class LocalPoseEstimatorHeadingAidingTest {
     }
 
     @Test
+    fun constructor_withComplementaryAttitudeAndHeadingAiding_throwsNamingBoth() {
+        val exception = assertThrows(IllegalArgumentException::class.java) {
+            LocalPoseEstimator(
+                context,
+                attitudeSource = LocalPoseEstimator.AttitudeSource.COMPLEMENTARY,
+                externalSettings = ExternalMeasurementSettings(),
+                headingAidingSettings = HeadingAidingSettings()
+            )
+        }
+
+        val message = checkNotNull(exception.message)
+        assertTrue(message.contains("headingAidingSettings"))
+        assertTrue(message.contains("COMPLEMENTARY"))
+        assertTrue(message.contains("tilt"))
+    }
+
+    @Test
+    fun constructor_withComplementaryAttitudeAndHeadingAidingWithoutMagnetometer_throws() {
+        assertThrows(IllegalArgumentException::class.java) {
+            LocalPoseEstimator(
+                context,
+                attitudeSource = LocalPoseEstimator.AttitudeSource.COMPLEMENTARY,
+                useMagnetometer = false,
+                externalSettings = ExternalMeasurementSettings(),
+                headingAidingSettings = HeadingAidingSettings()
+            )
+        }
+    }
+
+    @Test
+    fun constructor_withComplementaryAttitudeAndKnownAlignment_isAllowed() {
+        val settings = HeadingAidingSettings(alignmentKnown = true)
+        val estimator = LocalPoseEstimator(
+            context,
+            attitudeSource = LocalPoseEstimator.AttitudeSource.COMPLEMENTARY,
+            externalSettings = ExternalMeasurementSettings(),
+            headingAidingSettings = settings
+        )
+
+        assertSame(settings, estimator.headingAidingSettings)
+        assertEquals(HeadingAidingState.ALIGNED, estimator.headingAidingState)
+    }
+
+    @Test
+    fun constructor_withHeadingAidingAndTheOtherAttitudeSources_isAllowed() {
+        for (source in HEADING_AIDING_SOURCES) {
+            val settings = HeadingAidingSettings()
+            val estimator = LocalPoseEstimator(
+                context,
+                attitudeSource = source,
+                externalSettings = ExternalMeasurementSettings(),
+                headingAidingSettings = settings
+            )
+
+            assertSame(settings, estimator.headingAidingSettings)
+        }
+    }
+
+    @Test
+    fun constructor_withComplementaryAttitudeAndNoHeadingAiding_isAllowed() {
+        val estimator = LocalPoseEstimator(
+            context,
+            attitudeSource = LocalPoseEstimator.AttitudeSource.COMPLEMENTARY,
+            externalSettings = ExternalMeasurementSettings()
+        )
+
+        assertNull(estimator.headingAidingSettings)
+    }
+
+    @Test
     fun getters_delegateToTheProcessor() {
         val estimator = aidedEstimator(HeadingAidingSettings(alignmentKnown = true))
         val processor = estimator.poseProcessor()
@@ -319,7 +389,7 @@ class LocalPoseEstimatorHeadingAidingTest {
     fun getNedFrame_withoutMagnetometerAndAKnownAlignment_hasTheTrueNorthHeading() {
         // the bearing of the map x axis is zero, so x is true north whatever the convention
         val geoReference = MapGeoReference.fromDegrees(41.4, 2.2, 30.0)
-        for (source in LocalPoseEstimator.AttitudeSource.entries) {
+        for (source in HEADING_AIDING_SOURCES) {
             val estimator = LocalPoseEstimator(
                 context,
                 attitudeSource = source,
@@ -551,6 +621,12 @@ class LocalPoseEstimatorHeadingAidingTest {
     }
 
     private companion object {
+        /** Attitude sources allowed with heading aiding (the complementary one is rejected). */
+        val HEADING_AIDING_SOURCES = listOf(
+            LocalPoseEstimator.AttitudeSource.ROTATION_VECTOR,
+            LocalPoseEstimator.AttitudeSource.KALMAN
+        )
+
         /** Accelerometer reading on the z axis of the level device, in m/s²: standard gravity. */
         const val G = 9.80665f
 

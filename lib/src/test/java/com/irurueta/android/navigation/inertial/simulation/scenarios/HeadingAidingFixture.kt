@@ -27,6 +27,7 @@ import com.irurueta.android.navigation.inertial.simulation.ImuErrorModel
 import com.irurueta.android.navigation.inertial.simulation.PositionFixSimulator
 import com.irurueta.android.navigation.inertial.simulation.SensorStreamSimulator
 import com.irurueta.android.navigation.inertial.simulation.SimulatedPositionFix
+import com.irurueta.android.navigation.inertial.simulation.SimulatedSample
 import com.irurueta.android.navigation.inertial.simulation.toSyncedAccelerometerGyroscope
 import com.irurueta.geometry.Quaternion
 import java.util.Random
@@ -169,6 +170,12 @@ internal object HeadingAidingFixture {
                 SensorStreamSimulator.START_TIMESTAMP_NS + (untilSeconds * NANOS_PER_SECOND).toLong()
             scenario.samples.filter { it.timestampNs <= limit }
         }
+
+        /**
+         * Simulated samples of the scenario with a timestamp up to `untilSeconds` after its start,
+         * read-only. A closed-loop run feeds an attitude filter with them sample by sample.
+         */
+        val simulatedSamples: List<SimulatedSample> = samples
 
         /** Timestamp of each sample, in nanoseconds. */
         val timestamps = LongArray(samples.size) { samples[it].timestampNs }
