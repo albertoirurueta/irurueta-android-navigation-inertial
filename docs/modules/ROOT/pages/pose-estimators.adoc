@@ -6,8 +6,8 @@ NOTE: This documentation was generated with the assistance of AI. Please report 
 WARNING: Position obtained from a phone IMU alone drifts within seconds, because it comes from integrating the
 accelerometer twice. The integration (see xref:pose-mechanisation.adoc[Pose mechanisation]) is exact for ideal data (see <<accuracy>>). With real sensor
 errors it is only useful for a few seconds unless something corrects it: the zero-velocity updates applied while the
-device is at rest (see <<drift-bounding>>), or an external position (see <<fusion>>). All the evidence is simulation;
-nothing has been validated on a device.
+device is at rest (see <<drift-bounding>>), or an external position (see <<fusion>>). All the evidence on this page is
+simulation; nothing has been validated on a device.
 
 The library has one 6DoF pipeline:
 
@@ -915,7 +915,7 @@ Not measured on a device. Procedure, on the pose screen of the sample app:
   xref:pose-mechanisation.adoc#start-frame[Start frame]).
 * *Rest detection.* Constant velocity and slow, smooth motion are taken as rest, and a hand that wobbles more than about
   0.2° at 5 Hz never is; see xref:stationarity-zero-updates.adoc#limits[the limits of the detector].
-* *Not validated on a device.* Every number in this documentation comes from simulation. 6DoF with real phone sensors
+* *Not validated on a device.* Every number on this page comes from simulation. 6DoF with real phone sensors
   is expected to drift by meters within seconds whenever the device is not detected at rest. The full list of known
   limits, each with the test or page that records it, is in
   xref:performance-and-limits.adoc#pose-limits[Measured performance and limits].

@@ -187,6 +187,7 @@ on the 3 s arc, 2.5 to 6 cm short, because it takes part of the acceleration as 
 `maxTiltCorrectionPauseSeconds` is set (about 1 cm, inside of the margin). Cost when on: 4 to 24% of a processor step, no allocation; free when off or without uncertainty.
 
 [#heading-aiding]
+[#pedestrian]
 === Pedestrian dead reckoning
 
 Optional (`PedestrianSettings`, off by default). In simulation (`WalkingWifiScenario.standard`, true attitude, seeds 1 to 10)
@@ -239,6 +240,82 @@ any start yaw (0°, 90°, 179° and −135° give identical figures).
   evaluated in test code, is worse or no better, so none was added.
 * With a geo-referenced map the NED and ECEF frames are valid without magnetometer once aligned, with the heading error
   of the map yaw.
+
+[#aided-position]
+=== Position with external measurements (aided 6DoF)
+
+Optional, off by default. Simulation only: `WalkingWifiScenario.standard` (a walk of 60 s), `TYPICAL_PHONE`, seeds 1 to 10,
+50, 200 and 500 Hz, true attitude and known map alignment unless stated. Scenarios and more figures:
+xref:pose-error-state-filter.adoc[Pose error-state Kalman filter].
+
+*Position fixes* of 4 m per horizontal axis (xref:pose-error-state-filter.adoc#position-fix-gate[gate and figures]):
+
+[cols="1,2,2",options="header"]
+|===
+|Fix period
+|Horizontal RMS, fixes alone
+|Horizontal RMS, fused
+
+|1 s
+|5.812 m
+|about 5.28 m
+
+|3 s
+|5.745 m
+|about 5.0 m (about 2.3 m with <<pedestrian,pedestrian dead reckoning>>)
+
+|5 s
+|6.021 m
+|about 7.2 m, *worse than the fixes alone*
+|===
+
+*Ranges to access points* without offsets (xref:pose-error-state-filter.adoc#range-update[model and figures]):
+
+[cols="1,2,2,2",options="header"]
+|===
+|Access points
+|Fixes of those ranges alone
+|Fused with those fixes
+|Fused with the ranges
+
+|3
+|1.084 m
+|1.894 m
+|1.056 m
+
+|5
+|0.696 m
+|1.279 m
+|0.684 m
+
+|8
+|0.555 m
+|1.105 m
+|0.600 m, *worse than the fixes alone*
+|===
+
+With offsets of 0.5 to 2 m in the ranges, 3, 5 and 8 access points give 1.492, 1.064 and 0.980 m fused with the ranges,
+against 2.188, 1.645 and 1.615 m of the fixes alone.
+
+*Floor constraint* (xref:pose-error-state-filter.adoc#floor-constraint[model and figures]): the vertical RMS of a walk on one
+floor goes from 2.66 to 0.018 m without external measurements, from 1.28 to 0.018 m with fixes and from 2.34 to 0.022 m with ranges.
+
+Limits:
+
+* With the true attitude, the covariance is conservative (NEES below the lower 95% bound) with clean fixes or ranges. It is
+  over-confident with fixes computed from ranges that have offsets (NEES 8.6 to 26.8, upper bound 2.26).
+* With clean ranges and five or more access points the fusion adds little accuracy to the fixes alone. Its benefit there is the
+  output rate, the resistance to offsets and the stretches with fewer than three access points: with one or two visible for
+  20 s the largest error is 3.9 and 2.7 m, against 11.2 m with the inertial sensors alone.
+* An estimated attitude is worse. With the Kalman source at 50, 200 and 500 Hz, ranges give 1.340, 0.707 and 0.714 m, and the
+  fixes of the same ranges 20.1, 1.740 and 4.129 m.
+* A fix with an error of 20 m is rejected in only 1 of 10 runs, a start 30 m away from the truth is not recovered reliably
+  from fixes, and the error at a stop is larger than without fixes (0.45 to 3.1 m against 0.08 to 0.93 m).
+* With ranges the floor constraint makes the horizontal error 16 to 29% worse, and a lift ends 3.1 m off unless the
+  application reports the new height.
+
+Not measured on a device: the few trial walks with a phone are not an accuracy figure
+(xref:wifi-fusion.adoc[Wi-Fi and inertial fused location]).
 
 [#pose-limits]
 === Known limits
@@ -518,15 +595,21 @@ tape measure at known distances; nothing is recorded yet.
 |xref:pose-estimators.adoc#device-experiment[Device experiment: magnetometer on and off].
 
 |Map alignment and heading from position fixes
-|No procedure yet: it needs a source of position fixes in a map (the Wi-Fi fusion of #55) and a surveyed path. The
-sample app does not show it.
+|The fused location screen of the sample app shows the state of the alignment, the heading and its standard deviation
+(xref:ui/screens/FusedLocationScreen.adoc[Fused location screen]). There is no procedure yet to measure the heading error: the
+checkpoints of xref:wifi-fusion.adoc[Wi-Fi and inertial fused location] score the position only.
+
+|Aided 6DoF: fused position against the external measurements alone
+|The experiments of xref:wifi-fusion.adoc[Wi-Fi and inertial fused location]: walks with checkpoints on the fused location
+screen. The results table is empty; the few trial walks are not an accuracy figure.
 
 |Pedestrian dead reckoning: step count, step length and drift
 |No procedure yet: walk a measured line and a loop and replay it (`PedestrianRecordingReplayTest`, skipped until a
 recording exists); see xref:pedestrian-dead-reckoning.adoc[Pedestrian dead reckoning].
 
 |Sample app rendering and smoke tests
-|The instrumented tests under `app/src/androidTest` are compiled but have not been run
+|The instrumented tests under `app/src/androidTest` run on an emulator in every CI build, which only shows that the
+screens start and respond. The rendering has not been checked on a phone
 (xref:sample-app.adoc[Sample app], section "Limits").
 |===
 

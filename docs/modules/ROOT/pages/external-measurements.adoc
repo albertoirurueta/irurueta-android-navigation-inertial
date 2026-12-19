@@ -317,7 +317,9 @@ An accepted measurement can be applied by two updaters, in this order:
   taken as applied and nothing else sees it. It is the hook for a fusion the library does not have: the caller owns the
   correction and its consistency with the filter.
 . *The built-in updater of the heading aiding*, only with `HeadingAidingSettings`, for what the first one did not apply
-  (or everything, when it is `null`). It handles *position fixes only* and returns `false` for ranges. While
+  (or everything, when it is `null`). It handles position fixes and, with
+  `PoseFilterSettings.rangeUpdateMode` `RANGES` or `BOTH` (the default is `FIXES`), ranges, which it applies only while
+  `ALIGNED` (see xref:pose-error-state-filter.adoc#range-update[Range updates to located access points]). For a fix, while
   `UNALIGNED` it stores the fix for the coarse initialisation and applies nothing (`updateApplied = false`); once
   aligned it applies `PoseErrorStateKalmanFilter.updatePosition` with the innovation and the covariance of the fix
   rotated to NED, and feeds the errors back (`updateApplied = true`). It gates the fixes (skip, chi-square gate, inflation, re-initialisation), see xref:pose-error-state-filter.adoc#position-fix-gate[Absolute position fixes: gate, inflation and re-initialisation]; a fix applied by the updater of the caller is not gated.
