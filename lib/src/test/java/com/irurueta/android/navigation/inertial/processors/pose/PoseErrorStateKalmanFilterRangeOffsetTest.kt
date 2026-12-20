@@ -26,6 +26,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
@@ -165,6 +167,47 @@ class PoseErrorStateKalmanFilterRangeOffsetTest {
         assertTrue(estimate.offsetStandardDeviation < 2.0)
         assertEquals(600, estimate.numUpdates)
         assertTrue(estimate.active)
+    }
+
+    @Test
+    fun rotateHorizontalErrors_turnsTheCrossCovarianceOfTheOffsets() {
+        val filter = createFilter()
+        val states = RangeOffsetStates(2, RangeOffsetModel.RANDOM_CONSTANT, 1.0, 0.0, 600.0)
+        filter.rangeOffsets = states
+        val force = doubleArrayOf(3.0, -2.0, -9.8)
+        repeat(20) { filter.predict(0.01, Quaternion(), force) }
+        filter.updateRange(0.2, doubleArrayOf(0.6, -0.48, 0.64), 0.04, true, ID_A)
+        filter.updateRange(-0.1, doubleArrayOf(-0.6, 0.64, 0.48), 0.04, true, ID_B)
+        repeat(20) { filter.predict(0.01, Quaternion(), force) }
+        val before = crossOf(states)
+        val sigmaBefore = sigmaOf(states)
+        val angle = -0.6
+        val s = sin(angle)
+        val c = cos(angle)
+
+        filter.rotateHorizontalErrors(angle, angle, angle)
+
+        val after = crossOf(states)
+        var largest = 0.0
+        for (slot in 0 until 2) {
+            for (row in 0 until 15) {
+                val pair = row % 3
+                val expected = when {
+                    row >= 9 || pair == 2 -> before[row][slot]
+                    pair == 0 -> c * before[row][slot] - s * before[row + 1][slot]
+                    else -> s * before[row - 1][slot] + c * before[row][slot]
+                }
+                assertEquals(expected, after[row][slot], 1e-15)
+                largest = maxOf(largest, abs(before[row][slot]))
+            }
+        }
+        // the offsets are correlated with the states: the test is not vacuous
+        assertTrue(largest > 1e-6)
+        // the offsets are scalars: their own covariance does not change
+        val sigmaAfter = sigmaOf(states)
+        for (a in 0 until 2) {
+            assertArrayEquals(sigmaBefore[a], sigmaAfter[a], 0.0)
+        }
     }
 
     @Test

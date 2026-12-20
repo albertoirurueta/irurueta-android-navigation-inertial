@@ -433,6 +433,25 @@ internal class RangeOffsetStates(
     }
 
     /**
+     * Rotates the cross covariance rows of the horizontal pair of error states that starts at
+     * [first] by the rotation `[[cos, −sin], [sin, cos]]`: the part of a rotation of the
+     * horizontal error components that falls on the cross covariance.
+     *
+     * @param first index of the north component of the pair.
+     * @param sin sine of the rotation.
+     * @param cos cosine of the rotation.
+     */
+    fun rotateCrossRows(first: Int, sin: Double, cos: Double) {
+        val m = maxSlots
+        for (c in 0 until m) {
+            val north = cross[first * m + c]
+            val east = cross[(first + 1) * m + c]
+            cross[first * m + c] = cos * north - sin * east
+            cross[(first + 1) * m + c] = sin * north + cos * east
+        }
+    }
+
+    /**
      * Propagates the offsets over one step: `C ← f Φ C`, `Σ ← f² Σ + Q_o`, `ô ← f ô`, with `f = 1`
      * and `Q_o = S dt` for [RangeOffsetModel.RANDOM_CONSTANT], and `f = exp(−dt/τ)` and
      * `Q_o = S τ (1 − f²) / 2` for [RangeOffsetModel.GAUSS_MARKOV].

@@ -19,7 +19,9 @@ package com.irurueta.android.navigation.inertial.processors.pose
 import com.irurueta.algebra.Matrix
 import com.irurueta.android.navigation.inertial.processors.external.CovarianceChecks
 import com.irurueta.geometry.Quaternion
+import kotlin.math.cos
 import kotlin.math.max
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
@@ -472,6 +474,9 @@ class PoseErrorStateKalmanFilter(
      * Zero when there is no [augmentation] or after [reset].
      */
     internal val augmentedCorrections = DoubleArray(FilterAugmentation.MAX_COLUMNS)
+
+    /** Scratch of [addAlignmentUncertainty]: sensitivity of the 15 states to the yaw error. */
+    private val alignmentSensitivities = DoubleArray(STATE_SIZE)
 
     /**
      * Range offsets of the access points estimated together with the 15 states, or `null`
@@ -1579,11 +1584,12 @@ class PoseErrorStateKalmanFilter(
      * - The model is linear in `ε`: see "Large heading errors" in the class documentation. With a
      *   yaw standard deviation of about 24 degrees the filter did not diverge in simulation, and
      *   converged slowly; nothing was measured on a device.
-     * - The cross covariances of the augmented states (see [augmentation]) are left as they are:
-     *   a position clone marked before the alignment does not see it (its own error under the
-     *   yaw of the alignment and its correlation with the current position are missing), so the
-     *   covariance of a displacement that starts at such a mark is not consistent. Mark after
-     *   the alignment.
+     * - The position clones of the augmented states (see [augmentation]) are points of the same
+     *   frame, so the same errors move them. With [augmentedSensitivity] (`ẑ × (a − p̄)` for a
+     *   clone at `a`) they receive the yaw term and the translation
+     *   (`FilterAugmentation.addAlignmentUncertainty`), and a displacement that starts at a mark
+     *   made before the alignment keeps a consistent covariance. With `null` the cross covariances
+     *   are left as they are and such a clone does not see the alignment.
      * - A second call adds a second, independent, yaw error: do not call it again for the same
      *   alignment.
      *
@@ -1598,8 +1604,11 @@ class PoseErrorStateKalmanFilter(
      * @param velocityEast east component of the velocity of the nominal state, in m/s.
      * @param translationStandardDeviation standard deviation `σ_t` per horizontal axis of the
      * translation of the alignment, in m.
-     * @throws IllegalArgumentException if a standard deviation is negative or not finite, or a
-     * lever arm or velocity component is not finite.
+     * @param augmentedSensitivity sensitivity of every augmented column to the yaw error
+     * (`FilterAugmentation.MAX_COLUMNS` elements; zero for the path state and inactive columns), or
+     * `null` (the default) to leave the augmented states as they are.
+     * @throws IllegalArgumentException if a standard deviation is negative or not finite, a
+     * lever arm or velocity component is not finite, or [augmentedSensitivity] is too short.
      */
     fun addAlignmentUncertainty(
         yawStandardDeviation: Double,
@@ -1607,7 +1616,8 @@ class PoseErrorStateKalmanFilter(
         leverEast: Double,
         velocityNorth: Double,
         velocityEast: Double,
-        translationStandardDeviation: Double
+        translationStandardDeviation: Double,
+        augmentedSensitivity: DoubleArray? = null
     ) {
         requireNonNegative(yawStandardDeviation, "yawStandardDeviation")
         requireNonNegative(translationStandardDeviation, "translationStandardDeviation")
@@ -1615,6 +1625,10 @@ class PoseErrorStateKalmanFilter(
         require(velocityNorth.isFinite() && velocityEast.isFinite()) {
             "the velocity must be finite"
         }
+        require(
+            augmentedSensitivity == null ||
+                    augmentedSensitivity.size >= FilterAugmentation.MAX_COLUMNS
+        ) { "augmentedSensitivity must have at least ${FilterAugmentation.MAX_COLUMNS} elements" }
 
         if (yawStandardDeviation > 0.0) {
             val variance = yawStandardDeviation * yawStandardDeviation
@@ -1641,6 +1655,80 @@ class PoseErrorStateKalmanFilter(
                 p[i * STATE_SIZE + i] += variance
             }
         }
+
+        val augmented = augmentation
+        if (augmented != null && augmentedSensitivity != null) {
+            for (row in 0 until STATE_SIZE) {
+                alignmentSensitivities[row] = alignmentSensitivity(
+                    row, leverNorth, leverEast, velocityNorth, velocityEast
+                )
+            }
+            augmented.addAlignmentUncertainty(
+                yawStandardDeviation * yawStandardDeviation,
+                alignmentSensitivities,
+                augmentedSensitivity,
+                translationStandardDeviation * translationStandardDeviation
+            )
+        }
+    }
+
+    /**
+     * Rotates the horizontal components of the attitude, velocity and position errors about the
+     * down axis, each block by its own angle: `P ← G P Gᵀ` with `G` made of the rotations
+     * `[[cos θ, −sin θ], [sin θ, cos θ]]` on the north and east components of each block, and the
+     * same for the cross covariances of the augmented states (whose position clones turn by
+     * [positionRad]) and of the range offsets. It is the reset of the error state after the
+     * nominal state was turned about the down axis by finite angles (the heading correction of a
+     * position fix applied as a rotation): the error of a vector that was turned is turned with
+     * it. A block whose angle is zero is left bit-identical. Nothing is allocated.
+     *
+     * @param attitudeRad angle of the tilt errors, in radians.
+     * @param velocityRad angle of the horizontal velocity errors, in radians.
+     * @param positionRad angle of the horizontal position errors and of the position clones, in
+     * radians.
+     * @throws IllegalArgumentException if an angle is not finite.
+     */
+    fun rotateHorizontalErrors(attitudeRad: Double, velocityRad: Double, positionRad: Double) {
+        require(attitudeRad.isFinite() && velocityRad.isFinite() && positionRad.isFinite()) {
+            "the angles must be finite"
+        }
+        rotateHorizontalBlock(ATTITUDE_INDEX, attitudeRad)
+        rotateHorizontalBlock(VELOCITY_INDEX, velocityRad)
+        rotateHorizontalBlock(POSITION_INDEX, positionRad)
+        if (positionRad != 0.0) {
+            augmentation?.rotateClones(sin(positionRad), cos(positionRad))
+        }
+        symmetrise()
+    }
+
+    /**
+     * Rotates the north and east components of one block of error states in `P` (rows and
+     * columns) and in the cross covariances of the augmented states and the range offsets.
+     *
+     * @param n index of the north component of the block.
+     * @param angle angle of the rotation, in radians; nothing is done when it is zero.
+     */
+    private fun rotateHorizontalBlock(n: Int, angle: Double) {
+        if (angle == 0.0) {
+            return
+        }
+        val sin = sin(angle)
+        val cos = cos(angle)
+        val e = n + 1
+        for (j in 0 until STATE_SIZE) {
+            val north = p[n * STATE_SIZE + j]
+            val east = p[e * STATE_SIZE + j]
+            p[n * STATE_SIZE + j] = cos * north - sin * east
+            p[e * STATE_SIZE + j] = sin * north + cos * east
+        }
+        for (j in 0 until STATE_SIZE) {
+            val north = p[j * STATE_SIZE + n]
+            val east = p[j * STATE_SIZE + e]
+            p[j * STATE_SIZE + n] = cos * north - sin * east
+            p[j * STATE_SIZE + e] = sin * north + cos * east
+        }
+        augmentation?.rotateCrossRows(n, sin, cos)
+        rangeOffsets?.rotateCrossRows(n, sin, cos)
     }
 
     /**

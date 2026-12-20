@@ -4,6 +4,11 @@ NOTE: This documentation was generated with the assistance of AI. Please report 
 
 == Unreleased
 
+* 🐛 Position fixes no longer change a distance in progress between marks (#82). With heading aiding, the marks now share the
+uncertainty of the map alignment, and the part of a fix correction that the heading explains is applied as a turn instead of a
+sum, which lengthened the velocity and the chord. In simulation with exact sensors the change goes from 9 mm, 10.3 cm and
+72.7 cm (fixes of 0.05, 0.5 and 2 m) to below 0.1 mm; with consumer sensors the error is the same or slightly lower. Position
+fixes only; no change without heading aiding. See xref:distance-estimation.adoc#distance-fixes[Distance and position fixes].
 * ✅ Heading aiding with the Kalman attitude source (#81): measured in simulation with the pedestrian dead reckoning of
 #62 enabled (`PedestrianSettings`). The yaw error goes from 27 to 36° rms at 30 s to 13.4 to 16.5°, the same as with the
 true attitude, and the reported sigma covers it. At 50 Hz the position is worse with the step model. No production code
