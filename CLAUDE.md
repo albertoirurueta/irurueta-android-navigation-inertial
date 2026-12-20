@@ -218,20 +218,32 @@ before changing an area.
     while `ALIGNED`) and the heading correction goes to the attitude correction, never to the attitude source; zero updates
     still apply no heading gain. In simulation (`WalkingWifiScenario.standard`, fixes of 4 m every 3 s, any start yaw) the
     yaw information bound is 9.77 degrees at 30 s and 7.50 at 60 s, and the yaw error with the true attitude is 19.4 to
-    19.8 degrees rms at 30 s and 15.5 to 15.9 at 60 s (covered by the reported sigma); the issue's 5 degrees at 30 s is
-    not met. Known limits (8 `@Ignore`d tests): Kalman attitude 27.4 to 35.8 and 19.0 to 29.0 degrees, biased and not
-    covered; with `PedestrianSettings` (#62, default step length) it is 13.4 to 16.5 and 14.1 to 16.1 degrees, covered, as with
-    the true attitude (13.4 to 13.7 and 14.4 to 15.0), also with the default gate of #59 (12.5 to 16.1 and 9.1 to 16.1), but single
-    seeds reach 31 to 38 degrees at 60 s, the error does not decrease from 30 s to 60 s and at 50 Hz the position
-    at 60 s is worse (47.4 m against 34.6 m), tests and documentation only (#81); neither the tilt pause of #53 (`maxTiltCorrectionPauseSeconds`: the walk moves from the first sample, so the
+    19.8 degrees rms at 30 s and 15.9 to 16.3 at 60 s (covered by the reported sigma; single seeds reach 48.5 and 34.6 degrees; over 40 seeds 25.6 to 25.7 and 12.3 to 12.5 degrees rms, largest 78 and 35); the issue's 5 degrees at 30 s is
+    below the bound and withdrawn (#80): the target is every seed below 3 times the bound (29.3 and 22.5 degrees), not met. Known limits (6 `@Ignore`d tests): Kalman attitude 27.4 to 35.8 and 17.7 to 38.4 degrees, biased and not
+    covered; with `PedestrianSettings` (#62, default step length) it is 13.3 to 16.7 and 16.0 to 16.4 degrees, covered, as with
+    the true attitude (13.5 to 13.7 and 14.3 to 14.8), also with the default gate of #59 (12.6 to 16.3 and 9.7 to 16.7), but single
+    seeds reach 36 to 38 degrees at 60 s, the error does not decrease from 30 s to 60 s and at 50 Hz the position
+    at 60 s is worse (47.2 m against 33.8 m), tests and documentation only (#81); neither the tilt pause of #53 (`maxTiltCorrectionPauseSeconds`: the walk moves from the first sample, so the
     pause never arms before the first stop, and armed after 2 s of convergence it is no better, 31 to 53 degrees at 30 s; pausing from the
     very first sample is not valid, the magnetometer update then corrupts the tilt by tens of degrees) nor shorter windows
     (`initDistanceMeters` 8 / 6 / 4 identical) fix it (#81, production unchanged); the complementary attitude does not converge
     (131 to 157 degrees; 22 to 26 at 30 s and 25 to 32 at 60 s only with a pause armed from the start) and `LocalPoseEstimator`
-    rejects it with heading aiding unless `alignmentKnown` (`IllegalArgumentException` at construction; the processor accepts any attitude); ideal sensors give the same error, so the limit is how the filter uses the
-    fixes for heading, unexplained; the coarse initialisation fails its decision rule (below 45 degrees at alignment in
+    rejects it with heading aiding unless `alignmentKnown` (`IllegalArgumentException` at construction; the processor accepts any attitude); ideal sensors give the same error (22.1 and 18.4 degrees), so the limit is not the sensors (see #80 below); the coarse initialisation fails its decision rule (below 45 degrees at alignment in
     0.925 of the runs, 0.95 required) and a test-only bank of 12 yaw hypotheses is worse or no better (no production
-    bank); `estimateHeadingDrift` does not help (default `false`); the heading correction moves up to 2.45e-4 rad in a
+    bank); #80 measured three candidates with the true attitude and 40 seeds and adopted none (no default changed, no new setting):
+    `maxInitialYawStandardDeviationRad` 0.35 gives 13.5 to 13.7 degrees at 30 s and 11.2 to 11.3 at 60 s, aligned at 18.5 s and below
+    45 degrees in 1.000, but one seed is still above 3 times the bound (3.04 to 3.09 and 4.3 to 4.4 times), the improvement (12 and
+    1.1 degrees) is below the standard deviation over the seeds (25 and 12 degrees) and the Kalman attitude without the step model is
+    worse (36.3 to 41.7 degrees at 30 s at 50 Hz), so a caller may set it but it is not the default; 0.25 aligns at 27.5 s, 0.17 at
+    48.5 s and 0.10 never; scaling the gyroscope noise or gyroscope-bias PSD changes nothing, and a tenth of the initial
+    gyroscope-bias standard deviation breaks the Kalman coverage (0.850 to 0.350 at 200 Hz); a re-fit of the alignment with every
+    fix until its sigma is 0.26 rad (an opt-in, implemented, measured and removed) gives 16.4 to 17.4 and 11.9 degrees with a
+    position error at 30 s of 5.2 to 5.9 m against 3.5 m, and with 0.17 rad or less the sigma does not cover at 30 s (0.850); the
+    two `@Ignore`d tests of the true attitude (every seed below 3 times the bound, the decision rule) were removed because they
+    cannot pass: a batch fit over an exact track reaches 1.04 times the bound with a largest error of 2.2 to 2.5 times, the filter
+    given the true alignment has 0.80 times the bound at 30 s but 1.35 at 60 s (it loses accuracy after the alignment, the heading
+    is corrected mostly at the turns), and 45 degrees is 1.9 sigma of the accepted fit (figures in the class KDoc of
+    `HeadingAidingScenariosTest` and in `external-measurements.adoc`); `estimateHeadingDrift` does not help (default `false`); the heading correction moves up to 2.45e-4 rad in a
     stop (second-order twist of tilt corrections); the gate is described in #59 below; since #82 the marks of a distance in progress share the
     uncertainty of the alignment (`FilterAugmentation.addAlignmentUncertainty`) and, for position fixes that correct the heading, the
     part of the correction of the velocity and of the chord between the marks that the heading explains is applied as a turn, with
@@ -260,7 +272,7 @@ before changing an area.
     1 of 10 runs (the issue's criterion is not met); a burst of 5 outliers at 20 m does not re-initialise; a start 30 m away
     is not recovered reliably with count 5 (count 2 works; a far fix passes the widened gate first and corrupts velocity, tilt
     and biases: 2 to 32 m at the end from 30 m, 7 to 189 m from 80 m); the #58 heading scenarios run with the gate open, and
-    with the default gate the true attitude keeps its figures but the Kalman one is worse (18.2 to 33.9 degrees at 60 s); the fused error at the stop of a walk is worse than without
+    with the default gate the true attitude keeps its figures but the Kalman one is worse (16.3 to 40.4 degrees at 60 s); the fused error at the stop of a walk is worse than without
     fixes (0.45 to 3.1 m against 0.08 to 0.93 m). Defaults chosen by a sweep over a persistent non-line-of-sight bias;
     unvalidated, not measured on a device.
   - range updates to located access points (#60, `PoseFilterSettings`, `RangeOffsetStates`, applies to the built-in updater only):

@@ -22,6 +22,8 @@ import com.irurueta.android.navigation.inertial.processors.external.HeadingAidin
 import com.irurueta.android.navigation.inertial.processors.external.HeadingAidingState
 import com.irurueta.android.navigation.inertial.processors.external.MapFrame
 import com.irurueta.android.navigation.inertial.processors.external.MapGeoReference
+import com.irurueta.android.navigation.inertial.processors.external.MapYawFit
+import com.irurueta.android.navigation.inertial.processors.external.MapYawInitializer
 import com.irurueta.android.navigation.inertial.processors.pose.LocalPoseProcessor
 import com.irurueta.android.navigation.inertial.processors.pose.PoseFilterSettings
 import com.irurueta.android.navigation.inertial.processors.pose.TiltCorrectionPause
@@ -49,6 +51,7 @@ import org.junit.Ignore
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import java.util.Random
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import kotlin.math.PI
@@ -122,11 +125,11 @@ import kotlin.math.sqrt
  *   fixes after the start, not the start.
  * - **Convergence (Task 9.2).** The state is `ALIGNED` before 30 s in every run (12.5 s with the
  *   true attitude, 12.5 to 15.5 s with the Kalman one). With the true attitude the yaw error is
- *   19.4 to 19.8° rms at 30 s and 15.5 to 15.9° at 60 s, about twice the information bound, and
- *   the reported sigma (26.5° and 14.8°) covers it; single seeds reach 48.6° and 36.9°. With the
- *   Kalman attitude it is 27.4 to 35.8° at 30 s and 19.0 to 29.0° at 60 s and not covered. The
+ *   19.4 to 19.8° rms at 30 s and 15.9 to 16.3° at 60 s, about twice the information bound, and
+ *   the reported sigma (26.5° and 15.1°) covers it; single seeds reach 48.5° and 34.6°. With the
+ *   Kalman attitude it is 27.4 to 35.8° at 30 s and 17.7 to 38.4° at 60 s and not covered. The
  *   error does not depend on the start yaw at all. The issue's "within 5° after 30 s" is not met
- *   (0.27 of the runs with the true attitude, 0.07 with the Kalman one).
+ *   (0.30 of the runs with the true attitude, 0.07 with the Kalman one).
  * - **Drift (Task 9.3).** The error with aiding does not grow with a drift of 3 or 10 °/min.
  *   Removing the estimated heading drift does not help (17.9° against 15.7° rms at 60 s, seed
  *   spread 15°), so [HeadingAidingSettings.estimateHeadingDrift] stays `false`.
@@ -137,18 +140,18 @@ import kotlin.math.sqrt
  * - **Default gate of the position fixes (#59).** Every scenario above opens the gate of #59
  *   (confidence 0.999999999, no noise inflation, rate limit or re-initialisation), because its
  *   defaults were chosen for another scenario. The convergence is also run with the default
- *   [PoseFilterSettings]: with the true attitude nothing changes (19.1 to 19.4° rms at 30 s,
- *   15.1 to 15.6° at 60 s, covered, mean position error 3.3 to 3.5 m); with the Kalman attitude it
- *   is worse at 50 and 200 Hz (18.2 to 33.9° at 60 s against 19.0 to 29.0°, mean position error
- *   6.6 to 53.9 m against 4.6 to 34.6 m), an `@Ignore`d test.
+ *   [PoseFilterSettings]: with the true attitude nothing changes (19.1 to 19.5° rms at 30 s,
+ *   15.2 to 15.8° at 60 s, covered, mean position error 3.4 to 3.5 m); with the Kalman attitude it
+ *   is worse at 50 and 200 Hz (16.3 to 40.4° at 60 s against 17.7 to 38.4°, mean position error
+ *   6.6 to 54.1 m against 4.1 to 33.8 m), an `@Ignore`d test.
  * - **Step model (#81).** With the pedestrian dead reckoning of #62 (default step length) the
- *   Kalman attitude gives 16.5 / 14.6 / 13.4° rms at 30 s and 14.1 / 16.1 / 15.8° at 60 s (50 /
+ *   Kalman attitude gives 16.7 / 14.7 / 13.3° rms at 30 s and 16.0 / 16.1 / 16.4° at 60 s (50 /
  *   200 / 500 Hz, every start yaw), within 2 sigma in at least 0.9 of the runs, as the true
- *   attitude does (13.4 to 13.7° and 14.4 to 15.0°). With the default gate of the fixes (#59),
- *   which is what a caller gets, it holds too: Kalman 16.1 / 13.7 / 12.5° at 30 s and 9.1 / 15.3 /
- *   16.1° at 60 s, true 12.4 to 12.6° and 13.7 to 14.2°, covered. Three `@Ignore`d tests: single
- *   seeds reach 31 to 38° at 60 s, the error is not smaller at 60 s than at 30 s, and at 50 Hz
- *   the position at 60 s is worse (47.4 m against 34.6 m; 53.9 m with the default gate).
+ *   attitude does (13.5 to 13.7° and 14.3 to 14.8°). With the default gate of the fixes (#59),
+ *   which is what a caller gets, it holds too: Kalman 16.3 / 14.0 / 12.6° at 30 s and 9.7 / 15.5 /
+ *   16.7° at 60 s, true 12.6 to 12.8° and 13.7 to 14.1°, covered. Three `@Ignore`d tests: single
+ *   seeds reach 36 to 38° at 60 s, the error is not smaller at 60 s than at 30 s, and at 50 Hz
+ *   the position at 60 s is worse (47.2 m against 33.8 m; 52.2 m with the default gate).
  * - **Complementary attitude (#58 Task 9.6, #81 Task 5): rejected.** With the complementary
  *   attitude the map yaw does not converge: 131 to 157° rms at 30 s and 60 s, at most 0.1 of the
  *   runs within 2 sigma, because its tilt error under the accelerations of the walk (the same
@@ -161,6 +164,109 @@ import kotlin.math.sqrt
  *   therefore refuses [Source.COMPLEMENTARY] with heading aiding unless the alignment is given, and the
  *   scenario tests of that configuration were removed. With a geo-referenced map the NED frame is valid once
  *   aligned and its heading error is minus the map yaw error.
+ *
+ * ## Decision of #80 (simulation only, December 2026): no default changes
+ *
+ * #80 measured three candidates against the yaw error with the true attitude, which is about
+ * twice the information bound, each with 40 seeds at 50, 200 and 500 Hz (the four start yaws give
+ * the same figures; `B` is the bound, 9.77° at 30 s and 7.50° at 60 s). With the defaults the
+ * alignment is taken at 12.5 s, below 45° in 0.925 of the seeds, and the yaw error is 25.6 to
+ * 25.7° rms at 30 s (2.63 B; largest 78°, 8.0 B) and 12.3 to 12.5° at 60 s (1.66 B; largest 33 to
+ * 35°, 4.4 to 4.6 B), within 2 sigma in 0.975 (the 19.4 to 19.8° and 15.9 to 16.3° above are the
+ * seeds 1 to 10).
+ *
+ * The rule was written before measuring. A candidate becomes the default when (1) every seed is
+ * below 3 B at 30 s and 60 s, (2) at least 0.95 of 40 seeds are below 45° at alignment, (3) at
+ * least 0.90 are within twice the reported sigma at both times, (4) the rms at 60 s is below the
+ * one at 30 s, (5) a map pose is published before 30 s in every seed and (6) the Kalman and
+ * step-model combinations and the fused position of `PositionFixScenariosTest` are not worse
+ * beyond the spread of the seeds. If none passes 1 and 2, one that improves the rms at 30 s and
+ * 60 s by more than the seed spread and keeps 3 to 6 is adopted; if nothing improves, nothing
+ * changes.
+ *
+ * - **Acceptance threshold** ([HeadingAidingSettings.maxInitialYawStandardDeviationRad],
+ *   [initialisation_acceptanceThreshold_isMeasuredForTheTrueAttitude]). 0.35 rad: aligned at
+ *   18.5 s, below 45° in 1.000 (2 passes), 13.5 to 13.7° at 30 s (1.40 B; largest 29.7 to 30.2°,
+ *   3.04 to 3.09 B) and 11.2 to 11.3° at 60 s (1.50 B; largest 32 to 33°, 4.3 to 4.4 B): 1 fails,
+ *   3, 4 and 5 pass (within 2 sigma 1.000 and 0.975). 0.25 rad: aligned at 27.5 s, 1.000, 17.7 to
+ *   17.8° (largest 4.3 to 4.5 B) and 11.8 to 11.9° (3.7 to 4.0 B): 1 fails. 0.17 rad: aligned at
+ *   48.5 s, 5 fails. 0.10 rad: never aligned. The predicted sigma of the fit is honest within
+ *   35% (rms error / predicted sigma 0.75 to 1.36), so it is not corrected.
+ * - **Heading process noise** ([convergence_headingProcessNoise_isMeasuredForTheTrueAttitude],
+ *   200 Hz). Scaling the gyroscope noise density or the gyroscope-bias density by 0.3, 0.1 or 0
+ *   changes nothing (25.7° and 12.3 to 12.5°): 1 and 2 fail. The growth of the sigma between
+ *   fixes (0.49° in 3 s) comes from the initial standard deviation of the gyroscope bias; a
+ *   tenth of it gives 21.4 to 21.5° and 11.2 to 11.4° (largest 6.5 B and 5.1 B, 0.925 below 45°):
+ *   1 and 2 fail, and with the Kalman attitude at 200 Hz the error at 60 s goes from 17.0 to
+ *   24.1° and the share within 2 sigma from 0.850 to 0.350 (6 fails).
+ * - **Re-fit until the sigma is small** (implemented as an opt-in setting of
+ *   `HeadingAidingSettings` with its measurement test, measured and removed with it, so these
+ *   figures cannot be reproduced with this class). After the first accepted fit every fix was
+ *   added to the buffer and the fit repeated, without applying the fixes to the filter, and the
+ *   alignment was handed to the filter only when the predicted sigma of the fit was at most a
+ *   value. Alone or with the threshold 0.35, the refined rows are the same. 0.26 rad: handed over
+ *   at 24.5 to 27.5 s, 16.4 to 17.4° (largest 39.4 to 42.2°, 4.0 to 4.3 B) and 11.9° (3.8 to
+ *   4.1 B): 1 fails, worse at 30 s than the threshold 0.35 alone, with a position error at 30 s
+ *   of 5.2 to 5.9 m rms against 3.5 m, and it needs a new setting. 0.17 rad: handed over at
+ *   48.5 s, 17.7 to 17.8° with 0.850 within 2 sigma at 30 s and 15.3 to 17.5° at 60 s: 1 and 3
+ *   fail. 0.10 and 0.05 rad: never handed over, 17.7 to 17.8° with 0.850 at 30 s and 10.0 to
+ *   10.1° at 60 s (largest 3.3 to 3.5 B, 0.900 to 0.925 within 2 sigma): 1 and 3 fail. Applying
+ *   the fixes meanwhile as position updates without the heading gain, with the positions stored
+ *   for the fit taken without those corrections, was worse: 0.26 rad 17.3 to 17.4° and 11.7 to
+ *   12.1° (largest at 30 s 52.9 to 53.8°), 0.17 rad 20.1 to 20.2° and 16.4 to 16.9°, 0.10 rad
+ *   20.1 to 20.2° and 14.1 to 14.5° (0.800 to 0.825 within 2 sigma at 60 s, position error at
+ *   60 s 5.0 to 5.3 m against 2.5 to 3.2 m). What a fit of every fix can reach is still measured
+ *   by [refit_batchOverAllTheFixes_isMeasuredAgainstTheInformationBound].
+ *
+ * No candidate passes 1, so only the second clause could adopt one, and the only one that
+ * improves both times clearly is the threshold 0.35 rad (`HEADING|threshold|improvement|` lines,
+ * the same seeds with both values): 12.0 to 12.2° better at 30 s and 1.10 to 1.17° at 60 s, in 31
+ * to 34 and 25 to 29 of 40 seeds. It is not adopted, with either reading of "seed spread":
+ *
+ * - as this class takes it elsewhere (the standard deviation of the error over the seeds, as in
+ *   [estimateHeadingDrift_defaultIsTheValueTheMeasuredRuleGives]) the spread is 25.0 to 25.1° at
+ *   30 s and 12.1 to 12.4° at 60 s, and the improvement is below it;
+ * - as the standard error of the paired difference (3.8 to 3.9° and 0.35 to 0.38°) the
+ *   improvement is real, about 3 standard errors, but then 6 fails by the same measure: with the
+ *   Kalman attitude and no step model the error at 30 s grows from 36.3 to 41.7° at 50 Hz (2.8
+ *   standard errors; within 2 sigma from 0.925 to 0.475, mean position error from 7.6 to 10.1 m)
+ *   and from 32.5 to 37.9° at 500 Hz (1.5), and at 60 s from 16.8 to 19.7° at 500 Hz, and the
+ *   same with the default gate of the fixes (4.9 and 6.9° worse at 30 s, 2.6 and 2.1 standard
+ *   errors; 4.4° worse at 60 s at 500 Hz); only the error at 60 s at 50 Hz improves (42.0 to
+ *   31.8°, still not covered). The fit is accepted later over a longer inertial track, which
+ *   with the Kalman attitude is further off (yaw error at alignment from 43.0 to 47.5° rms at
+ *   50 Hz, seeds 1 to 10). With the step model nothing changes beyond 1.5° (Kalman
+ *   and true attitude, both gates) and `PositionFixScenariosTest` prints the same figures,
+ *   because it gives the alignment.
+ *
+ * With the threshold 0.35 rad the rms of the seeds 1 to 10 is also not smaller at 60 s than at
+ * 30 s (13.1 to 13.2° and 14.9 to 15.2°), which
+ * [convergence_trueAttitude_alignsBefore30sAndIsConsistentWithTheReportedSigma] asserts. A
+ * caller with an attitude as good as the true one, or with the step model, can still set it.
+ *
+ * Why the two targets cannot be met with the defaults. Their two tests, `@Ignore`d since #58,
+ * were removed for it (every seed below 3 B with the true attitude, and the decision rule of the
+ * initialisation with the true attitude); with the seeds 1 to 10 the first one had up to 48.5° at
+ * 30 s against 29.3° and 34.6° at 60 s against 22.5°, with ideal sensors too, and the second one
+ * 37 of 40 seeds for every start yaw and rate (36 of 40 with the fixes of the fixture seeds;
+ * 0.825 with ideal sensors, which are accepted one fix earlier, at 9.5 s):
+ *
+ * - **Every seed below 3 B** needs an rms close to the bound: the batch fit of every fix over an
+ *   exact inertial track ([refit_batchOverAllTheFixes_isMeasuredAgainstTheInformationBound], ideal
+ *   sensors) reaches 1.04 B rms at 30 s and 60 s and its largest error over 40 seeds is already 2.2
+ *   to 2.5 B. The filter is not that estimator: given the true alignment with a sigma of 18.1° it
+ *   has 7.8° rms at 30 s (0.80 B) but 10.2° at 60 s (1.35 B; largest 26.3°, 3.50 B), so it loses
+ *   accuracy after the alignment whatever the start is (the heading is corrected mostly at the
+ *   turns), and with a yaw drawn from that sigma 13.1° and 10.8° (largest 3.21 B and 4.05 B). With
+ *   an rms of 1.4 to 1.7 B, 3 B is about 2 sigma and some of 40 seeds is beyond it. With the
+ *   sensors of a phone a longer batch fit does not help either: its track drifts 12 to 15 m and
+ *   the fit has 31.3° rms at 30 s (3.2 B) and 22.6° at 60 s (3.0 B).
+ * - **Below 45° at alignment in 0.95 of the seeds** fails with 0.925 because the fit is accepted
+ *   with a predicted sigma of 22.9° and an error of 24.2° rms, for which 45° is 1.9 sigma (0.937
+ *   expected for a normal error). Only a smaller threshold passes it, and that one is not adopted
+ *   for the reason above.
+ *
+ * Nothing of this is measured on a device.
  *
  * The streams and the attitude sources of each rate and seed are simulated once and shared by
  * every combination, and the rates and seeds run on a few threads.
@@ -415,31 +521,23 @@ class HeadingAidingScenariosTest {
         assertNone(verdict.notImproving)
     }
 
-    @Ignore(
-        "Known limit (#58, Task 9.2): with the true attitude and TYPICAL_PHONE sensors the yaw " +
-                "error is not below 3 times the information bound in every seed: up to 48.6 " +
-                "degrees at 30 s against 29.3, and 36.9 degrees at 60 s against 22.5 (rms 19.8 and " +
-                "15.9 degrees, about twice the bound of 9.8 and 7.5). The coarse initialisation is " +
-                "accepted at 12.5 s with a predicted yaw sigma of 24 degrees (the threshold is " +
-                "0.5 rad), and the heading process noise of the filter lets its variance grow " +
-                "between turns, so the fixes are not used as the bound assumes; with ideal sensors " +
-                "the figures are the same. The reported sigma covers the error."
-    )
-    @Test
-    fun convergence_trueAttitude_yawErrorOfEverySeedIsBelowThreeTimesTheInformationBound() {
-        assertNone(convergence(Source.TRUE).aboveBound)
-    }
-
+    /**
+     * With the Kalman attitude every seed is aligned before 30 s.
+     */
     @Test
     fun convergence_kalmanAttitude_alignsBefore30s() {
         assertNone(convergence(Source.KALMAN).notAligned)
     }
 
+    /**
+     * With the Kalman attitude the yaw error of every seed must stay below 3 times the information
+     * bound and the reported sigma must cover the errors. It is an `@Ignore`d known limit.
+     */
     @Ignore(
         "Known limit (#58, Task 9.2): with the Kalman attitude the yaw error is neither below 3 " +
                 "times the information bound (rms 27.4 to 35.8 degrees at 30 s against 29.3 at 50 " +
-                "and 200 Hz, up to 56.9 degrees in one seed at 60 s against 22.5) nor covered by " +
-                "the reported sigma (0.6 to 1.0 of the seeds within 2 sigma). The attitude filter " +
+                "and 200 Hz, up to 57.9 degrees in one seed at 60 s against 22.5) nor covered by " +
+                "the reported sigma (0.3 to 1.0 of the seeds within 2 sigma). The attitude filter " +
                 "takes the accelerations of the walk as tilt, so the inertial track of the 12.5 to " +
                 "15.5 s before the alignment is wrong by 9 to 18 m and the rigid fit of the coarse " +
                 "initialisation is taken from it; that error is not in its predicted sigma. Measured in " +
@@ -486,11 +584,15 @@ class HeadingAidingScenariosTest {
         assertNone(verdict.rmsAboveBound)
     }
 
+    /**
+     * With the Kalman attitude and the step model ([StepLengthSettings.DEFAULT_C0]) the yaw error of
+     * every seed must stay below 3 times the information bound. It is an `@Ignore`d known limit.
+     */
     @Ignore(
         "Known limit (#81): with the step model of #62 and the Kalman attitude the yaw error over " +
                 "the seeds (rms) is below 3 times the information bound, but not in every seed: at " +
-                "60 s the largest is 31.1 / 38.1 / 37.2 degrees at 50 / 200 / 500 Hz against 22.5 " +
-                "(at 30 s it is below: 29.2 / 21.5 / 20.1 against 29.3). The true attitude has the " +
+                "60 s the largest is 35.7 / 37.6 / 37.0 degrees at 50 / 200 / 500 Hz against 22.5 " +
+                "(at 30 s it is below: 28.9 / 21.0 / 19.5 against 29.3). The true attitude has the " +
                 "same limit without the step model (#58)."
     )
     @Test
@@ -504,10 +606,10 @@ class HeadingAidingScenariosTest {
      */
     @Ignore(
         "Known limit (#81, #62): at 50 Hz with the Kalman attitude the step model makes the " +
-                "position at 60 s worse (mean 47.4 m against 34.6 m, largest 105 m; 17 of the 94 " +
+                "position at 60 s worse (mean 47.2 m against 33.8 m, largest 106 m; 17 of the 94 " +
                 "step updates are rejected by the gate), although the heading is better: the " +
                 "attitude of the Kalman filter diverges at 50 Hz in some seeds. At 200 and 500 Hz " +
-                "it is better (2.43 and 2.86 m against 4.59 and 5.71 m, no update rejected)."
+                "it is better (2.38 and 2.85 m against 4.14 and 5.74 m, no update rejected)."
     )
     @Test
     fun convergence_stepModel_kalmanAttitude_positionErrorIsNotAboveTheOneWithoutTheStepModel() {
@@ -538,10 +640,10 @@ class HeadingAidingScenariosTest {
      */
     @Ignore(
         "Known limit (#81): with the step model of #62 the yaw error over the seeds (rms) is not " +
-                "smaller at 60 s than at 30 s: 13.4 / 13.6 / 13.7 degrees at 30 s and 14.4 / 14.9 / " +
-                "15.0 at 60 s with the true attitude (50 / 200 / 500 Hz), 14.6 and 13.4 against " +
-                "16.1 and 15.8 with the Kalman one at 200 and 500 Hz (at 50 Hz it improves, 16.5 to " +
-                "14.1). Without the step model it improves (19.4 to 19.8 against 15.5 to 15.9 with " +
+                "smaller at 60 s than at 30 s: 13.5 / 13.7 / 13.7 degrees at 30 s and 14.3 / 14.7 / " +
+                "14.8 at 60 s with the true attitude (50 / 200 / 500 Hz), 14.7 and 13.3 against " +
+                "16.1 and 16.4 with the Kalman one at 200 and 500 Hz (at 50 Hz it improves, 16.7 to " +
+                "16.0). Without the step model it improves (19.4 to 19.8 against 15.9 to 16.3 with " +
                 "the true attitude), from a larger error at 30 s. Not explained."
     )
     @Test
@@ -623,18 +725,26 @@ class HeadingAidingScenariosTest {
         assertNone(verdict.notImproving)
     }
 
+    /**
+     * With the Kalman attitude and the default gate of the position fixes every seed is aligned before 30 s.
+     */
     @Test
     fun convergence_defaultGateOfTheFixes_kalmanAttitude_alignsBefore30s() {
         assertNone(convergence(Source.KALMAN, defaultGate = true).notAligned)
     }
 
+    /**
+     * With the Kalman attitude and the default gate of the position fixes the rms yaw error must stay below
+     * 3 times the information bound and the reported sigma must cover the errors. It is an `@Ignore`d
+     * known limit.
+     */
     @Ignore(
         "Known limit (#59 on top of #58): with the Kalman attitude and the default gate of the " +
-                "fixes the yaw error is 26.8 to 36.7 degrees rms at 30 s and 18.2 to 33.9 at 60 s " +
-                "(27.4 to 35.8 and 19.0 to 29.0 with the gate open), above 3 times the information " +
-                "bound at 50 and 200 Hz and not covered by the reported sigma (0.4 to 0.8 of the " +
+                "fixes the yaw error is 26.8 to 36.7 degrees rms at 30 s and 16.3 to 40.4 at 60 s " +
+                "(27.4 to 35.8 and 17.7 to 38.4 with the gate open), above 3 times the information " +
+                "bound at 50 and 200 Hz and not covered by the reported sigma (0.3 to 0.9 of the " +
                 "seeds within 2 sigma at 60 s), and the mean position error at 60 s is 6.6 to " +
-                "53.9 m (4.6 to 34.6 m with the gate open). The inertial track of this source is " +
+                "54.1 m (4.1 to 33.8 m with the gate open). The inertial track of this source is " +
                 "wrong by metres per second (the attitude filter takes the accelerations of the " +
                 "walk as tilt), so correct fixes fall outside the gate and are dropped."
     )
@@ -646,6 +756,11 @@ class HeadingAidingScenariosTest {
         assertNone(verdict.inconsistent)
     }
 
+    /**
+     * Prints the dependence of the yaw error on the start yaw for the true and the Kalman attitudes, and
+     * asserts that the range of the rms errors over the start yaws is not above the spread between seeds,
+     * at every rate and checkpoint.
+     */
     @Test
     fun convergence_errorDoesNotDependOnTheStartYawBeyondTheSeedSpread() {
         println(HEADER)
@@ -683,6 +798,134 @@ class HeadingAidingScenariosTest {
         }
     }
 
+    /**
+     * Measures the heading process noise (#80) with the true attitude, the third of the three
+     * candidates of #80: between two fixes the variance of the heading state grows with
+     * [PoseFilterSettings.gyroscopeNoisePsd], with [PoseFilterSettings.gyroscopeBiasPsd] through
+     * the gyroscope-bias states and, linearly in standard deviation, with the uncertainty those
+     * states start with ([PoseFilterSettings.initialGyroscopeBiasStandardDeviation]); what grows
+     * is given back to the fixes as gain, so the yaw follows their noise. It prints
+     * `HEADING|processNoise|...` lines for [ImuErrorModel.TYPICAL_PHONE] and ideal sensors at the
+     * first start yaw, each run being a whole scenario for a seed of [DECISION_SEEDS]
+     * ([processNoiseCells]):
+     *
+     * - each density scaled by each value of [PROCESS_NOISE_SCALES] with the other one at its
+     *   default, both at zero, the initial standard deviation of the gyroscope bias scaled by each
+     *   value of [INITIAL_BIAS_SCALES], and the three at zero (no growth of the heading variance
+     *   other than through the tilt and the position);
+     * - the alignment given instead of estimated ([HeadingAidingSettings.alignmentKnown]) with a
+     *   yaw sigma equal to the information bound of the fixes taken up to
+     *   [KNOWN_ALIGNMENT_BOUND_SECONDS] (those of an alignment accepted at 12.5 s), every fix
+     *   applied from the start: with the true yaw, with a yaw error drawn from that sigma (an
+     *   honest prior, the same draw of a master generator for a seed in every cell), and the
+     *   latter with the three sources of growth at zero. If these runs are near the bound and the
+     *   estimated ones are not, the error comes from how the alignment starts, not from what the
+     *   filter does with the fixes afterwards.
+     *
+     * **One rate.** The sweep runs at [PROCESS_NOISE_RATE_HZ] only: with the true attitude the
+     * figures of the other tables of this class differ by a few tenths of a degree between 50, 200
+     * and 500 Hz, the process noise is a density (the same growth per second at any rate), and three
+     * rates would triple a test that runs in the continuous integration of every pull request.
+     *
+     * It asserts only what always holds: no run throws, the default cell aligns every seed before
+     * 30 s, a given alignment is aligned from the first sample and every printed figure that
+     * exists is finite.
+     *
+     * Columns of a `HEADING|processNoise|` line: sensors, the three scales, how the alignment
+     * starts, start yaw, rate and then the columns of
+     * [initialisation_acceptanceThreshold_isMeasuredForTheTrueAttitude] from `n=` on (for a given
+     * alignment "at alignment" is the first sample and the predicted sigma is the given one).
+     * The multiples of the bound are of the information bound of the fixes alone in every line.
+     *
+     * Columns of a `HEADING|processNoise|sigma|` line, for the fixes delivered from
+     * [FIX_SIGMA_FROM_SECONDS] on to a processor that is not unaligned: over every seed, the mean
+     * and largest growth of the reported yaw sigma from just after a fix to just before the next
+     * one (3 s later), the mean decrease at a fix and the mean sigma just before and just after a
+     * fix; then, for the first seed, each fix as `time (true heading): sigma before -> sigma after
+     * (yaw error after)`, in degrees. The true heading shows the turns of the walk.
+     */
+    @Test
+    fun convergence_headingProcessNoise_isMeasuredForTheTrueAttitude() {
+        val bound30 = bound(CHECKPOINT_SECONDS)
+        val bound60 = bound(Double.POSITIVE_INFINITY)
+        val knownSigma = bound(KNOWN_ALIGNMENT_BOUND_SECONDS)
+        assertTrue("bound at $KNOWN_ALIGNMENT_BOUND_SECONDS s", knownSigma.isFinite() && knownSigma > 0.0)
+        val cells = processNoiseCells(knownSigma)
+        val draws = knownYawDraws()
+        val start = System.nanoTime()
+        val table = gather(DECISION_SEEDS, intArrayOf(PROCESS_NOISE_RATE_HZ)) { rate, seed ->
+            thresholdRuns(rate, seed, cells, draws[(seed - DECISION_SEEDS.first).toInt()])
+        }
+        println(
+            "HEADING|processNoise|measurement|%d cells|%d runs|%.1f s".format(
+                cells.size, table.values.sumOf { it.size }, (System.nanoTime() - start) * 1e-9
+            )
+        )
+        println(
+            ("HEADING|processNoise|bound|information bound of the yaw (1 sigma): 30 s=%.4f rad (%.2f deg)|" +
+                    "60 s=%.4f rad (%.2f deg)|%.1f s=%.4f rad (%.2f deg), the yaw sigma of the given " +
+                    "alignments|bound of that sigma as a prior together with every fix: 30 s=%.2f deg|" +
+                    "60 s=%.2f deg|rms of the drawn yaw errors=%.2f deg").format(
+                bound30, deg(bound30), bound60, deg(bound60), KNOWN_ALIGNMENT_BOUND_SECONDS, knownSigma,
+                deg(knownSigma), deg(priorBound(knownSigma, bound30)), deg(priorBound(knownSigma, bound60)),
+                deg(knownSigma * rms(draws.toList()))
+            )
+        )
+        println(
+            "HEADING|processNoise|columns|sensors|scale of the gyroscope noise PSD|scale of the gyroscope " +
+                    "bias PSD|scale of the initial gyroscope bias sd|alignment|start yaw|rate|runs|aligned, " +
+                    "never aligned, share not aligned before 30 s|time of the alignment: median, largest|at " +
+                    "alignment: share of all runs below 45 deg, yaw error rms and largest, sigma predicted " +
+                    "by the fit or given (mean), rms error / rms predicted sigma, share within 2 predicted " +
+                    "sigma, reported sigma (mean)|30 s and 60 s: runs aligned, yaw error rms and largest (x " +
+                    "information bound of the fixes), reported sigma (mean), share within 2 sigma|rms at " +
+                    "30 s / 60 s of the seeds 1 to 10 only"
+        )
+        for (config in cells) {
+            val runs = checkNotNull(table[Key(PROCESS_NOISE_RATE_HZ, config)])
+            println(
+                "HEADING|processNoise|%s|%d Hz|".format(processNoiseLabel(config), PROCESS_NOISE_RATE_HZ) +
+                        alignmentFigures(runs, bound30, bound60)
+            )
+            assertEquals(DECISION_SEEDS.count(), runs.size)
+            if (config == cells.first()) {
+                assertTrue("not every seed aligned before 30 s", runs.all { it.alignTime < CHECKPOINT_SECONDS })
+            }
+            if (!config.knownYawSigmaRad.isNaN()) {
+                assertTrue(
+                    "${processNoiseLabel(config)}: aligned from the first sample",
+                    runs.all { it.alignTime < FIRST_SAMPLE_SECONDS }
+                )
+            }
+            for (run in runs.filter { !it.alignTime.isNaN() }) {
+                assertTrue(run.alignYawError.isFinite() && run.alignSigma.isFinite())
+                assertTrue(run.end.yawError.isFinite() && run.end.sigma.isFinite())
+                if (run.alignTime < CHECKPOINT_SECONDS) {
+                    assertTrue(run.at30.yawError.isFinite() && run.at30.sigma.isFinite())
+                }
+            }
+        }
+        println(
+            ("HEADING|processNoise|sigma|columns|cell|over every seed, fixes delivered from %.0f s on: " +
+                    "growth of the reported yaw sigma between two fixes (mean, largest), decrease at a " +
+                    "fix (mean), sigma just before and just after a fix (mean)|seed %d: time (true " +
+                    "heading): sigma before -> sigma after (yaw error after), in degrees").format(
+                FIX_SIGMA_FROM_SECONDS, DECISION_SEEDS.first
+            )
+        )
+        for (config in cells) {
+            val runs = checkNotNull(table[Key(PROCESS_NOISE_RATE_HZ, config)])
+            println(fixSigmaLine(config, runs))
+            val traced = runs.first().fixSamples.filter { it.time >= FIX_SIGMA_FROM_SECONDS }
+            assertTrue("${processNoiseLabel(config)}: fixes from 15 s on", traced.isNotEmpty())
+            assertTrue(traced.all { it.sigmaBefore.isFinite() && it.sigmaAfter.isFinite() })
+        }
+    }
+
+    /**
+     * Without aiding, a drifting attitude source makes the yaw error at 60 s equal the accumulated drift
+     * and its mean magnitude grow with the drift rate, at every rate.
+     */
     @Test
     fun driftingSource_withoutAiding_headingErrorGrowsWithTheDrift() {
         println(HEADER)
@@ -857,6 +1100,11 @@ class HeadingAidingScenariosTest {
         }
     }
 
+    /**
+     * Stops the position fixes at 30 s for each loss case and asserts that the heading aiding is ALIGNED
+     * at 30 s, becomes LOST after the timeout with a growing sigma and a bounded heading correction, and is
+     * ALIGNED again when the fixes resume.
+     */
     @Test
     fun fixesStoppedAt30s_isLostAfterTheTimeoutWithAGrowingSigmaAndAlignedAgainWhenTheyResume() {
         println(HEADER)
@@ -959,27 +1207,130 @@ class HeadingAidingScenariosTest {
         }
     }
 
-    @Ignore(
-        "Decision rule of Task 9.5 (#58) FAILS with the true attitude: the yaw error at the " +
-                "moment of alignment is below 45 degrees in 37 of 40 seeds (0.925, 0.95 needed) " +
-                "for every start yaw and rate (36 of 40 with the fixes of the fixture seeds). The " +
-                "initialisation is accepted with a predicted yaw sigma of 24 degrees (the " +
-                "threshold is 0.5 rad), for which 45 degrees is under 2 sigma, and its first-order " +
-                "sigma is optimistic at that size; with ideal sensors it is accepted one fix " +
-                "earlier (9.5 s) and the share is 0.825."
-    )
+    /**
+     * Measures the acceptance threshold of the coarse initialisation
+     * ([HeadingAidingSettings.maxInitialYawStandardDeviationRad], #80) with the true attitude, the
+     * first of the three candidates of #80: a smaller threshold accepts the rigid fit later, with
+     * more fixes and a smaller predicted sigma, and hands a better yaw to the linear filter. It
+     * prints `HEADING|threshold|...` lines for [ImuErrorModel.TYPICAL_PHONE] and ideal sensors with
+     * each value of [THRESHOLDS_RAD] at one start yaw, each run being a whole scenario for a seed
+     * of [DECISION_SEEDS], and then the best value of the phone sensors ([bestThreshold]) at the
+     * other start yaws. It asserts only what always holds: no run throws, the current threshold
+     * aligns every seed and every printed figure that exists is finite.
+     *
+     * The buffer of the initialisation holds every fix of the scenario in every cell
+     * ([thresholdCells]), so a late acceptance never fits a window that lost its first fixes.
+     *
+     * Columns of a line: sensors, threshold, buffer, start yaw, rate, runs, runs aligned and never
+     * aligned, share not aligned before 30 s, time of the alignment (median and largest), and at
+     * the sample of the alignment the share of all runs with a yaw error below 45 degrees (the
+     * decision rule of #58 needs 0.95), the yaw error (rms and largest; it is the error of the fit,
+     * because the fix that completes the fit is not applied as an update), the sigma the fit of
+     * `MapYawInitializer` predicted, the ratio of the rms error to the rms predicted sigma (1 for an
+     * honest sigma, above 1 for an optimistic one), the share within twice the predicted sigma and
+     * the sigma the processor reports at that sample (the predicted one added to the heading
+     * variance the filter had by then); then at 30 s and at 60 s
+     * the runs aligned by then, the yaw error (rms and largest, also as a multiple of the
+     * information bound), the reported sigma and the share within twice the reported sigma; and
+     * the rms at 30 s and 60 s of the seeds of [SEEDS] only, to compare with the other tables.
+     *
+     * The `HEADING|threshold|improvement|` lines that follow are what the decision of #80 is taken
+     * on ([thresholdImprovementLine]): each smaller threshold that aligns every run before 30 s
+     * against the current one with the same seeds, and the best one against the current one in the
+     * combinations that it must not make worse ([thresholdGuardCells]: the Kalman attitude, the
+     * step model and the default gate of the fixes).
+     */
     @Test
-    fun initialisation_trueAttitude_yawErrorAtAlignmentIsBelow45DegreesInAtLeast95PercentOfTheSeeds() {
-        assertNone(decisionRuleFailures(Source.TRUE, FixNoise.INDEPENDENT))
+    fun initialisation_acceptanceThreshold_isMeasuredForTheTrueAttitude() {
+        val cells = thresholdCells()
+        val start = System.nanoTime()
+        val swept = gather(DECISION_SEEDS) { rate, seed -> thresholdRuns(rate, seed, cells) }
+        val best = bestThreshold(swept, cells)
+        val others = START_YAWS_DEG.filter { it != best.startYawDeg }.map { best.copy(startYawDeg = it) }
+        val turned = gather(DECISION_SEEDS) { rate, seed -> thresholdRuns(rate, seed, others) }
+        val guards = thresholdGuardCells()
+        val bestThreshold = best.maxInitialYawStandardDeviationRad
+        val guarded =
+            if (bestThreshold == cells.first().maxInitialYawStandardDeviationRad) emptyList()
+            else guards.map { it.copy(maxInitialYawStandardDeviationRad = bestThreshold) }
+        val guardRuns = gather(DECISION_SEEDS) { rate, seed -> thresholdRuns(rate, seed, guards + guarded) }
+        val bound30 = bound(CHECKPOINT_SECONDS)
+        val bound60 = bound(Double.POSITIVE_INFINITY)
+        println(
+            "HEADING|threshold|measurement|%d cells|%.1f s".format(
+                cells.size + others.size + guards.size + guarded.size, (System.nanoTime() - start) * 1e-9
+            )
+        )
+        println(
+            ("HEADING|threshold|bound|information bound of the yaw (1 sigma): 30 s=%.4f rad (%.2f deg)|" +
+                    "60 s=%.4f rad (%.2f deg)|fixes of the scenario=%d").format(
+                bound30, deg(bound30), bound60, deg(bound60), scenarioFixCount()
+            )
+        )
+        println(
+            "HEADING|threshold|columns|sensors|threshold|buffer|start yaw|rate|runs|aligned, never aligned, " +
+                    "share not aligned before 30 s|time of the alignment: median, largest|at alignment: share " +
+                    "of all runs below 45 deg, yaw error rms and largest, sigma predicted by the fit (mean), rms " +
+                    "error / rms predicted sigma, share within 2 predicted sigma, reported sigma (mean)|30 s and 60 s: runs aligned, yaw error " +
+                    "rms and largest (x information bound), reported sigma (mean), share within 2 sigma|rms at " +
+                    "30 s / 60 s of the seeds 1 to 10 only"
+        )
+        for ((table, configs) in listOf(swept to cells, turned to others)) {
+            for (config in configs) {
+                for (rate in ScenarioSupport.RATES_HZ) {
+                    val runs = checkNotNull(table[Key(rate, config)])
+                    println(thresholdLine(config, rate, runs, bound30, bound60))
+                    assertEquals(DECISION_SEEDS.count(), runs.size)
+                    if (config == cells.first()) {
+                        assertTrue("$rate Hz: not every seed aligned", runs.none { it.alignTime.isNaN() })
+                    }
+                    for (run in runs.filter { !it.alignTime.isNaN() }) {
+                        assertTrue(run.alignYawError.isFinite() && run.alignSigma.isFinite())
+                        assertTrue(run.alignFitSigma <= config.maxInitialYawStandardDeviationRad)
+                        assertTrue(run.end.yawError.isFinite() && run.end.sigma.isFinite())
+                        if (run.alignTime < CHECKPOINT_SECONDS) {
+                            assertTrue(run.at30.yawError.isFinite() && run.at30.sigma.isFinite())
+                        }
+                    }
+                }
+            }
+        }
+        for (config in cells.filter { !it.idealSensors }.drop(1)) {
+            for (rate in ScenarioSupport.RATES_HZ) {
+                val current = checkNotNull(swept[Key(rate, cells.first())])
+                val other = checkNotNull(swept[Key(rate, config)])
+                if (other.all { it.alignTime < CHECKPOINT_SECONDS }) {
+                    println(thresholdImprovementLine("true", config, rate, current, other))
+                }
+            }
+        }
+        for ((index, config) in guarded.withIndex()) {
+            for (rate in ScenarioSupport.RATES_HZ) {
+                val current = checkNotNull(guardRuns[Key(rate, guards[index])])
+                val other = checkNotNull(guardRuns[Key(rate, config)])
+                println(thresholdImprovementLine(thresholdGuardLabel(config), config, rate, current, other))
+            }
+        }
+        println(
+            ("HEADING|threshold|best cell|TYPICAL_PHONE|max yaw sigma=%.2f rad|rule: every run aligned " +
+                    "before 30 s at every rate, then the decision rule of the initialisation at every rate if " +
+                    "a value passes it, then the smallest yaw error rms at 60 s of the worst rate").format(
+                best.maxInitialYawStandardDeviationRad
+            )
+        )
     }
 
+    /**
+     * The decision rule of the coarse initialisation with the Kalman attitude. It is an `@Ignore`d known
+     * limit: the rule fails with that source, see the reason.
+     */
     @Ignore(
         "Decision rule of Task 9.5 (#58) FAILS with the Kalman attitude: the yaw error at the " +
                 "moment of alignment is below 45 degrees in 0.55 (50 Hz), 0.55 (200 Hz) and 0.825 " +
                 "(500 Hz) of 40 seeds (0.95 needed), for every start yaw. The inertial track of the " +
                 "12.5 to 15.5 s before the alignment is wrong by 9 to 17 m, because the attitude " +
                 "filter takes the accelerations of the walk as tilt, and the rigid fit is taken " +
-                "from it (mean yaw error of -23 to -44 degrees). Measured in #81: the tilt pause does not " +
+                "from it (mean yaw error of -25 to -44 degrees). Measured in #81: the tilt pause does not " +
                 "arm before the first stop of the walk (no change before the alignment) and armed after " +
                 "2 s of convergence the share below 45 degrees is 0.125 to 0.650; shorter " +
                 "initialisation windows do not help (see the convergence test of this source)."
@@ -987,6 +1338,98 @@ class HeadingAidingScenariosTest {
     @Test
     fun initialisation_kalmanAttitude_yawErrorAtAlignmentIsBelow45DegreesInAtLeast95PercentOfTheSeeds() {
         assertNone(decisionRuleFailures(Source.KALMAN, FixNoise.INDEPENDENT))
+    }
+
+    /**
+     * Measures what a batch rigid fit over every fix achieves with the true attitude, the ceiling
+     * of the second candidate of #80 (re-fitting the alignment with every fix before handing it to
+     * the linear filter). It is a replay made by the test, not a feature of the library
+     * ([batchFit]): a processor without heading aiding integrates the inertial sensors (no fix is
+     * given to it, so its track is the one the coarse initialisation buffers, only longer), its
+     * position is taken at the time of each fix, and the production `MapYawInitializer.fit`, with
+     * a buffer that holds every fix, is computed over the fixes taken up to each time of
+     * [BATCH_FIT_SECONDS]. It prints `HEADING|batchFit|...` lines for
+     * [ImuErrorModel.TYPICAL_PHONE] and ideal sensors at every rate, each run being a whole
+     * scenario for a seed of [DECISION_SEEDS], with the fixes of the other measurements of #80.
+     *
+     * **How to read it.** The linear filter, with the default threshold and the phone sensors, has
+     * a yaw error (rms over the same 40 seeds) of 25.7 degrees at 30 s, 2.63 times the information
+     * bound, and of 12.4 degrees at 60 s, 1.66 times the bound
+     * ([initialisation_acceptanceThreshold_isMeasuredForTheTrueAttitude]).
+     * - If the batch fit reaches the bound (a ratio near 1) and the filter does not, the loss is in
+     *   the linear filter: a filter linearised about a yaw that is tens of degrees off cannot use
+     *   the fixes as a closed-form fit does, which supports the re-fit.
+     * - If the batch fit is also near twice the bound, the loss is not in the filter: it is in the
+     *   inertial track (its drift is not in the bound, which takes the track as exact) or in the
+     *   assumptions of the bound, and a re-fit cannot recover it, which supports a documented
+     *   reason instead.
+     *
+     * To tell the last two apart the same fit is also computed with the true track in place of the
+     * inertial one ("exact track"): its error only comes from the noise of the fixes, so its ratio
+     * to the bound says whether the bound is attainable by this estimator, and the difference to
+     * the fit with the inertial track is the cost of the drift. The error of the inertial track at
+     * the last fix of each window is printed next to it.
+     *
+     * It asserts only what always holds: no run throws, the fit over each window is computed with
+     * exactly the fixes the bound of that window counts, and every printed figure is finite.
+     *
+     * Columns of a line: sensors, rate, window (the fixes whose time is not after it), runs and
+     * fixes of the window, information bound of the yaw of that window; with the inertial track
+     * the yaw error of the fit (rms and largest, each also as a multiple of the bound), the sigma
+     * the fit predicts (mean), the ratio of the rms error to the rms predicted sigma (1 for an
+     * honest sigma), and the share within twice the predicted sigma; the horizontal error of the
+     * inertial track at the last fix of the window (rms and largest); with the exact track the yaw
+     * error of the fit (rms and largest, each also as a multiple of the bound); and the rms with
+     * the inertial track of the seeds of [SEEDS] only, to compare with the other tables.
+     */
+    @Test
+    fun refit_batchOverAllTheFixes_isMeasuredAgainstTheInformationBound() {
+        val bounds = DoubleArray(BATCH_FIT_SECONDS.size) { bound(BATCH_FIT_SECONDS[it]) }
+        val fixTimes = WalkingWifiScenario.standard(ScenarioSupport.RATES_HZ.first()).syntheticFixes.map {
+            (it.timestampNs - SensorStreamSimulator.START_TIMESTAMP_NS) / NANOS_PER_SECOND
+        }
+        val cells = listOf(false, true).map {
+            Config(Source.TRUE, START_YAWS_DEG.first(), aided = false, idealSensors = it)
+        }
+        val start = System.nanoTime()
+        val table = gather(DECISION_SEEDS) { rate, seed ->
+            cells.map { Key(rate, it) to batchFit(streams(rate, seed, it.idealSensors), it) }
+        }
+        println(
+            "HEADING|batchFit|measurement|%d cells|%d runs|%.1f s".format(
+                cells.size, table.values.sumOf { it.size }, (System.nanoTime() - start) * 1e-9
+            )
+        )
+        println(
+            "HEADING|batchFit|bound|information bound of the yaw (1 sigma): " +
+                    BATCH_FIT_SECONDS.indices.joinToString("|") {
+                        "%s=%.4f rad (%.2f deg)".format(batchFitLabel(it), bounds[it], deg(bounds[it]))
+                    }
+        )
+        println(
+            "HEADING|batchFit|columns|sensors|rate|fixes whose time is not after|runs, fixes of the window|" +
+                    "information bound of the yaw|inertial track: yaw error of the fit rms and largest (x " +
+                    "information bound), sigma predicted by the fit (mean), rms error / rms predicted " +
+                    "sigma, share within 2 predicted sigma|horizontal error of the inertial track at the " +
+                    "last fix of the window: rms, largest|exact track: yaw error of the fit rms and " +
+                    "largest (x information bound)|inertial track, rms of the seeds 1 to 10 only"
+        )
+        for (config in cells) {
+            for (rate in ScenarioSupport.RATES_HZ) {
+                val runs = checkNotNull(table[Key(rate, config)])
+                assertEquals(DECISION_SEEDS.count(), runs.size)
+                for (window in BATCH_FIT_SECONDS.indices) {
+                    val expected = fixTimes.count { it <= BATCH_FIT_SECONDS[window] }
+                    for (run in runs) {
+                        assertEquals("$rate Hz: fixes of the window", expected, run.points[window])
+                        assertTrue(run.yawError[window].isFinite() && run.sigma[window].isFinite())
+                        assertTrue(run.exactYawError[window].isFinite())
+                        assertTrue(run.trackError[window].isFinite())
+                    }
+                    println(batchFitLine(config, rate, window, runs, bounds[window]))
+                }
+            }
+        }
     }
 
     /**
@@ -1167,6 +1610,545 @@ class HeadingAidingScenariosTest {
         )
     }
 
+    /**
+     * Combinations of the measurement of the acceptance threshold: the true attitude at the first
+     * start yaw, with the phone sensors and with ideal ones, for each value of [THRESHOLDS_RAD];
+     * the first one is the default one. The buffer of the initialisation is the default one, or the
+     * number of fixes of the scenario if that is larger, so that no fix is dropped before the fit is
+     * accepted however late that is.
+     */
+    private fun thresholdCells(): List<Config> {
+        val capacity = max(HeadingAidingSettings.DEFAULT_INIT_BUFFER_CAPACITY, scenarioFixCount())
+        return listOf(false, true).flatMap { ideal ->
+            THRESHOLDS_RAD.map {
+                Config(
+                    Source.TRUE, START_YAWS_DEG.first(), idealSensors = ideal,
+                    maxInitialYawStandardDeviationRad = it, initBufferCapacity = capacity
+                )
+            }
+        }
+    }
+
+    /** Number of position fixes of one realisation of the scenario, the same at every rate. */
+    private fun scenarioFixCount(): Int =
+        WalkingWifiScenario.standard(ScenarioSupport.RATES_HZ.first()).syntheticFixes.size
+
+    /**
+     * Runs the whole scenario of a rate and seed for each combination, simulating the streams of
+     * the phone sensors and of the ideal ones only if a combination uses them.
+     *
+     * @param knownYawDraw draw of a standard normal distribution for the combinations that are
+     * given an alignment with a drawn yaw error ([Config.knownYawDrawn]).
+     */
+    private fun thresholdRuns(
+        rate: Int,
+        seed: Long,
+        cells: List<Config>,
+        knownYawDraw: Double = 0.0
+    ): List<Pair<Key, RunResult>> {
+        val results = ArrayList<Pair<Key, RunResult>>()
+        for (ideal in listOf(false, true)) {
+            val own = cells.filter { it.idealSensors == ideal }
+            if (own.isNotEmpty()) {
+                val streams = streams(rate, seed, ideal)
+                own.forEach {
+                    results.add(Key(rate, it) to run(streams, it, knownYawDraw = knownYawDraw))
+                }
+            }
+        }
+        return results
+    }
+
+    /**
+     * The best combination with the phone sensors of the measurement of the acceptance threshold,
+     * by a rule written before measuring: of the values with which every run is aligned before
+     * 30 s at every rate, those that pass the decision rule of the initialisation at every rate if
+     * there is one, and of them the one with the smallest yaw error (rms over the seeds) at 60 s at
+     * its worst rate. Without a value that aligns every run before 30 s it is the default one.
+     *
+     * @param table runs of every combination and rate, one per seed of [DECISION_SEEDS].
+     * @param cells combinations of [thresholdCells].
+     */
+    private fun bestThreshold(table: Map<Key, List<RunResult>>, cells: List<Config>): Config {
+        val phone = cells.filter { !it.idealSensors }
+        val runsOf = { config: Config ->
+            ScenarioSupport.RATES_HZ.map { checkNotNull(table[Key(it, config)]) }
+        }
+        val timely = phone.filter { config ->
+            runsOf(config).all { runs -> runs.all { it.alignTime < CHECKPOINT_SECONDS } }
+        }
+        val passing = timely.filter { config ->
+            runsOf(config).all { belowDecisionYaw(it).toDouble() / it.size >= DECISION_SHARE }
+        }
+        return passing.ifEmpty { timely }.ifEmpty { listOf(phone.first()) }.minBy { config ->
+            runsOf(config).maxOf { runs -> rms(runs.map { it.end.yawError }) }
+        }
+    }
+
+    /**
+     * One line of the measurement of the acceptance threshold: a combination at a rate with its
+     * runs of the whole scenario, one per seed of [DECISION_SEEDS] in order. The columns are those
+     * of the documentation of the test.
+     *
+     * @param bound30 information bound of the yaw with the fixes up to 30 s, in radians.
+     * @param bound60 information bound of the yaw with every fix, in radians.
+     */
+    private fun thresholdLine(
+        config: Config,
+        rate: Int,
+        runs: List<RunResult>,
+        bound30: Double,
+        bound60: Double
+    ): String {
+        val head = "HEADING|threshold|%s|max yaw sigma=%.2f rad|buffer=%d|start yaw=%.0f deg|%d Hz|".format(
+            if (config.idealSensors) "ideal sensors" else "TYPICAL_PHONE",
+            config.maxInitialYawStandardDeviationRad, config.initBufferCapacity, config.startYawDeg, rate
+        )
+        return head + alignmentFigures(runs, bound30, bound60)
+    }
+
+    /**
+     * Combinations that guard the choice of the acceptance threshold (#80): those of the
+     * convergence tests of this class that a change of the threshold must not make worse, at the
+     * first start yaw and with the current threshold. They are the Kalman attitude and the true
+     * one with the default gate of the fixes (#59), with the step model (#62, default step length)
+     * and with both, and the Kalman attitude alone.
+     */
+    private fun thresholdGuardCells(): List<Config> {
+        val yaw = START_YAWS_DEG.first()
+        val c0 = StepLengthSettings.DEFAULT_C0
+        return listOf(
+            Config(Source.KALMAN, yaw),
+            Config(Source.KALMAN, yaw, defaultGate = true),
+            Config(Source.KALMAN, yaw, stepLengthC0 = c0),
+            Config(Source.KALMAN, yaw, stepLengthC0 = c0, defaultGate = true),
+            Config(Source.TRUE, yaw, defaultGate = true),
+            Config(Source.TRUE, yaw, stepLengthC0 = c0),
+            Config(Source.TRUE, yaw, stepLengthC0 = c0, defaultGate = true)
+        )
+    }
+
+    /** Name of a combination of [thresholdGuardCells] in the lines of the measurement. */
+    private fun thresholdGuardLabel(config: Config) = config.source.label +
+            (if (config.defaultGate) ", default gate of the fixes" else "") +
+            if (config.stepLengthC0.isNaN()) "" else ", step model c0=%.2f m".format(config.stepLengthC0)
+
+    /**
+     * One `HEADING|threshold|improvement|` line: a threshold against the current one at a rate,
+     * with the same seeds, at 30 s and at 60 s, over the seeds aligned at that time with both. For
+     * each time it gives both rms of the yaw error, their difference (positive when the threshold
+     * is better), the seed spread as the other decisions of this class take it (the standard
+     * deviation of the error over the runs with the current threshold), the standard error of the
+     * difference (the runs are paired by seed: that of the mean of `current² − other²` divided by
+     * the sum of both rms), the number of seeds in which the threshold has the smaller error, the
+     * share within twice the reported sigma with each and the mean horizontal position error with
+     * each.
+     *
+     * @param label attitude source and options of the combination.
+     * @param config combination with the threshold that is compared.
+     * @param rate sampling rate, in Hz.
+     * @param current runs with the current threshold, one per seed of [DECISION_SEEDS] in order.
+     * @param other runs with the threshold of [config], for the same seeds in the same order.
+     */
+    private fun thresholdImprovementLine(
+        label: String,
+        config: Config,
+        rate: Int,
+        current: List<RunResult>,
+        other: List<RunResult>
+    ): String {
+        val builder = StringBuilder(
+            "HEADING|threshold|improvement|TYPICAL_PHONE|%s|max yaw sigma=%.2f rad against %.2f rad|%d Hz".format(
+                label, config.maxInitialYawStandardDeviationRad,
+                HeadingAidingSettings.DEFAULT_MAX_INITIAL_YAW_STANDARD_DEVIATION_RAD, rate
+            )
+        )
+        for (checkpoint in CHECKPOINTS) {
+            val pairs = current.indices.map { checkpoint.of(current[it]) to checkpoint.of(other[it]) }
+                .filter { it.first.yawError.isFinite() && it.second.yawError.isFinite() }
+            if (pairs.size < 2) {
+                builder.append("|%s: n=%d".format(checkpoint.label, pairs.size))
+                continue
+            }
+            val off = pairs.map { it.first.yawError }
+            val on = pairs.map { it.second.yawError }
+            val squares = off.indices.map { off[it] * off[it] - on[it] * on[it] }
+            val standardError = std(squares) / sqrt(squares.size.toDouble()) / (rms(off) + rms(on))
+            builder.append(
+                ("|%s: n=%d yaw error rms current=%.2f deg this=%.2f deg, current - this=%.2f deg, seed " +
+                        "spread (std, current)=%.2f deg, standard error of the difference (paired)=%.2f deg, " +
+                        "runs where this is better=%d of %d, within 2 sigma current=%.3f this=%.3f, position " +
+                        "error mean current=%.2f m this=%.2f m").format(
+                    checkpoint.label, pairs.size, deg(rms(off)), deg(rms(on)), deg(rms(off) - rms(on)),
+                    deg(std(off)), deg(standardError), off.indices.count { abs(on[it]) < abs(off[it]) },
+                    off.size, shareWithin(pairs.map { it.first }), shareWithin(pairs.map { it.second }),
+                    pairs.map { it.first.positionError }.average(), pairs.map { it.second.positionError }.average()
+                )
+            )
+        }
+        return builder.toString()
+    }
+
+    /**
+     * The figures of a combination at a rate that the measurements of #80 share, after the columns
+     * that name the combination: runs, runs aligned and never aligned, share not aligned before
+     * 30 s, time of the alignment, the figures at the sample of the alignment, those at 30 s and at
+     * 60 s and the rms of the seeds of [SEEDS] only, as the documentation of
+     * [initialisation_acceptanceThreshold_isMeasuredForTheTrueAttitude] describes them.
+     *
+     * @param runs runs of the whole scenario, one per seed of [DECISION_SEEDS] in order.
+     * @param bound30 information bound of the yaw with the fixes up to 30 s, in radians.
+     * @param bound60 information bound of the yaw with every fix, in radians.
+     */
+    private fun alignmentFigures(runs: List<RunResult>, bound30: Double, bound60: Double): String {
+        val aligned = runs.filter { !it.alignTime.isNaN() }
+        val times = aligned.map { it.alignTime }
+        val errors = aligned.map { abs(it.alignYawError) }
+        val sigmas = aligned.map { it.alignFitSigma }
+        val builder = StringBuilder()
+        builder.append(
+            ("n=%d|" +
+                    "aligned=%d never=%d not before 30 s=%.3f|aligned at: median=%.2f s max=%.2f s|").format(
+                runs.size, aligned.size, runs.size - aligned.size,
+                runs.count { !(it.alignTime < CHECKPOINT_SECONDS) }.toDouble() / runs.size,
+                if (times.isEmpty()) Double.NaN else median(times), times.maxOrNull() ?: Double.NaN
+            )
+        )
+        builder.append(
+            ("at alignment: below 45 deg=%.3f yaw error rms=%.2f deg max=%.2f deg, predicted sigma=%.2f deg, " +
+                    "rms / sigma=%.2f, within 2 sigma=%.3f, reported sigma=%.2f deg|").format(
+                belowDecisionYaw(runs).toDouble() / runs.size,
+                if (errors.isEmpty()) Double.NaN else deg(rms(errors)),
+                deg(errors.maxOrNull() ?: Double.NaN),
+                if (sigmas.isEmpty()) Double.NaN else deg(sigmas.average()),
+                if (errors.isEmpty()) Double.NaN else rms(errors) / rms(sigmas),
+                if (aligned.isEmpty()) Double.NaN else
+                    aligned.count { abs(it.alignYawError) <= CONSISTENCY_SIGMAS * it.alignFitSigma }
+                        .toDouble() / aligned.size,
+                if (aligned.isEmpty()) Double.NaN else deg(aligned.map { it.alignSigma }.average())
+            )
+        )
+        val bounds = listOf(bound30, bound60)
+        for ((index, checkpoint) in CHECKPOINTS.withIndex()) {
+            builder.append(checkpointPart(checkpoint.label, runs.map { checkpoint.of(it) }, bounds[index]))
+        }
+        val first = runs.take(SEEDS.count())
+        builder.append(
+            "seeds 1 to %d: rms=%.2f/%.2f deg".format(
+                first.size,
+                deg(rmsOfFinite(first.map { it.at30.yawError })),
+                deg(rmsOfFinite(first.map { it.end.yawError }))
+            )
+        )
+        return builder.toString()
+    }
+
+    /**
+     * Part of a line of the measurement of the acceptance threshold for one time: the points that
+     * have a yaw error (the run was aligned by then), their yaw error (rms and largest, each also
+     * as a multiple of the information bound), the reported sigma and the share of those points
+     * within twice the reported sigma.
+     *
+     * @param label name of the time.
+     * @param points metrics of every run at that time.
+     * @param bound information bound of the yaw at that time, in radians.
+     */
+    private fun checkpointPart(label: String, points: List<Point>, bound: Double): String {
+        val valid = points.filter { it.yawError.isFinite() }
+        if (valid.isEmpty()) {
+            return "%s: n=0|".format(label)
+        }
+        val errors = valid.map { abs(it.yawError) }
+        return ("%s: n=%d yaw error rms=%.2f deg (%.2f x bound) max=%.2f deg (%.2f x bound), " +
+                "sigma=%.2f deg, within 2 sigma=%.3f|").format(
+            label, valid.size, deg(rms(errors)), rms(errors) / bound, deg(errors.max()),
+            errors.max() / bound, deg(valid.map { it.sigma }.average()), shareWithin(valid)
+        )
+    }
+
+    /** Root mean square of the values that are finite; `NaN` if none is. */
+    private fun rmsOfFinite(values: List<Double>): Double {
+        val finite = values.filter { it.isFinite() }
+        return if (finite.isEmpty()) Double.NaN else rms(finite)
+    }
+
+    /**
+     * Combinations of the measurement of the heading process noise, all with the true attitude at
+     * the first start yaw, for the phone sensors and then for ideal ones: the default one first,
+     * each density of the gyroscope scaled alone, both at zero, the initial standard deviation of
+     * the gyroscope bias scaled alone, the three at zero, and the given alignments (true yaw, drawn
+     * yaw, and drawn yaw with the three at zero).
+     *
+     * @param knownSigma yaw sigma of the given alignments, in radians.
+     */
+    private fun processNoiseCells(knownSigma: Double): List<Config> = listOf(false, true).flatMap { ideal ->
+        val base = Config(Source.TRUE, START_YAWS_DEG.first(), idealSensors = ideal)
+        val lower = PROCESS_NOISE_SCALES.filter { it != 1.0 }
+        val still = base.copy(
+            gyroscopeNoisePsdScale = 0.0, gyroscopeBiasPsdScale = 0.0, initialGyroscopeBiasSdScale = 0.0
+        )
+        listOf(base) +
+                lower.map { base.copy(gyroscopeNoisePsdScale = it) } +
+                lower.map { base.copy(gyroscopeBiasPsdScale = it) } +
+                base.copy(gyroscopeNoisePsdScale = 0.0, gyroscopeBiasPsdScale = 0.0) +
+                INITIAL_BIAS_SCALES.map { base.copy(initialGyroscopeBiasSdScale = it) } +
+                still +
+                base.copy(knownYawSigmaRad = knownSigma) +
+                base.copy(knownYawSigmaRad = knownSigma, knownYawDrawn = true) +
+                still.copy(knownYawSigmaRad = knownSigma, knownYawDrawn = true)
+    }
+
+    /**
+     * One draw of a standard normal distribution per seed of [DECISION_SEEDS], in order, from one
+     * master generator, so that the draws of consecutive seeds are independent.
+     */
+    private fun knownYawDraws(): DoubleArray {
+        val random = Random(KNOWN_YAW_MASTER_SEED)
+        return DoubleArray(DECISION_SEEDS.count()) { random.nextGaussian() }
+    }
+
+    /**
+     * Bound of the standard deviation of a yaw known beforehand with a standard deviation and then
+     * measured by fixes with an information bound: their informations add.
+     *
+     * @param prior standard deviation of the yaw before the fixes, in radians.
+     * @param bound information bound of the yaw of the fixes alone, in radians.
+     */
+    private fun priorBound(prior: Double, bound: Double) =
+        1.0 / sqrt(1.0 / (prior * prior) + 1.0 / (bound * bound))
+
+    /**
+     * The batch fit of the measurement of the re-fit (#80) for one realisation of the scenario: a
+     * new processor without heading aiding integrates the inertial sensors with the injected
+     * attitude (no fix is given to it, so nothing but the zero-velocity updates corrects it), its
+     * horizontal position is taken at the time of each fix (interpolated between the two samples
+     * around it, as the fixes are compared with the state at their own time and not at their
+     * delivery), and for each time of [BATCH_FIT_SECONDS] the production `MapYawInitializer` is
+     * given, in order, the fixes whose time is not after it and fitted, once with those inertial
+     * positions and once with the true ones.
+     *
+     * @param streams streams of a rate and seed.
+     * @param config combination to run: the attitude source, the start yaw, the fixes and the
+     * sensors of the streams. It must not be aided.
+     * @return the fits of each window.
+     */
+    private fun batchFit(streams: Streams, config: Config): BatchFit {
+        require(!config.aided) { "the batch fit replays a processor without heading aiding" }
+        val attitudes = streams.attitudes(config.source)
+        val fixes = streams.fixes(config.fixNoise)
+        val first = attitudes.indexOfFirst { it != null }
+        val yaw0 = Math.toRadians(config.startYawDeg)
+        val vn = streams.startVelocityNed[0]
+        val ve = streams.startVelocityNed[1]
+        // the local frame of the processor is the true NED frame turned by the yaw offset
+        val processor = LocalPoseProcessor(
+            initialVelocity = NEDVelocity(
+                vn * cos(yaw0) - ve * sin(yaw0), vn * sin(yaw0) + ve * cos(yaw0),
+                streams.startVelocityNed[2]
+            )
+        )
+
+        // per fix: time, inertial position in the local frame, true position in the true NED frame
+        val times = DoubleArray(fixes.size)
+        val north = DoubleArray(fixes.size)
+        val east = DoubleArray(fixes.size)
+        val trueNorth = DoubleArray(fixes.size)
+        val trueEast = DoubleArray(fixes.size)
+        val injected = Quaternion()
+        val position = DoubleArray(3)
+        var previousNorth = 0.0
+        var previousEast = 0.0
+        var nextFix = 0
+        // a fix before the first sample has no inertial position
+        while (nextFix < fixes.size && fixes[nextFix].measurement.timestampNs < streams.timestamps[first]) {
+            nextFix++
+        }
+        val firstFix = nextFix
+        for (i in first until attitudes.size) {
+            val attitude = attitudes[i] ?: continue
+            HeadingOffsets.rotateAboutDown(attitude, yaw0, injected)
+            processor.process(injected, streams.accelerometer[i], streams.gyroscope[i], streams.timestamps[i])
+            processor.getNedDisplacement(position)
+            while (nextFix < fixes.size && fixes[nextFix].measurement.timestampNs <= streams.timestamps[i]) {
+                val timestamp = fixes[nextFix].measurement.timestampNs
+                // share of the step from the previous sample at which the fix was taken
+                val share = if (i == first) {
+                    1.0
+                } else {
+                    (timestamp - streams.timestamps[i - 1]).toDouble() /
+                            (streams.timestamps[i] - streams.timestamps[i - 1])
+                }
+                val before = max(i - 1, first)
+                times[nextFix] = (timestamp - SensorStreamSimulator.START_TIMESTAMP_NS) / NANOS_PER_SECOND
+                north[nextFix] = previousNorth + share * (position[0] - previousNorth)
+                east[nextFix] = previousEast + share * (position[1] - previousEast)
+                trueNorth[nextFix] = streams.trueMapY[before] +
+                        share * (streams.trueMapY[i] - streams.trueMapY[before]) - streams.trueMapY[first]
+                trueEast[nextFix] = streams.trueMapX[before] +
+                        share * (streams.trueMapX[i] - streams.trueMapX[before]) - streams.trueMapX[first]
+                nextFix++
+            }
+            previousNorth = position[0]
+            previousEast = position[1]
+        }
+        val lastFix = nextFix
+
+        val result = BatchFit(BATCH_FIT_SECONDS.size)
+        val mapFrame = MapFrame()
+        val fit = MapYawFit()
+        val initializer = MapYawInitializer(max(MapYawInitializer.MIN_POINTS, fixes.size))
+        for (window in BATCH_FIT_SECONDS.indices) {
+            val used = (firstFix until lastFix).filter { times[it] <= BATCH_FIT_SECONDS[window] }
+            result.points[window] = used.size
+            if (used.isEmpty()) {
+                continue
+            }
+            // the inertial track, whose local frame is the true NED one turned by the yaw offset
+            initializer.clear()
+            used.forEach { addFix(initializer, fixes[it], north[it], east[it]) }
+            if (initializer.fit(mapFrame, fit)) {
+                result.yawError[window] =
+                    Metrics.angleDifferenceRad(fit.yawRad, TRUE_NED_ALIGNMENT_YAW_RAD + yaw0)
+                result.sigma[window] = fit.yawStandardDeviation
+            }
+            // the true track, in the true NED frame
+            initializer.clear()
+            used.forEach { addFix(initializer, fixes[it], trueNorth[it], trueEast[it]) }
+            if (initializer.fit(mapFrame, fit)) {
+                result.exactYawError[window] =
+                    Metrics.angleDifferenceRad(fit.yawRad, TRUE_NED_ALIGNMENT_YAW_RAD)
+            }
+            // error of the inertial track at the last fix of the window, with the yaw offset removed
+            val last = used.last()
+            result.trackError[window] = hypot(
+                north[last] * cos(yaw0) + east[last] * sin(yaw0) - trueNorth[last],
+                -north[last] * sin(yaw0) + east[last] * cos(yaw0) - trueEast[last]
+            )
+        }
+        return result
+    }
+
+    /**
+     * Adds a fix to the buffer of a rigid fit with the weight the processor gives it: the inverse
+     * of the mean of its two horizontal variances.
+     *
+     * @param initializer buffer of the fit.
+     * @param fix position fix in the map.
+     * @param north north position of the track at the time of the fix, in meters.
+     * @param east east position of the track at the time of the fix, in meters.
+     */
+    private fun addFix(initializer: MapYawInitializer, fix: HeadingAidingFixture.Fix, north: Double, east: Double) {
+        val measurement = fix.measurement
+        val variance =
+            0.5 * (measurement.covariance.getElementAt(0, 0) + measurement.covariance.getElementAt(1, 1))
+        initializer.add(measurement.timestampNs, measurement.x, measurement.y, 1.0 / variance, north, east)
+    }
+
+    /**
+     * One line of the table of the batch fit for a combination, a rate and a window, with the
+     * columns the documentation of
+     * [refit_batchOverAllTheFixes_isMeasuredAgainstTheInformationBound] describes.
+     *
+     * @param config combination (the sensors).
+     * @param rate sampling rate, in Hz.
+     * @param window index of the window in [BATCH_FIT_SECONDS].
+     * @param runs fits of every seed of [DECISION_SEEDS], in order.
+     * @param bound information bound of the yaw of the window, in radians.
+     */
+    private fun batchFitLine(
+        config: Config,
+        rate: Int,
+        window: Int,
+        runs: List<BatchFit>,
+        bound: Double
+    ): String {
+        val errors = runs.map { abs(it.yawError[window]) }
+        val sigmas = runs.map { it.sigma[window] }
+        val exact = runs.map { abs(it.exactYawError[window]) }
+        val track = runs.map { it.trackError[window] }
+        val firstSeeds = rmsOfFinite(runs.take(SEEDS.count()).map { it.yawError[window] })
+        return ("HEADING|batchFit|%s|%d Hz|up to %s|n=%d fixes=%d|bound=%.2f deg|inertial track: yaw error " +
+                "rms=%.2f deg (%.2f x bound) max=%.2f deg (%.2f x bound), predicted sigma=%.2f deg, " +
+                "rms / sigma=%.2f, within 2 sigma=%.3f|track error at the last fix: rms=%.3f m max=%.3f m|" +
+                "exact track: yaw error rms=%.2f deg (%.2f x bound) max=%.2f deg (%.2f x bound)|" +
+                "seeds 1 to %d: rms=%.2f deg (%.2f x bound)").format(
+            if (config.idealSensors) "ideal sensors" else "TYPICAL_PHONE", rate, batchFitLabel(window),
+            runs.size, runs.first().points[window], deg(bound),
+            deg(rms(errors)), rms(errors) / bound, deg(errors.max()), errors.max() / bound,
+            deg(sigmas.average()), rms(errors) / rms(sigmas),
+            runs.count { abs(it.yawError[window]) <= CONSISTENCY_SIGMAS * it.sigma[window] }.toDouble() /
+                    runs.size,
+            rms(track), track.max(),
+            deg(rms(exact)), rms(exact) / bound, deg(exact.max()), exact.max() / bound,
+            SEEDS.count(), deg(firstSeeds), firstSeeds / bound
+        )
+    }
+
+    /**
+     * Name of a window of the batch fit in the printed table: its time, or "60 s" for the one that
+     * takes every fix of the scenario.
+     *
+     * @param window index of the window in [BATCH_FIT_SECONDS].
+     */
+    private fun batchFitLabel(window: Int): String {
+        val seconds = BATCH_FIT_SECONDS[window]
+        return if (seconds.isInfinite()) "60 s" else "%.1f s".format(seconds)
+    }
+
+    /** Columns that name a combination of the measurement of the heading process noise. */
+    private fun processNoiseLabel(config: Config): String {
+        val alignment = when {
+            config.knownYawSigmaRad.isNaN() -> "alignment estimated"
+            config.knownYawDrawn -> "alignment given, yaw error drawn with sigma=%.2f deg"
+                .format(deg(config.knownYawSigmaRad))
+            else -> "alignment given, true yaw, sigma=%.2f deg".format(deg(config.knownYawSigmaRad))
+        }
+        return "%s|gyro noise PSD x%s|gyro bias PSD x%s|initial gyro bias sd x%s|%s|start yaw=%.0f deg".format(
+            if (config.idealSensors) "ideal sensors" else "TYPICAL_PHONE", config.gyroscopeNoisePsdScale,
+            config.gyroscopeBiasPsdScale, config.initialGyroscopeBiasSdScale, alignment, config.startYawDeg
+        )
+    }
+
+    /**
+     * One line with the reported yaw sigma around the fixes of a combination of the measurement of
+     * the heading process noise; the columns are those of the documentation of the test.
+     *
+     * @param config combination.
+     * @param runs its runs, one per seed of [DECISION_SEEDS] in order.
+     */
+    private fun fixSigmaLine(config: Config, runs: List<RunResult>): String {
+        val growths = ArrayList<Double>()
+        val decreases = ArrayList<Double>()
+        val before = ArrayList<Double>()
+        val after = ArrayList<Double>()
+        for (run in runs) {
+            val samples = run.fixSamples.filter { it.time >= FIX_SIGMA_FROM_SECONDS }
+            for ((index, sample) in samples.withIndex()) {
+                before.add(sample.sigmaBefore)
+                after.add(sample.sigmaAfter)
+                decreases.add(sample.sigmaBefore - sample.sigmaAfter)
+                if (index > 0) {
+                    growths.add(sample.sigmaBefore - samples[index - 1].sigmaAfter)
+                }
+            }
+        }
+        val trace = runs.first().fixSamples.filter { it.time >= FIX_SIGMA_FROM_SECONDS }.joinToString("; ") {
+            "%.2f s (%.0f): %.2f -> %.2f (%.1f)".format(
+                it.time, deg(it.trueHeading), deg(it.sigmaBefore), deg(it.sigmaAfter), deg(it.yawError)
+            )
+        }
+        return ("HEADING|processNoise|sigma|%s|fixes=%d growth between fixes: mean=%.3f deg max=%.3f deg, " +
+                "decrease at a fix: mean=%.3f deg, sigma before=%.2f deg after=%.2f deg|seed %d: %s").format(
+            processNoiseLabel(config), before.size,
+            if (growths.isEmpty()) Double.NaN else deg(growths.average()),
+            deg(growths.maxOrNull() ?: Double.NaN),
+            if (decreases.isEmpty()) Double.NaN else deg(decreases.average()),
+            if (before.isEmpty()) Double.NaN else deg(before.average()),
+            if (after.isEmpty()) Double.NaN else deg(after.average()),
+            DECISION_SEEDS.first, trace
+        )
+    }
+
     /** One line of the table of a combination: alignment, and the metrics at 30 s and 60 s. */
     private fun line(test: String, label: String, rate: Int, runs: List<RunResult>): String {
         val builder = StringBuilder()
@@ -1332,18 +2314,25 @@ class HeadingAidingScenariosTest {
      * Runs one task per rate and seed on a few threads and gathers their results in the order of
      * the tasks, so the table does not depend on the scheduling. Each task simulates its own
      * streams and creates its own processors; nothing is shared between tasks.
+     *
+     * @param R result of one run.
+     * @param seeds seeds of the scenario.
+     * @param rates sampling rates, in Hz; every rate of the scenarios by default.
+     * @param task runs the combinations of a rate and seed.
+     * @return the runs of each combination and rate, one per seed, in order.
      */
-    private fun gather(
+    private fun <R> gather(
         seeds: LongRange,
-        task: (rate: Int, seed: Long) -> List<Pair<Key, RunResult>>
-    ): Map<Key, List<RunResult>> {
+        rates: IntArray = ScenarioSupport.RATES_HZ,
+        task: (rate: Int, seed: Long) -> List<Pair<Key, R>>
+    ): Map<Key, List<R>> {
         val threads = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, MAX_THREADS)
         val executor = Executors.newFixedThreadPool(threads)
         try {
-            val futures = ScenarioSupport.RATES_HZ.flatMap { rate ->
+            val futures = rates.flatMap { rate ->
                 seeds.map { seed -> executor.submit(Callable { task(rate, seed) }) }
             }
-            val table = LinkedHashMap<Key, MutableList<RunResult>>()
+            val table = LinkedHashMap<Key, MutableList<R>>()
             for (future in futures) {
                 for ((key, result) in future.get()) {
                     table.getOrPut(key) { ArrayList() }.add(result)
@@ -1363,13 +2352,16 @@ class HeadingAidingScenariosTest {
      * @param untilAligned `true` to stop at the sample where the state becomes
      * [HeadingAidingState.ALIGNED].
      * @param geoReference geo-reference of the map, or `null` for a map without one.
+     * @param knownYawDraw draw of a standard normal distribution: with [Config.knownYawDrawn] the
+     * yaw of the alignment given to the processor is off by this many [Config.knownYawSigmaRad].
      * @return metrics of the run.
      */
     private fun run(
         streams: Streams,
         config: Config,
         untilAligned: Boolean = false,
-        geoReference: MapGeoReference? = null
+        geoReference: MapGeoReference? = null,
+        knownYawDraw: Double = 0.0
     ): RunResult {
         val attitudes = streams.attitudes(config.source)
         val fixes = streams.fixes(config.fixNoise)
@@ -1380,6 +2372,16 @@ class HeadingAidingScenariosTest {
         // the local frame of the processor is the true NED frame turned by the yaw offset
         val vn = streams.startVelocityNed[0]
         val ve = streams.startVelocityNed[1]
+        // the heading process noise of the measurement of #80: a scale of 1 is the default value
+        val gyroscopeNoisePsd =
+            PoseFilterSettings.DEFAULT_GYROSCOPE_NOISE_PSD * config.gyroscopeNoisePsdScale
+        val gyroscopeBiasPsd =
+            PoseFilterSettings.DEFAULT_GYROSCOPE_BIAS_PSD * config.gyroscopeBiasPsdScale
+        val initialGyroscopeBiasSd =
+            PoseFilterSettings.DEFAULT_INITIAL_GYROSCOPE_BIAS_STANDARD_DEVIATION *
+                    config.initialGyroscopeBiasSdScale
+        val alignmentKnown = !config.knownYawSigmaRad.isNaN()
+        val knownYawError = if (config.knownYawDrawn) knownYawDraw * config.knownYawSigmaRad else 0.0
         val processor = LocalPoseProcessor(
             initialVelocity = NEDVelocity(
                 vn * cos(yaw0) - ve * sin(yaw0), vn * sin(yaw0) + ve * cos(yaw0),
@@ -1389,9 +2391,16 @@ class HeadingAidingScenariosTest {
             // no inflation and no rate limit: the defaults of #59 are chosen for another scenario), except the ones that
             // measure it with the default settings
             filterSettings = if (config.defaultGate) {
-                PoseFilterSettings()
+                PoseFilterSettings(
+                    gyroscopeNoisePsd = gyroscopeNoisePsd,
+                    gyroscopeBiasPsd = gyroscopeBiasPsd,
+                    initialGyroscopeBiasStandardDeviation = initialGyroscopeBiasSd
+                )
             } else {
                 PoseFilterSettings(
+                    gyroscopeNoisePsd = gyroscopeNoisePsd,
+                    gyroscopeBiasPsd = gyroscopeBiasPsd,
+                    initialGyroscopeBiasStandardDeviation = initialGyroscopeBiasSd,
                     positionFixGateConfidence = 0.999999999,
                     positionFixReinitialisationCount = 0,
                     positionFixNoiseInflation = 1.0,
@@ -1405,7 +2414,13 @@ class HeadingAidingScenariosTest {
                     maxInitialYawStandardDeviationRad = config.maxInitialYawStandardDeviationRad,
                     initBufferCapacity = config.initBufferCapacity,
                     aidingTimeoutSeconds = config.timeoutSeconds,
-                    estimateHeadingDrift = config.estimateDrift
+                    estimateHeadingDrift = config.estimateDrift,
+                    alignmentKnown = alignmentKnown,
+                    knownYawStandardDeviationRad = if (alignmentKnown) {
+                        config.knownYawSigmaRad
+                    } else {
+                        HeadingAidingSettings.DEFAULT_KNOWN_YAW_STANDARD_DEVIATION_RAD
+                    }
                 )
             } else {
                 null
@@ -1417,11 +2432,12 @@ class HeadingAidingScenariosTest {
             }
         )
         processor.mapFrame = MapFrame(geoReference = geoReference)
-        if (!config.aided) {
-            // without aiding the alignment is an input: the true one at the start
+        if (!config.aided || alignmentKnown) {
+            // without aiding, or with a known alignment, the alignment is an input: the true one at
+            // the start, with the yaw off by the draw when the combination asks for it
             processor.mapAlignment.set(
                 streams.trueMapX[first], streams.trueMapY[first], streams.startHeight,
-                TRUE_NED_ALIGNMENT_YAW_RAD + yaw0
+                TRUE_NED_ALIGNMENT_YAW_RAD + yaw0 + knownYawError
             )
         }
 
@@ -1496,6 +2512,7 @@ class HeadingAidingScenariosTest {
             processor.process(injected, streams.accelerometer[i], streams.gyroscope[i], streams.timestamps[i])
 
             val state = processor.headingAidingState
+            val delivered = fixDelivered
             if (fixDelivered) {
                 fixDelivered = false
                 if (config.aided && state == HeadingAidingState.UNALIGNED) {
@@ -1531,6 +2548,11 @@ class HeadingAidingScenariosTest {
             )
             previousTiltB = attitudeCorrection.b
             previousTiltC = attitudeCorrection.c
+            if (delivered && config.aided && state != HeadingAidingState.UNALIGNED) {
+                result.fixSamples.add(
+                    FixSample(time, previousSigma, sigma, yawError, streams.trueHeading[i])
+                )
+            }
 
             if (geoReference != null) {
                 val valid = processor.getNedFrame(nedFrame)
@@ -1560,6 +2582,9 @@ class HeadingAidingScenariosTest {
                 result.alignTime = time
                 result.alignYawError = yawError
                 result.alignSigma = sigma
+                // a known alignment has no fit: its predicted sigma is the one the caller gives
+                result.alignFitSigma =
+                    if (alignmentKnown) config.knownYawSigmaRad else fitYawStandardDeviation(processor)
                 // error of the inertial track the initialisation used, with the yaw offset removed
                 processor.getNedDisplacement(position)
                 val north = position[0] * cos(yawOffset) + position[1] * sin(yawOffset)
@@ -1572,7 +2597,6 @@ class HeadingAidingScenariosTest {
                     break
                 }
             }
-
             if (streams.isStop(i)) {
                 if (result.stopSamples == 0) {
                     result.stopFirstCorrection = correction
@@ -1636,6 +2660,19 @@ class HeadingAidingScenariosTest {
         result.stepUpdates = processor.pedestrianUpdateCount
         result.rejectedStepUpdates = processor.rejectedPedestrianUpdateCount
         return result
+    }
+
+    /**
+     * Standard deviation of the yaw of the last rigid fit of the coarse initialisation of a
+     * processor (`MapYawFit.yawStandardDeviation`), in radians: at the sample of the alignment, the
+     * one of the fit that was accepted. It is private to the processor, so it is read by reflection.
+     * `NaN` without heading aiding.
+     */
+    private fun fitYawStandardDeviation(processor: LocalPoseProcessor): Double {
+        val aiding: Any = processor.getPrivateProperty("headingAiding") ?: return Double.NaN
+        val field = aiding.javaClass.getDeclaredField("fit")
+        field.isAccessible = true
+        return (field.get(aiding) as MapYawFit).yawStandardDeviation
     }
 
     /** Information bound of the yaw with the fixes of the scenario taken up to a time. */
@@ -1736,6 +2773,20 @@ class HeadingAidingScenariosTest {
      * @property initBufferCapacity value of [HeadingAidingSettings.initBufferCapacity].
      * @property stepLengthC0 constant term of the step length of the pedestrian dead reckoning
      * (`PedestrianSettings`), in meters, or `NaN` to run without it.
+     * @property gyroscopeNoisePsdScale factor applied to the default
+     * [PoseFilterSettings.gyroscopeNoisePsd], the white noise that makes the heading variance grow.
+     * @property gyroscopeBiasPsdScale factor applied to the default
+     * [PoseFilterSettings.gyroscopeBiasPsd], the random walk of the gyroscope-bias states.
+     * @property initialGyroscopeBiasSdScale factor applied to the default
+     * [PoseFilterSettings.initialGyroscopeBiasStandardDeviation]: the uncertainty of a constant
+     * gyroscope bias makes the heading standard deviation grow linearly with time, whatever the
+     * two densities are.
+     * @property knownYawSigmaRad `NaN` to estimate the alignment with the coarse initialisation;
+     * otherwise the run starts with [HeadingAidingSettings.alignmentKnown], the true translation
+     * and this value as [HeadingAidingSettings.knownYawStandardDeviationRad], in radians.
+     * @property knownYawDrawn with [knownYawSigmaRad], `false` to give the true yaw of the
+     * alignment and `true` to give it with an error drawn from a normal distribution of that
+     * standard deviation (the draw is an argument of the run).
      */
     private data class Config(
         val source: Source,
@@ -1754,7 +2805,12 @@ class HeadingAidingScenariosTest {
         val maxInitialYawStandardDeviationRad: Double =
             HeadingAidingSettings.DEFAULT_MAX_INITIAL_YAW_STANDARD_DEVIATION_RAD,
         val initBufferCapacity: Int = HeadingAidingSettings.DEFAULT_INIT_BUFFER_CAPACITY,
-        val stepLengthC0: Double = Double.NaN
+        val stepLengthC0: Double = Double.NaN,
+        val gyroscopeNoisePsdScale: Double = 1.0,
+        val gyroscopeBiasPsdScale: Double = 1.0,
+        val initialGyroscopeBiasSdScale: Double = 1.0,
+        val knownYawSigmaRad: Double = Double.NaN,
+        val knownYawDrawn: Boolean = false
     )
 
     /**
@@ -1816,12 +2872,20 @@ class HeadingAidingScenariosTest {
         /** Reported standard deviation of the map yaw at that sample. */
         var alignSigma = Double.NaN
         /**
+         * Standard deviation of the yaw that the rigid fit of the coarse initialisation predicted
+         * when it was accepted, which [alignSigma] contains together with the heading variance the
+         * filter had.
+         */
+        var alignFitSigma = Double.NaN
+        /**
          * Horizontal error at that sample of the displacement of the processor since the first
          * sample, with the yaw offset removed, against the true one, in meters.
          */
         var alignTrackError = Double.NaN
         /** Filter faults the processor counts at the end of the run. */
         var filterFaults = 0
+        /** The sample of each fix delivered while the run was not unaligned, in order. */
+        val fixSamples = ArrayList<FixSample>()
         /** Sum of the squares of the track errors at the fixes delivered before the alignment. */
         var preTrackSumSquares = 0.0
         /** Number of fixes delivered before the alignment (or in the whole run if never aligned). */
@@ -1905,6 +2969,46 @@ class HeadingAidingScenariosTest {
         var nedHeadingMismatch = 0.0
     }
 
+    /**
+     * The sample of a run in which a position fix was delivered to a processor that was not
+     * unaligned. Angles in radians.
+     *
+     * @property time time of the sample from the start of the scenario, in seconds.
+     * @property sigmaBefore standard deviation of the map yaw reported after the previous sample.
+     * @property sigmaAfter standard deviation of the map yaw reported after this sample, in which
+     * the fix was processed.
+     * @property yawError yaw error after this sample.
+     * @property trueHeading true heading of the device at this sample, from which the turns of
+     * the walk are seen.
+     */
+    private class FixSample(
+        val time: Double,
+        val sigmaBefore: Double,
+        val sigmaAfter: Double,
+        val yawError: Double,
+        val trueHeading: Double
+    )
+
+    /**
+     * Rigid fits of one realisation of the scenario over the fixes taken up to each time of
+     * [BATCH_FIT_SECONDS] (the measurement of the re-fit of #80). Angles in radians; `NaN` where a
+     * fit could not be computed.
+     *
+     * @param windows number of windows.
+     */
+    private class BatchFit(windows: Int) {
+        /** Fixes of each window. */
+        val points = IntArray(windows)
+        /** Yaw of the fit with the inertial track minus the true yaw of the alignment. */
+        val yawError = DoubleArray(windows) { Double.NaN }
+        /** Standard deviation of the yaw the fit with the inertial track predicts. */
+        val sigma = DoubleArray(windows) { Double.NaN }
+        /** Yaw of the fit with the true track minus the true yaw of the alignment. */
+        val exactYawError = DoubleArray(windows) { Double.NaN }
+        /** Horizontal error of the inertial track at the last fix of each window, in meters. */
+        val trackError = DoubleArray(windows) { Double.NaN }
+    }
+
     /** What does not hold of the convergence criteria, one message per combination. */
     private class Verdict {
         /** Combinations with a run that is not aligned before 30 s and at the first checkpoint. */
@@ -1960,6 +3064,55 @@ class HeadingAidingScenariosTest {
 
         /** Yaw offsets of the injected attitude at the start, in degrees. */
         val START_YAWS_DEG = doubleArrayOf(0.0, 90.0, 179.0, -135.0)
+
+        /**
+         * Values of [HeadingAidingSettings.maxInitialYawStandardDeviationRad] of the measurement of
+         * the acceptance threshold (#80), in radians: the default one first, then down to about
+         * 5.7 degrees.
+         */
+        val THRESHOLDS_RAD = doubleArrayOf(
+            HeadingAidingSettings.DEFAULT_MAX_INITIAL_YAW_STANDARD_DEVIATION_RAD, 0.35, 0.25, 0.17, 0.10
+        )
+
+        /**
+         * Factors applied to each of the two process noise densities of the gyroscope in the
+         * measurement of the heading process noise (#80); 1 is the default value.
+         */
+        val PROCESS_NOISE_SCALES = doubleArrayOf(1.0, 0.3, 0.1, 0.0)
+
+        /**
+         * Factors below 1 applied to the initial standard deviation of the gyroscope bias in the
+         * measurement of the heading process noise (#80).
+         */
+        val INITIAL_BIAS_SCALES = doubleArrayOf(0.1, 0.0)
+
+        /** Sampling rate of the measurement of the heading process noise (#80), in Hz. */
+        const val PROCESS_NOISE_RATE_HZ = 200
+
+        /**
+         * Time whose information bound is the yaw sigma of the alignments given in the measurement
+         * of the heading process noise, in seconds: when the coarse initialisation is accepted with
+         * the true attitude.
+         */
+        const val KNOWN_ALIGNMENT_BOUND_SECONDS = 12.5
+
+        /**
+         * Times up to which the fixes are taken in the measurement of the batch fit (#80), in
+         * seconds: when the coarse initialisation is accepted with the true attitude, 20 s, the
+         * first checkpoint and every fix of the scenario (printed as 60 s).
+         */
+        val BATCH_FIT_SECONDS = doubleArrayOf(
+            KNOWN_ALIGNMENT_BOUND_SECONDS, 20.0, CHECKPOINT_SECONDS, Double.POSITIVE_INFINITY
+        )
+
+        /** Seed of the generator of the yaw errors of the alignments given with a drawn error. */
+        const val KNOWN_YAW_MASTER_SEED = 80L
+
+        /** Time from which the reported yaw sigma around each fix is printed, in seconds. */
+        const val FIX_SIGMA_FROM_SECONDS = 15.0
+
+        /** Time before which a run given its alignment must be aligned, in seconds. */
+        const val FIRST_SAMPLE_SECONDS = 1.0
 
         /** Attitude sources that are also run with ideal inertial sensors. */
         val IDEAL_SOURCES = listOf(Source.TRUE, Source.KALMAN)

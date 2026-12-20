@@ -382,15 +382,15 @@ because the attitude error comes from linear acceleration read as tilt, which th
 
 |True
 |26.5° to 26.6°, 19.4° to 19.8°, 1.00
-|14.7° to 14.8°, 15.5° to 15.9°, 0.90
+|15.1° to 15.2°, 15.9° to 16.3°, 0.90
 
 |Kalman
 |22.5° to 29.0°, 27.4° to 35.8°, 1.00 / 0.60 / 1.00
-|11.2° to 14.3°, 19.0° to 29.0°, 0.60 / 0.60 / 0.80 (`@Ignore`d)
+|11.6° to 14.3°, 17.7° to 38.4°, 0.30 / 0.90 / 0.80 (`@Ignore`d)
 
 |Complementary
 |16.0° to 16.6°, 139.8° to 156.7°, 0.00 / 0.00 / 0.10
-|8.1° to 9.0°, 130.7° to 153.0°, 0.00 (`@Ignore`d)
+|8.1° to 9.0°, 130.7° to 153.0°, 0.00 (tests removed in #81)
 |===
 +
 With the true attitude the reported value covers the error (at 30 s it is larger than the error, at 60 s the share is
