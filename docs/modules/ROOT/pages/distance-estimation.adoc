@@ -660,10 +660,15 @@ track with it; the same holds for the chord between the marks. For the correctio
   linear correction to first order, and keeps the length when the whole correction is the turn. The rest of the correction (a
   real velocity or position error) is applied as before. The start mark is moved so that the chord is the corrected one; the
   current position keeps its linear correction;
-* rotates the horizontal components of the attitude, velocity and position errors in the covariance by the same angle
+* rotates the horizontal components of the errors in the covariance with their states
   (`PoseErrorStateKalmanFilter.rotateHorizontalErrors`, stem:[P \leftarrow G P G^T], and the same for the clones and the range
-  offsets): the errors are vectors of the frame that was turned. Without it the correlation between the heading and the
-  velocity keeps the direction the velocity had when the alignment was written, and the next fixes change the speed.
+  offsets): the tilt and position errors by the whole heading correction, the velocity errors by the angle the velocity was
+  turned. Without it the correlation between the heading and the velocity keeps the direction the velocity had when the
+  alignment was written, and the next fixes change the speed. See
+  xref:pose-error-state-filter.adoc#rotate-horizontal-errors[the filter page].
+
+With heading aiding the position clones exist even when `uncertaintyEnabled` is `false` (the covariance is then not reported):
+they are what lets a fix correct the marks together with the position.
 
 Applying the rotation to the whole track about the pivot of the alignment was tried first and rejected: it gives the same
 result on a straight walk, but when the heading becomes observable at a turn and is corrected in one step (0.155 rad in
@@ -691,7 +696,8 @@ absolute value:
 |2 m |72.7 cm (1.82 m) |below 0.1 mm
 |===
 
-`LocalPoseProcessorHeadingAidingRobustnessTest` asserts it below 1e-6 m for the three fix errors at 50 Hz. With
+The path length of the segment does not change either (below 0.1 mm). `LocalPoseProcessorHeadingAidingRobustnessTest` and
+`DistanceHeadingAidingScenariosTest` assert both below 1e-6 m for the three fix errors, also without the uncertainty. With
 `TYPICAL_PHONE` errors and the default filter settings (true attitude), error of the horizontal distance, reported standard
 deviation, and share of the 10 runs with the error inside 1.96 stem:[\sigma]:
 
@@ -701,11 +707,12 @@ deviation, and share of the 10 runs with the error inside 1.96 stem:[\sigma]:
 
 |0.05 m |0.196 m (0.28 m) |0.195 m (0.27 m) |0.094 m |0.40, 0.40
 |0.5 m |0.46 m (0.95 m) |0.44 m (0.88 m) |0.70 m |1.00, 1.00
-|2 m |1.31 m (3.04 m) |1.26 m (2.82 m) |2.63 m |1.00, 1.00
+|2 m |1.31 m (3.04 m) |1.25 m (2.74 m) |2.63 m |1.00, 1.00
 |===
 
 The reported standard deviation does not cover the error with fixes of 0.05 m (0.40 of the runs), before and now: the error
-there is the one of the inertial sensors, not of the fixes. One walk (straight, 30 s), one attitude source; nothing was
+there is the one of the inertial sensors, not of the fixes (an `@Ignore`d test of `DistanceHeadingAidingScenariosTest` asserts
+the correct behaviour; the same class asserts a share of at least 0.9 for fixes of 0.5 and 2 m). One walk (straight, 30 s), one attitude source; nothing was
 measured on a device.
 
 [#limits]

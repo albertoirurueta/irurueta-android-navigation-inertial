@@ -185,7 +185,7 @@ class PoseErrorStateKalmanFilterRangeOffsetTest {
         val s = sin(angle)
         val c = cos(angle)
 
-        filter.rotateHorizontalErrors(s, c)
+        filter.rotateHorizontalErrors(angle, angle, angle)
 
         val after = crossOf(states)
         var largest = 0.0

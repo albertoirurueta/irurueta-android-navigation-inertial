@@ -35,6 +35,7 @@ import com.irurueta.geometry.Quaternion
 import com.irurueta.navigation.frames.NEDVelocity
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.abs
@@ -161,9 +162,24 @@ class LocalPoseProcessorHeadingAidingRobustnessTest {
             assertTrue(result.appliedFixes > 0)
             assertEquals(result.error, result.change, 1e-9)
             assertEquals("fixes of $fixSigma m", 0.0, result.change, EXACT_DISTANCE_TOLERANCE)
+            assertEquals("fixes of $fixSigma m", 0.0, result.pathChange, EXACT_DISTANCE_TOLERANCE)
             // the fixes did move the track: its end is not where the unaided one is
             assertTrue(abs(result.positionJumpEast + result.propagatedEast) > fixSigma / 100.0)
         }
+    }
+
+    @Test
+    fun distanceBetweenMarks_withoutUncertainty_keepsTheExactInertialDistance() {
+        // without the uncertainty the clones still exist with heading aiding, because they are
+        // what lets a fix correct the marks; only the covariance is not reported
+        val result = DistanceFixWalk.run(distance = DistanceSettings(uncertaintyEnabled = false))
+
+        assertTrue(result.aligned)
+        assertTrue(result.appliedFixes > 0)
+        assertFalse(result.hasCovariance)
+        assertTrue(result.sigma.isNaN())
+        assertEquals(0.0, result.change, EXACT_DISTANCE_TOLERANCE)
+        assertEquals(0.0, result.pathChange, EXACT_DISTANCE_TOLERANCE)
     }
 
     @Test

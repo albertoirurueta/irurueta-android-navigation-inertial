@@ -16,6 +16,7 @@
 package com.irurueta.android.navigation.inertial.simulation.scenarios
 
 import org.junit.Assert.assertTrue
+import org.junit.Ignore
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -25,8 +26,9 @@ import kotlin.math.max
 /**
  * Measurement of what position fixes do to the distance between two marked points while the
  * distance is in progress (issue #82, follow-up of #53 and #58). It records the figures
- * and asserts nothing about them: the tests only check that
- * every walk runs, aligns and gives finite numbers.
+ * and asserts the criteria of the issue: with exact sensors the fixes change neither the distance
+ * nor the path length, and with `TYPICAL_PHONE` sensors the reported standard deviation covers
+ * the error for fixes of 0.5 m and 2 m (an ignored test records that it does not for 0.05 m).
  *
  * The walk is the one of [DistanceFixWalk]: 30 s north at 1.5 m/s, the start of the distance
  * marked at 0.2 s (before the alignment exists), a fix every second with 0.1 s of latency, at
@@ -96,7 +98,7 @@ import kotlin.math.max
 class DistanceHeadingAidingScenariosTest {
 
     @Test
-    fun exactSensors_changeOfTheDistanceCausedByTheFixes_isMeasured() {
+    fun exactSensors_fixesDoNotChangeTheDistanceNorThePathLength() {
         for (sigma in FIX_SIGMAS) {
             for (rate in ScenarioSupport.RATES_HZ) {
                 val s = Stats()
@@ -113,54 +115,91 @@ class DistanceHeadingAidingScenariosTest {
                             "position=%.4f|positionJump=%.4f|clone=%.4f|heading=%.4f|" +
                             "secondOrder=%.4f|positionEast=%.4f|headingEast=%.4f|" +
                             "headingJumpDeg=%.3f|alignYawErrDeg=%.2f|errMean=%.4f|sigma=%.4f|" +
-                            "insideD=%.2f|insideDelta=%.2f|fixes=%.1f").format(
+                            "insideD=%.2f|insideDelta=%.2f|fixes=%.1f|pathMean=%.4f|pathMax=%.4f").format(
                         sigma, rate, s.count, s.aligned, s.change.mean, s.change.max,
                         s.change.bias, s.position.mean, s.positionJump.mean, s.clone.mean,
                         s.heading.mean, s.secondOrder.mean, s.positionEast.mean,
                         s.headingEast.mean, Math.toDegrees(s.headingJump.mean),
                         Math.toDegrees(s.alignYaw.mean), s.error.mean, s.sigma.mean,
-                        s.inside.share, s.insideDelta.share, s.fixes.mean
+                        s.inside.share, s.insideDelta.share, s.fixes.mean, s.path.mean, s.path.max
                     )
                 )
                 assertTrue("fix $sigma, $rate Hz: ${s.count} walks", s.count == SEEDS)
-                assertTrue("fix $sigma, $rate Hz: change ${s.change.mean}", s.change.mean.isFinite())
+                assertTrue("fix $sigma, $rate Hz: change ${s.change.max}", s.change.max < 1e-6)
+                assertTrue("fix $sigma, $rate Hz: path ${s.path.max}", s.path.max < 1e-6)
             }
         }
     }
 
     @Test
-    fun typicalPhoneSensors_errorAndCoverageOfTheDistance_areMeasured() {
+    fun typicalPhoneSensors_reportedSigmaOfTheDistance_coversTheError() {
         for (sigma in FIX_SIGMAS) {
             for (rate in ScenarioSupport.RATES_HZ) {
-                val s = Stats()
-                for (seed in 0 until SEEDS) {
-                    s.add(
-                        DistanceFixWalk.run(
-                            sigma,
-                            HeadingAidingFixture.INDEPENDENT_FIX_SEEDS[seed],
-                            rate,
-                            DistanceFixWalk.Sensors.TYPICAL_PHONE,
-                            seed + 1L
-                        )
-                    )
-                }
-                println(
-                    ("DISTANCE_HEADING|typical|fix=%.2f m|%d Hz|n=%d|aligned=%d|" +
-                            "errMean=%.4f|errMax=%.4f|sigma=%.4f|insideD=%.2f|insideDelta=%.2f|" +
-                            "unaidedErrMean=%.4f|unaidedSigma=%.4f|unaidedInsideD=%.2f|" +
-                            "unaidedInsideDelta=%.2f|changeMean=%.4f|position=%.4f|" +
-                            "heading=%.4f|alignYawErrDeg=%.2f").format(
-                        sigma, rate, s.count, s.aligned, s.error.mean, s.error.max,
-                        s.sigma.mean, s.inside.share, s.insideDelta.share,
-                        s.unaidedError.mean, s.unaidedSigma.mean, s.unaidedInside.share,
-                        s.unaidedInsideDelta.share, s.change.mean, s.position.mean,
-                        s.heading.mean, Math.toDegrees(s.alignYaw.mean)
-                    )
-                )
+                val s = typicalPhone(sigma, rate)
                 assertTrue("fix $sigma, $rate Hz: ${s.count} walks", s.count == SEEDS)
                 assertTrue("fix $sigma, $rate Hz: error ${s.error.mean}", s.error.mean.isFinite())
+                // with accurate fixes the error is the one of the inertial sensors and is not
+                // covered: see the ignored test below
+                if (sigma >= COVERED_FIX_SIGMA) {
+                    assertTrue(
+                        "fix $sigma, $rate Hz: share ${s.inside.share}",
+                        s.inside.share >= COVERED_SHARE
+                    )
+                }
             }
         }
+    }
+
+    @Ignore(
+        "Known limit (#82): with TYPICAL_PHONE sensors and fixes of 0.05 m per axis the reported " +
+                "standard deviation of a distance in progress (0.094 m) does not cover its error " +
+                "(0.195 m, largest 0.27 m): inside 1.96 sigma in 0.40 of 10 runs, before and after " +
+                "#82. The error is the one of the inertial sensors, which the filter takes for " +
+                "corrected by fixes this accurate."
+    )
+    @Test
+    fun typicalPhoneSensors_withAccurateFixes_reportedSigmaOfTheDistance_coversTheError() {
+        for (rate in ScenarioSupport.RATES_HZ) {
+            val s = typicalPhone(FIX_SIGMAS[0], rate)
+
+            assertTrue("$rate Hz: share ${s.inside.share}", s.inside.share >= COVERED_SHARE)
+        }
+    }
+
+    /**
+     * Runs the walks of one fix error and rate with `TYPICAL_PHONE` sensors and prints their line.
+     *
+     * @param sigma standard deviation of the error of the fixes per axis, in meters.
+     * @param rate sampling rate, in Hz.
+     * @return the statistics of the [SEEDS] walks.
+     */
+    private fun typicalPhone(sigma: Double, rate: Int): Stats {
+        val s = Stats()
+        for (seed in 0 until SEEDS) {
+            s.add(
+                DistanceFixWalk.run(
+                    sigma,
+                    HeadingAidingFixture.INDEPENDENT_FIX_SEEDS[seed],
+                    rate,
+                    DistanceFixWalk.Sensors.TYPICAL_PHONE,
+                    seed + 1L
+                )
+            )
+        }
+        println(
+            ("DISTANCE_HEADING|typical|fix=%.2f m|%d Hz|n=%d|aligned=%d|" +
+                    "errMean=%.4f|errMax=%.4f|sigma=%.4f|insideD=%.2f|insideDelta=%.2f|" +
+                    "unaidedErrMean=%.4f|unaidedSigma=%.4f|unaidedInsideD=%.2f|" +
+                    "unaidedInsideDelta=%.2f|changeMean=%.4f|position=%.4f|" +
+                    "heading=%.4f|alignYawErrDeg=%.2f").format(
+                sigma, rate, s.count, s.aligned, s.error.mean, s.error.max,
+                s.sigma.mean, s.inside.share, s.insideDelta.share,
+                s.unaidedError.mean, s.unaidedSigma.mean, s.unaidedInside.share,
+                s.unaidedInsideDelta.share, s.change.mean, s.position.mean,
+                s.heading.mean, Math.toDegrees(s.alignYaw.mean)
+            )
+        )
+        return s
     }
 
     /** Running mean, mean absolute value, maximum absolute value and signed mean of a series. */
@@ -219,6 +258,7 @@ class DistanceHeadingAidingScenariosTest {
         val unaidedError = Series()
         val unaidedSigma = Series()
         val fixes = Series()
+        val path = Series()
         val inside = Share()
         val insideDelta = Share()
         val unaidedInside = Share()
@@ -248,6 +288,7 @@ class DistanceHeadingAidingScenariosTest {
             unaidedError.add(result.unaidedError)
             unaidedSigma.add(result.unaidedSigma)
             fixes.add(result.appliedFixes.toDouble())
+            path.add(result.pathChange)
             inside.add(result.inside)
             insideDelta.add(result.insideDisplacement)
             unaidedInside.add(result.unaidedInside)
@@ -258,6 +299,15 @@ class DistanceHeadingAidingScenariosTest {
     private companion object {
         /** Standard deviations of the error of the fixes per axis, in meters. */
         val FIX_SIGMAS = doubleArrayOf(0.05, 0.5, 2.0)
+
+        /** Smallest fix error, in meters, for which the reported sigma covers the error. */
+        const val COVERED_FIX_SIGMA = 0.5
+
+        /**
+         * Smallest share of the runs with the error of the distance inside `1.96 σ` accepted
+         * (measured: 1.00 of 10 runs).
+         */
+        const val COVERED_SHARE = 0.9
 
         /** Number of seeds of the fixes per combination: `DISTANCE_HEADING_SEEDS` or 10. */
         val SEEDS = (System.getenv("DISTANCE_HEADING_SEEDS")?.toIntOrNull() ?: 10)

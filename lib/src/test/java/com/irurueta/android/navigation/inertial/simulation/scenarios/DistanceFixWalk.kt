@@ -111,6 +111,9 @@ internal object DistanceFixWalk {
      * of its covariance.
      * @property unaidedInside as [inside] for the unaided processor.
      * @property unaidedInsideDisplacement as [insideDisplacement] for the unaided processor.
+     * @property pathLength horizontal path length of the aided processor.
+     * @property unaidedPathLength horizontal path length of the unaided processor.
+     * @property hasCovariance whether the aided estimate reports a covariance.
      */
     class Result(
         val error: Double,
@@ -132,8 +135,15 @@ internal object DistanceFixWalk {
         val inside: Boolean,
         val insideDisplacement: Boolean,
         val unaidedInside: Boolean,
-        val unaidedInsideDisplacement: Boolean
+        val unaidedInsideDisplacement: Boolean,
+        val pathLength: Double,
+        val unaidedPathLength: Double,
+        val hasCovariance: Boolean
     ) {
+        /** Change of the horizontal path length caused by the fixes: aided minus unaided. */
+        val pathChange: Double
+            get() = pathLength - unaidedPathLength
+
         /** Change of the horizontal distance caused by the fixes: aided minus unaided. */
         val change: Double
             get() = distance - unaidedDistance
@@ -177,6 +187,7 @@ internal object DistanceFixWalk {
      * @param sensors sensors of the walk.
      * @param sensorSeed seed of the errors of [Sensors.TYPICAL_PHONE].
      * @param heading settings of the heading aiding of the aided processor.
+     * @param distance settings of the distance estimation of both processors.
      * @return the outcome.
      */
     fun run(
@@ -185,7 +196,8 @@ internal object DistanceFixWalk {
         rateHz: Int = DEFAULT_RATE_HZ,
         sensors: Sensors = Sensors.EXACT,
         sensorSeed: Long = 1L,
-        heading: HeadingAidingSettings = HeadingAidingSettings()
+        heading: HeadingAidingSettings = HeadingAidingSettings(),
+        distance: DistanceSettings = DistanceSettings()
     ): Result {
         val count = (DURATION_SECONDS * rateHz).toInt() + 1
         val markIndex = Math.round(MARK_SECONDS * rateHz).toInt()
@@ -218,8 +230,8 @@ internal object DistanceFixWalk {
         }
 
         val filterSettings = if (sensors == Sensors.EXACT) EXACT_INERTIAL else PoseFilterSettings()
-        val aided = processor(filterSettings, heading)
-        val unaided = processor(filterSettings, null)
+        val aided = processor(filterSettings, heading, distance)
+        val unaided = processor(filterSettings, null, distance)
 
         var applied = false
         var appliedFixes = 0
@@ -328,7 +340,10 @@ internal object DistanceFixWalk {
             unaidedInside = abs(unaidedHorizontalError) <=
                     K_AXIS * unaidedEstimate.distanceHorizontalStandardDeviation,
             unaidedInsideDisplacement = nees(unaidedEstimate.displacementCovariance.covariance, unaidedError) <=
-                    K_JOINT_3D * K_JOINT_3D
+                    K_JOINT_3D * K_JOINT_3D,
+            pathLength = aidedEstimate.pathLengthHorizontal,
+            unaidedPathLength = unaidedEstimate.pathLengthHorizontal,
+            hasCovariance = aidedEstimate.hasCovariance
         )
     }
 
@@ -387,11 +402,15 @@ internal object DistanceFixWalk {
 
     private val K_JOINT_3D = ConfidenceFactor.joint(ConfidenceFactor.DEFAULT_CONFIDENCE, 3)
 
-    private fun processor(filterSettings: PoseFilterSettings, heading: HeadingAidingSettings?) =
+    private fun processor(
+        filterSettings: PoseFilterSettings,
+        heading: HeadingAidingSettings?,
+        distance: DistanceSettings
+    ) =
         LocalPoseProcessor(
             initialVelocity = NEDVelocity(SPEED, 0.0, 0.0),
             filterSettings = filterSettings,
-            distanceSettings = DistanceSettings(),
+            distanceSettings = distance,
             externalSettings = ExternalMeasurementSettings(),
             headingAidingSettings = heading
         )

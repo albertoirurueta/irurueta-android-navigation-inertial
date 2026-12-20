@@ -1585,27 +1585,27 @@ class PoseErrorStateKalmanFilterTest {
         val sigmaBefore = DoubleArray(m * m)
         augmentation.copyCrossCovarianceTo(crossBefore)
         augmentation.copyCovarianceTo(sigmaBefore)
-        val angle = 0.37
-        val s = sin(angle)
-        val c = cos(angle)
+        // one angle per block: attitude, velocity and position (the clones turn with it)
+        val angles = doubleArrayOf(0.37, -0.21, 0.52)
         // G turns the horizontal pair of the attitude, velocity and position errors, and G_a
         // the horizontal pair of each clone
         val g = Array(15) { i -> DoubleArray(15) { k -> if (i == k) 1.0 else 0.0 } }
-        for (n in intArrayOf(0, 3, 6)) {
-            g[n][n] = c
-            g[n][n + 1] = -s
-            g[n + 1][n] = s
-            g[n + 1][n + 1] = c
+        for (block in 0 until 3) {
+            val n = 3 * block
+            g[n][n] = cos(angles[block])
+            g[n][n + 1] = -sin(angles[block])
+            g[n + 1][n] = sin(angles[block])
+            g[n + 1][n + 1] = cos(angles[block])
         }
         val ga = Array(m) { i -> DoubleArray(m) { k -> if (i == k) 1.0 else 0.0 } }
         for (n in intArrayOf(0, 3)) {
-            ga[n][n] = c
-            ga[n][n + 1] = -s
-            ga[n + 1][n] = s
-            ga[n + 1][n + 1] = c
+            ga[n][n] = cos(angles[2])
+            ga[n][n + 1] = -sin(angles[2])
+            ga[n + 1][n] = sin(angles[2])
+            ga[n + 1][n + 1] = cos(angles[2])
         }
 
-        filter.rotateHorizontalErrors(s, c)
+        filter.rotateHorizontalErrors(angles[0], angles[1], angles[2])
 
         val after = covariance(filter)
         val cross = DoubleArray(15 * m)
@@ -1647,7 +1647,7 @@ class PoseErrorStateKalmanFilterTest {
         assertPositiveSemiDefinite(filter)
 
         // the opposite rotation undoes it
-        filter.rotateHorizontalErrors(-s, c)
+        filter.rotateHorizontalErrors(-angles[0], -angles[1], -angles[2])
 
         val restored = covariance(filter)
         augmentation.copyCrossCovarianceTo(cross)
@@ -1655,6 +1655,36 @@ class PoseErrorStateKalmanFilterTest {
         assertArrayEquals(before, restored, 1e-12)
         assertArrayEquals(crossBefore, cross, 1e-12)
         assertArrayEquals(sigmaBefore, sigma, 1e-12)
+
+        // zero angles change nothing, to the last bit, and an angle must be finite
+        filter.rotateHorizontalErrors(0.0, 0.0, 0.0)
+        assertArrayEquals(restored, covariance(filter), 0.0)
+        assertThrows(IllegalArgumentException::class.java) {
+            filter.rotateHorizontalErrors(0.0, Double.NaN, 0.0)
+        }
+    }
+
+    @Test
+    fun addAlignmentUncertainty_whenAugmentedSensitivityIsTooShort_throwsAndChangesNothing() {
+        val filter = createCoupledFilter()
+        val augmentation = FilterAugmentation()
+        augmentation.configure(startEnd = true, rolling = false, path = false)
+        filter.augmentation = augmentation
+        assertTrue(filter.markClone(FilterAugmentation.START))
+        val before = covariance(filter)
+        val crossBefore = DoubleArray(15 * augmentation.columnCount)
+        augmentation.copyCrossCovarianceTo(crossBefore)
+
+        assertThrows(IllegalArgumentException::class.java) {
+            filter.addAlignmentUncertainty(
+                0.2, 1.0, 2.0, 0.5, 0.5, 1.0, DoubleArray(FilterAugmentation.MAX_COLUMNS - 1)
+            )
+        }
+
+        val cross = DoubleArray(15 * augmentation.columnCount)
+        augmentation.copyCrossCovarianceTo(cross)
+        assertArrayEquals(before, covariance(filter), 0.0)
+        assertArrayEquals(crossBefore, cross, 0.0)
     }
 
     @Test

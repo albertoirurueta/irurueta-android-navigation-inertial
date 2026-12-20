@@ -19,7 +19,9 @@ package com.irurueta.android.navigation.inertial.processors.pose
 import com.irurueta.algebra.Matrix
 import com.irurueta.android.navigation.inertial.processors.external.CovarianceChecks
 import com.irurueta.geometry.Quaternion
+import kotlin.math.cos
 import kotlin.math.max
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
@@ -1605,8 +1607,8 @@ class PoseErrorStateKalmanFilter(
      * @param augmentedSensitivity sensitivity of every augmented column to the yaw error
      * (`FilterAugmentation.MAX_COLUMNS` elements; zero for the path state and inactive columns), or
      * `null` (the default) to leave the augmented states as they are.
-     * @throws IllegalArgumentException if a standard deviation is negative or not finite, or a
-     * lever arm or velocity component is not finite.
+     * @throws IllegalArgumentException if a standard deviation is negative or not finite, a
+     * lever arm or velocity component is not finite, or [augmentedSensitivity] is too short.
      */
     fun addAlignmentUncertainty(
         yawStandardDeviation: Double,
@@ -1623,6 +1625,10 @@ class PoseErrorStateKalmanFilter(
         require(velocityNorth.isFinite() && velocityEast.isFinite()) {
             "the velocity must be finite"
         }
+        require(
+            augmentedSensitivity == null ||
+                    augmentedSensitivity.size >= FilterAugmentation.MAX_COLUMNS
+        ) { "augmentedSensitivity must have at least ${FilterAugmentation.MAX_COLUMNS} elements" }
 
         if (yawStandardDeviation > 0.0) {
             val variance = yawStandardDeviation * yawStandardDeviation
@@ -1667,37 +1673,62 @@ class PoseErrorStateKalmanFilter(
     }
 
     /**
-     * Rotates the horizontal components of the attitude, velocity and position errors by the
-     * rotation `G = [[cos, −sin], [sin, cos]]` about the down axis: `P ← G P Gᵀ`, and the same
-     * for the cross covariances of the augmented states and of the range offsets. It is the reset
-     * of the error state after the nominal state was turned about the down axis by a finite
-     * angle (the heading correction of a position fix applied as a rotation): the error vectors
-     * are vectors of the frame that was turned. Nothing is allocated.
+     * Rotates the horizontal components of the attitude, velocity and position errors about the
+     * down axis, each block by its own angle: `P ← G P Gᵀ` with `G` made of the rotations
+     * `[[cos θ, −sin θ], [sin θ, cos θ]]` on the north and east components of each block, and the
+     * same for the cross covariances of the augmented states (whose position clones turn by
+     * [positionRad]) and of the range offsets. It is the reset of the error state after the
+     * nominal state was turned about the down axis by finite angles (the heading correction of a
+     * position fix applied as a rotation): the error of a vector that was turned is turned with
+     * it. A block whose angle is zero is left bit-identical. Nothing is allocated.
      *
-     * @param sin sine of the rotation.
-     * @param cos cosine of the rotation.
+     * @param attitudeRad angle of the tilt errors, in radians.
+     * @param velocityRad angle of the horizontal velocity errors, in radians.
+     * @param positionRad angle of the horizontal position errors and of the position clones, in
+     * radians.
+     * @throws IllegalArgumentException if an angle is not finite.
      */
-    fun rotateHorizontalErrors(sin: Double, cos: Double) {
-        for (block in 0 until 3) {
-            val n = block * 3
-            val e = n + 1
-            for (j in 0 until STATE_SIZE) {
-                val north = p[n * STATE_SIZE + j]
-                val east = p[e * STATE_SIZE + j]
-                p[n * STATE_SIZE + j] = cos * north - sin * east
-                p[e * STATE_SIZE + j] = sin * north + cos * east
-            }
-            for (j in 0 until STATE_SIZE) {
-                val north = p[j * STATE_SIZE + n]
-                val east = p[j * STATE_SIZE + e]
-                p[j * STATE_SIZE + n] = cos * north - sin * east
-                p[j * STATE_SIZE + e] = sin * north + cos * east
-            }
-            augmentation?.rotateCrossRows(n, sin, cos)
-            rangeOffsets?.rotateCrossRows(n, sin, cos)
+    fun rotateHorizontalErrors(attitudeRad: Double, velocityRad: Double, positionRad: Double) {
+        require(attitudeRad.isFinite() && velocityRad.isFinite() && positionRad.isFinite()) {
+            "the angles must be finite"
         }
-        augmentation?.rotateClones(sin, cos)
+        rotateHorizontalBlock(ATTITUDE_INDEX, attitudeRad)
+        rotateHorizontalBlock(VELOCITY_INDEX, velocityRad)
+        rotateHorizontalBlock(POSITION_INDEX, positionRad)
+        if (positionRad != 0.0) {
+            augmentation?.rotateClones(sin(positionRad), cos(positionRad))
+        }
         symmetrise()
+    }
+
+    /**
+     * Rotates the north and east components of one block of error states in `P` (rows and
+     * columns) and in the cross covariances of the augmented states and the range offsets.
+     *
+     * @param n index of the north component of the block.
+     * @param angle angle of the rotation, in radians; nothing is done when it is zero.
+     */
+    private fun rotateHorizontalBlock(n: Int, angle: Double) {
+        if (angle == 0.0) {
+            return
+        }
+        val sin = sin(angle)
+        val cos = cos(angle)
+        val e = n + 1
+        for (j in 0 until STATE_SIZE) {
+            val north = p[n * STATE_SIZE + j]
+            val east = p[e * STATE_SIZE + j]
+            p[n * STATE_SIZE + j] = cos * north - sin * east
+            p[e * STATE_SIZE + j] = sin * north + cos * east
+        }
+        for (j in 0 until STATE_SIZE) {
+            val north = p[j * STATE_SIZE + n]
+            val east = p[j * STATE_SIZE + e]
+            p[j * STATE_SIZE + n] = cos * north - sin * east
+            p[j * STATE_SIZE + e] = sin * north + cos * east
+        }
+        augmentation?.rotateCrossRows(n, sin, cos)
+        rangeOffsets?.rotateCrossRows(n, sin, cos)
     }
 
     /**

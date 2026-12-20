@@ -423,7 +423,8 @@ attitude).
 * The rate limit remembers only the last applied fix of each source (8 sources): a late fix is compared with that one,
   not with every earlier applied fix.
 * The correlated-error policy (inflation and minimum interval) is tuned in simulation; the gate does not model the
-  correlation, and the fixes still move the current position and not the distance marks.
+  correlation. Since #82 a position fix no longer changes a distance in progress between marks (see
+  xref:distance-estimation.adoc#distance-fixes[Distance and position fixes]); a re-initialisation of the position still does.
 * Not measured on a device.
 * Remaining: #62 (the range update of #60 is in <<range-update>>, the floor constraint of #61 in <<floor-constraint>>).
 
@@ -807,7 +808,7 @@ fix says nothing of it at rest.
 ==== `addAlignmentUncertainty`
 
 `addAlignmentUncertainty(yawStandardDeviation, leverNorth, leverEast, velocityNorth, velocityEast,
-translationStandardDeviation)` moves the remaining error of a map alignment into stem:[P]. Suppose the yaw of the
+translationStandardDeviation, augmentedSensitivity)` moves the remaining error of a map alignment into stem:[P]. Suppose the yaw of the
 alignment is wrong by a small angle stem:[\varepsilon]. In the frame of the fixes the whole estimated track is then
 rotated by stem:[\varepsilon] about the pivot stem:[\bar p] of the alignment (the centroid of the rigid fit). With the
 error convention of this page, stem:[\hat C = (I + [\delta\psi\wedge\])\,C] and stem:[\hat p = p + \delta p], a rotation by
@@ -841,11 +842,43 @@ nothing is allocated; with both standard deviations at zero stem:[P] is left bit
 Limits of the call:
 
 * It is linear in stem:[\varepsilon] (see <<large-heading>>).
-* The cross covariances of the augmented states are left as they are: a position clone marked *before* the alignment
-  does not see it. Adding the same terms to the clones was tried and rejected (a first-order rotation of a long chord
-  lengthens it by more than its reported standard deviation; figures in
-  xref:pose-estimators.adoc[Pose estimators], "Distance marks").
+* The position clones of the augmented states (the marks of a distance, see
+  xref:distance-estimation.adoc[Distance and path length]) are points of the same frame, so the same errors move them.
+  With the optional `augmentedSensitivity` (stem:[j_a = \hat z \times (\hat a - \bar p)] for a clone at stem:[\hat a], zero
+  for the path state; at least `FilterAugmentation.MAX_COLUMNS` elements, checked before anything is modified) the clones
+  receive stem:[\sigma_\psi^2\,j\,j_a^T] and the translation variance in their cross covariance and
+  stem:[\sigma_\psi^2\,j_a\,j_a^T] plus the translation in their own (#82). `LocalPoseProcessor` passes it for the open
+  segment, so a mark made before the alignment shares it. With `null` (the default) the clones are left as they are and
+  such a mark does not see the alignment. An earlier attempt at the same sharing (#58) was rejected because the distance
+  got worse; the cause was that the heading correction was then applied as a sum, see <<rotate-horizontal-errors>>.
 * A second call adds a second, independent, yaw error: it must be called once per alignment.
+
+[#rotate-horizontal-errors]
+==== `rotateHorizontalErrors`
+
+A position fix that corrects the heading by stem:[\hat\varepsilon] is a turn of the estimated track. The linear feedback
+stem:[\hat v \leftarrow \hat v - \delta\hat v] adds a vector across the velocity, which lengthens it by
+stem:[\hat\varepsilon^2/2] at every fix, and the covariance keeps the correlation between the heading and the velocity in
+the direction the velocity had when the alignment was added, so the next fixes change the speed. `LocalPoseProcessor`
+therefore applies the part of the velocity correction that the heading explains as a rotation (see
+xref:distance-estimation.adoc#distance-fixes[Distance and position fixes]) and then calls
+`rotateHorizontalErrors(attitudeRad, velocityRad, positionRad)`:
+
+[stem]
+++++
+P \leftarrow G\,P\,G^T, \qquad G = \mathrm{diag}\big(R(\theta_\psi), 1, R(\theta_v), 1, R(\theta_p), 1, I_6\big), \qquad
+R(\theta) = \begin{pmatrix}\cos\theta & -\sin\theta\\ \sin\theta & \cos\theta\end{pmatrix}
+++++
+
+on the north and east components of the attitude, velocity and position errors, with the same rotation on the rows of the
+cross covariances of the augmented states and of the range offsets, and stem:[R(\theta_p)] on the horizontal components of
+every position clone. It is the reset of the error state after the nominal state was turned by a finite angle: the error of
+a vector that was turned is turned with it. The processor passes stem:[\theta_\psi = \theta_p = -\hat\varepsilon] and, for
+stem:[\theta_v], the angle by which the velocity was actually turned. The position keeps its linear correction, which is
+the turn about the pivot to first order; turning its errors only by the angle its correction has across the lever arm was
+measured and left 0.3 mm and 4.5 mm (largest 1.2 cm) of change of a distance with exact sensors and fixes of 0.5 and 2 m,
+against none. A block with a zero angle is left bit-identical; the biases are body-frame quantities and are not touched.
+Only position-fix updates use it: zero updates, range updates and the pedestrian update keep the linear feedback.
 
 [#large-heading]
 ==== Large heading errors

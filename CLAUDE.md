@@ -236,8 +236,10 @@ before changing an area.
     uncertainty of the alignment (`FilterAugmentation.addAlignmentUncertainty`) and, for position fixes that correct the heading, the
     part of the correction of the velocity and of the chord between the marks that the heading explains is applied as a turn, with
     the covariance rotated (`rotateHorizontalErrors`): with exact sensors the fixes change the distance by less than 0.1 mm (before
-    9 mm / 10.3 cm / 72.7 cm for fixes of 0.05 / 0.5 / 2 m), and with `TYPICAL_PHONE` the error is 0.195 / 0.44 / 1.26 m (before
-    0.196 / 0.46 / 1.31) with a share inside 1.96 sigma of 0.40 / 1.00 / 1.00 (unchanged; not covered with 0.05 m fixes); rejected:
+    9 mm / 10.3 cm / 72.7 cm for fixes of 0.05 / 0.5 / 2 m), and with `TYPICAL_PHONE` the error is 0.195 / 0.44 / 1.25 m (before
+    0.196 / 0.46 / 1.31) with a share inside 1.96 sigma of 0.40 / 1.00 / 1.00 (unchanged; not covered with 0.05 m fixes, 1 `@Ignore`d test
+    in `DistanceHeadingAidingScenariosTest`); the path length does not change either, and the clones exist with heading aiding even
+    without `uncertaintyEnabled`; rejected:
     turning the whole track about the pivot (breaks the heading at a turn), every correction across the chord as a turn
     (`TYPICAL_PHONE` 2.0 m), and the same for range updates (a bound of `RangeScenariosTest` passed by centimetres), so ranges that
     correct the heading still change a distance in progress. With a geo-referenced map `getNedFrame` /

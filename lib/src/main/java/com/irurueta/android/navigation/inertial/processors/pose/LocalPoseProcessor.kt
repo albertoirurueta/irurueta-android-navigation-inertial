@@ -320,8 +320,9 @@ import kotlin.math.sqrt
  * position together. And when a position fix corrects the heading by `ε`, the part of the
  * correction of the horizontal velocity, and of the chord between the marks, that the heading
  * explains is applied as a rotation instead of a sum (a sum lengthens them by `ε²/2` at every
- * fix), and the horizontal errors of the covariance are rotated by the same angle
- * ([PoseErrorStateKalmanFilter.rotateHorizontalErrors]). With exact sensors the fixes then change
+ * fix), and the horizontal errors of the covariance are rotated with their states: the tilt
+ * and the position errors by the whole heading correction, the velocity errors by the angle the
+ * velocity was turned ([PoseErrorStateKalmanFilter.rotateHorizontalErrors]). With exact sensors the fixes then change
  * the distance by less than 0.1 mm (before: 9 mm, 10.3 cm and 72.7 cm for fixes of 0.05, 0.5 and
  * 2 m in a walk of 44.7 m); with `TYPICAL_PHONE` errors the error is the same or slightly lower
  * (0.195, 0.44 and 1.26 m) and the reported standard deviation covers it as before (not with
@@ -548,8 +549,11 @@ import kotlin.math.sqrt
  * (see [markDistanceStart], [markDistanceEnd] and [getDistance]), or `null` (the default) for no
  * distance estimation, which adds no work to the processing of a sample. The augmented states
  * that give the variances are only allocated when there is a filter ([filterSettings]) and
- * [DistanceSettings.needsAugmentation] holds; otherwise the values are plain integrals of the
- * nominal state and the deviations are `NaN`.
+ * [DistanceSettings.needsAugmentation] holds, or when there is heading aiding
+ * ([headingAidingSettings]): the position clones are also what lets a position fix correct the
+ * marks together with the current position, so they exist then even if the uncertainty is not
+ * requested (it is not reported). Otherwise the values are plain integrals of the nominal state.
+ * Without the uncertainty the deviations are `NaN`.
  * @property externalSettings settings of the queue and the history used to process measurements
  * that do not come from the sensors (position fixes and ranges in a map frame, see [enqueue],
  * [mapFrame], [mapAlignment] and [processPendingMeasurements]), or `null` (the default) for none,
@@ -1373,6 +1377,9 @@ class LocalPoseProcessor(
 
     /** East component of the result of [turnExplained]. */
     private var turnedEast = 0.0
+
+    /** Angle that [turnExplained] applied as a rotation, in radians (zero when none). */
+    private var turnedAngle = 0.0
 
     /** North position before the feedback of the last filter update, in meters. */
     private var feedBackPreviousDn = 0.0
@@ -2325,9 +2332,10 @@ class LocalPoseProcessor(
             displacement[2] = dd - segmentStart[2]
         }
 
-        val hasDisplacementCovariance = settings.straightLineEnabled && filter != null &&
-                filter.getDisplacementCovariance(distanceCovariance)
-        val pathVariance = if (settings.pathLengthEnabled && filter != null) {
+        val uncertainty = settings.uncertaintyEnabled
+        val hasDisplacementCovariance = uncertainty && settings.straightLineEnabled &&
+                filter != null && filter.getDisplacementCovariance(distanceCovariance)
+        val pathVariance = if (uncertainty && settings.pathLengthEnabled && filter != null) {
             filter.getAugmentedVariance()
         } else {
             Double.NaN
@@ -3082,7 +3090,10 @@ class LocalPoseProcessor(
     private fun createDistanceAugmentation(): FilterAugmentation? {
         val settings = distanceSettings ?: return null
         val filter = driftFilter?.filter ?: return null
-        if (!settings.needsAugmentation) {
+        // with heading aiding the clones are also what lets a position fix correct the marks
+        // together with the current position, whether the uncertainty is reported or not
+        val enabled = settings.straightLineEnabled || settings.pathLengthEnabled
+        if (!settings.needsAugmentation && !(enabled && headingAidingSettings != null)) {
             return null
         }
         val augmentation = FilterAugmentation()
@@ -3940,8 +3951,9 @@ class LocalPoseProcessor(
      *
      * When the update is the one of a position fix that corrected the heading, the part of the
      * correction of the horizontal velocity that the heading explains is applied as a rotation
-     * ([turnExplained]) and the horizontal errors of the covariance are rotated by `−δψ_d`
-     * ([PoseErrorStateKalmanFilter.rotateHorizontalErrors]); see "Distance in progress" in the
+     * ([turnExplained]) and the horizontal errors of the covariance are rotated (tilt and
+     * position by `−δψ_d`, velocity by the angle it was turned,
+     * [PoseErrorStateKalmanFilter.rotateHorizontalErrors]); see "Distance in progress" in the
      * class documentation. Every other update is fed back linearly, as before.
      *
      * @param errors the 15 estimated errors `[δψ, δv, δp, δb_a, δb_g]` returned by the filter.
@@ -3972,8 +3984,13 @@ class LocalPoseProcessor(
             turnExplained(previousVn, previousVe, vn, ve, yaw)
             vn = turnedNorth
             ve = turnedEast
-            // the errors are vectors of the frame that the heading correction turned
-            driftFilter?.filter?.rotateHorizontalErrors(sin(-yaw), cos(-yaw))
+            // the errors are vectors that turned with their states: the tilt by the whole
+            // correction and the velocity by the angle it was turned. The position keeps its
+            // linear correction, which is the turn about the pivot to first order, so its errors
+            // turn by the whole correction too: taking only the angle its correction has across
+            // the lever arm (which the translation of the alignment also moves) left 0.3 mm and
+            // 4.5 mm (largest 1.2 cm) of change with exact sensors and fixes of 0.5 and 2 m
+            driftFilter?.filter?.rotateHorizontalErrors(-yaw, turnedAngle, -yaw)
         }
         vd -= errors[velocity + 2]
         dd -= errors[position + 2]
@@ -4023,6 +4040,7 @@ class LocalPoseProcessor(
     ) {
         turnedNorth = linearNorth
         turnedEast = linearEast
+        turnedAngle = 0.0
         val squaredLength = north * north + east * east
         if (squaredLength <= 0.0) {
             return
@@ -4034,6 +4052,7 @@ class LocalPoseProcessor(
             return
         }
         val angle = if (abs(observed) < abs(predicted)) observed else predicted
+        turnedAngle = angle
         val s = sin(angle)
         val c = cos(angle)
         turnedNorth = c * north - s * east + (linearNorth - north) + angle * east
