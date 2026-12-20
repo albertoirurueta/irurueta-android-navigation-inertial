@@ -989,7 +989,8 @@ at or after its delivery time. The yaw error is `getMapHeading()` minus the true
 |Test class
 |What it covers
 
-|`HeadingAidingScenariosTest` (21 tests, 5 `@Ignore`d; the measurement of the tilt pause takes about 3 minutes)
+|`HeadingAidingScenariosTest` (30 tests, 6 `@Ignore`d; about 8 minutes, of which the measurement of the tilt pause
+takes almost 4)
 |Convergence at 30 s and 60 s for the start yaws 0°, 90°, 179° and −135°, three attitude sources and three rates
 (10 seeds), against the bound and the reported standard deviation; independence of the start yaw; a drifting source
 with and without `estimateHeadingDrift`; the heading correction during the stop; loss of aiding and recovery; the
@@ -1006,7 +1007,19 @@ xref:pose-estimators.adoc#heading-measured[Measured convergence]. The same conve
 `convergence_stepModel_kalmanAttitude_alignsBefore30sAndIsConsistentWithTheReportedSigma` assert the alignment, the
 consistency and the rms bound for every start yaw and rate, the two `convergence_stepModel_defaultGateOfTheFixes_...`
 tests assert the same with the default `PoseFilterSettings`, and three `@Ignore`d tests record the limits (the error of
-single seeds at 60 s, an error that is not smaller at 60 s than at 30 s, and the position at 50 Hz).
+single seeds at 60 s, an error that is not smaller at 60 s than at 30 s, and the position at 50 Hz). Three measurement
+tests of #80 (true attitude, 40 seeds, they assert only that every figure is finite, and they write their lines
+through a `java.util.logging.Logger`, so they are in the standard error of the test report):
+`initialisation_acceptanceThreshold_isMeasuredForTheTrueAttitude` prints `HEADING\|threshold\|` lines for
+`maxInitialYawStandardDeviationRad` 0.5, 0.35, 0.25, 0.17 and 0.10 rad, with paired `improvement` lines of 0.35 against
+0.5 for the true attitude and for the Kalman and step-model guard combinations;
+`convergence_headingProcessNoise_isMeasuredForTheTrueAttitude` prints `HEADING\|processNoise\|` lines for scales of the
+gyroscope noise density, the gyroscope-bias density and the initial gyroscope-bias standard deviation, the reported
+sigma before and after each fix, runs that start from a known alignment, and the Kalman attitude with the default and
+the smaller initial gyroscope-bias standard deviations (the guard combination of that candidate);
+`refit_batchOverAllTheFixes_isMeasuredAgainstTheInformationBound` prints `HEADING\|batchFit\|` lines for the production
+fit over every fix up to 12.5, 20, 30 and 60 s on an uncorrected inertial track. The figures and the decision (no
+default changed) are in xref:external-measurements.adoc#alignment-acceptance[How the estimated alignment is accepted].
 
 |`HeadingHypothesisBankScenariosTest` (6 tests, none `@Ignore`d; about 150 s on 6 threads)
 |A test-only bank of 12 processors with `alignmentKnown` and yaws every 30°, selected by the accumulated normalised
@@ -1018,10 +1031,13 @@ oracles. No production code.
 500 Hz, 7 attitude sources).
 |===
 
-Every figure is printed with the prefix `HEADING|`. Nothing is tuned to make a figure pass: the five expectations of the library
-that do not hold are `@Ignore`d tests that assert the expected behaviour (the per-seed bound of 3 times the information
-bound, the consistency with the Kalman attitude, and the decision rule with the true and the Kalman attitude; two of them
-are the Kalman tests of #81, which stay `@Ignore`d because neither the tilt pause nor a shorter window fixes them). What was expected of the bank and did not hold (selection within 30° in 95% of the runs, better than
+Every figure is printed with the prefix `HEADING|`. Nothing is tuned to make a figure pass: the six expectations of the library
+that do not hold are `@Ignore`d tests that assert the expected behaviour (the bound and the consistency with the Kalman
+attitude, with the gate of the fixes open and with the default one; the decision rule with the Kalman attitude; and the
+three limits of the step model above. The Kalman tests of #81 stay `@Ignore`d because neither the tilt pause nor a shorter
+window fixes them). The two `@Ignore`d tests of the true attitude (every seed below 3 times the information bound, and the
+decision rule) were removed in #80: the measurements show that they cannot pass with this filter and these fixes, and the
+reason and their figures are kept in the class documentation. What was expected of the bank and did not hold (selection within 30° in 95% of the runs, better than
 the simple initialisation, within 5° at 30 s) is reported in its figures only: it is a rejected design with no
 production code. The geo-referenced scenario uses a map whose x axis is along true north; an x axis
 off true north (`MapGeoReference.trueNorthYawRad` other than zero) is covered by a unit test of
@@ -1435,8 +1451,9 @@ scenario of #56, so that their figures are comparable:
   offsets, 1.064 m with drawn offsets, NEES 0.4 to 1.1) on the same scenario, against the 5.745 m of the synthetic fixes of #59
   alone; a threshold of a later issue should state which of them it improves.
 * *Heading baseline* (#58): the yaw information bound (9.77° at 30 s, 7.50° at 60 s) and the measured yaw error with the
-  true attitude (19.4° to 19.8° and 15.5° to 15.9° rms), below which a heading or position threshold of a later issue
-  should not be set without a change of the heading estimation.
+  true attitude (19.4° to 19.8° and 15.9° to 16.3° rms over 10 seeds; 25.6° to 25.7° and 12.3° to 12.5° over 40), below
+  which a heading or position threshold of a later issue should not be set without a change of the heading estimation.
+  The "within 5° at 30 s" of #58 is below the bound and withdrawn (#80).
 * *Floor baseline* (#61): the flat-walk vertical RMS (2.66 m off, 0.018 m on, inertial only) and the horizontal RMS that the
   constraint must not worsen (3.998 / 3.912 / 3.906 m inertial only; 1.06 m with ranges, where it does worsen it), see
   <<floor-scenarios>>.

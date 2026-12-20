@@ -4,13 +4,22 @@ NOTE: This documentation was generated with the assistance of AI. Please report 
 
 == Unreleased
 
+* ✅ Heading aiding, start of the alignment (#80): three ways to bring the map yaw closer to its information bound were
+measured in simulation with the true attitude (a smaller acceptance threshold of the fit, less heading process noise and
+re-fitting the alignment with every fix until its sigma is small). None is adopted and no default changes: the only one
+that helps, a threshold of 0.35 rad (13.5 to 13.7° rms at 30 s against 25.6 to 25.7° over 40 seeds), is worse with the
+Kalman attitude without the step model, and can still be set by the caller. The re-fit was implemented as an opt-in,
+measured and removed. The "within 5° after 30 s" of #58 is below the bound (9.77°) and is withdrawn; the target is now
+every seed below 3 times the bound, which the measurements show cannot be met with this filter, so its two `@Ignore`d
+tests were removed with the reason. No production code changes. See
+xref:external-measurements.adoc#alignment-acceptance[How the estimated alignment is accepted].
 * 🐛 Position fixes no longer change a distance in progress between marks (#82). With heading aiding, the marks now share the
 uncertainty of the map alignment, and the part of a fix correction that the heading explains is applied as a turn instead of a
 sum, which lengthened the velocity and the chord. In simulation with exact sensors the change goes from 9 mm, 10.3 cm and
 72.7 cm (fixes of 0.05, 0.5 and 2 m) to below 0.1 mm; with consumer sensors the error is the same or slightly lower. Position
 fixes only; no change without heading aiding. See xref:distance-estimation.adoc#distance-fixes[Distance and position fixes].
 * ✅ Heading aiding with the Kalman attitude source (#81): measured in simulation with the pedestrian dead reckoning of
-#62 enabled (`PedestrianSettings`). The yaw error goes from 27 to 36° rms at 30 s to 13.4 to 16.5°, the same as with the
+#62 enabled (`PedestrianSettings`). The yaw error goes from 27 to 36° rms at 30 s to 13.3 to 16.7°, the same as with the
 true attitude, and the reported sigma covers it. At 50 Hz the position is worse with the step model. No production code
 changes. See xref:pose-estimators.adoc#heading-measured[Measured convergence].
 * 🐛 Heading aiding with the attitude sources (#81): `LocalPoseEstimator` now throws `IllegalArgumentException` at

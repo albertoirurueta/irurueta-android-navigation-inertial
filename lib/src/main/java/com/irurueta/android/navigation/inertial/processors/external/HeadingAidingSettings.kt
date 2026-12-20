@@ -73,6 +73,39 @@ package com.irurueta.android.navigation.inertial.processors.external
  * [IllegalArgumentException] at construction unless [alignmentKnown] is true (the processor itself accepts any injected
  * attitude). See `LocalPoseProcessor`.
  *
+ * **Decision of #80: the defaults stay.** Over 40 seeds with the true attitude and the default
+ * values the yaw error is 25.6 to 25.7° rms at 30 s and 12.3 to 12.5° at 60 s (2.63 and 1.66 times
+ * the information bound; single seeds reach 78° and 35°) and the yaw error at alignment is below
+ * 45° in 0.925 of the seeds. Three changes were measured against a rule written beforehand
+ * (`HeadingAidingScenariosTest` has it, with every figure):
+ *
+ * - a smaller [maxInitialYawStandardDeviationRad]: 0.35 rad aligns at 18.5 s instead of 12.5 s,
+ *   below 45° in every seed, with 13.5 to 13.7° rms at 30 s and 11.2 to 11.3° at 60 s (single
+ *   seeds 30° and 33°); 0.25 rad aligns at 27.5 s with 17.7° and 11.8 to 11.9°; 0.17 rad aligns
+ *   at 48.5 s and 0.10 rad never. The value 0.35 rad is not the default because with a Kalman
+ *   attitude and no pedestrian dead reckoning it is worse (at 30 s 41.7° instead of 36.3° at
+ *   50 Hz, with 0.475 instead of 0.925 of the errors within twice the reported standard
+ *   deviation, and 37.9° instead of 32.5° at 500 Hz): the fit is accepted over a longer inertial
+ *   track, which that attitude makes worse. With the pedestrian dead reckoning it changes
+ *   nothing beyond 1.5°, so a caller that uses it, or that has an accurate attitude, may set it;
+ * - less heading process noise: scaling the gyroscope noise or bias densities of
+ *   `PoseFilterSettings` changes nothing; a tenth of the initial standard deviation of the
+ *   gyroscope bias gives 21.4 to 21.5° and 11.2 to 11.4° with the true attitude, but with the
+ *   Kalman one 24.1° instead of 17.0° at 60 s at 200 Hz, with 0.350 of the errors covered;
+ * - a refinement of the accepted fit, which is not part of the library: every later fix was
+ *   added to the buffer and the fit repeated, with no fix correcting the filter meanwhile, and
+ *   the alignment was handed to the filter once the predicted `σ_yaw` of the fit was at most a
+ *   second threshold. With 0.26 rad it gave 16.4 to 17.4° and 11.9°, worse at 30 s than the
+ *   threshold of 0.35 rad alone; with 0.17 rad and below only 0.850 of the errors were within
+ *   twice the reported standard deviation at 30 s. The fit takes the inertial track as exact,
+ *   and with the errors of a phone that track drifts by metres in a few tens of seconds.
+ *
+ * None keeps every run below 3 times the information bound: the filter loses accuracy after
+ * the alignment whatever the start is (given the true alignment with a standard deviation of
+ * 18.1°, 7.8° rms at 30 s and 10.2° at 60 s, with single seeds at 3.5 times the bound), and a
+ * fit of every fix reaches the bound only over an exact inertial track (1.04 times; with the
+ * sensors of a phone 3.2 and 3.0 times, because the track drifts 12 to 15 m).
+ *
  * Every default is an unvalidated order of magnitude: none has been measured on a device.
  *
  * @property initDistanceMeters minimum distance walked over the buffered points before the coarse
