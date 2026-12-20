@@ -1008,13 +1008,15 @@ xref:pose-estimators.adoc#heading-measured[Measured convergence]. The same conve
 consistency and the rms bound for every start yaw and rate, the two `convergence_stepModel_defaultGateOfTheFixes_...`
 tests assert the same with the default `PoseFilterSettings`, and three `@Ignore`d tests record the limits (the error of
 single seeds at 60 s, an error that is not smaller at 60 s than at 30 s, and the position at 50 Hz). Three measurement
-tests of #80 (true attitude, 40 seeds, they assert only that every figure is finite):
+tests of #80 (true attitude, 40 seeds, they assert only that every figure is finite, and they write their lines
+through a `java.util.logging.Logger`, so they are in the standard error of the test report):
 `initialisation_acceptanceThreshold_isMeasuredForTheTrueAttitude` prints `HEADING\|threshold\|` lines for
 `maxInitialYawStandardDeviationRad` 0.5, 0.35, 0.25, 0.17 and 0.10 rad, with paired `improvement` lines of 0.35 against
 0.5 for the true attitude and for the Kalman and step-model guard combinations;
 `convergence_headingProcessNoise_isMeasuredForTheTrueAttitude` prints `HEADING\|processNoise\|` lines for scales of the
 gyroscope noise density, the gyroscope-bias density and the initial gyroscope-bias standard deviation, the reported
-sigma before and after each fix, and runs that start from a known alignment;
+sigma before and after each fix, runs that start from a known alignment, and the Kalman attitude with the default and
+the smaller initial gyroscope-bias standard deviations (the guard combination of that candidate);
 `refit_batchOverAllTheFixes_isMeasuredAgainstTheInformationBound` prints `HEADING\|batchFit\|` lines for the production
 fit over every fix up to 12.5, 20, 30 and 60 s on an uncorrected inertial track. The figures and the decision (no
 default changed) are in xref:external-measurements.adoc#alignment-acceptance[How the estimated alignment is accepted].

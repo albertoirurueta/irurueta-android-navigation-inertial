@@ -54,6 +54,7 @@ import org.robolectric.RobolectricTestRunner
 import java.util.Random
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
+import java.util.logging.Logger
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -813,6 +814,9 @@ class HeadingAidingScenariosTest {
      *   default, both at zero, the initial standard deviation of the gyroscope bias scaled by each
      *   value of [INITIAL_BIAS_SCALES], and the three at zero (no growth of the heading variance
      *   other than through the tilt and the position);
+     * - the Kalman attitude with the phone sensors, with the default initial standard deviation of
+     *   the gyroscope bias and with each value of [INITIAL_BIAS_SCALES] ([processNoiseGuardCells]):
+     *   the combination that a smaller value must not make worse;
      * - the alignment given instead of estimated ([HeadingAidingSettings.alignmentKnown]) with a
      *   yaw sigma equal to the information bound of the fixes taken up to
      *   [KNOWN_ALIGNMENT_BOUND_SECONDS] (those of an alignment accepted at 12.5 s), every fix
@@ -831,7 +835,7 @@ class HeadingAidingScenariosTest {
      * 30 s, a given alignment is aligned from the first sample and every printed figure that
      * exists is finite.
      *
-     * Columns of a `HEADING|processNoise|` line: sensors, the three scales, how the alignment
+     * Columns of a `HEADING|processNoise|` line: sensors, attitude source, the three scales, how the alignment
      * starts, start yaw, rate and then the columns of
      * [initialisation_acceptanceThreshold_isMeasuredForTheTrueAttitude] from `n=` on (for a given
      * alignment "at alignment" is the first sample and the predicted sigma is the given one).
@@ -856,12 +860,12 @@ class HeadingAidingScenariosTest {
         val table = gather(DECISION_SEEDS, intArrayOf(PROCESS_NOISE_RATE_HZ)) { rate, seed ->
             thresholdRuns(rate, seed, cells, draws[(seed - DECISION_SEEDS.first).toInt()])
         }
-        println(
+        LOGGER.info(
             "HEADING|processNoise|measurement|%d cells|%d runs|%.1f s".format(
                 cells.size, table.values.sumOf { it.size }, (System.nanoTime() - start) * 1e-9
             )
         )
-        println(
+        LOGGER.info(
             ("HEADING|processNoise|bound|information bound of the yaw (1 sigma): 30 s=%.4f rad (%.2f deg)|" +
                     "60 s=%.4f rad (%.2f deg)|%.1f s=%.4f rad (%.2f deg), the yaw sigma of the given " +
                     "alignments|bound of that sigma as a prior together with every fix: 30 s=%.2f deg|" +
@@ -871,8 +875,8 @@ class HeadingAidingScenariosTest {
                 deg(knownSigma * rms(draws.toList()))
             )
         )
-        println(
-            "HEADING|processNoise|columns|sensors|scale of the gyroscope noise PSD|scale of the gyroscope " +
+        LOGGER.info(
+            "HEADING|processNoise|columns|sensors|attitude|scale of the gyroscope noise PSD|scale of the gyroscope " +
                     "bias PSD|scale of the initial gyroscope bias sd|alignment|start yaw|rate|runs|aligned, " +
                     "never aligned, share not aligned before 30 s|time of the alignment: median, largest|at " +
                     "alignment: share of all runs below 45 deg, yaw error rms and largest, sigma predicted " +
@@ -883,7 +887,7 @@ class HeadingAidingScenariosTest {
         )
         for (config in cells) {
             val runs = checkNotNull(table[Key(PROCESS_NOISE_RATE_HZ, config)])
-            println(
+            LOGGER.info(
                 "HEADING|processNoise|%s|%d Hz|".format(processNoiseLabel(config), PROCESS_NOISE_RATE_HZ) +
                         alignmentFigures(runs, bound30, bound60)
             )
@@ -905,7 +909,7 @@ class HeadingAidingScenariosTest {
                 }
             }
         }
-        println(
+        LOGGER.info(
             ("HEADING|processNoise|sigma|columns|cell|over every seed, fixes delivered from %.0f s on: " +
                     "growth of the reported yaw sigma between two fixes (mean, largest), decrease at a " +
                     "fix (mean), sigma just before and just after a fix (mean)|seed %d: time (true " +
@@ -915,7 +919,7 @@ class HeadingAidingScenariosTest {
         )
         for (config in cells) {
             val runs = checkNotNull(table[Key(PROCESS_NOISE_RATE_HZ, config)])
-            println(fixSigmaLine(config, runs))
+            LOGGER.info(fixSigmaLine(config, runs))
             val traced = runs.first().fixSamples.filter { it.time >= FIX_SIGMA_FROM_SECONDS }
             assertTrue("${processNoiseLabel(config)}: fixes from 15 s on", traced.isNotEmpty())
             assertTrue(traced.all { it.sigmaBefore.isFinite() && it.sigmaAfter.isFinite() })
@@ -1256,18 +1260,18 @@ class HeadingAidingScenariosTest {
         val guardRuns = gather(DECISION_SEEDS) { rate, seed -> thresholdRuns(rate, seed, guards + guarded) }
         val bound30 = bound(CHECKPOINT_SECONDS)
         val bound60 = bound(Double.POSITIVE_INFINITY)
-        println(
+        LOGGER.info(
             "HEADING|threshold|measurement|%d cells|%.1f s".format(
                 cells.size + others.size + guards.size + guarded.size, (System.nanoTime() - start) * 1e-9
             )
         )
-        println(
+        LOGGER.info(
             ("HEADING|threshold|bound|information bound of the yaw (1 sigma): 30 s=%.4f rad (%.2f deg)|" +
                     "60 s=%.4f rad (%.2f deg)|fixes of the scenario=%d").format(
                 bound30, deg(bound30), bound60, deg(bound60), scenarioFixCount()
             )
         )
-        println(
+        LOGGER.info(
             "HEADING|threshold|columns|sensors|threshold|buffer|start yaw|rate|runs|aligned, never aligned, " +
                     "share not aligned before 30 s|time of the alignment: median, largest|at alignment: share " +
                     "of all runs below 45 deg, yaw error rms and largest, sigma predicted by the fit (mean), rms " +
@@ -1279,7 +1283,7 @@ class HeadingAidingScenariosTest {
             for (config in configs) {
                 for (rate in ScenarioSupport.RATES_HZ) {
                     val runs = checkNotNull(table[Key(rate, config)])
-                    println(thresholdLine(config, rate, runs, bound30, bound60))
+                    LOGGER.info(thresholdLine(config, rate, runs, bound30, bound60))
                     assertEquals(DECISION_SEEDS.count(), runs.size)
                     if (config == cells.first()) {
                         assertTrue("$rate Hz: not every seed aligned", runs.none { it.alignTime.isNaN() })
@@ -1300,7 +1304,7 @@ class HeadingAidingScenariosTest {
                 val current = checkNotNull(swept[Key(rate, cells.first())])
                 val other = checkNotNull(swept[Key(rate, config)])
                 if (other.all { it.alignTime < CHECKPOINT_SECONDS }) {
-                    println(thresholdImprovementLine("true", config, rate, current, other))
+                    LOGGER.info(thresholdImprovementLine("true", config, rate, current, other))
                 }
             }
         }
@@ -1308,10 +1312,10 @@ class HeadingAidingScenariosTest {
             for (rate in ScenarioSupport.RATES_HZ) {
                 val current = checkNotNull(guardRuns[Key(rate, guards[index])])
                 val other = checkNotNull(guardRuns[Key(rate, config)])
-                println(thresholdImprovementLine(thresholdGuardLabel(config), config, rate, current, other))
+                LOGGER.info(thresholdImprovementLine(thresholdGuardLabel(config), config, rate, current, other))
             }
         }
-        println(
+        LOGGER.info(
             ("HEADING|threshold|best cell|TYPICAL_PHONE|max yaw sigma=%.2f rad|rule: every run aligned " +
                     "before 30 s at every rate, then the decision rule of the initialisation at every rate if " +
                     "a value passes it, then the smallest yaw error rms at 60 s of the worst rate").format(
@@ -1395,18 +1399,18 @@ class HeadingAidingScenariosTest {
         val table = gather(DECISION_SEEDS) { rate, seed ->
             cells.map { Key(rate, it) to batchFit(streams(rate, seed, it.idealSensors), it) }
         }
-        println(
+        LOGGER.info(
             "HEADING|batchFit|measurement|%d cells|%d runs|%.1f s".format(
                 cells.size, table.values.sumOf { it.size }, (System.nanoTime() - start) * 1e-9
             )
         )
-        println(
+        LOGGER.info(
             "HEADING|batchFit|bound|information bound of the yaw (1 sigma): " +
                     BATCH_FIT_SECONDS.indices.joinToString("|") {
                         "%s=%.4f rad (%.2f deg)".format(batchFitLabel(it), bounds[it], deg(bounds[it]))
                     }
         )
-        println(
+        LOGGER.info(
             "HEADING|batchFit|columns|sensors|rate|fixes whose time is not after|runs, fixes of the window|" +
                     "information bound of the yaw|inertial track: yaw error of the fit rms and largest (x " +
                     "information bound), sigma predicted by the fit (mean), rms error / rms predicted " +
@@ -1426,7 +1430,7 @@ class HeadingAidingScenariosTest {
                         assertTrue(run.exactYawError[window].isFinite())
                         assertTrue(run.trackError[window].isFinite())
                     }
-                    println(batchFitLine(config, rate, window, runs, bounds[window]))
+                    LOGGER.info(batchFitLine(config, rate, window, runs, bounds[window]))
                 }
             }
         }
@@ -1895,7 +1899,19 @@ class HeadingAidingScenariosTest {
                 still +
                 base.copy(knownYawSigmaRad = knownSigma) +
                 base.copy(knownYawSigmaRad = knownSigma, knownYawDrawn = true) +
-                still.copy(knownYawSigmaRad = knownSigma, knownYawDrawn = true)
+                still.copy(knownYawSigmaRad = knownSigma, knownYawDrawn = true) +
+                if (ideal) emptyList() else processNoiseGuardCells()
+    }
+
+    /**
+     * Combinations that guard the choice of the initial standard deviation of the gyroscope bias
+     * (#80), with the phone sensors at the first start yaw: the Kalman attitude with the default
+     * value and with each value of [INITIAL_BIAS_SCALES], which a change of that default must not
+     * make worse.
+     */
+    private fun processNoiseGuardCells(): List<Config> {
+        val base = Config(Source.KALMAN, START_YAWS_DEG.first())
+        return listOf(base) + INITIAL_BIAS_SCALES.map { base.copy(initialGyroscopeBiasSdScale = it) }
     }
 
     /**
@@ -2103,8 +2119,9 @@ class HeadingAidingScenariosTest {
                 .format(deg(config.knownYawSigmaRad))
             else -> "alignment given, true yaw, sigma=%.2f deg".format(deg(config.knownYawSigmaRad))
         }
-        return "%s|gyro noise PSD x%s|gyro bias PSD x%s|initial gyro bias sd x%s|%s|start yaw=%.0f deg".format(
-            if (config.idealSensors) "ideal sensors" else "TYPICAL_PHONE", config.gyroscopeNoisePsdScale,
+        return "%s|%s|gyro noise PSD x%s|gyro bias PSD x%s|initial gyro bias sd x%s|%s|start yaw=%.0f deg".format(
+            if (config.idealSensors) "ideal sensors" else "TYPICAL_PHONE", config.source.label,
+            config.gyroscopeNoisePsdScale,
             config.gyroscopeBiasPsdScale, config.initialGyroscopeBiasSdScale, alignment, config.startYawDeg
         )
     }
@@ -2548,7 +2565,8 @@ class HeadingAidingScenariosTest {
             )
             previousTiltB = attitudeCorrection.b
             previousTiltC = attitudeCorrection.c
-            if (delivered && config.aided && state != HeadingAidingState.UNALIGNED) {
+            // the fix that completes the alignment is not one delivered to an aligned processor
+            if (delivered && config.aided && previousState != HeadingAidingState.UNALIGNED) {
                 result.fixSamples.add(
                     FixSample(time, previousSigma, sigma, yawError, streams.trueHeading[i])
                 )
@@ -3052,6 +3070,9 @@ class HeadingAidingScenariosTest {
 
     /** Constants of the runs and the results of the campaigns, shared by the tests. */
     private companion object {
+        /** Logger of the measurement tables of #80. */
+        val LOGGER: Logger = Logger.getLogger(HeadingAidingScenariosTest::class.java.name)
+
         /** First line every test prints: the scenario of the figures that follow. */
         const val HEADER = "HEADING|=== heading aiding: WalkingWifiScenario.standard, " +
                 "TYPICAL_PHONE, synthetic fixes sigma 4 m every 3 s (latency 0.5 s) ==="
