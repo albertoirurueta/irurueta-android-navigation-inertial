@@ -25,6 +25,8 @@ import com.irurueta.android.navigation.inertial.processors.external.MapGeoRefere
 import com.irurueta.android.navigation.inertial.processors.pose.LocalPoseProcessor
 import com.irurueta.android.navigation.inertial.processors.pose.PoseFilterSettings
 import com.irurueta.android.navigation.inertial.processors.pose.TiltCorrectionPause
+import com.irurueta.android.navigation.inertial.processors.pose.pdr.PedestrianSettings
+import com.irurueta.android.navigation.inertial.processors.pose.pdr.StepLengthSettings
 import com.irurueta.android.navigation.inertial.simulation.AttitudeRunner
 import com.irurueta.android.navigation.inertial.simulation.HeadingOffsets
 import com.irurueta.android.navigation.inertial.simulation.ImuErrorModel
@@ -139,6 +141,14 @@ import kotlin.math.sqrt
  *   15.1 to 15.6° at 60 s, covered, mean position error 3.3 to 3.5 m); with the Kalman attitude it
  *   is worse at 50 and 200 Hz (18.2 to 33.9° at 60 s against 19.0 to 29.0°, mean position error
  *   6.6 to 53.9 m against 4.6 to 34.6 m), an `@Ignore`d test.
+ * - **Step model (#81).** With the pedestrian dead reckoning of #62 (default step length) the
+ *   Kalman attitude gives 16.5 / 14.6 / 13.4° rms at 30 s and 14.1 / 16.1 / 15.8° at 60 s (50 /
+ *   200 / 500 Hz, every start yaw), within 2 sigma in at least 0.9 of the runs, as the true
+ *   attitude does (13.4 to 13.7° and 14.4 to 15.0°). With the default gate of the fixes (#59),
+ *   which is what a caller gets, it holds too: Kalman 16.1 / 13.7 / 12.5° at 30 s and 9.1 / 15.3 /
+ *   16.1° at 60 s, true 12.4 to 12.6° and 13.7 to 14.2°, covered. Three `@Ignore`d tests: single
+ *   seeds reach 31 to 38° at 60 s, the error is not smaller at 60 s than at 30 s, and at 50 Hz
+ *   the position at 60 s is worse (47.4 m against 34.6 m; 53.9 m with the default gate).
  * - **Complementary attitude (#58 Task 9.6, #81 Task 5): rejected.** With the complementary
  *   attitude the map yaw does not converge: 131 to 157° rms at 30 s and 60 s, at most 0.1 of the
  *   runs within 2 sigma, because its tilt error under the accelerations of the walk (the same
@@ -240,7 +250,7 @@ class HeadingAidingScenariosTest {
             for (rate in ScenarioSupport.RATES_HZ) {
                 val alignment = checkNotNull(aligned[Key(rate, config)])
                 val convergence = checkNotNull(converged[Key(rate, config)])
-                println(pauseLine(config, rate, alignment, convergence))
+                println(measurementLine("pause", pauseLabel(config), config, rate, alignment, convergence))
                 if (config == cells.first()) {
                     assertTrue("$rate Hz: not every seed aligned", convergence.none { it.alignTime.isNaN() })
                 }
@@ -250,6 +260,73 @@ class HeadingAidingScenariosTest {
             }
         }
     }
+
+    /**
+     * Measures heading aiding with the pedestrian dead reckoning of #62 switched on (#81): each
+     * step is a horizontal velocity update along the walking direction, whose `H` has a heading
+     * term while heading aiding is on, so the steps carry information on the heading between the
+     * fixes and bound the velocity of the inertial track before the alignment. It prints
+     * `HEADING|steps|...` lines for the true and the Kalman attitude, without the step model, with
+     * the default step length and with the step length of the simulated walk
+     * ([PedestrianScenarioSupport.TRUE_C0]), and asserts only what always holds: no run throws, the
+     * combination without the step model aligns every seed and every printed figure that exists is
+     * finite.
+     *
+     * Measured (start yaw 0, 50 / 200 / 500 Hz, yaw error rms over 10 seeds at 30 s and at 60 s):
+     * - Kalman attitude: 31.1 / 35.8 / 27.4 and 29.0 / 22.0 / 19.0 degrees without the step model;
+     *   16.5 / 14.6 / 13.4 and 14.1 / 16.1 / 15.8 with the default step length; 16.4 / 13.9 / 13.0
+     *   and 16.4 / 13.6 / 14.7 with the true one. The error of the inertial track before the
+     *   alignment (rms) goes from 6.14 / 5.04 / 2.34 m to about 1.5 m and to about 0.3 m.
+     * - true attitude: 19.8 / 19.6 / 19.4 and 15.8 / 15.9 / 15.5 degrees without it; about 13.5 and
+     *   14.4 to 15.0 with the default step length; about 12.4 and 12.2 to 12.6 with the true one.
+     * - not solved: at 50 Hz with the Kalman attitude 17 to 22 of the 94 step updates are rejected
+     *   and the mean position error at 60 s is 47 to 55 m (34.6 m without the step model); with the
+     *   true step length the alignment is earlier (9.5 s against 12.5 s) and worse (30.9 degrees
+     *   rms, 0.80 to 0.825 of 40 seeds below 45 degrees against 0.925 to 0.95).
+     */
+    @Test
+    fun convergence_stepModel_isMeasuredForTheTrueAndKalmanAttitudes() {
+        val cells = stepCells()
+        val start = System.nanoTime()
+        val converged = gather(SEEDS) { rate, seed ->
+            val streams = streams(rate, seed, false)
+            cells.map { Key(rate, it) to run(streams, it) }
+        }
+        val aligned = gather(DECISION_SEEDS) { rate, seed ->
+            val streams = streams(rate, seed, false, ALIGNMENT_RUN_SECONDS)
+            cells.map { Key(rate, it) to run(streams, it, untilAligned = true) }
+        }
+        println(
+            "HEADING|steps|measurement|%d cells|%.1f s".format(cells.size, (System.nanoTime() - start) * 1e-9)
+        )
+        for (config in cells) {
+            for (rate in ScenarioSupport.RATES_HZ) {
+                val alignment = checkNotNull(aligned[Key(rate, config)])
+                val convergence = checkNotNull(converged[Key(rate, config)])
+                println(measurementLine("steps", stepLabel(config), config, rate, alignment, convergence))
+                if (config.stepLengthC0.isNaN()) {
+                    assertTrue("$rate Hz: not every seed aligned", convergence.none { it.alignTime.isNaN() })
+                }
+                for (run in convergence.filter { !it.alignTime.isNaN() }) {
+                    assertTrue(run.at30.yawError.isFinite() && run.end.yawError.isFinite())
+                }
+            }
+        }
+    }
+
+    /** Combinations of the measurement of the step model: per source, off, default and true step length. */
+    private fun stepCells(): List<Config> = HEADING_AIDING_SOURCES.flatMap { source ->
+        val base = Config(source, START_YAWS_DEG.first())
+        listOf(
+            base,
+            base.copy(stepLengthC0 = StepLengthSettings.DEFAULT_C0),
+            base.copy(stepLengthC0 = PedestrianScenarioSupport.TRUE_C0)
+        )
+    }
+
+    /** Name of the settings of a combination of the measurement of the step model. */
+    private fun stepLabel(config: Config) =
+        if (config.stepLengthC0.isNaN()) "step model=off" else "step model c0=%.2f m".format(config.stepLengthC0)
 
     /** Combinations of the measurement of the tilt pause, the first one being the default one. */
     private fun pauseCells(): List<Config> {
@@ -272,11 +349,13 @@ class HeadingAidingScenariosTest {
     }
 
     /**
-     * One line of the measurement of the tilt pause: a combination (one start yaw) at a rate, with
-     * the runs until the alignment (one per seed of [DECISION_SEEDS]) and the runs of the whole
-     * scenario (one per seed of [SEEDS]).
+     * One line of a measurement (`test`, with the settings named by `label`): a combination (one
+     * start yaw) at a rate, with the runs until the alignment (one per seed of [DECISION_SEEDS]) and
+     * the runs of the whole scenario (one per seed of [SEEDS]).
      */
-    private fun pauseLine(
+    private fun measurementLine(
+        test: String,
+        label: String,
         config: Config,
         rate: Int,
         alignment: List<RunResult>,
@@ -289,11 +368,11 @@ class HeadingAidingScenariosTest {
         val ok = convergence.filter { !it.alignTime.isNaN() }
         val at30 = ok.map { it.at30 }
         val end = ok.map { it.end }
-        return ("HEADING|pause|%s|%s|start yaw=%.0f deg|%d Hz|init: n=%d aligned=%d never=%d " +
+        return ("HEADING|%s|%s|%s|start yaw=%.0f deg|%d Hz|init: n=%d aligned=%d never=%d " +
                 "median t=%.1f s yaw rms=%.1f deg below 45 deg=%.3f track rms=%.2f m max=%.2f m|" +
                 "conv: n=%d aligned=%d 30 s rms=%.1f deg 60 s rms=%.1f deg within 2 sigma=%.2f/%.2f " +
-                "position error mean=%.2f/%.2f m").format(
-            config.source.label, pauseLabel(config), config.startYawDeg, rate, alignment.size,
+                "position error mean=%.2f/%.2f m|steps=%.0f updates=%.0f rejected=%.0f").format(
+            test, config.source.label, label, config.startYawDeg, rate, alignment.size,
             times.size, alignment.size - times.size,
             if (times.isEmpty()) Double.NaN else median(times),
             if (errors.isEmpty()) Double.NaN else deg(rms(errors)),
@@ -304,7 +383,9 @@ class HeadingAidingScenariosTest {
             if (ok.isEmpty()) Double.NaN else shareWithin(at30),
             if (ok.isEmpty()) Double.NaN else shareWithin(end),
             if (ok.isEmpty()) Double.NaN else at30.map { it.positionError }.average(),
-            if (ok.isEmpty()) Double.NaN else end.map { it.positionError }.average()
+            if (ok.isEmpty()) Double.NaN else end.map { it.positionError }.average(),
+            convergence.map { it.steps }.average(), convergence.map { it.stepUpdates }.average(),
+            convergence.map { it.rejectedStepUpdates }.average()
         )
     }
 
@@ -375,6 +456,128 @@ class HeadingAidingScenariosTest {
 
         assertNone(verdict.aboveBound)
         assertNone(verdict.inconsistent)
+    }
+
+    /**
+     * With the step model of #62 (default step length) and the true attitude: every seed is
+     * aligned before 30 s, at least 90% of the errors are within twice the reported sigma and the
+     * error over the seeds (rms) is below 3 times the information bound.
+     */
+    @Test
+    fun convergence_stepModel_trueAttitude_alignsBefore30sAndIsConsistentWithTheReportedSigma() {
+        val verdict = convergence(Source.TRUE, stepLengthC0 = StepLengthSettings.DEFAULT_C0)
+
+        assertNone(verdict.notAligned)
+        assertNone(verdict.inconsistent)
+        assertNone(verdict.rmsAboveBound)
+    }
+
+    /**
+     * With the step model of #62 (default step length) and the Kalman attitude, what #81 asks for:
+     * every seed is aligned before 30 s, at least 90% of the errors are within twice the reported
+     * sigma and the error over the seeds (rms) is below 3 times the information bound.
+     */
+    @Test
+    fun convergence_stepModel_kalmanAttitude_alignsBefore30sAndIsConsistentWithTheReportedSigma() {
+        val verdict = convergence(Source.KALMAN, stepLengthC0 = StepLengthSettings.DEFAULT_C0)
+
+        assertNone(verdict.notAligned)
+        assertNone(verdict.inconsistent)
+        assertNone(verdict.rmsAboveBound)
+    }
+
+    @Ignore(
+        "Known limit (#81): with the step model of #62 and the Kalman attitude the yaw error over " +
+                "the seeds (rms) is below 3 times the information bound, but not in every seed: at " +
+                "60 s the largest is 31.1 / 38.1 / 37.2 degrees at 50 / 200 / 500 Hz against 22.5 " +
+                "(at 30 s it is below: 29.2 / 21.5 / 20.1 against 29.3). The true attitude has the " +
+                "same limit without the step model (#58)."
+    )
+    @Test
+    fun convergence_stepModel_kalmanAttitude_yawErrorOfEverySeedIsBelowThreeTimesTheInformationBound() {
+        assertNone(convergence(Source.KALMAN, stepLengthC0 = StepLengthSettings.DEFAULT_C0).aboveBound)
+    }
+
+    /**
+     * The step model must not make the position at the end of the walk worse. It prints the mean
+     * horizontal position error at 60 s with and without it.
+     */
+    @Ignore(
+        "Known limit (#81, #62): at 50 Hz with the Kalman attitude the step model makes the " +
+                "position at 60 s worse (mean 47.4 m against 34.6 m, largest 105 m; 17 of the 94 " +
+                "step updates are rejected by the gate), although the heading is better: the " +
+                "attitude of the Kalman filter diverges at 50 Hz in some seeds. At 200 and 500 Hz " +
+                "it is better (2.43 and 2.86 m against 4.59 and 5.71 m, no update rejected)."
+    )
+    @Test
+    fun convergence_stepModel_kalmanAttitude_positionErrorIsNotAboveTheOneWithoutTheStepModel() {
+        val failures = ArrayList<String>()
+        for (yaw in START_YAWS_DEG) {
+            for (rate in ScenarioSupport.RATES_HZ) {
+                val off = results(rate, Config(Source.KALMAN, yaw)).map { it.end.positionError }.average()
+                val runs = results(rate, Config(Source.KALMAN, yaw, stepLengthC0 = StepLengthSettings.DEFAULT_C0))
+                val on = runs.map { it.end.positionError }.average()
+                println(
+                    ("HEADING|steps|position|kalman|start yaw=%.0f deg|%d Hz|mean error at 60 s off=%.2f m " +
+                            "on=%.2f m max on=%.2f m|step updates=%.1f rejected=%.1f").format(
+                        yaw, rate, off, on, runs.maxOf { it.end.positionError },
+                        runs.map { it.stepUpdates }.average(), runs.map { it.rejectedStepUpdates }.average()
+                    )
+                )
+                if (!(on <= off)) {
+                    failures.add("kalman, start yaw $yaw, $rate Hz: $on m with the step model, $off m without")
+                }
+            }
+        }
+        assertNone(failures)
+    }
+
+    /**
+     * The step model must keep the convergence: the yaw error over the seeds (rms) at 60 s must be
+     * below the one at 30 s, as it is without the step model with the true attitude.
+     */
+    @Ignore(
+        "Known limit (#81): with the step model of #62 the yaw error over the seeds (rms) is not " +
+                "smaller at 60 s than at 30 s: 13.4 / 13.6 / 13.7 degrees at 30 s and 14.4 / 14.9 / " +
+                "15.0 at 60 s with the true attitude (50 / 200 / 500 Hz), 14.6 and 13.4 against " +
+                "16.1 and 15.8 with the Kalman one at 200 and 500 Hz (at 50 Hz it improves, 16.5 to " +
+                "14.1). Without the step model it improves (19.4 to 19.8 against 15.5 to 15.9 with " +
+                "the true attitude), from a larger error at 30 s. Not explained."
+    )
+    @Test
+    fun convergence_stepModel_yawErrorIsSmallerAt60sThanAt30s() {
+        val failures = ArrayList<String>()
+        for (source in HEADING_AIDING_SOURCES) {
+            failures.addAll(convergence(source, stepLengthC0 = StepLengthSettings.DEFAULT_C0).notImproving)
+        }
+        assertNone(failures)
+    }
+
+    /**
+     * The step model with the default [PoseFilterSettings] (the gate of the position fixes of #59
+     * as a caller gets it) and the true attitude: aligned before 30 s, consistent with the reported
+     * sigma and below 3 times the information bound (rms).
+     */
+    @Test
+    fun convergence_stepModel_defaultGateOfTheFixes_trueAttitude_alignsBefore30sAndIsConsistentWithTheReportedSigma() {
+        val verdict = convergence(Source.TRUE, defaultGate = true, stepLengthC0 = StepLengthSettings.DEFAULT_C0)
+
+        assertNone(verdict.notAligned)
+        assertNone(verdict.inconsistent)
+        assertNone(verdict.rmsAboveBound)
+    }
+
+    /**
+     * The step model with the default [PoseFilterSettings] and the Kalman attitude: what a caller
+     * that follows the documentation runs.
+     */
+    @Test
+    fun convergence_stepModel_defaultGateOfTheFixes_kalmanAttitude_alignsBefore30sAndIsConsistentWithTheReportedSigma() {
+        val verdict = convergence(Source.KALMAN, defaultGate = true, stepLengthC0 = StepLengthSettings.DEFAULT_C0)
+
+        assertNone(verdict.notAligned)
+        assertNone(verdict.inconsistent)
+        assertNone(verdict.rmsAboveBound)
     }
 
     /**
@@ -829,12 +1032,16 @@ class HeadingAidingScenariosTest {
     /**
      * Prints the table of a source (one line per start yaw and rate) and returns what does not
      * hold of the convergence criteria of Task 9.2 of the plan of #58.
+     *
+     * @param stepLengthC0 constant term of the step length of the pedestrian dead reckoning, in
+     * meters, or `NaN` to run without it.
      */
     private fun convergence(
         source: Source,
         idealSensors: Boolean = false,
         noise: FixNoise = FixNoise.INDEPENDENT,
-        defaultGate: Boolean = false
+        defaultGate: Boolean = false,
+        stepLengthC0: Double = Double.NaN
     ): Verdict {
         println(HEADER)
         val bound30 = bound(CHECKPOINT_SECONDS)
@@ -844,7 +1051,8 @@ class HeadingAidingScenariosTest {
                     "60 s=%.4f rad (%.2f deg)").format(bound30, deg(bound30), bound60, deg(bound60))
         )
         val sensors = (if (idealSensors) "ideal sensors" else "TYPICAL_PHONE") + "|" + noise.label +
-                if (defaultGate) "|default gate of the fixes" else ""
+                (if (defaultGate) "|default gate of the fixes" else "") +
+                if (stepLengthC0.isNaN()) "" else "|step model c0=%.2f m".format(stepLengthC0)
         val verdict = Verdict()
         var withinFive = 0
         var total = 0
@@ -853,7 +1061,10 @@ class HeadingAidingScenariosTest {
                 val runs =
                     results(
                         rate,
-                        Config(source, yaw, idealSensors = idealSensors, fixNoise = noise, defaultGate = defaultGate)
+                        Config(
+                            source, yaw, idealSensors = idealSensors, fixNoise = noise,
+                            defaultGate = defaultGate, stepLengthC0 = stepLengthC0
+                        )
                     )
                 val label = "${source.label}, $sensors, start yaw $yaw, $rate Hz"
                 println(
@@ -1036,6 +1247,16 @@ class HeadingAidingScenariosTest {
         )
         LOSS_CASES.forEach { configs.add(it.config) }
 
+        // the convergence runs also with the step model of #62 (default step length)
+        for (source in HEADING_AIDING_SOURCES) {
+            for (yaw in START_YAWS_DEG) {
+                configs.add(Config(source, yaw, stepLengthC0 = StepLengthSettings.DEFAULT_C0))
+                configs.add(
+                    Config(source, yaw, stepLengthC0 = StepLengthSettings.DEFAULT_C0, defaultGate = true)
+                )
+            }
+        }
+
         // the convergence runs also with the default gate of the position fixes
         for (source in IDEAL_SOURCES) {
             for (yaw in START_YAWS_DEG) {
@@ -1188,6 +1409,11 @@ class HeadingAidingScenariosTest {
                 )
             } else {
                 null
+            },
+            pedestrianSettings = if (config.stepLengthC0.isNaN()) {
+                null
+            } else {
+                PedestrianSettings(stepLength = StepLengthSettings(c0 = config.stepLengthC0))
             }
         )
         processor.mapFrame = MapFrame(geoReference = geoReference)
@@ -1406,6 +1632,9 @@ class HeadingAidingScenariosTest {
             previousSigma = sigma
         }
         result.filterFaults = processor.filterFaultCount
+        result.steps = processor.stepCount
+        result.stepUpdates = processor.pedestrianUpdateCount
+        result.rejectedStepUpdates = processor.rejectedPedestrianUpdateCount
         return result
     }
 
@@ -1505,6 +1734,8 @@ class HeadingAidingScenariosTest {
      * @property maxInitialYawStandardDeviationRad value of
      * [HeadingAidingSettings.maxInitialYawStandardDeviationRad].
      * @property initBufferCapacity value of [HeadingAidingSettings.initBufferCapacity].
+     * @property stepLengthC0 constant term of the step length of the pedestrian dead reckoning
+     * (`PedestrianSettings`), in meters, or `NaN` to run without it.
      */
     private data class Config(
         val source: Source,
@@ -1522,7 +1753,8 @@ class HeadingAidingScenariosTest {
         val initDistanceMeters: Double = HeadingAidingSettings.DEFAULT_INIT_DISTANCE_METERS,
         val maxInitialYawStandardDeviationRad: Double =
             HeadingAidingSettings.DEFAULT_MAX_INITIAL_YAW_STANDARD_DEVIATION_RAD,
-        val initBufferCapacity: Int = HeadingAidingSettings.DEFAULT_INIT_BUFFER_CAPACITY
+        val initBufferCapacity: Int = HeadingAidingSettings.DEFAULT_INIT_BUFFER_CAPACITY,
+        val stepLengthC0: Double = Double.NaN
     )
 
     /**
@@ -1571,6 +1803,12 @@ class HeadingAidingScenariosTest {
         val at30 = Point()
         /** Metrics at the last sample. */
         val end = Point()
+        /** Steps counted at the end of the run (0 without the step model). */
+        var steps = 0
+        /** Step velocity updates applied at the end of the run. */
+        var stepUpdates = 0
+        /** Step velocity updates the gate rejected at the end of the run. */
+        var rejectedStepUpdates = 0
         /** Time of the sample where the state first becomes aligned; `NaN` if it never does. */
         var alignTime = Double.NaN
         /** Yaw error at that sample. */

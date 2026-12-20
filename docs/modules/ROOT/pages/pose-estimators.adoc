@@ -488,6 +488,24 @@ each row holds for the four of them. Cells are 50 / 200 / 500 Hz.
   `IllegalArgumentException` at construction (#81), unless `alignmentKnown` is `true`: a given alignment skips the fit
   that fails, and with it the ranges stay bounded with this source (`RangeScenariosTest`). `LocalPoseProcessor` does not know the source of the attitude it is
   given and accepts any.
+* *The step model with the Kalman attitude (#81).* With the pedestrian dead reckoning of #62 enabled
+  (`PedestrianSettings`, default step length), each step is a velocity update along the walking direction, which bounds
+  the velocity of the inertial track before the alignment and, once aligned, carries heading information between the
+  fixes. Measured with `HeadingAidingScenariosTest` (10 seeds, 50 / 200 / 500 Hz, every start yaw): the inertial track
+  error before the alignment goes from 6.1 / 5.0 / 2.3 m to about 1.5 m, and the yaw error from 31.1 / 35.8 / 27.4° rms
+  at 30 s and 29.0 / 22.0 / 19.0° at 60 s to 16.5 / 14.6 / 13.4° and 14.1 / 16.1 / 15.8°, with at least 0.9 of the runs
+  within twice the reported sigma. That is the result of the true attitude with the step model (13.4 to 13.7° and 14.4 to
+  15.0°; 19.4 to 19.8° and 15.5 to 15.9° without it). With the step length of the simulated walk (0.64 m) the track error
+  is about 0.3 m and the yaw 13.0 to 16.4°, but the alignment is taken earlier (9.5 s) and worse (30.9° rms). Those runs
+  open the gate of the position fixes, as the rest of this section; with the default `PoseFilterSettings`, which is what
+  a caller gets, the result holds: 16.1 / 13.7 / 12.5° at 30 s and 9.1 / 15.3 / 16.1° at 60 s with the Kalman attitude
+  and 12.4 to 12.6° and 13.7 to 14.2° with the true one, covered by the reported sigma (mean position error at 60 s
+  53.9 / 2.36 / 3.15 m with the Kalman attitude). Limits:
+  single seeds reach 31 to 38° at 60 s (3 times the bound is 22.5°), the error does not decrease between 30 s and 60 s
+  as it does without the step model (true attitude 13.4 to 13.7° and then 14.4 to 15.0°), and at 50 Hz the mean position error at 60 s is
+  worse with the step model (47.4 m against 34.6 m, 17 of 94 step updates rejected; 2.43 and 2.86 m against 4.59 and
+  5.71 m at 200 and 500 Hz). So with the Kalman source and heading aiding, enable the step model for handheld walking at
+  200 Hz or more. Not measured on a device.
 * *The tilt pause and the window (#81).* Both attitude filters take the acceleration of walking as tilt, so the
   inertial track before the alignment is off, and the fit of the coarse initialisation takes that error as a yaw.
   `maxTiltCorrectionPauseSeconds` (see <<heading-pause>>) and shorter windows were measured against it with
