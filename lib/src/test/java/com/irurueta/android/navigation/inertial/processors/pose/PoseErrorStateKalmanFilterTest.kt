@@ -1512,6 +1512,152 @@ class PoseErrorStateKalmanFilterTest {
     }
 
     @Test
+    fun addAlignmentUncertainty_withAugmentedSensitivity_sharesItWithTheClones() {
+        val filter = PoseErrorStateKalmanFilter(S_RG, S_RA, S_BAD, S_BGD, 0.0, 0.0, 0.0, 0.0, 0.0)
+        val augmentation = FilterAugmentation()
+        augmentation.configure(startEnd = true, rolling = false, path = true)
+        filter.augmentation = augmentation
+        assertTrue(filter.markClone(FilterAugmentation.START))
+        assertTrue(filter.markClone(FilterAugmentation.PATH))
+        val yawSd = 0.2
+        val translationSd = 1.5
+        // a clone 4 m north and 3 m east of the pivot: ẑ × lever = (−3, 4)
+        val ja = DoubleArray(FilterAugmentation.MAX_COLUMNS)
+        ja[0] = -3.0
+        ja[1] = 4.0
+        val j = DoubleArray(15)
+        j[PoseErrorStateKalmanFilter.HEADING_INDEX] = 1.0
+        j[PoseErrorStateKalmanFilter.VELOCITY_INDEX] = 0.8
+        j[PoseErrorStateKalmanFilter.VELOCITY_INDEX + 1] = 1.2
+        j[PoseErrorStateKalmanFilter.POSITION_INDEX] = -7.0
+        j[PoseErrorStateKalmanFilter.POSITION_INDEX + 1] = -12.0
+
+        filter.addAlignmentUncertainty(yawSd, -12.0, 7.0, 1.2, -0.8, translationSd, ja)
+
+        val m = augmentation.columnCount
+        val cross = DoubleArray(15 * m)
+        val sigma = DoubleArray(m * m)
+        augmentation.copyCrossCovarianceTo(cross)
+        augmentation.copyCovarianceTo(sigma)
+        val yawVariance = yawSd * yawSd
+        val translationVariance = translationSd * translationSd
+        for (row in 0 until 15) {
+            for (column in 0 until m) {
+                var expected = yawVariance * j[row] * ja[column]
+                if (column < 2 && row == PoseErrorStateKalmanFilter.POSITION_INDEX + column) {
+                    expected += translationVariance
+                }
+                assertEquals(expected, cross[row * m + column], 1e-12)
+            }
+        }
+        for (a in 0 until m) {
+            for (b in 0 until m) {
+                var expected = yawVariance * ja[a] * ja[b]
+                if (a == b && a < 2) {
+                    expected += translationVariance
+                }
+                assertEquals(expected, sigma[a * m + b], 1e-12)
+            }
+        }
+        // the clone and the position share the translation and differ by the turn of the
+        // lever between them: (−7, −12) − (−3, 4) = (−4, −16) per radian
+        val displacement = Matrix(3, 3)
+        assertTrue(filter.getDisplacementCovariance(displacement))
+        assertEquals(yawVariance * 16.0, displacement.getElementAt(0, 0), 1e-12)
+        assertEquals(yawVariance * 64.0, displacement.getElementAt(0, 1), 1e-12)
+        assertEquals(yawVariance * 256.0, displacement.getElementAt(1, 1), 1e-12)
+    }
+
+    @Test
+    fun rotateHorizontalErrors_isTheCongruenceOfTheRotationAndCanBeUndone() {
+        val filter = createCoupledFilter()
+        val augmentation = FilterAugmentation()
+        augmentation.configure(startEnd = true, rolling = false, path = false)
+        filter.augmentation = augmentation
+        assertTrue(filter.markClone(FilterAugmentation.START))
+        val force = doubleArrayOf(3.0, -2.0, -9.8)
+        repeat(50) { filter.predict(0.005, Quaternion(), force) }
+        assertTrue(filter.markClone(FilterAugmentation.END))
+        repeat(50) { filter.predict(0.005, Quaternion(), force) }
+        val m = augmentation.columnCount
+        val before = covariance(filter)
+        val crossBefore = DoubleArray(15 * m)
+        val sigmaBefore = DoubleArray(m * m)
+        augmentation.copyCrossCovarianceTo(crossBefore)
+        augmentation.copyCovarianceTo(sigmaBefore)
+        val angle = 0.37
+        val s = sin(angle)
+        val c = cos(angle)
+        // G turns the horizontal pair of the attitude, velocity and position errors, and G_a
+        // the horizontal pair of each clone
+        val g = Array(15) { i -> DoubleArray(15) { k -> if (i == k) 1.0 else 0.0 } }
+        for (n in intArrayOf(0, 3, 6)) {
+            g[n][n] = c
+            g[n][n + 1] = -s
+            g[n + 1][n] = s
+            g[n + 1][n + 1] = c
+        }
+        val ga = Array(m) { i -> DoubleArray(m) { k -> if (i == k) 1.0 else 0.0 } }
+        for (n in intArrayOf(0, 3)) {
+            ga[n][n] = c
+            ga[n][n + 1] = -s
+            ga[n + 1][n] = s
+            ga[n + 1][n + 1] = c
+        }
+
+        filter.rotateHorizontalErrors(s, c)
+
+        val after = covariance(filter)
+        val cross = DoubleArray(15 * m)
+        val sigma = DoubleArray(m * m)
+        augmentation.copyCrossCovarianceTo(cross)
+        augmentation.copyCovarianceTo(sigma)
+        for (i in 0 until 15) {
+            for (k in 0 until 15) {
+                var expected = 0.0
+                for (a in 0 until 15) {
+                    for (b in 0 until 15) {
+                        expected += g[i][a] * before[a * 15 + b] * g[k][b]
+                    }
+                }
+                assertEquals(expected, after[i * 15 + k], 1e-12 * maxOf(1.0, abs(expected)))
+            }
+            for (k in 0 until m) {
+                var expected = 0.0
+                for (a in 0 until 15) {
+                    for (b in 0 until m) {
+                        expected += g[i][a] * crossBefore[a * m + b] * ga[k][b]
+                    }
+                }
+                assertEquals(expected, cross[i * m + k], 1e-12 * maxOf(1.0, abs(expected)))
+            }
+        }
+        for (i in 0 until m) {
+            for (k in 0 until m) {
+                var expected = 0.0
+                for (a in 0 until m) {
+                    for (b in 0 until m) {
+                        expected += ga[i][a] * sigmaBefore[a * m + b] * ga[k][b]
+                    }
+                }
+                assertEquals(expected, sigma[i * m + k], 1e-12 * maxOf(1.0, abs(expected)))
+            }
+        }
+        assertSymmetric(filter)
+        assertPositiveSemiDefinite(filter)
+
+        // the opposite rotation undoes it
+        filter.rotateHorizontalErrors(-s, c)
+
+        val restored = covariance(filter)
+        augmentation.copyCrossCovarianceTo(cross)
+        augmentation.copyCovarianceTo(sigma)
+        assertArrayEquals(before, restored, 1e-12)
+        assertArrayEquals(crossBefore, cross, 1e-12)
+        assertArrayEquals(sigmaBefore, sigma, 1e-12)
+    }
+
+    @Test
     fun addAlignmentUncertainty_whenCovarianceIsCoupled_addsBothTermsAndStaysPositiveSemiDefinite() {
         val filter = createCoupledFilter()
         val before = covariance(filter)

@@ -618,6 +618,96 @@ measurable time over the velocity mode (0.01 to 0.04 relative). Without uncertai
 every configuration; the test only asserts a generous bound of 512 B/sample. The absolute times are those of a laptop JVM; the
 relative column is what transfers. The cost on a phone is not measured.
 
+[#distance-fixes]
+== Distance and position fixes
+
+With heading aiding (`HeadingAidingSettings`, see xref:pose-estimators.adoc[Pose estimators]) the position fixes are applied
+to the filter with a position update that also corrects the heading. Two things made a distance in progress take the error
+of the fixes (issue #82), and both are handled by `LocalPoseProcessor`.
+
+=== The marks share the alignment
+
+The alignment of the map (a translation and a yaw) is written once, and its remaining error is added to the covariance of the
+filter (`PoseErrorStateKalmanFilter.addAlignmentUncertainty`): a yaw error stem:[\varepsilon] moves the error state by
+stem:[\varepsilon\,j], with stem:[j_{\delta v} = \hat z \times \hat v] and stem:[j_{\delta p} = \hat z \times (\hat p - \bar p)]
+(stem:[\bar p] the pivot), and the translation has a variance stem:[\sigma_t^2] per horizontal axis. A mark is a point of the same
+start frame, so the same error moves it: stem:[j_a = \hat z \times (\hat a - \bar p)] and the same translation. When the
+uncertainty is added, the active clones receive it too (`FilterAugmentation.addAlignmentUncertainty`):
+
+[stem]
+++++
+C \leftarrow C + \sigma_\psi^2\, j\, j_a^T + \sigma_t^2\, E_{p,a}, \qquad
+\Sigma \leftarrow \Sigma + \sigma_\psi^2\, j_a\, j_a^T + \sigma_t^2\, E_{a,a}
+++++
+
+with stem:[E] selecting the same horizontal axis of the position and of every clone. The fixes then correct the current
+position and the mark together for the translation, and the covariance of the displacement only has the turn of the chord,
+stem:[\sigma_\psi^2\,(\hat z \times \Delta)(\hat z \times \Delta)^T], which does not change its length to first order. Before, a mark
+made before the alignment did not see it, and the whole translation error of the fixes entered the distance.
+
+=== The heading correction is a turn
+
+A fix that corrects the heading by stem:[\hat\varepsilon] corrects the velocity by stem:[\hat\varepsilon\,\hat z \times \hat v]: a
+correction across the velocity. Applied as a sum it lengthens the velocity by stem:[\hat\varepsilon^2/2] at every fix, and the
+track with it; the same holds for the chord between the marks. For the corrections of a position fix that corrects the heading,
+`LocalPoseProcessor` therefore:
+
+* applies to the horizontal velocity, and to the chord stem:[\Delta] between the marks, the part of the correction that the
+  heading explains as a rotation. With stem:[d = x_{linear} - x] the linear correction of the vector stem:[x] and
+  stem:[\theta_{obs} = d \cdot (\hat z \times x) / \lVert x \rVert^2] its angle across the vector, the angle
+  stem:[\theta = \mathrm{sign}\cdot\min(\lvert\hat\varepsilon\rvert, \lvert\theta_{obs}\rvert)] (zero when stem:[\theta_{obs}] and
+  stem:[-\hat\varepsilon] have opposite signs) is applied as stem:[R(\theta)\,x + d - \theta\,\hat z \times x]. It equals the
+  linear correction to first order, and keeps the length when the whole correction is the turn. The rest of the correction (a
+  real velocity or position error) is applied as before. The start mark is moved so that the chord is the corrected one; the
+  current position keeps its linear correction;
+* rotates the horizontal components of the attitude, velocity and position errors in the covariance by the same angle
+  (`PoseErrorStateKalmanFilter.rotateHorizontalErrors`, stem:[P \leftarrow G P G^T], and the same for the clones and the range
+  offsets): the errors are vectors of the frame that was turned. Without it the correlation between the heading and the
+  velocity keeps the direction the velocity had when the alignment was written, and the next fixes change the speed.
+
+Applying the rotation to the whole track about the pivot of the alignment was tried first and rejected: it gives the same
+result on a straight walk, but when the heading becomes observable at a turn and is corrected in one step (0.155 rad in
+`LocalPoseProcessorHeadingAidingTest`) the position, which the fixes had already corrected, is moved by the second-order term
+(0.2 m) and the next fixes are rejected by the gate. Taking every correction across the chord as a turn was also rejected: with
+`TYPICAL_PHONE` errors the corrections across are mostly real drift, and the error with fixes of 2 m grew from 1.31 to 2.0 m.
+
+Range updates and the pedestrian velocity update keep the linear correction: with the turn, the largest error of
+`RangeScenariosTest` with two visible access points passed its bound of 6 m by centimetres, so it is limited to position fixes.
+A distance in progress while ranges correct the heading therefore still takes part of their error.
+
+=== Measured (simulation)
+
+Walk of 30 s north at 1.5 m/s, start mark at 0.2 s (before the alignment), a fix every second with 0.1 s of latency, 50, 200 and
+500 Hz, 10 independent fix seeds (`DistanceHeadingAidingScenariosTest`). Exact sensors with a filter told that they are exact:
+the change of the distance caused by the fixes (the distance with heading aiding minus the one without it), mean of the
+absolute value:
+
+[cols="1,1,1"]
+|===
+|Fix error per axis |Before #82 (largest) |Now
+
+|0.05 m |9 mm (1.9 cm) |below 0.1 mm
+|0.5 m |10.3 cm (19.2 cm) |below 0.1 mm
+|2 m |72.7 cm (1.82 m) |below 0.1 mm
+|===
+
+`LocalPoseProcessorHeadingAidingRobustnessTest` asserts it below 1e-6 m for the three fix errors at 50 Hz. With
+`TYPICAL_PHONE` errors and the default filter settings (true attitude), error of the horizontal distance, reported standard
+deviation, and share of the 10 runs with the error inside 1.96 stem:[\sigma]:
+
+[cols="1,1,1,1,1"]
+|===
+|Fix error per axis |Error before #82 (largest) |Error now (largest) |stem:[\sigma] now |Share inside, before and now
+
+|0.05 m |0.196 m (0.28 m) |0.195 m (0.27 m) |0.094 m |0.40, 0.40
+|0.5 m |0.46 m (0.95 m) |0.44 m (0.88 m) |0.70 m |1.00, 1.00
+|2 m |1.31 m (3.04 m) |1.26 m (2.82 m) |2.63 m |1.00, 1.00
+|===
+
+The reported standard deviation does not cover the error with fixes of 0.05 m (0.40 of the runs), before and now: the error
+there is the one of the inertial sensors, not of the fixes. One walk (straight, 30 s), one attitude source; nothing was
+measured on a device.
+
 [#limits]
 == Assumptions and limits
 

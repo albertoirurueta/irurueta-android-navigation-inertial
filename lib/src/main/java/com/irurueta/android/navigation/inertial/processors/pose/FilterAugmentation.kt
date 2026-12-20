@@ -101,6 +101,15 @@ import com.irurueta.algebra.Matrix
  * make `C` inconsistent with `P`. The augmented gain `K_a` is not zeroed: the clones carry no
  * heading state.
  *
+ * ## Alignment of a map and turns of the frame
+ *
+ * A clone is a point of the start frame. When the filter receives the uncertainty of a map
+ * alignment (a yaw error about a pivot and a translation), [addAlignmentUncertainty] gives the
+ * clones their share, so that a later position fix corrects the clones and the current position
+ * together. When the nominal state is turned about the down axis by a finite angle,
+ * [rotateCrossRows] and [rotateClones] turn the horizontal components of the errors in `C` and
+ * `Σ` (`PoseErrorStateKalmanFilter.rotateHorizontalErrors`).
+ *
  * ## Estimates
  *
  * [estimates] holds one value per column, accumulated as `â ← â + K_a δz` at every [update], in
@@ -370,6 +379,116 @@ internal class FilterAugmentation {
         val m = columnCount
         for (c in 0 until m) {
             cross[target * m + c] += factor * cross[source * m + c]
+        }
+    }
+
+    /**
+     * Shares the uncertainty of a map alignment with the active clones. See
+     * `PoseErrorStateKalmanFilter.addAlignmentUncertainty`: a yaw error `ε` of variance
+     * [yawVariance] moves the 15 states by `ε j` and the augmented states by `ε j_a`, and a
+     * translation error of variance [translationVariance] per horizontal axis moves the
+     * horizontal position and every position clone alike. Hence
+     *
+     * ```
+     * C ← C + σ_yaw² j j_aᵀ + σ_t² (position rows, same axis of every clone)
+     * Σ ← Σ + σ_yaw² j_a j_aᵀ + σ_t² (same horizontal axis of every pair of clones)
+     * ```
+     *
+     * @param yawVariance variance of the yaw of the alignment, in rad².
+     * @param sensitivity sensitivity `j` of the 15 error states to the yaw error.
+     * @param augmentedSensitivity sensitivity `j_a` of every augmented column (for a clone at
+     * `a`, `ẑ × (a − pivot)`; zero for the path state and for inactive columns).
+     * @param translationVariance variance of the translation per horizontal axis, in m².
+     */
+    fun addAlignmentUncertainty(
+        yawVariance: Double,
+        sensitivity: DoubleArray,
+        augmentedSensitivity: DoubleArray,
+        translationVariance: Double
+    ) {
+        val m = columnCount
+        for (k in 0 until activeCount) {
+            val a = activeColumns[k]
+            val ja = augmentedSensitivity[a]
+            for (r in 0 until STATE_SIZE) {
+                cross[r * m + a] += yawVariance * sensitivity[r] * ja
+            }
+            for (l in 0 until activeCount) {
+                val b = activeColumns[l]
+                sigma[a * m + b] += yawVariance * ja * augmentedSensitivity[b]
+            }
+        }
+        for (slot in START..ROLLING) {
+            val offset = offsets[slot]
+            if (offset < 0 || !active[slot]) {
+                continue
+            }
+            for (i in 0 until HORIZONTAL_SIZE) {
+                cross[(POSITION_INDEX + i) * m + offset + i] += translationVariance
+                for (other in START..ROLLING) {
+                    val otherOffset = offsets[other]
+                    if (otherOffset >= 0 && active[other]) {
+                        sigma[(offset + i) * m + otherOffset + i] += translationVariance
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Rotates the cross covariance rows of the horizontal pair of error states that starts at
+     * [first] by the rotation `[[cos, −sin], [sin, cos]]`: the part of a rotation of the
+     * horizontal error components that falls on the cross covariance.
+     *
+     * @param first index of the north component of the pair.
+     * @param sin sine of the rotation.
+     * @param cos cosine of the rotation.
+     */
+    fun rotateCrossRows(first: Int, sin: Double, cos: Double) {
+        val m = columnCount
+        for (c in 0 until m) {
+            val north = cross[first * m + c]
+            val east = cross[(first + 1) * m + c]
+            cross[first * m + c] = cos * north - sin * east
+            cross[(first + 1) * m + c] = sin * north + cos * east
+        }
+    }
+
+    /**
+     * Rotates the horizontal components of every active position clone by the rotation
+     * `[[cos, −sin], [sin, cos]]` in the cross covariance `C` (columns) and in `Σ` (rows and
+     * columns): the clones are vectors of the frame that was rotated.
+     *
+     * @param sin sine of the rotation.
+     * @param cos cosine of the rotation.
+     */
+    fun rotateClones(sin: Double, cos: Double) {
+        val m = columnCount
+        for (slot in START..ROLLING) {
+            val offset = offsets[slot]
+            if (offset < 0 || !active[slot]) {
+                continue
+            }
+            val n = offset
+            val e = offset + 1
+            for (r in 0 until STATE_SIZE) {
+                val north = cross[r * m + n]
+                val east = cross[r * m + e]
+                cross[r * m + n] = cos * north - sin * east
+                cross[r * m + e] = sin * north + cos * east
+            }
+            for (b in 0 until m) {
+                val north = sigma[n * m + b]
+                val east = sigma[e * m + b]
+                sigma[n * m + b] = cos * north - sin * east
+                sigma[e * m + b] = sin * north + cos * east
+            }
+            for (b in 0 until m) {
+                val north = sigma[b * m + n]
+                val east = sigma[b * m + e]
+                sigma[b * m + n] = cos * north - sin * east
+                sigma[b * m + e] = sin * north + cos * east
+            }
         }
     }
 
@@ -992,6 +1111,9 @@ internal class FilterAugmentation {
      * Number of position error states of a clone.
      */
         private const val CLONE_SIZE = 3
+
+        /** Number of horizontal components of a position. */
+        private const val HORIZONTAL_SIZE = 2
     /**
      * Size of the measured block of the filter and of every innovation.
      */

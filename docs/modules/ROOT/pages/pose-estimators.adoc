@@ -707,17 +707,14 @@ rendered scene turns visibly at each fix. Smoothing it is not done.
 * *The gate of the fixes is weak against outliers of a few sigma* (a 20 m outlier is rejected in 1 of 10 runs in simulation, see xref:pose-error-state-filter.adoc#position-fix-gate[the gate section]); the range update (#60) is optional and off by default (`rangeUpdateMode`), and the floor constraint (#61) is optional and off by default (`floorConstraintEnabled`, see xref:pose-error-state-filter.adoc#floor-constraint[the floor constraint section]).
 * *One scenario.* One walk, one fix quality (4 m, 3 s, latency 0.5 s), white fix errors. Other paths, fix rates and
   correlated fix errors were not run.
-* *Distance marks.* The fixes correct the current position and not the position clones of the distance marks, so a
-  distance in progress takes the error of the fixes, within its reported standard deviation. With ideal sensors and
-  a filter told that they are exact, a 44.7 m walk with the start mark before the alignment is off by 1.8 cm with
-  fixes of 0.05 m, 8.7 cm with 0.5 m and 0.52 m with 2 m (one seed each; `@Ignore`d test of
-  `LocalPoseProcessorHeadingAidingRobustnessTest`). Sharing the uncertainty of the alignment with the clones to
-  first order was tried and rejected: 2.8 mm, 0.27 m and 3.4 m for the same fixes, outside its reported standard
-  deviation, because a first-order rotation of a long chord lengthens it. Measure distances without heading aiding,
-  or between fixes (see xref:distance-estimation.adoc[Distance and path length]).
+* *Distance marks.* Since #82 the marks of a distance in progress share the uncertainty of the alignment and the part of a
+  fix correction that the heading explains is applied as a turn, so with exact sensors the fixes no longer change the distance
+  (before: 9 mm, 10.3 cm and 72.7 cm on average for fixes of 0.05, 0.5 and 2 m in a 44.7 m walk). It applies to position
+  fixes only: range updates that correct the heading still do. With `TYPICAL_PHONE` errors and fixes of 0.05 m the reported
+  standard deviation of the distance covers the error in 0.40 of the runs. See
+  xref:distance-estimation.adoc#distance-fixes[Distance and position fixes].
 * *Geo-reference* with a map x axis off true north is covered by one unit test only, not by a scenario.
-* The limits are recorded as 6 `@Ignore`d tests that assert the expected behaviour: 5 in
-  `HeadingAidingScenariosTest` and 1 in `LocalPoseProcessorHeadingAidingRobustnessTest`.
+* The limits are recorded as 5 `@Ignore`d tests of `HeadingAidingScenariosTest` that assert the expected behaviour.
 * *Not measured on a device.*
 
 == Parameters and their effect

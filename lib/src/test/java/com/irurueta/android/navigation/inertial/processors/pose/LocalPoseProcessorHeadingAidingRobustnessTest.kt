@@ -30,13 +30,13 @@ import com.irurueta.android.navigation.inertial.processors.external.MapAlignment
 import com.irurueta.android.navigation.inertial.processors.external.OnExternalMeasurementProcessedListener
 import com.irurueta.android.navigation.inertial.processors.external.PositionFixMeasurement
 import com.irurueta.android.navigation.inertial.processors.external.covarianceMatrix
+import com.irurueta.android.navigation.inertial.simulation.scenarios.DistanceFixWalk
 import com.irurueta.geometry.Quaternion
 import com.irurueta.navigation.frames.NEDVelocity
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
-import org.junit.Ignore
 import org.junit.Test
-import java.util.Random
 import kotlin.math.abs
 
 /**
@@ -150,92 +150,104 @@ class LocalPoseProcessorHeadingAidingRobustnessTest {
     }
 
     @Test
-    fun distanceBetweenMarks_withFixesAfterTheStartMark_staysWithinItsReportedSigma() {
-        val plain = walk(heading = null)
-        val aided = walk(heading = HeadingAidingSettings())
+    fun distanceBetweenMarks_withFixesAfterTheStartMark_keepsTheExactInertialDistance() {
+        for (fixSigma in doubleArrayOf(0.05, 0.5, 2.0)) {
+            val result = walk(fixSigma = fixSigma)
 
-        // the inertial solution of this walk is exact
-        assertEquals(0.0, plain[ERROR], 1e-9)
-        assertEquals(0.0, plain[ALIGNED], 0.0)
-        // the fixes move the current position and not the mark: the distance changes, by what
-        // its standard deviation says (measured: 8.7 cm against 9.3 cm)
-        assertEquals(1.0, aided[ALIGNED], 0.0)
-        assertTrue("error ${aided[ERROR]}", abs(aided[ERROR]) > DISTANCE_TOLERANCE)
-        assertTrue(
-            "error ${aided[ERROR]} sigma ${aided[SIGMA]}",
-            abs(aided[ERROR]) <= 3.0 * aided[SIGMA]
-        )
+            // the inertial solution of this walk is exact, and the fixes only say how the map is
+            // aligned: they turn and move the track, and must not change its length (#82)
+            assertEquals(0.0, result.unaidedError, 1e-9)
+            assertTrue(result.aligned)
+            assertTrue(result.appliedFixes > 0)
+            assertEquals(result.error, result.change, 1e-9)
+            assertEquals("fixes of $fixSigma m", 0.0, result.change, EXACT_DISTANCE_TOLERANCE)
+            // the fixes did move the track: its end is not where the unaided one is
+            assertTrue(abs(result.positionJumpEast + result.propagatedEast) > fixSigma / 100.0)
+        }
     }
 
-    @Ignore(
-        "Known limit of the heading aiding (#58): position fixes correct the current position " +
-                "and not the position clones of the distance marks, so a distance in progress " +
-                "takes the error of the fixes even when the inertial solution is exact (8.7 cm " +
-                "in 44.7 m with fixes of 0.5 m, 0.52 m with fixes of 2 m). Sharing the " +
-                "uncertainty of the alignment with the clones to first order was tried and " +
-                "rejected: 2.8 mm with fixes of 0.05 m, but 0.27 m and 3.4 m with fixes of " +
-                "0.5 m and 2 m, outside its reported sigma, because a first-order rotation " +
-                "of a long chord lengthens it."
-    )
+    @Test
+    fun distanceBetweenMarks_withTypicalPhoneSensors_returnsTheChangeCausedByTheFixes() {
+        val result = walk(sensors = DistanceFixWalk.Sensors.TYPICAL_PHONE)
+
+        // measured, not asserted (see DistanceHeadingAidingScenariosTest): the walk only has to
+        // run, align and report a finite change and standard deviation
+        assertTrue(result.aligned)
+        assertTrue(result.appliedFixes > 0)
+        assertTrue("change ${result.change}", result.change.isFinite())
+        assertTrue("sigma ${result.sigma}", result.sigma > 0.0 && result.sigma.isFinite())
+        assertEquals(result.distance - result.unaidedDistance, result.change, 0.0)
+    }
+
     @Test
     fun distanceBetweenMarks_withExactInertialSensors_isNotMovedByTheFixes() {
-        val aided = walk(heading = HeadingAidingSettings())
+        val result = walk()
 
-        assertEquals(0.0, aided[ERROR], DISTANCE_TOLERANCE)
+        assertEquals(0.0, result.change, DISTANCE_TOLERANCE)
+    }
+
+    @Test
+    fun distanceBetweenMarks_withoutHeadingAiding_isBitIdenticalToTheRecordedOne() {
+        val values = distanceWithoutFixes(null)
+
+        assertArrayEquals(RECORDED_NO_AIDING, values, 0.0)
+    }
+
+    @Test
+    fun distanceBetweenMarks_withHeadingAidingAndNoFix_isBitIdenticalToTheRecordedOne() {
+        val values = distanceWithoutFixes(HeadingAidingSettings())
+
+        assertArrayEquals(RECORDED_NO_FIX, values, 0.0)
+        assertArrayEquals(distanceWithoutFixes(null), values, 0.0)
     }
 
     /**
-     * Walks north at a constant speed with ideal sensors and noisy position fixes, with a start
-     * mark before the alignment exists.
+     * Distance of a walk north at a constant speed with ideal sensors and no fix, marked after
+     * 0.2 s and read at 3 s.
      *
-     * @return error of the horizontal distance from the mark ([ERROR]), its reported standard
-     * deviation ([SIGMA]) and whether the processor ended aligned (1) or not (0) ([ALIGNED]).
+     * @param heading heading aiding of the processor (none when `null`).
+     * @return displacement north, east and down, variance of the 3D distance and horizontal
+     * distance.
      */
-    private fun walk(heading: HeadingAidingSettings?): DoubleArray {
+    private fun distanceWithoutFixes(
+        heading: HeadingAidingSettings?
+    ): DoubleArray {
         val processor = LocalPoseProcessor(
             initialVelocity = NEDVelocity(SPEED, 0.0, 0.0),
-            filterSettings = EXACT_INERTIAL,
+            filterSettings = PoseFilterSettings(),
             distanceSettings = DistanceSettings(),
             externalSettings = ExternalMeasurementSettings(),
             headingAidingSettings = heading
         )
-        val attitude = Quaternion(1.0, 0.0, 0.0, 0.0)
-        val random = Random(FIX_SEED)
-        val variance = FIX_SIGMA * FIX_SIGMA
-        val covariance = covarianceMatrix(variance, 0.0, 0.0, 0.0, variance, 0.0, 0.0, 0.0, 1e-4)
-        val truth = MapAlignment().set(TRUE_X, TRUE_Y, 0.0, TRUE_YAW)
-        val position = DoubleArray(3)
-        val fix = PositionFixMeasurement()
-
-        for (index in 0 until WALK_SAMPLES) {
-            if (index > MARK_INDEX && index % FIX_PERIOD == 0) {
-                val north = SPEED * (index - FIX_LATENCY) * INTERVAL_SECONDS
-                processor.mapFrame.localNedToMap(north, 0.0, 0.0, truth, position)
-                fix.set(
-                    timestamp(index - FIX_LATENCY),
-                    FIX_SOURCE,
-                    position[0] + FIX_SIGMA * random.nextGaussian(),
-                    position[1] + FIX_SIGMA * random.nextGaussian(),
-                    Double.NaN,
-                    covariance
-                )
-                assertTrue(processor.enqueue(fix))
-            }
-            processor.process(attitude, accelerometer(0.0f, 0.0f), timestamp(index))
-            if (index == MARK_INDEX) {
-                assertTrue(processor.markDistanceStart())
-            }
-        }
-
+        walk(processor, emptyMap(), until = seconds(0.2))
+        assertTrue(processor.markDistanceStart())
+        walk(processor, emptyMap(), from = seconds(0.2), until = seconds(3.0))
         val estimate = DistanceEstimate()
         assertTrue(processor.getDistance(estimate))
-        val expected = SPEED * (WALK_SAMPLES - 1 - MARK_INDEX) * INTERVAL_SECONDS
         return doubleArrayOf(
-            estimate.distanceHorizontal - expected,
-            estimate.distanceHorizontalStandardDeviation,
-            if (processor.headingAidingState == HeadingAidingState.ALIGNED) 1.0 else 0.0
+            estimate.displacement[0], estimate.displacement[1], estimate.displacement[2],
+            estimate.distance3dVariance, estimate.distanceHorizontal
         )
     }
+
+    /**
+     * Walks north at a constant speed with noisy position fixes, with a start mark before the
+     * alignment exists, for the processor with heading aiding and for the same one without it.
+     *
+     * @param fixSigma standard deviation of the error of a fix per axis, in meters.
+     * @param fixSeed seed of the errors of the fixes.
+     * @param rateHz sampling rate, in Hz.
+     * @param sensors ideal sensors (default) or the errors of a typical phone.
+     * @return the error of the horizontal distance, its reported standard deviation, whether the
+     * processor ended aligned, and the distance without the fixes ([DistanceFixWalk.Result.change]
+     * is the difference).
+     */
+    private fun walk(
+        fixSigma: Double = DistanceFixWalk.DEFAULT_FIX_SIGMA,
+        fixSeed: Long = DistanceFixWalk.DEFAULT_FIX_SEED,
+        rateHz: Int = DistanceFixWalk.DEFAULT_RATE_HZ,
+        sensors: DistanceFixWalk.Sensors = DistanceFixWalk.Sensors.EXACT
+    ): DistanceFixWalk.Result = DistanceFixWalk.run(fixSigma, fixSeed, rateHz, sensors)
 
     /**
      * Creates a processor that walks north at [SPEED] with an alignment given as known (the
@@ -329,22 +341,6 @@ class LocalPoseProcessorHeadingAidingRobustnessTest {
         /** Timeout of the aiding in the tests of its timeout, in seconds. */
         const val TIMEOUT_SECONDS = 2.0
 
-        /**
-         * A filter told that the inertial solution is exact, as it is in these tests: the only
-         * uncertainty left is the one of the alignment.
-         */
-        val EXACT_INERTIAL = PoseFilterSettings(
-            gyroscopeNoisePsd = 0.0,
-            accelerometerNoisePsd = 0.0,
-            accelerometerBiasPsd = 0.0,
-            gyroscopeBiasPsd = 0.0,
-            initialAttitudeStandardDeviation = 0.0,
-            initialVelocityStandardDeviation = 0.0,
-            initialPositionStandardDeviation = 0.0,
-            initialAccelerometerBiasStandardDeviation = 0.0,
-            initialGyroscopeBiasStandardDeviation = 0.0
-        )
-
         /** Gravity of the accelerometer samples, in m/s²: the standard gravity of the processor. */
         const val G = LocalPoseProcessor.STANDARD_GRAVITY
 
@@ -363,46 +359,35 @@ class LocalPoseProcessorHeadingAidingRobustnessTest {
         /** Speed of the walk north, in m/s. */
         const val SPEED = 1.5
 
-        /** Samples of the walk: 30 s. */
-        const val WALK_SAMPLES = 1501
-
-        /** Sample after which the start of the distance is marked: 0.2 s, before any fix. */
-        const val MARK_INDEX = 10
-
-        /** Samples between two position fixes: one every second. */
-        const val FIX_PERIOD = 50
-
-        /** Samples between the time of a fix and its delivery: 0.1 s. */
-        const val FIX_LATENCY = 5
-
         /** Source identifier given to every position fix. */
         const val FIX_SOURCE = 7
 
         /** Standard deviation of the error of a fix per horizontal axis, in meters. */
         const val FIX_SIGMA = 0.5
 
-        /** Seed of the generator of the errors of the fixes. */
-        const val FIX_SEED = 11L
+        /** Values given as hexadecimal floating point literals, so that they are exact. */
+        fun hexArray(vararg values: String) =
+            DoubleArray(values.size) { java.lang.Double.parseDouble(values[it]) }
 
-        /** Map x coordinate of the start position in the true alignment, in meters. */
-        const val TRUE_X = 12.0
+        /** Distance of a walk without fixes and without heading aiding, recorded before #82 (the code of #82 left them unchanged). */
+        val RECORDED_NO_AIDING = hexArray(
+            "0x1.0ccccccccccc4p2", "0x0.0p0", "-0x1.8028af62b01ffp-21", "0x1.464001751a643p2",
+            "0x1.0ccccccccccc4p2"
+        )
 
-        /** Map y coordinate of the start position in the true alignment, in meters. */
-        const val TRUE_Y = -7.0
-
-        /** Angle from the map x axis to the local north axis in the true alignment, in radians. */
-        const val TRUE_YAW = 0.7
-
-        /** Index of the error of the horizontal distance, in meters, in the result of [walk]. */
-        const val ERROR = 0
-
-        /** Index of the reported standard deviation of the distance, in meters, in that result. */
-        const val SIGMA = 1
-
-        /** Index of the flag that is 1 when the processor ended aligned, in that result. */
-        const val ALIGNED = 2
+        /** Same with heading aiding and no fix, recorded before #82 (the code of #82 left them unchanged). */
+        val RECORDED_NO_FIX = hexArray(
+            "0x1.0ccccccccccc4p2", "0x0.0p0", "-0x1.8028af62b01ffp-21", "0x1.464001751a643p2",
+            "0x1.0ccccccccccc4p2"
+        )
 
         /** Tolerance of the error of the horizontal distance between marks, in meters: 1 cm. */
         const val DISTANCE_TOLERANCE = 0.01
+
+        /**
+         * Largest change of the distance of the exact walk caused by the fixes, in meters:
+         * the rounding of 30 s of samples and fixes (measured: below 1e-9).
+         */
+        const val EXACT_DISTANCE_TOLERANCE = 1e-6
     }
 }

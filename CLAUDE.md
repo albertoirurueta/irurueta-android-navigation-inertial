@@ -232,9 +232,15 @@ before changing an area.
     fixes for heading, unexplained; the coarse initialisation fails its decision rule (below 45 degrees at alignment in
     0.925 of the runs, 0.95 required) and a test-only bank of 12 yaw hypotheses is worse or no better (no production
     bank); `estimateHeadingDrift` does not help (default `false`); the heading correction moves up to 2.45e-4 rad in a
-    stop (second-order twist of tilt corrections); the gate is described in #59 below; the fixes move the current position and not
-    the distance marks, so a distance in progress takes their error (8.7 cm in 44.7 m with 0.5 m fixes and ideal
-    sensors; sharing the alignment uncertainty with the clones to first order was tried and is worse). With a geo-referenced map `getNedFrame` /
+    stop (second-order twist of tilt corrections); the gate is described in #59 below; since #82 the marks of a distance in progress share the
+    uncertainty of the alignment (`FilterAugmentation.addAlignmentUncertainty`) and, for position fixes that correct the heading, the
+    part of the correction of the velocity and of the chord between the marks that the heading explains is applied as a turn, with
+    the covariance rotated (`rotateHorizontalErrors`): with exact sensors the fixes change the distance by less than 0.1 mm (before
+    9 mm / 10.3 cm / 72.7 cm for fixes of 0.05 / 0.5 / 2 m), and with `TYPICAL_PHONE` the error is 0.195 / 0.44 / 1.26 m (before
+    0.196 / 0.46 / 1.31) with a share inside 1.96 sigma of 0.40 / 1.00 / 1.00 (unchanged; not covered with 0.05 m fixes); rejected:
+    turning the whole track about the pivot (breaks the heading at a turn), every correction across the chord as a turn
+    (`TYPICAL_PHONE` 2.0 m), and the same for range updates (a bound of `RangeScenariosTest` passed by centimetres), so ranges that
+    correct the heading still change a distance in progress. With a geo-referenced map `getNedFrame` /
     `getEcefFrame` work without magnetometer once aligned (`MapGeoReference.trueNorthYawRad` is `+northAngleRad`; a map
     x axis off true north is covered by one unit test only). Fix seeds of consecutive fixture seeds are
     correlated: use `HeadingAidingFixture.INDEPENDENT_FIX_SEEDS`. Not measured on a device.

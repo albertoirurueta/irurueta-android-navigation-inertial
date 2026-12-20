@@ -306,13 +306,28 @@ import kotlin.math.sqrt
  * start heading of the first sample, so a heading correction rotates the published attitude by
  * the same small angle, and it reaches [poseTransformation] with the next sample. A filter
  * fault ([filterFaultCount]) restores the initial covariance and adds again the uncertainty the
- * alignment had when it was written, so what the fixes had learnt since then is lost. A
- * position clone of the distance estimation marked before the alignment does not see it, and
- * in any case the fixes move the current position and not the marks, so they change a distance
- * in progress (see "Heading aiding and the map alignment" in the documentation). The position
+ * alignment had when it was written, so what the fixes had learnt since then is lost. The
+ * position
  * update is gated (see "Position fix gating" below), but only for the fixes the built-in updater
  * applies: a fix applied by [externalMeasurementUpdater] is not gated, the caller owns that
  * policy.
+ *
+ * **Distance in progress.** A distance between marks ([markDistanceStart]) must not change
+ * because the map is aligned better: the fixes turn and move the track, not its length. Two
+ * things are done for it (issue #82). The position clones of an open segment receive the
+ * uncertainty of the alignment when it is added to the filter (the yaw through the lever arm from
+ * the pivot to each mark, and the translation), so the fixes correct the marks and the current
+ * position together. And when a position fix corrects the heading by `ε`, the part of the
+ * correction of the horizontal velocity, and of the chord between the marks, that the heading
+ * explains is applied as a rotation instead of a sum (a sum lengthens them by `ε²/2` at every
+ * fix), and the horizontal errors of the covariance are rotated by the same angle
+ * ([PoseErrorStateKalmanFilter.rotateHorizontalErrors]). With exact sensors the fixes then change
+ * the distance by less than 0.1 mm (before: 9 mm, 10.3 cm and 72.7 cm for fixes of 0.05, 0.5 and
+ * 2 m in a walk of 44.7 m); with `TYPICAL_PHONE` errors the error is the same or slightly lower
+ * (0.195, 0.44 and 1.26 m) and the reported standard deviation covers it as before (not with
+ * fixes of 0.05 m: 0.40 of the runs). It applies to position fixes only: range updates that
+ * correct the heading keep the linear correction and still change a distance in progress. See
+ * "Distance and position fixes" in the distance estimation documentation.
  *
  * **Range updates.** With [PoseFilterSettings.rangeUpdateMode] other than [RangeUpdateMode.FIXES]
  * the built-in updater applies each range (enqueued with [enqueue]) with
@@ -1341,6 +1356,30 @@ class LocalPoseProcessor(
      */
     private val distanceResult = DoubleArray(2)
 
+    /** Scratch: sensitivity of every augmented column to the yaw error of the alignment. */
+    private val cloneSensitivity = DoubleArray(FilterAugmentation.MAX_COLUMNS)
+
+    /** Whether the filter update being fed back is the one of a position fix. */
+    private var positionFixFeedBack = false
+
+    /** Whether the filter update being fed back is a position fix that corrected the heading. */
+    private var headingFeedBack = false
+
+    /** Heading error fed back by the last filter update, in radians. */
+    private var feedBackYaw = 0.0
+
+    /** North component of the result of [turnExplained]. */
+    private var turnedNorth = 0.0
+
+    /** East component of the result of [turnExplained]. */
+    private var turnedEast = 0.0
+
+    /** North position before the feedback of the last filter update, in meters. */
+    private var feedBackPreviousDn = 0.0
+
+    /** East position before the feedback of the last filter update, in meters. */
+    private var feedBackPreviousDe = 0.0
+
     /**
      * Length of the segment travelled in 3D, in meters, accumulated by [integrateSpeed] (velocity
      * mode) or [closeChord] (chord mode).
@@ -2146,6 +2185,10 @@ class LocalPoseProcessor(
      * and restarted. Stand still at the point for the best result: the zero updates of the rest
      * refine the cloned start position.
      *
+     * With heading aiding the mark shares the uncertainty of the map alignment, also when it is
+     * made before the alignment exists, so the position fixes do not change the distance in
+     * progress (see "Distance in progress" in the class documentation).
+     *
      * @return `true` when the start was marked, `false` when there is no distance estimation
      * ([distanceSettings] is `null` or has both quantities disabled) or no sample has been
      * processed yet.
@@ -2250,6 +2293,10 @@ class LocalPoseProcessor(
      * the square of the ratio of both lengths, an approximation. Variances are `NaN` (and
      * [DistanceEstimate.hasCovariance] `false`) without a filter, with uncertainty disabled, or
      * when the filter was reset after the start mark.
+     *
+     * With heading aiding the position fixes turn and move the track without changing the
+     * distance between the marks; range updates that correct the heading still can (see
+     * "Distance in progress" in the class documentation).
      *
      * @param result instance where the estimate is stored.
      * @return `true` when [result] was filled, `false` when there is no distance estimation or no
@@ -3086,7 +3133,10 @@ class LocalPoseProcessor(
 
     /**
      * Applies the corrections of the augmented states produced by the last filter update to the
-     * estimates of the segment: `p̂_a ← p̂_a − δ` (same convention as the position).
+     * estimates of the segment: `p̂_a ← p̂_a − δ` (same convention as the position). After a
+     * position fix that corrected the heading, the start mark is then moved so that the chord of
+     * the segment (to the end mark, or to the current position) is the one of [turnExplained]:
+     * the part of its correction that the heading explains turns it and does not lengthen it.
      *
      * @param filter filter that produced the corrections.
      */
@@ -3096,8 +3146,26 @@ class LocalPoseProcessor(
             return
         }
         val corrections = filter.augmentedCorrections
+        // chord of the segment before the corrections: to the end mark, or to the position the
+        // device had before this update
+        val keepChord = headingFeedBack &&
+                augmentation.isActive(FilterAugmentation.START) &&
+                (!segmentEnded || augmentation.isActive(FilterAugmentation.END))
+        val chordN = (if (segmentEnded) segmentEnd[0] else feedBackPreviousDn) - segmentStart[0]
+        val chordE = (if (segmentEnded) segmentEnd[1] else feedBackPreviousDe) - segmentStart[1]
         subtractClone(augmentation, FilterAugmentation.START, segmentStart, corrections)
         subtractClone(augmentation, FilterAugmentation.END, segmentEnd, corrections)
+        if (keepChord) {
+            // the part of the correction across the chord that the heading correction explains
+            // turns it, and must not lengthen it
+            val endN = if (segmentEnded) segmentEnd[0] else dn
+            val endE = if (segmentEnded) segmentEnd[1] else de
+            turnExplained(
+                chordN, chordE, endN - segmentStart[0], endE - segmentStart[1], feedBackYaw
+            )
+            segmentStart[0] = endN - turnedNorth
+            segmentStart[1] = endE - turnedEast
+        }
         subtractClone(augmentation, FilterAugmentation.ROLLING, chordStart, corrections)
         val path = augmentation.getColumn(FilterAugmentation.PATH)
         if (path >= 0 && augmentation.isActive(FilterAugmentation.PATH)) {
@@ -3870,6 +3938,12 @@ class LocalPoseProcessor(
      * `q_c ← q(−δψ) ⊗ q_c`, `v ← v − δv`, `d ← d − δp`, `b_a ← b_a + δb_a`, `b_g ← b_g + δb_g`
      * (error = estimate − truth, Groves' convention).
      *
+     * When the update is the one of a position fix that corrected the heading, the part of the
+     * correction of the horizontal velocity that the heading explains is applied as a rotation
+     * ([turnExplained]) and the horizontal errors of the covariance are rotated by `−δψ_d`
+     * ([PoseErrorStateKalmanFilter.rotateHorizontalErrors]); see "Distance in progress" in the
+     * class documentation. Every other update is fed back linearly, as before.
+     *
      * @param errors the 15 estimated errors `[δψ, δv, δp, δb_a, δb_g]` returned by the filter.
      */
     private fun feedBack(errors: DoubleArray) {
@@ -3877,19 +3951,37 @@ class LocalPoseProcessor(
         rotateAttitudeCorrection(-errors[attitude], -errors[attitude + 1], -errors[attitude + 2])
 
         val velocity = PoseErrorStateKalmanFilter.VELOCITY_INDEX
+        val position = PoseErrorStateKalmanFilter.POSITION_INDEX
+        val yaw = errors[PoseErrorStateKalmanFilter.HEADING_INDEX]
+        val aiding = headingAiding
+        val previousVn = vn
+        val previousVe = ve
+        val previousDn = dn
+        val previousDe = de
+        headingFeedBack = positionFixFeedBack && aiding != null && yaw != 0.0
+        feedBackPreviousDn = dn
+        feedBackPreviousDe = de
+        feedBackYaw = yaw
         vn -= errors[velocity]
         ve -= errors[velocity + 1]
-        vd -= errors[velocity + 2]
-
-        val position = PoseErrorStateKalmanFilter.POSITION_INDEX
         dn -= errors[position]
         de -= errors[position + 1]
+        if (headingFeedBack) {
+            // the part of the correction across the velocity that the heading correction
+            // explains turns it, and must not lengthen it
+            turnExplained(previousVn, previousVe, vn, ve, yaw)
+            vn = turnedNorth
+            ve = turnedEast
+            // the errors are vectors of the frame that the heading correction turned
+            driftFilter?.filter?.rotateHorizontalErrors(sin(-yaw), cos(-yaw))
+        }
+        vd -= errors[velocity + 2]
         dd -= errors[position + 2]
 
         // the stored states carry the same error: keep the history consistent with the correction
         externalPipeline?.shiftHistory(
-            -errors[position], -errors[position + 1], -errors[position + 2],
-            -errors[velocity], -errors[velocity + 1], -errors[velocity + 2]
+            dn - previousDn, de - previousDe, -errors[position + 2],
+            vn - previousVn, ve - previousVe, -errors[velocity + 2]
         )
 
         val accelerometer = PoseErrorStateKalmanFilter.ACCELEROMETER_BIAS_INDEX
@@ -3899,6 +3991,53 @@ class LocalPoseProcessor(
             gyroscopeBias[i] += errors[gyroscope + i]
         }
         driftFilter?.let { feedBackDistance(it.filter) }
+    }
+
+    /**
+     * Applies a linear correction of a horizontal vector so that the part of it that a heading
+     * correction explains is a rotation. A heading error `ε` turns the vector `x` by `−ε` when it
+     * is corrected, which to first order is the change `−ε ẑ × x`, across `x`. The linear
+     * correction `d = xLinear − x` has the component `d⊥` across `x`; the angle
+     * `θ = sign · min(|ε|, |d⊥| / ‖x‖)` (zero when `d⊥` and `−ε` have opposite signs) is the part of
+     * it the heading explains, and the result is
+     *
+     * ```
+     * R(θ) x + d − θ ẑ × x
+     * ```
+     *
+     * which equals `xLinear` to first order and keeps the length of `x` when the whole
+     * correction is the turn. The result is left in [turnedNorth] and [turnedEast].
+     *
+     * @param north north component of the vector before the correction.
+     * @param east east component of the vector before the correction.
+     * @param linearNorth north component after the linear correction.
+     * @param linearEast east component after the linear correction.
+     * @param yaw heading error `ε` fed back with the correction, in radians.
+     */
+    private fun turnExplained(
+        north: Double,
+        east: Double,
+        linearNorth: Double,
+        linearEast: Double,
+        yaw: Double
+    ) {
+        turnedNorth = linearNorth
+        turnedEast = linearEast
+        val squaredLength = north * north + east * east
+        if (squaredLength <= 0.0) {
+            return
+        }
+        // d · (ẑ × x) / ‖x‖²: the angle of the linear correction across the vector
+        val observed = ((linearNorth - north) * -east + (linearEast - east) * north) / squaredLength
+        val predicted = -yaw
+        if (observed * predicted <= 0.0) {
+            return
+        }
+        val angle = if (abs(observed) < abs(predicted)) observed else predicted
+        val s = sin(angle)
+        val c = cos(angle)
+        turnedNorth = c * north - s * east + (linearNorth - north) + angle * east
+        turnedEast = s * north + c * east + (linearEast - east) - angle * north
     }
 
     /**
@@ -3993,6 +4132,9 @@ class LocalPoseProcessor(
      * used again: what the fixes had learnt since then is lost with the covariance, which is the
      * conservative choice.
      *
+     * The position clones of an open distance segment receive the same uncertainty
+     * ([cloneAlignmentSensitivity]): they are points of the same start frame.
+     *
      * @param aiding heading aiding of this processor.
      * @param filter filter whose covariance is changed.
      */
@@ -4003,8 +4145,50 @@ class LocalPoseProcessor(
             de - aiding.pivotEast,
             vn,
             ve,
-            aiding.translationStandardDeviation
+            aiding.translationStandardDeviation,
+            cloneAlignmentSensitivity(aiding)
         )
+    }
+
+    /**
+     * Sensitivity of the position clones of an open segment to the yaw error of the alignment,
+     * `ẑ × (a − pivot)` for a clone at `a`: the marks are points of the same start frame as the
+     * current position, so the error of the alignment moves them in the same way.
+     *
+     * @param aiding heading aiding of this processor.
+     * @return the sensitivity of every augmented column, or `null` without an open segment.
+     */
+    private fun cloneAlignmentSensitivity(aiding: HeadingAiding): DoubleArray? {
+        val augmentation = distanceAugmentation ?: return null
+        if (!segmentStarted || !augmentation.valid) {
+            return null
+        }
+        cloneSensitivity.fill(0.0)
+        setCloneSensitivity(augmentation, FilterAugmentation.START, segmentStart, aiding)
+        setCloneSensitivity(augmentation, FilterAugmentation.END, segmentEnd, aiding)
+        setCloneSensitivity(augmentation, FilterAugmentation.ROLLING, chordStart, aiding)
+        return cloneSensitivity
+    }
+
+    /**
+     * Writes the sensitivity of one active clone into [cloneSensitivity].
+     *
+     * @param augmentation augmentation that owns the slot.
+     * @param slot slot of the clone.
+     * @param estimate 3-element estimate of the clone.
+     * @param aiding heading aiding of this processor.
+     */
+    private fun setCloneSensitivity(
+        augmentation: FilterAugmentation,
+        slot: Int,
+        estimate: DoubleArray,
+        aiding: HeadingAiding
+    ) {
+        val column = augmentation.getColumn(slot)
+        if (column >= 0 && augmentation.isActive(slot)) {
+            cloneSensitivity[column] = -(estimate[1] - aiding.pivotEast)
+            cloneSensitivity[column + 1] = estimate[0] - aiding.pivotNorth
+        }
     }
 
     /**
@@ -4470,7 +4654,9 @@ class LocalPoseProcessor(
             if (inflated) {
                 inflatedFixCount++
             }
+            positionFixFeedBack = true
             feedBack(errors)
+            positionFixFeedBack = false
             if (positionHeld) {
                 val position = PoseErrorStateKalmanFilter.POSITION_INDEX
                 for (i in 0 until COMPONENTS) {
