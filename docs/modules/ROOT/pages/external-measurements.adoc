@@ -491,6 +491,100 @@ sample is *held* in the queue until a sample reaches its time. Rejections:
 
 The counters are thread-safe reads and `reset()` clears them with the queue and the history.
 
+[#received-power]
+== Received power (RSSI, #93)
+
+A received power is not a range: it is the output of a path loss model, so a range made of it has a large, asymmetric and
+distance-proportional error. The library keeps no power measurement. The caller converts every power into a
+`RangeMeasurement` and submits it as any other range (`rangeUpdateMode` `RANGES` or `BOTH`); nothing in the library or in `app`
+depends on `irurueta-navigation-indoor`, which a fusion library will use to estimate the powers.
+
+*Log-normal error of the distance.* With the log-distance model `Pr = Pt - K - 10 n log10(d)` a Gaussian error of `σ` dB is a
+factor `d = d0 e^(s w)`, `w ~ N(0, 1)`, `s = ln(10) σ / (10 n)` on the distance: the mean is `d0 e^(s²/2)`, larger than `d0`,
+and the standard deviation grows with `d0`. For `n = 2`, `σ = 4` dB and `d0 = 10 m` the mean is 11.1 m and the standard
+deviation 5.4 m (4.6 m from the linear propagation `ln(10) σ d / (10 n)`).
+
+*The standard deviation of the range must not depend on the measured distance.* Evaluating `σ_d` at the measured distance
+(naive) gives short distances a small deviation, so they weigh more and the weighted mean is `d0 e^(-1.5 s²)`: 7.3 m against
+10 m (27 % short). Evaluate it at a fixed reference distance (10 m), or at the distance of the caller's own position estimate.
+The adapter of the test fixture (`PowerToRangeAdapter`, `PathLossModel`, not part of the library) shows it:
+
+[source,kotlin]
+----
+val adapter = PowerToRangeAdapter(PathLossModel(transmittedPowerDbm = 20.0, pathLossExponent = 2.0))
+val distance = adapter.distanceMeters(powerDbm)
+val sigma = adapter.standardDeviationOfPower(powerDbm, powerStdDb) // at the reference distance
+val range = RangeMeasurement()
+range.set(timestampNs, accessPointNumber, distance, sigma, x, y, height)
+range.setProfile(1) // its own tuning in PoseFilterSettings.rangeProfiles[0]
+estimator.submitRange(range)
+----
+
+*`sourceId` and profile.* `sourceId` identifies the located point, whatever gave the range, so a point that gives RTT ranges
+and ranges converted from power has one `sourceId` and the two kinds are told apart by `RangeMeasurement.profile` (see below).
+The offsets of the two kinds do not share a slot, and the rejection score counts located points.
+
+*Decision.* Two ways were measured in simulation (`PowerScenariosTest`, `WalkingWifiScenario.standard`, 50 / 200 / 500 Hz,
+seeds 1 to 10, `TYPICAL_PHONE`): option 1, the ranges converted by the caller (kept), and option 2, the power as a measurement
+of the filter in dB (`H = -(10 n / (ln 10 d)) uᵀ`; implemented, measured and removed). Horizontal RMS fused, true attitude:
+
+[cols="3,2,2,2"]
+|===
+| | Option 1 | Option 2 (removed) | Inertial only
+
+| Power only, 5 access points | 15.1 m | 7.9 m | 3.9 m (Kalman attitude 15 to 52 m)
+| Power and RTT, white RTT noise | 0.684 / 0.689 / 0.688 m | 0.683 / 0.685 / 0.686 m | RTT alone 0.684 m
+| Power and RTT, RTT offsets of 0.5 to 2 m | 1.054 m | 1.070 m | RTT alone 1.064 m
+|===
+
+Option 2 had a lower RMS in 9 of 18 comparisons (the 6 of power only and 3 of the 12 with RTT), a worst seed 2.9 to 5.7 % larger
+with RTT offsets, and its linearisation overshoots for large errors (a range 20 m farther than estimated at 30 m is only 4.4 dB
+lower). By the gate fixed before reading its figures (lower RMS in all 18 with the NEES not worse) it is not clearly better and
+cost a second update path, so it was removed and option 1 stays. Power alone is over-confident (NEES 2.6 against bounds of
+1.76 to 2.26) and, with the true attitude, worse than the inertial sensors alone, which drift only 3.9 m in 60 s from a known
+start; with RTT ranges adding power is within 1 % of them.
+
+*A profile for the ranges of power.* `RangeMeasurement.profile` and `PoseFilterSettings.rangeProfiles` (see
+<<received-power-profile>>) let those ranges have their own noise inflation, positive-innovation inflation, gate and offset
+model. With a noise inflation of 10 and a positive-innovation inflation of 6 (illustrative, no default changes) power only goes
+from 15.1 to 6.3 m (true attitude) and from 15.1 to 7.1 m (Kalman, 200 Hz) with a NEES of 0.22, and power with RTT stays within
+0.3 % of the RTT ranges alone.
+
+*Limit.* The path loss figures come from the model (log-distance with correlated shadowing, `PathLossModel` and
+`ReceivedPowerSimulator`), not from a device; a `Pt` error of 3 dB or an `n` error of 0.5, not reported to the filter, give
+10 and 72 m. No default changed.
+
+=== Old scan results and bursts of advertisements (#93)
+
+Measured in simulation with powers converted to ranges (`PowerQueueScenariosTest`, 200 Hz, 10 seeds, not on a device):
+
+* A result older than `historyWindowSeconds` when its sample is processed is dropped and counted in `externalStaleCount`.
+  With scan results 2 s old and the default window of 2 s about 38 of 60 are stale; with 5 s or more nearly all. A window that
+  holds them changes nothing for fresh results, is better for results 2 s old (9.8 against 18.3 m) and worse for results 5 s or
+  more old (14.7 and 35.0 m against 6.2 m when they are dropped): keep the window at 2 s and do not submit results older than
+  about 1.5 s.
+* The queue is drained after every sample, so advertisements delivered one by one never fill it (10 or 50 Hz from 5 sources).
+  A burst (a batched scan, a busy thread) over `queueCapacity` loses its oldest measurements (the 32 newest stay) and counts
+  them in `externalDroppedCount`. A queue of 128 kept more of a burst but gave a 5 to 7 % higher error, because the
+  advertisements of one source are correlated and the filter counts them as independent: thin them per source before
+  submitting them instead of enlarging the queue.
+* `historyMinIntervalSeconds` of 0.002, 0.02 and 0.1 s gave the same error (below 0.01 %); a larger value only makes the
+  history smaller.
+* No default was changed.
+
+[#received-power-profile]
+=== Ranges of several kinds from one located point: `sourceId` and `profile` (#93)
+
+`RangeMeasurement.sourceId` identifies the located point (access point, beacon), whatever gave the range; one point has one
+`sourceId` also when it gives, for example, RTT ranges and ranges that the caller converted from received power. Those are
+told apart by `RangeMeasurement.profile` (0 by default). The filter keeps one offset state per (`sourceId`, profile), so the
+offsets of the two kinds never share a slot, while the rejection score that triggers the re-initialisation counts distinct
+`sourceId`, that is located points, not slots.
+
+`PoseFilterSettings.rangeProfiles` holds, for profile `k >= 1`, element `k - 1` of `RangeProfileSettings`: own
+`rangeNoiseInflation`, `positiveRangeInnovationInflation`, `rangeGateConfidence` and `rangeOffsetModel` (`null` inherits).
+Profile 0 and the default (empty list) change nothing. Priors and estimates of offsets take the profile too.
+
 [#history]
 == The history and its approximation
 

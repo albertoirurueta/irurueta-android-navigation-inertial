@@ -1944,15 +1944,15 @@ class LocalPoseProcessor(
      * [PoseFilterSettings.maxRangeOffsetSlots] is positive. Priors survive [reset]. Thread that
      * processes the samples only.
      *
-     * @param prior prior to store (copied); its [RangeOffsetPrior.sourceId] must be the one of the
-     * ranges of that access point.
+     * @param prior prior to store (copied); its [RangeOffsetPrior.sourceId] and [RangeOffsetPrior.profile] must be
+     * those of the ranges of that access point.
      * @return `true` if stored, `false` when the offset states are not enabled, the prior is not
      * valid or the table of [RangeOffsetStates.MAX_PRIORS] priors is full.
      */
     fun setRangeOffsetPrior(prior: RangeOffsetPrior): Boolean {
         val states = rangeOffsetStates ?: return false
         return prior.isValid() &&
-                states.setPrior(prior.sourceId, prior.offsetMeters, prior.offsetStandardDeviation)
+                states.setPrior(prior.sourceId, prior.offsetMeters, prior.offsetStandardDeviation, prior.profile)
     }
 
     /**
@@ -1962,15 +1962,17 @@ class LocalPoseProcessor(
      * @param sourceId identifier of the access point.
      * @param result receives the estimate; when the access point has no slot (or the offset
      * states are not enabled) it is set to zero with `active = false`.
-     * @return `true` if the access point holds a slot.
+     * @param profile profile of the ranges of the offset ([RangeMeasurement.profile]), 0 by default: an access point
+     * that gives ranges of two profiles has two offsets.
+     * @return `true` if the access point holds a slot for that profile.
      */
-    fun getRangeOffsetEstimate(sourceId: Int, result: RangeOffsetEstimate): Boolean {
+    fun getRangeOffsetEstimate(sourceId: Int, result: RangeOffsetEstimate, profile: Int = 0): Boolean {
         val states = rangeOffsetStates
         if (states == null) {
-            result.set(sourceId, 0.0, 0.0, 0, false)
+            result.set(sourceId, 0.0, 0.0, 0, false, profile)
             return false
         }
-        return states.getEstimate(sourceId, result)
+        return states.getEstimate(sourceId, result, profile)
     }
 
     /**
@@ -3114,15 +3116,24 @@ class LocalPoseProcessor(
     private fun createRangeOffsetStates(): RangeOffsetStates? {
         val drift = driftFilter ?: return null
         val settings = drift.settings
-        if (settings.rangeOffsetModel == RangeOffsetModel.NONE || settings.maxRangeOffsetSlots < 1) {
+        if (!settings.estimatesAnyRangeOffset() || settings.maxRangeOffsetSlots < 1) {
             return null
+        }
+        // the states need a model for profile 0: when it is not estimated none is acquired with it, so any
+        // model of a profile that is estimated stands in
+        val profileModels = List(settings.rangeProfiles.size) { settings.rangeOffsetModelOf(it + 1) }
+        val defaultModel = if (settings.rangeOffsetModel != RangeOffsetModel.NONE) {
+            settings.rangeOffsetModel
+        } else {
+            profileModels.first { it != RangeOffsetModel.NONE }
         }
         val states = RangeOffsetStates(
             settings.maxRangeOffsetSlots,
-            settings.rangeOffsetModel,
+            defaultModel,
             settings.rangeOffsetInitialSd,
             settings.rangeOffsetProcessNoise,
-            settings.rangeOffsetTimeConstantSeconds
+            settings.rangeOffsetTimeConstantSeconds,
+            profileModels
         )
         drift.filter.rangeOffsets = states
         return states
@@ -4348,30 +4359,39 @@ class LocalPoseProcessor(
             ignoredRangeCount++
             return false
         }
-        variance *= settings.rangeNoiseInflation
+        val profile = range.profile
+        // the offset state is keyed by the located point and the profile; a profile that does not estimate offsets
+        // uses none (the rejection score below still counts the located point)
+        val offsetSource = if (settings.rangeOffsetModelOf(profile) == RangeOffsetModel.NONE) {
+            RangeOffsetStates.NO_SOURCE
+        } else {
+            range.sourceId
+        }
+        variance *= settings.rangeNoiseInflationOf(profile)
         // the sign that matters is the one of the innovation the filter applies, without the
         // estimated offset of the access point
-        if (delta - filter.rangeOffsetOf(range.sourceId) > 0.0) {
-            variance *= settings.positiveRangeInnovationInflation
+        if (delta - filter.rangeOffsetOf(offsetSource, profile) > 0.0) {
+            variance *= settings.positiveRangeInnovationInflationOf(profile)
         }
 
         val unit = pipeline.rangeUnitNed
+        val gateThreshold = aiding.gateThresholdRangeOf(profile)
         try {
-            val nis = filter.rangeInnovationStatistic(delta, unit, variance, range.sourceId)
+            val nis = filter.rangeInnovationStatistic(delta, unit, variance, offsetSource, profile)
             var inflated = false
             // a NaN statistic fails this comparison: it is a rejection
-            if (!(nis <= aiding.gateThresholdRange)) {
+            if (!(nis <= gateThreshold)) {
                 if (settings.rangeGateAction != PositionFixGateAction.INFLATE || nis.isNaN()) {
                     rejectedRangeCount++
                     recordRejectedRange(
                         filter,
                         range.sourceId,
-                        delta - filter.rangeOffsetOf(range.sourceId),
+                        delta - filter.rangeOffsetOf(offsetSource, profile),
                         settings.rangeReinitialisationCount
                     )
                     return false
                 }
-                variance *= nis / aiding.gateThresholdRange
+                variance *= nis / gateThreshold
                 inflated = true
             }
 
@@ -4380,7 +4400,8 @@ class LocalPoseProcessor(
                 unit,
                 variance,
                 headingAidingState == HeadingAidingState.ALIGNED,
-                range.sourceId
+                offsetSource,
+                profile
             )
             if (inflated) {
                 inflatedRangeCount++
@@ -4413,7 +4434,9 @@ class LocalPoseProcessor(
      * ([PoseErrorStateKalmanFilter.reinitialiseHorizontalCovariance]).
      *
      * The run must reach a score of [limit] ([rangeRejectionScore]) with ranges of at least two
-     * access points: a single obstructed or badly located access point never triggers it. The
+     * access points: a single obstructed or badly located access point never triggers it. An access
+     * point is a `sourceId` (a located point), not an offset state: ranges of two profiles of the same
+     * `sourceId` (for example RTT and power) are one access point, however many offset slots it uses. The
      * standard deviation of the position is the root mean square of the dropped innovations; those
      * of the velocity and the tilt are [REINITIALISED_VELOCITY_STANDARD_DEVIATION] and
      * [REINITIALISED_TILT_STANDARD_DEVIATION]. The nominal state does not change.
@@ -4987,6 +5010,27 @@ class LocalPoseProcessor(
             filterSettings.rangeGateConfidence,
             1
         ).let { it * it }
+
+        /**
+         * Gate thresholds of the ranges of the profiles `1..n` of [PoseFilterSettings.rangeProfiles], at index
+         * `profile - 1`, computed once.
+         */
+        private val gateThresholdsOfProfiles: DoubleArray = DoubleArray(filterSettings.rangeProfiles.size) {
+            ConfidenceFactor.joint(filterSettings.rangeGateConfidenceOf(it + 1), 1).let { q -> q * q }
+        }
+
+        /**
+         * Gate threshold of the ranges of a profile.
+         *
+         * @param profile profile of the range, 0 for the default one.
+         * @return [gateThresholdRange] for profile 0 or a profile without element, else that of its element.
+         */
+        fun gateThresholdRangeOf(profile: Int): Double =
+            if (profile >= 1 && profile <= gateThresholdsOfProfiles.size) {
+                gateThresholdsOfProfiles[profile - 1]
+            } else {
+                gateThresholdRange
+            }
 
         /**
          * Gate threshold `ConfidenceFactor.joint(confidence, 3)²` of a 3D fix.

@@ -244,6 +244,8 @@ Whatever the figures show, they are to be recorded here, including the cases in 
 
 * *First trial on a phone.* On a Pixel 7a (Android 17), at rest and with an invented plan, ranging, the Wi-Fi only position and the
   recorder work, about one ranging result per second. It says nothing about accuracy, and the fused position has not been seen.
+* *Received power.* The screen uses RTT ranges only. A caller that also has received powers converts them to ranges with their own
+  `RangeMeasurement.profile`; see xref:external-measurements.adoc#received-power[Received power] (simulation only, not measured on a device).
 * *Empty results.* Android can report a successful result whose distance and deviation are exactly zero, for access points
   that did not really answer. They are discarded (`AndroidWifiRttBackend.toRawResult`).
 * *First walks at home.* Three walks of 3 to 4 minutes on the same phone are in `lib/src/test/resources/recordings/home`

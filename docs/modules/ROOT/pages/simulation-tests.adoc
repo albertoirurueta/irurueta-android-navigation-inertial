@@ -918,6 +918,19 @@ update against `updatePosition`, the batch, a dense Joseph reference and the all
 `LocalPoseProcessorRangeUpdateTest`, `LocalPoseProcessorRangeOffsetTest` and the range cases of
 `LocalPoseEstimatorExternalMeasurementsTest`.
 
+[#power-scenarios]
+=== Received power (#93)
+
+`PathLossModel` (log-distance model, free space term at 1 m), `ReceivedPowerSimulator` (powers of `PowerToRangeAdapter`'s
+inputs from a trajectory and a floor plan: correlated shadowing, transmitted power and exponent errors, scan period, age,
+latency, dropouts, quantisation) and `PowerToRangeAdapter` (the caller-side conversion of a power to a `RangeMeasurement`) are
+test fixtures with their own `*Test` classes. `ExternalRunFixture` holds the run helpers shared by `RangeScenariosTest`,
+`PowerScenariosTest` (option 1, plus the record of the measured and removed option 2 and the profile sweep) and
+`PowerQueueScenariosTest` (old scan results, bursts and the history interval). Unit tests of the new library code:
+`RangeProfileSettingsTest`, `RangeProfileFieldsTest`, `RangeOffsetStatesProfileTest`,
+`PoseErrorStateKalmanFilterRangeProfileTest` and `LocalPoseProcessorRangeProfileTest`. Figures in
+xref:external-measurements.adoc#received-power[Received power]; simulation only.
+
 [#floor-scenarios]
 === Floor constraint (#61)
 

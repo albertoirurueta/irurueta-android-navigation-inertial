@@ -50,8 +50,15 @@ import com.irurueta.algebra.Matrix
  *
  * @property timestampNs time of the range, in nanoseconds, on the clock of the inertial
  * sensors.
- * @property sourceId identifier of the located point. It is also the key of the range offset state of the access
- * point (see `PoseFilterSettings.rangeOffsetModel`); `Int.MIN_VALUE` is reserved and means no offset state.
+ * @property sourceId identifier of the located point (the access point, the beacon), whatever the technology that gave
+ * the range: one located point has one `sourceId`, also when it gives several kinds of range (for example RTT and
+ * ranges converted from received power), which are told apart by [profile]. It is the key, together with [profile], of
+ * the range offset state (see `PoseFilterSettings.rangeOffsetModel`) and what the re-initialisation of the filter counts
+ * as distinct located points; `Int.MIN_VALUE` is reserved and means no offset state.
+ * @property profile how the range was obtained, 0 (default) or `k >= 1` for the overrides of element `k - 1` of
+ * `PoseFilterSettings.rangeProfiles` (own noise inflation, gate and offset model). Ranges of the same `sourceId` and
+ * different profiles have independent offset states. It means nothing about the technology: the caller decides. Set it
+ * with [setProfile] after [set], which resets it to 0.
  * @property rangeMeters measured distance, in meters.
  * @property rangeStandardDeviation standard deviation of the measured distance, in meters.
  * @property x first map-axis coordinate of the located point, in meters.
@@ -85,6 +92,9 @@ class RangeMeasurement : ExternalMeasurement {
         private set
 
     var height: Double = Double.NaN
+        private set
+
+    var profile: Int = 0
         private set
 
     val pointCovariance: Matrix = Matrix(CovarianceChecks.ROWS, CovarianceChecks.ROWS)
@@ -139,6 +149,7 @@ class RangeMeasurement : ExternalMeasurement {
         this.x = x
         this.y = y
         this.height = height
+        this.profile = 0
         numAttemptedMeasurements = 0
         numSuccessfulMeasurements = 0
     }
@@ -162,6 +173,17 @@ class RangeMeasurement : ExternalMeasurement {
     }
 
     /**
+     * Sets the profile of the range, after [set] (which resets it to 0).
+     *
+     * @param profile profile, 0 or positive.
+     * @throws IllegalArgumentException if [profile] is negative.
+     */
+    fun setProfile(profile: Int) {
+        require(profile >= 0) { "profile must not be negative" }
+        this.profile = profile
+    }
+
+    /**
      * Copies all the values of another range into this one.
      *
      * @param other range to copy from.
@@ -174,6 +196,7 @@ class RangeMeasurement : ExternalMeasurement {
         x = other.x
         y = other.y
         height = other.height
+        profile = other.profile
         numAttemptedMeasurements = other.numAttemptedMeasurements
         numSuccessfulMeasurements = other.numSuccessfulMeasurements
         pointCovariance.copyFrom(other.pointCovariance)

@@ -267,6 +267,11 @@ import kotlin.math.sqrt
  * @property floorChangeSettleSeconds time without a floor-change condition, in seconds and not negative, after which a
  * suspended constraint resumes with the reference re-anchored; 0 resumes at once. Default
  * [DEFAULT_FLOOR_CHANGE_SETTLE_SECONDS].
+ * @property rangeProfiles overrides of the range settings ([rangeNoiseInflation], [positiveRangeInnovationInflation],
+ * [rangeGateConfidence], [rangeOffsetModel]) for the ranges whose
+ * [com.irurueta.android.navigation.inertial.processors.external.RangeMeasurement.profile] is `k >= 1`: element
+ * `k - 1` of this list (see [RangeProfileSettings]). Profile 0, and any profile without element, uses the values of this
+ * class, so the default (an empty list) changes nothing. Applies to the built-in updater only. Default empty.
  * @throws IllegalArgumentException if any PSD or initial standard deviation is negative or not
  * finite, if any measurement noise standard deviation is not strictly positive or not finite, if
  * [minZeroVelocityNoiseStandardDeviation] is greater than
@@ -336,7 +341,8 @@ data class PoseFilterSettings(
         DEFAULT_FLOOR_CHANGE_VELOCITY_THRESHOLD_METERS_PER_SECOND,
     val floorChangeHeightThresholdMeters: Double = DEFAULT_FLOOR_CHANGE_HEIGHT_THRESHOLD_METERS,
     val floorChangeWindowSeconds: Double = DEFAULT_FLOOR_CHANGE_WINDOW_SECONDS,
-    val floorChangeSettleSeconds: Double = DEFAULT_FLOOR_CHANGE_SETTLE_SECONDS
+    val floorChangeSettleSeconds: Double = DEFAULT_FLOOR_CHANGE_SETTLE_SECONDS,
+    val rangeProfiles: List<RangeProfileSettings> = emptyList()
 ) {
     init {
         requireNonNegative(gyroscopeNoisePsd, "gyroscopeNoisePsd")
@@ -425,6 +431,61 @@ data class PoseFilterSettings(
     }
 
     /**
+     * Noise inflation of the ranges of a profile: the override of [rangeProfiles] or [rangeNoiseInflation].
+     *
+     * @param profile profile of the range, 0 for the default one.
+     * @return the factor, unitless.
+     */
+    fun rangeNoiseInflationOf(profile: Int): Double =
+        profileOf(profile)?.rangeNoiseInflation ?: rangeNoiseInflation
+
+    /**
+     * Inflation of the ranges of a profile with a positive innovation: the override of [rangeProfiles] or
+     * [positiveRangeInnovationInflation].
+     *
+     * @param profile profile of the range, 0 for the default one.
+     * @return the factor, unitless.
+     */
+    fun positiveRangeInnovationInflationOf(profile: Int): Double =
+        profileOf(profile)?.positiveRangeInnovationInflation ?: positiveRangeInnovationInflation
+
+    /**
+     * Gate confidence of the ranges of a profile: the override of [rangeProfiles] or [rangeGateConfidence].
+     *
+     * @param profile profile of the range, 0 for the default one.
+     * @return the confidence, strictly between 0 and 1.
+     */
+    fun rangeGateConfidenceOf(profile: Int): Double =
+        profileOf(profile)?.rangeGateConfidence ?: rangeGateConfidence
+
+    /**
+     * Offset model of the ranges of a profile: the override of [rangeProfiles] or [rangeOffsetModel].
+     *
+     * @param profile profile of the range, 0 for the default one.
+     * @return the model.
+     */
+    fun rangeOffsetModelOf(profile: Int): RangeOffsetModel =
+        profileOf(profile)?.rangeOffsetModel ?: rangeOffsetModel
+
+    /**
+     * Whether the offset of some range is estimated, with the default settings or with those of a profile.
+     *
+     * @return `true` if [rangeOffsetModel] or the model of a profile is not [RangeOffsetModel.NONE].
+     */
+    fun estimatesAnyRangeOffset(): Boolean {
+        if (rangeOffsetModel != RangeOffsetModel.NONE) {
+            return true
+        }
+        for (i in rangeProfiles.indices) {
+            val model = rangeProfiles[i].rangeOffsetModel
+            if (model != null && model != RangeOffsetModel.NONE) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /**
      * Standard deviation per axis of the zero-velocity measurement noise for a given confidence of
      * the stationarity detector, in m/s.
      *
@@ -474,6 +535,15 @@ data class PoseFilterSettings(
         } else {
             1.0
         }
+
+    /**
+     * Gets the override element of a profile.
+     *
+     * @param profile profile of a range, 0 for the default one.
+     * @return the element of [rangeProfiles], or `null` for profile 0 or a profile without element.
+     */
+    private fun profileOf(profile: Int): RangeProfileSettings? =
+        if (profile >= 1 && profile <= rangeProfiles.size) rangeProfiles[profile - 1] else null
 
     /**
      * Default values of every setting, used by the primary constructor when a value is not given,

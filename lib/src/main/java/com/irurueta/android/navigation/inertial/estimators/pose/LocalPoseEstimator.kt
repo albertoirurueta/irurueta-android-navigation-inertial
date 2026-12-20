@@ -1477,10 +1477,11 @@ class LocalPoseEstimator(
      *
      * @param sourceId identifier of the access point.
      * @param result receives the estimate; `active = false` when the access point has no slot.
-     * @return `true` if the access point holds a slot.
+     * @param profile profile of the ranges of the offset, 0 by default.
+     * @return `true` if the access point holds a slot for that profile.
      */
-    fun getRangeOffsetEstimate(sourceId: Int, result: RangeOffsetEstimate): Boolean =
-        synchronized(lock) { poseProcessor.getRangeOffsetEstimate(sourceId, result) }
+    fun getRangeOffsetEstimate(sourceId: Int, result: RangeOffsetEstimate, profile: Int = 0): Boolean =
+        synchronized(lock) { poseProcessor.getRangeOffsetEstimate(sourceId, result, profile) }
 
     /**
      * Gets the current position of the device in the map frame `(x, y, height above the floor)`.

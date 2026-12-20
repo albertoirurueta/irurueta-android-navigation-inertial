@@ -16,39 +16,28 @@
 package com.irurueta.android.navigation.inertial.simulation.scenarios
 
 import com.irurueta.android.navigation.inertial.processors.external.ExternalMeasurementSettings
-import com.irurueta.android.navigation.inertial.processors.external.HeadingAidingSettings
-import com.irurueta.android.navigation.inertial.processors.external.HeadingAidingState
-import com.irurueta.android.navigation.inertial.processors.external.MapFrame
-import com.irurueta.android.navigation.inertial.processors.external.PositionFixMeasurement
-import com.irurueta.android.navigation.inertial.processors.external.RangeMeasurement
 import com.irurueta.android.navigation.inertial.processors.external.RangeOffsetEstimate
-import com.irurueta.android.navigation.inertial.processors.external.covarianceMatrix
 import com.irurueta.android.navigation.inertial.processors.pose.LocalPoseProcessor
 import com.irurueta.android.navigation.inertial.processors.pose.PoseFilterSettings
 import com.irurueta.android.navigation.inertial.processors.pose.PositionFixGateAction
 import com.irurueta.android.navigation.inertial.processors.pose.RangeOffsetModel
 import com.irurueta.android.navigation.inertial.processors.pose.RangeUpdateMode
-import com.irurueta.android.navigation.inertial.processors.uncertainty.PositionCovariance
 import com.irurueta.android.navigation.inertial.processors.uncertainty.PositionFrame
-import com.irurueta.android.navigation.inertial.simulation.AccessPoint
 import com.irurueta.android.navigation.inertial.simulation.FloorPlan
-import com.irurueta.android.navigation.inertial.simulation.FloorPlans
-import com.irurueta.android.navigation.inertial.simulation.HeadingOffsets
 import com.irurueta.android.navigation.inertial.simulation.Metrics
 import com.irurueta.android.navigation.inertial.simulation.PositionFixSimulator
 import com.irurueta.android.navigation.inertial.simulation.RttErrorModel
 import com.irurueta.android.navigation.inertial.simulation.RttRangeSimulator
 import com.irurueta.android.navigation.inertial.simulation.SensorStreamSimulator
-import com.irurueta.android.navigation.inertial.simulation.SimulatedPositionFix
 import com.irurueta.android.navigation.inertial.simulation.SimulatedRange
-import com.irurueta.android.navigation.inertial.simulation.scenarios.HeadingAidingFixture.FIX_SOURCE_ID
+import com.irurueta.android.navigation.inertial.simulation.scenarios.ExternalRunFixture.ExternalRunResult
+import com.irurueta.android.navigation.inertial.simulation.scenarios.ExternalRunFixture.Pending
+import com.irurueta.android.navigation.inertial.simulation.scenarios.ExternalRunFixture.fixOf
+import com.irurueta.android.navigation.inertial.simulation.scenarios.ExternalRunFixture.rangeOf
 import com.irurueta.android.navigation.inertial.simulation.scenarios.HeadingAidingFixture.INDEPENDENT_FIX_SEEDS
 import com.irurueta.android.navigation.inertial.simulation.scenarios.HeadingAidingFixture.NANOS_TO_SECONDS
 import com.irurueta.android.navigation.inertial.simulation.scenarios.HeadingAidingFixture.Source
 import com.irurueta.android.navigation.inertial.simulation.scenarios.HeadingAidingFixture.Streams
-import com.irurueta.android.navigation.inertial.simulation.scenarios.HeadingAidingFixture.TRUE_NED_ALIGNMENT_YAW_RAD
-import com.irurueta.geometry.Quaternion
-import com.irurueta.navigation.frames.NEDVelocity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Ignore
@@ -58,7 +47,6 @@ import org.robolectric.RobolectricTestRunner
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import kotlin.math.abs
-import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.sqrt
 
@@ -816,7 +804,8 @@ class RangeScenariosTest {
         label, input, visible = visible, windowFromSeconds = HIDDEN_FROM_SECONDS, windowToSeconds = WINDOW_END_SECONDS
     )
 
-    private fun Map<String, List<RunResult>>.summary(rate: Int, scenario: Scenario) =
+    /** Pools the runs of a scenario at a rate into a summary. */
+    private fun Map<String, List<ExternalRunResult>>.summary(rate: Int, scenario: Scenario) =
         Summary(getValue(key(rate, scenario)))
 
     private fun assertNone(what: String, failures: List<String>) {
@@ -912,7 +901,7 @@ class RangeScenariosTest {
         rates: IntArray,
         seeds: LongRange,
         scenarios: List<Scenario>
-    ): Map<String, List<RunResult>> {
+    ): Map<String, List<ExternalRunResult>> {
         val threads = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, MAX_THREADS)
         val executor = Executors.newFixedThreadPool(threads)
         try {
@@ -925,7 +914,7 @@ class RangeScenariosTest {
                     })
                 }
             }
-            val table = LinkedHashMap<String, MutableList<RunResult>>()
+            val table = LinkedHashMap<String, MutableList<ExternalRunResult>>()
             for (future in futures) {
                 for ((key, result) in future.get()) {
                     table.getOrPut(key) { ArrayList() }.add(result)
@@ -938,7 +927,7 @@ class RangeScenariosTest {
     }
 
     /** Feeds one realisation of the scenario to a new processor with the true attitude and measures it. */
-    private fun run(data: WalkingWifiScenario.Data, streams: Streams, scenario: Scenario, seed: Long): RunResult {
+    private fun run(data: WalkingWifiScenario.Data, streams: Streams, scenario: Scenario, seed: Long): ExternalRunResult {
         val plan = scenario.plan()
         val independentSeed = INDEPENDENT_FIX_SEEDS[(seed - 1).toInt()]
         val ranges = RttRangeSimulator
@@ -956,7 +945,7 @@ class RangeScenariosTest {
         }
 
         val pending = ArrayList<Pending>()
-        val result = RunResult()
+        val result = ExternalRunResult()
         for (fix in fixes) {
             val dx = fix.positionMap[0] - fix.truePositionMap[0]
             val dy = fix.positionMap[1] - fix.truePositionMap[1]
@@ -972,75 +961,11 @@ class RangeScenariosTest {
                 pending.add(Pending(range.deliveryTimestampNs, null, rangeOf(range, plan)))
             }
         }
-        pending.sortBy { it.deliveryNs }
-
-        val attitudes = streams.attitudes(scenario.source)
-        val processor = LocalPoseProcessor(
-            initialVelocity = NEDVelocity(
-                streams.startVelocityNed[0], streams.startVelocityNed[1], streams.startVelocityNed[2]
-            ),
-            filterSettings = scenario.settings,
-            externalSettings = ExternalMeasurementSettings(),
-            headingAidingSettings = HeadingAidingSettings(alignmentKnown = !scenario.estimateAlignment)
+        val processor = ExternalRunFixture.execute(
+            result, streams, scenario.source, scenario.settings, ExternalMeasurementSettings(),
+            scenario.estimateAlignment, scenario.startOffsetMeters, pending, scenario.windowFromSeconds,
+            scenario.windowToSeconds
         )
-        processor.mapFrame = MapFrame()
-        processor.mapAlignment.set(
-            streams.trueMapX[0] + scenario.startOffsetMeters, streams.trueMapY[0], streams.startHeight, TRUE_NED_ALIGNMENT_YAW_RAD
-        )
-
-        val injected = Quaternion()
-        val position = DoubleArray(COMPONENTS)
-        val covariance = PositionCovariance()
-        val error = DoubleArray(2)
-        val block = DoubleArray(4)
-        var next = 0
-        var nextEpoch = EPOCH_SECONDS
-        for (i in attitudes.indices) {
-            val attitude = attitudes[i] ?: continue
-            while (next < pending.size && pending[next].deliveryNs <= streams.timestamps[i]) {
-                val item = pending[next]
-                val queued = item.fix?.let { processor.enqueue(it) } ?: processor.enqueue(checkNotNull(item.range))
-                assertTrue("measurement not queued at ${streams.times[i]} s", queued)
-                next++
-            }
-            HeadingOffsets.rotateAboutDown(attitude, 0.0, injected)
-            processor.process(injected, streams.accelerometer[i], streams.gyroscope[i], streams.timestamps[i])
-
-            processor.getMapPosition(position)
-            if (processor.headingAidingState == HeadingAidingState.UNALIGNED) {
-                continue
-            }
-            error[0] = position[0] - streams.trueMapX[i]
-            error[1] = position[1] - streams.trueMapY[i]
-            val distance = hypot(error[0], error[1])
-            result.sumSquares += distance * distance
-            result.count++
-            result.endError = distance
-            val time = streams.times[i]
-            if (time >= scenario.windowFromSeconds && time <= scenario.windowToSeconds) {
-                result.windowMax = max(result.windowMax, distance)
-            }
-            if (time >= nextEpoch) {
-                nextEpoch += EPOCH_SECONDS
-                if (processor.getPositionCovariance(covariance, PositionFrame.MAP)) {
-                    block[0] = covariance.covariance[0]
-                    block[1] = covariance.covariance[1]
-                    block[2] = covariance.covariance[3]
-                    block[3] = covariance.covariance[4]
-                    val nees = Metrics.nees(error, block)
-                    if (nees.isFinite()) {
-                        result.neesSum += nees
-                        result.neesCount++
-                    }
-                }
-            }
-        }
-        result.rejectedRanges = processor.rejectedRangeCount
-        result.inflatedRanges = processor.inflatedRangeCount
-        result.ignoredRanges = processor.ignoredRangeCount
-        result.rejectedFixes = processor.rejectedFixCount
-        result.faults = processor.filterFaultCount
-        result.reinitialisations = processor.rangeReinitialisationCount
         scenario.offsetApId?.let {
             val estimate = RangeOffsetEstimate()
             if (processor.getRangeOffsetEstimate(sourceIdOf(it), estimate) && estimate.active) {
@@ -1050,28 +975,6 @@ class RangeScenariosTest {
         }
         return result
     }
-
-    private fun fixOf(fix: SimulatedPositionFix): PositionFixMeasurement {
-        val measurement = PositionFixMeasurement()
-        measurement.set(
-            fix.timestampNs, FIX_SOURCE_ID, fix.positionMap[0], fix.positionMap[1], fix.positionMap[2],
-            covarianceMatrix(*fix.covariance)
-        )
-        return measurement
-    }
-
-    private fun rangeOf(range: SimulatedRange, plan: FloorPlan): RangeMeasurement {
-        val accessPoint = plan.accessPoints.first { it.id == range.accessPointId }
-        val measurement = RangeMeasurement()
-        measurement.set(
-            range.timestampNs, sourceIdOf(range.accessPointId), range.distanceMeters, range.reportedStdMeters,
-            accessPoint.positionMap[0], accessPoint.positionMap[1], accessPoint.positionMap[2]
-        )
-        return measurement
-    }
-
-    /** A measurement to enqueue at its delivery time: a fix or a range. */
-    private class Pending(val deliveryNs: Long, val fix: PositionFixMeasurement?, val range: RangeMeasurement?)
 
     /**
      * What a scenario feeds to the processor, and the update mode that goes with it.
@@ -1135,28 +1038,8 @@ class RangeScenariosTest {
         )
     }
 
-    /** Metrics of one run. */
-    private class RunResult {
-        var sumSquares = 0.0
-        var count = 0
-        var fixSumSquares = 0.0
-        var fixCount = 0
-        var neesSum = 0.0
-        var neesCount = 0
-        var rejectedRanges = 0
-        var inflatedRanges = 0
-        var ignoredRanges = 0
-        var rejectedFixes = 0
-        var faults = 0
-        var reinitialisations = 0
-        var endError = Double.NaN
-        var windowMax = 0.0
-        var offsetError = Double.NaN
-        var offsetSd = Double.NaN
-    }
-
     /** The runs of one case pooled over the seeds. */
-    private class Summary(val runs: List<RunResult>) {
+    private class Summary(val runs: List<ExternalRunResult>) {
         val fixRms = if (runs.sumOf { it.fixCount } > 0) {
             sqrt(runs.sumOf { it.fixSumSquares } / runs.sumOf { it.fixCount })
         } else {
@@ -1243,14 +1126,15 @@ class RangeScenariosTest {
         val ACCESS_POINT_COUNTS = intArrayOf(3, 5, 8)
 
         /** Time between the epochs where the NEES is taken, in seconds. */
-        const val EPOCH_SECONDS = 2.3
+        const val EPOCH_SECONDS = ExternalRunFixture.EPOCH_SECONDS
 
-        const val COMPONENTS = 3
+        /** Components of a position. */
+        const val COMPONENTS = ExternalRunFixture.COMPONENTS
 
         const val MAX_THREADS = 4
 
         /** Height of the access points next to the path, that of the device, in meters. */
-        const val NEAR_HEIGHT_METERS = 1.2
+        const val NEAR_HEIGHT_METERS = ExternalRunFixture.NEAR_HEIGHT_METERS
 
         /** Minimum distances compared next to the access points, in meters; the first one is the default. */
         val NEAR_MINIMUM_DISTANCES =
@@ -1370,38 +1254,16 @@ class RangeScenariosTest {
         )
 
         /** Identifier of the access point as the source identifier of its ranges: the number after `ap-`. */
-        fun sourceIdOf(accessPointId: String) = accessPointId.removePrefix("ap-").toInt()
+        fun sourceIdOf(accessPointId: String) = ExternalRunFixture.sourceIdOf(accessPointId)
 
         /** Floor plans with 3, 5 (the office of the scenario) and 8 access points. */
-        fun planOf(count: Int): FloorPlan {
-            val office = FloorPlans.office()
-            val all = office.accessPoints + listOf(
-                AccessPoint("ap-6", doubleArrayOf(10.0, 1.0, 2.6)),
-                AccessPoint("ap-7", doubleArrayOf(10.0, 14.0, 2.7)),
-                AccessPoint("ap-8", doubleArrayOf(1.0, 7.5, 2.9))
-            )
-            val chosen = when (count) {
-                3 -> listOf("ap-1", "ap-2", "ap-4")
-                5 -> listOf("ap-1", "ap-2", "ap-3", "ap-4", "ap-5")
-                8 -> all.map { it.id }
-                else -> throw IllegalArgumentException("unsupported number of access points: $count")
-            }
-            return FloorPlan(office.frame, all.filter { it.id in chosen })
-        }
+        fun planOf(count: Int): FloorPlan = ExternalRunFixture.planOf(count)
 
         /**
          * The [count] access points of [planOf] and three more at the height of the device, 10 cm beside the path of
          * the walk.
          */
-        fun nearPlan(count: Int): FloorPlan {
-            val office = FloorPlans.office()
-            val near = listOf(
-                AccessPoint("ap-11", doubleArrayOf(9.0, 2.1, NEAR_HEIGHT_METERS)),
-                AccessPoint("ap-12", doubleArrayOf(17.9, 8.0, NEAR_HEIGHT_METERS)),
-                AccessPoint("ap-13", doubleArrayOf(10.0, 12.9, NEAR_HEIGHT_METERS))
-            )
-            return FloorPlan(office.frame, near + planOf(count).accessPoints)
-        }
+        fun nearPlan(count: Int): FloorPlan = ExternalRunFixture.nearPlan(count)
 
         fun seconds(range: SimulatedRange) =
             (range.timestampNs - SensorStreamSimulator.START_TIMESTAMP_NS) * NANOS_TO_SECONDS

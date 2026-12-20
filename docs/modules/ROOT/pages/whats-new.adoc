@@ -4,6 +4,13 @@ NOTE: This documentation was generated with the assistance of AI. Please report 
 
 == Unreleased
 
+* ✅ Received power (RSSI) with the pose filter (#93): evaluated in simulation as ranges converted by the caller (kept) and as a
+power measurement of the filter (implemented, measured and removed: not clearly better, 9 of 18 comparisons). New
+`RangeMeasurement.profile`, `RangeProfileSettings` and `PoseFilterSettings.rangeProfiles` give ranges of a different kind their
+own noise inflation, gate and offset model, with offset states per (`sourceId`, profile); with the defaults nothing changes.
+Power only goes from 15.1 to 6.3 m with a profile. Not measured on a device. See
+xref:external-measurements.adoc#received-power[Received power].
+
 * ✅ Heading aiding, start of the alignment (#80): three ways to bring the map yaw closer to its information bound were
 measured in simulation with the true attitude (a smaller acceptance threshold of the fit, less heading process noise and
 re-fitting the alignment with every fix until its sigma is small). None is adopted and no default changes: the only one

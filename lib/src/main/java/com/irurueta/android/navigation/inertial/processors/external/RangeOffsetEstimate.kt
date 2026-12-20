@@ -31,6 +31,7 @@ package com.irurueta.android.navigation.inertial.processors.external
  * allocated per query.
  *
  * @property sourceId identifier of the access point.
+ * @property profile profile of the ranges of the offset, 0 for the default one.
  * @property offsetMeters estimated offset, in meters; the measured range is the true distance plus the offset.
  * @property offsetStandardDeviation standard deviation of the estimate, in meters.
  * @property numUpdates number of range updates that have corrected the offset.
@@ -39,6 +40,9 @@ package com.irurueta.android.navigation.inertial.processors.external
 class RangeOffsetEstimate {
 
     var sourceId: Int = 0
+        private set
+
+    var profile: Int = 0
         private set
 
     var offsetMeters: Double = 0.0
@@ -61,15 +65,18 @@ class RangeOffsetEstimate {
      * @param offsetStandardDeviation standard deviation of the estimate, in meters.
      * @param numUpdates number of updates applied.
      * @param active true while the access point holds a slot.
+     * @param profile profile of the ranges of the offset, 0 by default.
      */
     fun set(
         sourceId: Int,
         offsetMeters: Double,
         offsetStandardDeviation: Double,
         numUpdates: Int,
-        active: Boolean
+        active: Boolean,
+        profile: Int = 0
     ) {
         this.sourceId = sourceId
+        this.profile = profile
         this.offsetMeters = offsetMeters
         this.offsetStandardDeviation = offsetStandardDeviation
         this.numUpdates = numUpdates
@@ -87,7 +94,8 @@ class RangeOffsetEstimate {
             other.offsetMeters,
             other.offsetStandardDeviation,
             other.numUpdates,
-            other.active
+            other.active,
+            other.profile
         )
     }
 }

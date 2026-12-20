@@ -82,9 +82,12 @@ import kotlin.math.sqrt
  *
  * ## Slots
  *
- * Offsets are kept by `sourceId` in [maxSlots] slots. A source without slot takes a free one or,
+ * Offsets are kept by the pair (`sourceId`, `profile`) in [maxSlots] slots: `sourceId` identifies the located
+ * point and `profile` how its range was obtained (`RangeMeasurement.profile`; for example RTT and ranges converted
+ * from received power), so one access point that gives two kinds of range has two independent offsets and never
+ * shares a slot between them. A pair without slot takes a free one or,
  * when all are used, the least recently used one ([acquire]; "use" is the last range applied to
- * it). A new or recycled slot starts from its [setPrior] or, without one, from offset zero with
+ * it). The dynamics of a slot are those of the model of its profile ([modelOf]). A new or recycled slot starts from its [setPrior] or, without one, from offset zero with
  * standard deviation [initialSd], uncorrelated with every other state. The offset of an evicted
  * access point is forgotten (an access point that comes back starts again from its prior).
  *
@@ -103,7 +106,11 @@ import kotlin.math.sqrt
  * The class is not thread safe.
  *
  * @property maxSlots number of slots (access points estimated at the same time), at least 1.
- * @property model dynamics of the offsets, not [RangeOffsetModel.NONE].
+ * @property model dynamics of the offsets of profile 0 and of the profiles without model of their own, not
+ * [RangeOffsetModel.NONE].
+ * @property profileModels dynamics of the offsets of profile `k >= 1` at index `k - 1`; an element
+ * [RangeOffsetModel.NONE] (a profile that does not estimate offsets, which must not be acquired) or a missing one
+ * means [model].
  * @property initialSd initial standard deviation of an offset without prior, in m, positive.
  * @property processNoise power spectral density of the driving noise, in m²/s, not negative.
  * @property timeConstantSeconds time constant of the Gauss-Markov model, in s, positive.
@@ -114,7 +121,8 @@ internal class RangeOffsetStates(
     val model: RangeOffsetModel,
     val initialSd: Double,
     val processNoise: Double,
-    val timeConstantSeconds: Double
+    val timeConstantSeconds: Double,
+    val profileModels: List<RangeOffsetModel> = emptyList()
 ) {
 
     /**
@@ -127,6 +135,16 @@ internal class RangeOffsetStates(
      * Identifier of the access point of each slot, valid while the slot is occupied.
      */
     private val sourceIds = IntArray(maxSlots)
+
+    /**
+     * Profile of the offset of each slot, valid while the slot is occupied.
+     */
+    private val profiles = IntArray(maxSlots)
+
+    /**
+     * Whether the dynamics of each slot are Gauss-Markov (otherwise a random constant).
+     */
+    private val gaussMarkov = BooleanArray(maxSlots)
 
     /**
      * Whether each slot holds an access point.
@@ -164,6 +182,11 @@ internal class RangeOffsetStates(
      * Identifiers of the stored priors, of which the first [priorCount] are meaningful.
      */
     private val priorIds = IntArray(MAX_PRIORS)
+
+    /**
+     * Profiles of the stored priors.
+     */
+    private val priorProfiles = IntArray(MAX_PRIORS)
 
     /**
      * Offsets of the stored priors, in m.
@@ -218,14 +241,15 @@ internal class RangeOffsetStates(
     }
 
     /**
-     * Finds the slot of an access point.
+     * Finds the slot of the offset of an access point and profile.
      *
      * @param sourceId identifier of the access point.
-     * @return the slot, or -1 when the access point has none.
+     * @param profile profile of the ranges, 0 by default.
+     * @return the slot, or -1 when it has none.
      */
-    fun findSlot(sourceId: Int): Int {
+    fun findSlot(sourceId: Int, profile: Int = 0): Int {
         for (s in 0 until maxSlots) {
-            if (occupied[s] && sourceIds[s] == sourceId) {
+            if (occupied[s] && sourceIds[s] == sourceId && profiles[s] == profile) {
                 return s
             }
         }
@@ -239,16 +263,33 @@ internal class RangeOffsetStates(
      * used now.
      *
      * @param sourceId identifier of the access point.
+     * @param profile profile of the ranges, 0 by default.
      * @return the slot.
      */
-    fun acquire(sourceId: Int): Int {
-        var slot = findSlot(sourceId)
+    fun acquire(sourceId: Int, profile: Int = 0): Int {
+        var slot = findSlot(sourceId, profile)
         if (slot < 0) {
             slot = freeOrLeastRecentlyUsed()
-            initialise(slot, sourceId)
+            initialise(slot, sourceId, profile)
         }
         lastUsed[slot] = ++clock
         return slot
+    }
+
+    /**
+     * Dynamics of the offsets of a profile.
+     *
+     * @param profile profile of the ranges, 0 for the default one.
+     * @return the model of the profile, or [model] when it has none of its own.
+     */
+    fun modelOf(profile: Int): RangeOffsetModel {
+        if (profile >= 1 && profile <= profileModels.size) {
+            val own = profileModels[profile - 1]
+            if (own != RangeOffsetModel.NONE) {
+                return own
+            }
+        }
+        return model
     }
 
     /**
@@ -260,16 +301,17 @@ internal class RangeOffsetStates(
      * @param sourceId identifier of the access point.
      * @param offsetMeters offset, in m, finite.
      * @param standardDeviation standard deviation of the offset, in m, finite and positive.
+     * @param profile profile of the ranges, 0 by default.
      * @return `true` when stored, `false` when the values are not valid or the table of
      * [MAX_PRIORS] priors is full.
      */
-    fun setPrior(sourceId: Int, offsetMeters: Double, standardDeviation: Double): Boolean {
+    fun setPrior(sourceId: Int, offsetMeters: Double, standardDeviation: Double, profile: Int = 0): Boolean {
         if (!offsetMeters.isFinite() || !standardDeviation.isFinite() || standardDeviation <= 0.0) {
             return false
         }
         var index = -1
         for (i in 0 until priorCount) {
-            if (priorIds[i] == sourceId) {
+            if (priorIds[i] == sourceId && priorProfiles[i] == profile) {
                 index = i
                 break
             }
@@ -281,12 +323,13 @@ internal class RangeOffsetStates(
             index = priorCount++
         }
         priorIds[index] = sourceId
+        priorProfiles[index] = profile
         priorOffsets[index] = offsetMeters
         priorSds[index] = standardDeviation
 
-        val slot = findSlot(sourceId)
+        val slot = findSlot(sourceId, profile)
         if (slot >= 0) {
-            initialise(slot, sourceId)
+            initialise(slot, sourceId, profile)
         }
         return true
     }
@@ -297,12 +340,13 @@ internal class RangeOffsetStates(
      * @param sourceId identifier of the access point.
      * @param result receives the estimate; for an access point without slot it is set to offset 0
      * and standard deviation 0 with `active = false`.
+     * @param profile profile of the ranges, 0 by default.
      * @return `true` when the access point has a slot.
      */
-    fun getEstimate(sourceId: Int, result: RangeOffsetEstimate): Boolean {
-        val slot = findSlot(sourceId)
+    fun getEstimate(sourceId: Int, result: RangeOffsetEstimate, profile: Int = 0): Boolean {
+        val slot = findSlot(sourceId, profile)
         if (slot < 0) {
-            result.set(sourceId, 0.0, 0.0, 0, false)
+            result.set(sourceId, 0.0, 0.0, 0, false, profile)
             return false
         }
         result.set(
@@ -310,7 +354,8 @@ internal class RangeOffsetStates(
             estimates[slot],
             sqrt(max(0.0, sigma[slot * maxSlots + slot])),
             updateCounts[slot],
-            true
+            true,
+            profile
         )
         return true
     }
@@ -320,14 +365,15 @@ internal class RangeOffsetStates(
      * its prior (zero by default). Nothing is assigned.
      *
      * @param sourceId identifier of the access point.
+     * @param profile profile of the ranges, 0 by default.
      * @return the offset, in m.
      */
-    fun offsetOf(sourceId: Int): Double {
-        val slot = findSlot(sourceId)
+    fun offsetOf(sourceId: Int, profile: Int = 0): Double {
+        val slot = findSlot(sourceId, profile)
         if (slot >= 0) {
             return estimates[slot]
         }
-        val prior = findPrior(sourceId)
+        val prior = findPrior(sourceId, profile)
         return if (prior >= 0) priorOffsets[prior] else 0.0
     }
 
@@ -336,14 +382,15 @@ internal class RangeOffsetStates(
      * slot would start with. Nothing is assigned.
      *
      * @param sourceId identifier of the access point.
+     * @param profile profile of the ranges, 0 by default.
      * @return the variance, in m².
      */
-    fun varianceOf(sourceId: Int): Double {
-        val slot = findSlot(sourceId)
+    fun varianceOf(sourceId: Int, profile: Int = 0): Double {
+        val slot = findSlot(sourceId, profile)
         if (slot >= 0) {
             return sigma[slot * maxSlots + slot]
         }
-        val prior = findPrior(sourceId)
+        val prior = findPrior(sourceId, profile)
         return if (prior >= 0) priorSds[prior] * priorSds[prior] else initialSd * initialSd
     }
 
@@ -452,9 +499,10 @@ internal class RangeOffsetStates(
     }
 
     /**
-     * Propagates the offsets over one step: `C ← f Φ C`, `Σ ← f² Σ + Q_o`, `ô ← f ô`, with `f = 1`
+     * Propagates the offsets over one step: `C ← f Φ C`, `Σ ← f_a f_b Σ + Q_o`, `ô ← f ô`, with `f = 1`
      * and `Q_o = S dt` for [RangeOffsetModel.RANDOM_CONSTANT], and `f = exp(−dt/τ)` and
-     * `Q_o = S τ (1 − f²) / 2` for [RangeOffsetModel.GAUSS_MARKOV].
+     * `Q_o = S τ (1 − f²) / 2` for [RangeOffsetModel.GAUSS_MARKOV], the model being that of each slot
+     * ([modelOf] of its profile; `f_a`, `f_b` are those of the two slots of an element of `Σ`).
      *
      * @param phi transition matrix `Φ` of the 15 states, 15 × 15 row-major.
      * @param dt step, in seconds, positive.
@@ -463,20 +511,15 @@ internal class RangeOffsetStates(
         if (occupiedCount == 0) {
             return
         }
-        val decay: Double
-        val noise: Double
-        if (model == RangeOffsetModel.GAUSS_MARKOV) {
-            decay = exp(-dt / timeConstantSeconds)
-            noise = processNoise * timeConstantSeconds * (1.0 - decay * decay) * 0.5
-        } else {
-            decay = 1.0
-            noise = processNoise * dt
-        }
+        val markovDecay = exp(-dt / timeConstantSeconds)
+        val markovNoise = processNoise * timeConstantSeconds * (1.0 - markovDecay * markovDecay) * 0.5
+        val constantNoise = processNoise * dt
 
         for (s in 0 until maxSlots) {
             if (!occupied[s]) {
                 continue
             }
+            val decay = if (gaussMarkov[s]) markovDecay else 1.0
             for (i in 0 until STATE_SIZE) {
                 var sum = 0.0
                 for (j in 0 until STATE_SIZE) {
@@ -489,17 +532,18 @@ internal class RangeOffsetStates(
             }
             estimates[s] *= decay
         }
-        val decaySquared = decay * decay
         for (a in 0 until maxSlots) {
             if (!occupied[a]) {
                 continue
             }
+            val decayA = if (gaussMarkov[a]) markovDecay else 1.0
             for (b in 0 until maxSlots) {
                 if (occupied[b]) {
-                    sigma[a * maxSlots + b] *= decaySquared
+                    val decayB = if (gaussMarkov[b]) markovDecay else 1.0
+                    sigma[a * maxSlots + b] *= decayA * decayB
                 }
             }
-            sigma[a * maxSlots + a] += noise
+            sigma[a * maxSlots + a] += if (gaussMarkov[a]) markovNoise else constantNoise
         }
     }
 
@@ -650,17 +694,20 @@ internal class RangeOffsetStates(
     }
 
     /**
-     * Starts a slot for an access point: prior (or zero and [initialSd]), uncorrelated.
+     * Starts a slot for an access point and profile: prior (or zero and [initialSd]), uncorrelated.
      *
      * @param slot slot to initialise.
      * @param sourceId identifier of the access point.
+     * @param profile profile of the ranges.
      */
-    private fun initialise(slot: Int, sourceId: Int) {
+    private fun initialise(slot: Int, sourceId: Int, profile: Int) {
         if (!occupied[slot]) {
             occupied[slot] = true
             occupiedCount++
         }
         sourceIds[slot] = sourceId
+        profiles[slot] = profile
+        gaussMarkov[slot] = modelOf(profile) == RangeOffsetModel.GAUSS_MARKOV
         updateCounts[slot] = 0
         for (i in 0 until STATE_SIZE) {
             cross[i * maxSlots + slot] = 0.0
@@ -669,7 +716,7 @@ internal class RangeOffsetStates(
             sigma[slot * maxSlots + b] = 0.0
             sigma[b * maxSlots + slot] = 0.0
         }
-        val prior = findPrior(sourceId)
+        val prior = findPrior(sourceId, profile)
         if (prior >= 0) {
             estimates[slot] = priorOffsets[prior]
             sigma[slot * maxSlots + slot] = priorSds[prior] * priorSds[prior]
@@ -680,14 +727,15 @@ internal class RangeOffsetStates(
     }
 
     /**
-     * Finds the prior of an access point.
+     * Finds the prior of an access point and profile.
      *
      * @param sourceId identifier of the access point.
+     * @param profile profile of the ranges.
      * @return index in the prior table, or -1.
      */
-    private fun findPrior(sourceId: Int): Int {
+    private fun findPrior(sourceId: Int, profile: Int): Int {
         for (i in 0 until priorCount) {
-            if (priorIds[i] == sourceId) {
+            if (priorIds[i] == sourceId && priorProfiles[i] == profile) {
                 return i
             }
         }
