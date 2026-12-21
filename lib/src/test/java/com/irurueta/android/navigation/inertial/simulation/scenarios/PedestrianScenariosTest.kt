@@ -173,21 +173,28 @@ class PedestrianScenariosTest {
     }
 
     @Ignore(
-        "with the Kalman attitude and the true c0 the mean drift is 81.89 % at 50 Hz (the attitude filter diverges in some runs, worst 181.16 %), 4.22 % at 200 Hz and 5.14 % at 500 Hz (rms 16.893 / 1.899 / 2.316 m against 52.267 / 28.483 / 20.720 m without pedestrian dead reckoning): the heading error of the attitude source is not corrected by velocity updates"
+        "Known limit (#99, #62), re-measured: with the Kalman attitude and the true c0 the mean drift is " +
+                "81.89 % at 50 Hz (worst 181.16 %, 17 of 94 step updates rejected), 4.22 % at 200 Hz and " +
+                "5.14 % at 500 Hz (worst 5.41 %) (rms 16.893 / 1.899 / 2.316 m against 52.267 / 28.483 / " +
+                "20.720 m without pedestrian dead reckoning). At 50 Hz the cause is the tilt of the Kalman " +
+                "attitude (3.93 degrees on average against 0.81 at 200 Hz, wrong by more than 2 degrees " +
+                "from 11.5 s, long before the first rejection; KalmanAttitudeWalkingDiagnosticsTest); at " +
+                "200 and 500 Hz the heading error of the attitude source is not corrected by velocity " +
+                "updates. Production is unchanged; recommended minimum rate with the Kalman attitude: " +
+                "200 Hz."
     )
     @Test
     fun noWifi_kalmanAttitudeOracleStepLength_driftIsBelowFivePercentOfTheDistance() {
-        val failures = ArrayList<String>()
-        for (rate in RATES) {
-            val off = summary(rate, Config("kalman off", null, source = Source.KALMAN))
-            val on = summary(rate, Config("kalman option1 oracle", oracle(), source = Source.KALMAN))
-            logSummary(rate, "kalman attitude|no fixes|off", off)
-            logSummary(rate, "kalman attitude|no fixes|option 1, oracle c0", on)
-            if (!(on.meanDriftPercent < MAX_DRIFT_PERCENT)) {
-                failures.add("$rate Hz: drift ${on.meanDriftPercent} %")
-            }
-        }
-        assertNone("drift with the Kalman attitude", failures)
+        assertNone("drift with the Kalman attitude", kalmanOracleDriftFailures(RATES.toList()))
+    }
+
+    @Test
+    fun noWifi_kalmanAttitudeOracleStepLength_atLeast200Hz_driftIsBelowFivePercentOfTheDistance() {
+        // 500 Hz is 5.14 % (worst 5.41 %), above the 5 % of the @Ignore'd test: guard the supported range
+        assertNone(
+            "drift with the Kalman attitude",
+            kalmanOracleDriftFailures(RATES.filter { it >= 200 }, MAX_SUPPORTED_KALMAN_DRIFT_PERCENT)
+        )
     }
 
     @Test
@@ -448,6 +455,22 @@ class PedestrianScenariosTest {
         assertNone("filter faults", failures)
     }
 
+    private fun kalmanOracleDriftFailures(
+        rates: List<Int>, maxDriftPercent: Double = MAX_DRIFT_PERCENT
+    ): List<String> {
+        val failures = ArrayList<String>()
+        for (rate in rates) {
+            val off = summary(rate, Config("kalman off", null, source = Source.KALMAN))
+            val on = summary(rate, Config("kalman option1 oracle", oracle(), source = Source.KALMAN))
+            logSummary(rate, "kalman attitude|no fixes|off", off)
+            logSummary(rate, "kalman attitude|no fixes|option 1, oracle c0", on)
+            if (!(on.meanDriftPercent < maxDriftPercent)) {
+                failures.add("$rate Hz: drift ${on.meanDriftPercent} %")
+            }
+        }
+        return failures
+    }
+
     private fun oracle() = PedestrianSettings(stepLength = StepLengthSettings(c0 = TRUE_C0))
 
     private fun oracleBoresight() =
@@ -505,6 +528,9 @@ class PedestrianScenariosTest {
         private const val MAX_STEP_COUNT_ERROR = 10
         private const val MAX_STEP_LENGTH_ERROR = 0.1
         private const val MAX_DRIFT_PERCENT = 5.0
+
+        /** Bound of the supported rates (200 and 500 Hz) of the Kalman attitude: 4.22 and 5.14 % measured (#99). */
+        private const val MAX_SUPPORTED_KALMAN_DRIFT_PERCENT = 6.0
         private const val LONG_WALK_LAPS = 8
         private const val MAX_LONG_WALK_RMS = 3.0
         private const val MAX_LONG_WALK_C0_ERROR = 0.05

@@ -223,7 +223,7 @@ before changing an area.
     covered; with `PedestrianSettings` (#62, default step length) it is 13.3 to 16.7 and 16.0 to 16.4 degrees, covered, as with
     the true attitude (13.5 to 13.7 and 14.3 to 14.8), also with the default gate of #59 (12.6 to 16.3 and 9.7 to 16.7), but single
     seeds reach 36 to 38 degrees at 60 s, the error does not decrease from 30 s to 60 s and at 50 Hz the position
-    at 60 s is worse (47.2 m against 33.8 m), tests and documentation only (#81); neither the tilt pause of #53 (`maxTiltCorrectionPauseSeconds`: the walk moves from the first sample, so the
+    at 60 s is worse (47.15 m against 33.79 m, max 106.23 m, 77 step updates applied and 17 rejected; the cause is the tilt of the Kalman attitude at 50 Hz, #99; use 200 Hz or more), tests and documentation only (#81); neither the tilt pause of #53 (`maxTiltCorrectionPauseSeconds`: the walk moves from the first sample, so the
     pause never arms before the first stop, and armed after 2 s of convergence it is no better, 31 to 53 degrees at 30 s; pausing from the
     very first sample is not valid, the magnetometer update then corrupts the tilt by tens of degrees) nor shorter windows
     (`initDistanceMeters` 8 / 6 / 4 identical) fix it (#81, production unchanged); the complementary attitude does not converge
@@ -342,8 +342,9 @@ before changing an area.
     against 7.2 m); `c0` after 437 m of laps with fixes is 0.56 m (the target is 0.60 m, rms error 0.046, sigma 0.052); boresight of 35
     degrees 11.9 degrees off at 59 s (sigma 12.0), fused RMS 4.3 m against 4.8 ignoring it; handheld swing, rotation and tremor give 0 steps and an identical position
     (acceptance 3 met). Known limits (1 `@Ignore`d test in `PedestrianScenariosTest`, 2 `Assume`d device replays): with the Kalman
-    attitude, `c0` 0.64 m and no fixes the drift is 81.89 % at 50 Hz (worst run 181 %), 4.22 % at 200 Hz and 5.14 % at 500 Hz (heading error of
-    the attitude is not observed by velocity updates; with fixes every 3 s 16.6 / 2.01 / 2.79 m at 50 / 200 / 500 Hz); with `estimateBoresight` and no fixes PDR does nothing; the position increment was
+    attitude, `c0` 0.64 m and no fixes the drift is 81.89 % at 50 Hz (worst run 181 %), 4.22 % at 200 Hz and 5.14 % at 500 Hz (cause measured in #99: the tilt of the Kalman attitude is
+    3.93 degrees on average at 50 Hz against 0.81 and 1.10 at 200 and 500 Hz, a discretisation error that exists with ideal sensors and
+    scales with the sample interval, not the heading; recommended minimum rate 200 Hz, no production change; with fixes every 3 s 16.6 / 2.01 / 2.79 m at 50 / 200 / 500 Hz); with `estimateBoresight` and no fixes PDR does nothing; the position increment was
     better than the velocity update with fixes every 3 s (0.71 to 0.76 against 1.32 m) but 2 to 3 times worse without them;
     the default `c0` leaves the distance 13 % short; pocket, running and stairs are not modelled; defaults are unvalidated and
     nothing is measured on a device (the 20 m line and loop replays are skipped without recordings).
