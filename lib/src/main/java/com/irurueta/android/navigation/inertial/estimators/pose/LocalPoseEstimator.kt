@@ -46,6 +46,8 @@ import com.irurueta.android.navigation.inertial.processors.external.ExternalMeas
 import com.irurueta.android.navigation.inertial.processors.external.ExternalMeasurementUpdater
 import com.irurueta.android.navigation.inertial.processors.external.HeadingAidingSettings
 import com.irurueta.android.navigation.inertial.processors.external.HeadingAidingState
+import com.irurueta.android.navigation.inertial.processors.external.HistoricMapPosition
+import com.irurueta.android.navigation.inertial.processors.external.HistoricPositionStatus
 import com.irurueta.android.navigation.inertial.processors.external.MapAlignment
 import com.irurueta.android.navigation.inertial.processors.external.MapFrame
 import com.irurueta.android.navigation.inertial.processors.external.OnExternalMeasurementProcessedListener
@@ -317,6 +319,34 @@ private val DEFAULT_STATIONARITY_DETECTOR_SETTINGS = StationarityDetectorSetting
  * device. See [LocalPoseProcessor] and the *Pedestrian dead reckoning* page
  * (pedestrian-dead-reckoning.adoc) of the documentation site.
  *
+ * ## Map position at a past time
+ *
+ * A reading of another sensor or radio often reaches the application late: it was taken some
+ * tenths of a second, or more, before it is delivered. To locate such a reading,
+ * [getMapPositionAt] tells where the device was in [mapFrame] at the timestamp of the reading,
+ * and how uncertain that is. The timestamp must be on the clock of the inertial sensor samples
+ * (the sensor event timestamps, in nanoseconds); the caller converts it when the reading has
+ * another clock.
+ *
+ * With [externalSettings] the pose processor keeps a short history of its states, the same one
+ * used to compare external measurements with the state at their own time. The query interpolates
+ * that history at the requested time and converts the result with the current [mapAlignment]. It
+ * reaches back [ExternalMeasurementSettings.historyWindowSeconds] at most: raise that value when
+ * the readings arrive later than the default window, at the cost of a longer history. The
+ * returned [HistoricPositionStatus] tells why there is no answer: no [externalSettings] or no
+ * sample yet ([HistoricPositionStatus.NOT_AVAILABLE]), a heading aiding that has not aligned the
+ * map yet ([HistoricPositionStatus.NOT_ALIGNED]), or a time before the window
+ * ([HistoricPositionStatus.TOO_OLD]) or after the last sample
+ * ([HistoricPositionStatus.IN_FUTURE]). The [HistoricMapPosition] given by the caller is reused
+ * between queries and is only written when the status is [HistoricPositionStatus.AVAILABLE].
+ *
+ * The answer is a snapshot of the current best estimate of that past position, not a replay of
+ * what was reported then: the stored states are shifted by every later correction of the filter
+ * and are expressed with the alignment of now, so two queries of the same time can differ. The
+ * covariance is the current one of the position, not the one the filter had at that time, and
+ * it is not smoothed; without the drift filter there is none. Without [externalSettings] nothing
+ * of this runs and there is no cost per sample. See [LocalPoseProcessor.getMapPositionAt].
+ *
  * ## Threading
  *
  * The estimator is driven by a sensor collector, which delivers events on its own background
@@ -419,6 +449,8 @@ private val DEFAULT_STATIONARITY_DETECTOR_SETTINGS = StationarityDetectorSetting
  * @see "Pose mechanisation" page (pose-mechanisation.adoc) of the documentation site.
  * @see "Conventions" page (conventions.adoc) of the documentation site.
  * @see "Uncertainty of attitude and position" page (uncertainty.adoc) of the documentation site.
+ * @see "Locating readings with the fused position" section (external-measurements.adoc#locating-readings)
+ * of the documentation site.
  */
 class LocalPoseEstimator(
     val context: Context,
@@ -1493,6 +1525,39 @@ class LocalPoseEstimator(
     fun getMapPosition(result: DoubleArray) {
         synchronized(lock) { poseProcessor.getMapPosition(result) }
     }
+
+    /**
+     * Gets the position the device had in the map frame at a past time, `(x, y, height above the
+     * floor)`, with its covariance (see [LocalPoseProcessor.getMapPositionAt]).
+     *
+     * [timestampNs] is on the clock of the inertial samples, that is, the timestamps of the sensor
+     * events (`SystemClock.elapsedRealtimeNanos()`), not wall-clock time. Only times within
+     * [ExternalMeasurementSettings.historyWindowSeconds] of [externalSettings] before the last
+     * processed sample are kept.
+     *
+     * The answer is a snapshot of the current best estimate of that past position, not a replay
+     * of what was reported then: the stored history is shifted by every later correction of the
+     * filter and is expressed with the current [mapAlignment], so two queries of the same time
+     * can differ.
+     *
+     * Can be called from any thread: the query runs under the lock that protects the processing
+     * of the samples. Nothing is allocated.
+     *
+     * @param timestampNs time of the requested position, in nanoseconds, on the clock of the
+     * inertial samples.
+     * @param result instance where the time, the position and the covariance are stored when the
+     * returned status is [HistoricPositionStatus.AVAILABLE]. It is left untouched otherwise.
+     * @return [HistoricPositionStatus.NOT_AVAILABLE] without [externalSettings] or when no sample
+     * has been processed since construction, since the last [start] or since a change of settings
+     * that rebuilds the processor (for example [calibration]);
+     * [HistoricPositionStatus.NOT_ALIGNED] when there is heading aiding and its state is
+     * [HeadingAidingState.UNALIGNED]; [HistoricPositionStatus.TOO_OLD] when [timestampNs] is
+     * before the history window or the oldest stored state; [HistoricPositionStatus.IN_FUTURE]
+     * when it is after the last processed sample; [HistoricPositionStatus.AVAILABLE] otherwise.
+     * @see getMapPosition
+     */
+    fun getMapPositionAt(timestampNs: Long, result: HistoricMapPosition): HistoricPositionStatus =
+        synchronized(lock) { poseProcessor.getMapPositionAt(timestampNs, result) }
 
     /**
      * Gets the current velocity of the device in the map frame, in m/s.

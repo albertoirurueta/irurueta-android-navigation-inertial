@@ -308,6 +308,15 @@ against 2.188, 1.645 and 1.615 m of the fixes alone.
 *Floor constraint* (xref:pose-error-state-filter.adoc#floor-constraint[model and figures]): the vertical RMS of a walk on one
 floor goes from 2.66 to 0.018 m without external measurements, from 1.28 to 0.018 m with fixes and from 2.34 to 0.022 m with ranges.
 
+*Map position at a past time* (#94, `getMapPositionAt`,
+xref:external-measurements.adoc#locating-readings[Locating readings with the fused position]): the position the device had at
+the timestamp of a reading that arrives late, queried 0.5, 1.0 and 1.9 s later. Every query is available. The queried position
+minus the one reported at that sample is exactly 0 when no correction was applied in between, and at most `1.8e-13` m after
+removing the external corrections. It is today's best estimate of that time, so later corrections move a position already
+read: 1.159 to 2.464 m rms (3D) without measurements (the stop of the walk), 2.297 to 4.520 m with position fixes and 0.855 to
+1.519 m with ranges to 5 access points. Its covariance is the current one of the position. A query takes 84 to 98 ns on a
+development machine, allocates nothing and adds nothing to the sample path.
+
 Limits:
 
 * With the true attitude, the covariance is conservative (NEES below the lower 95% bound) with clean fixes or ranges. It is
@@ -418,6 +427,15 @@ injected attitude, not the bias of the gyroscope. For that reason there is no ze
 evaluated and removed.
 |xref:pose-error-state-filter.adoc#gyro-bias[What the gyroscope-bias state means];
 xref:stationarity-zero-updates.adoc#evaluation[What was evaluated].
+
+|Map position at a past time (#94)
+|The answer of `getMapPositionAt` changes by meters when a later correction arrives, and its covariance is the current one, not
+smoothed. Share of the errors inside the 95% ellipsoid: 0.997 to 1.000 with the true attitude and 0.966 to 0.999 with the
+Kalman attitude and ranges, but 0.355 to 0.597 with the Kalman attitude without measurements and 0.497 to 0.854 with position
+fixes, where the current position has the same defect. An access point that corrects the filter must not be located with these
+positions. Simulation only.
+|2 `@Ignore`d tests in `HistoricMapPositionCovarianceScenariosTest` and 1 in `HistoricMapPositionScenariosTest` (24 bytes
+allocated once at the first stationary sample); xref:external-measurements.adoc#locating-limits[Locating readings, limits].
 
 |Defaults
 |Every default of the filter and of the detector is an unvalidated order of magnitude for a consumer phone IMU, not a
@@ -616,6 +634,10 @@ checkpoints of xref:wifi-fusion.adoc[Wi-Fi and inertial fused location] score th
 |Aided 6DoF: fused position against the external measurements alone
 |The experiments of xref:wifi-fusion.adoc[Wi-Fi and inertial fused location]: walks with checkpoints on the fused location
 screen. The results table is empty; the few trial walks are not an accuracy figure.
+
+|Map position at a past time: shift after later corrections, consistency of its covariance and cost of a query
+|No procedure yet: the sample app does not call `getMapPositionAt`; see
+xref:external-measurements.adoc#locating-readings[Locating readings with the fused position].
 
 |Pedestrian dead reckoning: step count, step length and drift
 |No procedure yet: walk a measured line and a loop and replay it (`PedestrianRecordingReplayTest`, skipped until a

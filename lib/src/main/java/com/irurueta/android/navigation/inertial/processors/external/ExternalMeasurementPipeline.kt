@@ -96,9 +96,11 @@ internal fun interface NominalStateSource {
  * same error is not corrected twice, and the position covariance is read again after an applied
  * update.
  *
- * **Threading.** [enqueue] and the counters can be used from any thread. [record], [process] and
- * [reset] belong to the thread that processes the samples. Nothing is allocated after
- * construction.
+ * **Past states.** [stateAt] gives the stored state of a past time with the same window rule.
+ *
+ * **Threading.** [enqueue] and the counters can be used from any thread. [record], [stateAt],
+ * [process] and [reset] belong to the thread that processes the samples. Nothing is allocated
+ * after construction.
  *
  * @property settings sizes and limits of the queue and the history.
  */
@@ -312,6 +314,38 @@ internal class ExternalMeasurementPipeline(val settings: ExternalMeasurementSett
         history.record(timestampNs, dn, de, dd, vn, ve, vd, qa, qb, qc, qd)
         lastSampleNs = timestampNs
         ready = true
+    }
+
+    /**
+     * Interpolates the state the history holds for a past time, with the window rule of
+     * [process]: a time more than `historyWindowSeconds` before the last sample is
+     * [StateHistory.Status.TOO_OLD] even when the ring still holds a state of that time, so that
+     * the answer does not depend on the sampling rate. Does not allocate.
+     *
+     * The history is not thread safe: call this on the thread that processes the samples, or
+     * under the lock that serialises them (the one of the estimator), never concurrently with
+     * [record], [process], [shiftHistory], [restartHistory] or [reset].
+     *
+     * @param timestampNs time to evaluate, in nanoseconds, on the clock of the samples.
+     * @param state snapshot that receives the interpolated state when the result is
+     * [StateHistory.Status.OK]; untouched otherwise.
+     * @return [StateHistory.Status.EMPTY] when no sample has been recorded since the construction,
+     * the last [reset] or the last [restartHistory]; [StateHistory.Status.IN_FUTURE] when
+     * [timestampNs] is after the last sample; [StateHistory.Status.TOO_OLD] when it is older than
+     * the window or than the oldest stored state; [StateHistory.Status.OK] otherwise.
+     */
+    fun stateAt(timestampNs: Long, state: ExternalHistoricState): StateHistory.Status {
+        if (!ready || history.size == 0) {
+            return StateHistory.Status.EMPTY
+        }
+        val last = lastSampleNs
+        if (timestampNs > last) {
+            return StateHistory.Status.IN_FUTURE
+        }
+        if (last - timestampNs > windowNs) {
+            return StateHistory.Status.TOO_OLD
+        }
+        return history.interpolate(timestampNs, state)
     }
 
     /**
@@ -568,6 +602,12 @@ internal class ExternalMeasurementPipeline(val settings: ExternalMeasurementSett
     /**
      * Computes `δzᵀ S⁻¹ δz` with `S = H P Hᵀ + R`, where `H` is the identity rows of the first
      * [size] components (position fix) or the row [direction] (range, with [extraVariance] added).
+     *
+     * @param size number of leading position components of the fix, used when [direction] is null.
+     * @param direction unit direction of the range in the map frame, or null for a position fix.
+     * @param extraVariance variance added to `S` on top of the covariance of the filter, used only
+     * for ranges.
+     * @return the normalised innovation squared, or `NaN` when `S` is not invertible.
      */
     private fun normalisedInnovation(
         size: Int,
@@ -666,6 +706,10 @@ internal class ExternalMeasurementPipeline(val settings: ExternalMeasurementSett
         }
     }
 
+    /**
+     * Constants of the pipeline: the distance below which a range is rejected, and the layout
+     * and conversion constants of the position, the covariance and the time of the measurements.
+     */
     companion object {
         /**
          * Distance to the located point, in meters, below which a range is rejected because the

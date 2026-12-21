@@ -27,6 +27,9 @@ import com.irurueta.android.navigation.inertial.processors.external.ExternalMeas
 import com.irurueta.android.navigation.inertial.processors.external.ExternalMeasurementUpdater
 import com.irurueta.android.navigation.inertial.processors.external.HeadingAidingSettings
 import com.irurueta.android.navigation.inertial.processors.external.HeadingAidingState
+import com.irurueta.android.navigation.inertial.processors.external.HistoricMapPosition
+import com.irurueta.android.navigation.inertial.processors.external.HistoricMapPosition.HistoricCovarianceSource
+import com.irurueta.android.navigation.inertial.processors.external.HistoricPositionStatus
 import com.irurueta.android.navigation.inertial.processors.external.MapAlignment
 import com.irurueta.android.navigation.inertial.processors.external.MapFrame
 import com.irurueta.android.navigation.inertial.processors.external.MapGeoReference
@@ -767,6 +770,157 @@ class LocalPoseProcessorHeadingAidingTest {
         assertSame(replacement, processor.mapAlignment)
         assertEquals(-2.0, replacement.yawRad, 0.0)
         assertEquals(7.0, replacement.x, 0.0)
+    }
+
+    @Test
+    fun getMapPositionAt_isNotAlignedUntilTheAlignmentIsEstimatedAndAvailableAfter() {
+        val walk = Walk()
+        val truth = MapAlignment().set(TRUE_X, TRUE_Y, 0.0, Math.toRadians(-135.0))
+        val processor = aidedProcessor()
+        val fixes = fixes(walk, MapFrame(), truth)
+        val result = HistoricMapPosition()
+        result.timestampNs = -1L
+        result.position.fill(-1.0)
+
+        // nothing to query yet: not available comes before not aligned
+        assertEquals(
+            HistoricPositionStatus.NOT_AVAILABLE,
+            processor.getMapPositionAt(timestamp(0), result)
+        )
+
+        run(processor, walk, fixes, to = ALIGNED_AT)
+
+        assertEquals(HeadingAidingState.UNALIGNED, processor.headingAidingState)
+        // whatever the time: in the history, after the last sample or before the first one
+        for (time in longArrayOf(timestamp(ALIGNED_AT - 10), timestamp(ALIGNED_AT), START - 1L)) {
+            assertEquals(
+                HistoricPositionStatus.NOT_ALIGNED,
+                processor.getMapPositionAt(time, result)
+            )
+        }
+        assertEquals(-1L, result.timestampNs)
+        assertTrue(result.position.all { it == -1.0 })
+        assertEquals(HistoricCovarianceSource.NONE, result.covarianceSource)
+
+        run(processor, walk, fixes, from = ALIGNED_AT, to = ALIGNED_AT + 1)
+
+        assertEquals(HeadingAidingState.ALIGNED, processor.headingAidingState)
+        val current = DoubleArray(3)
+        processor.getMapPosition(current)
+        assertEquals(
+            HistoricPositionStatus.AVAILABLE,
+            processor.getMapPositionAt(timestamp(ALIGNED_AT), result)
+        )
+        assertEquals(current.toList(), result.position.toList())
+        assertEquals(HistoricCovarianceSource.CURRENT, result.covarianceSource)
+        // a time of before the alignment is expressed with the alignment estimated later: it is
+        // where the device was, within the error of the fit over fixes of 0.5 m
+        val past = ALIGNED_AT - 40
+        val expected = DoubleArray(3)
+        MapFrame().localNedToMap(walk.north[past], walk.east[past], 0.0, truth, expected)
+        assertEquals(
+            HistoricPositionStatus.AVAILABLE,
+            processor.getMapPositionAt(timestamp(past), result)
+        )
+        assertEquals(expected[0], result.position[0], 1.5)
+        assertEquals(expected[1], result.position[1], 1.5)
+        assertEquals(HistoricPositionStatus.IN_FUTURE, processor.getMapPositionAt(timestamp(ALIGNED_AT) + 1L, result))
+
+        // a reset loses the alignment and the history
+        processor.reset()
+        assertEquals(
+            HistoricPositionStatus.NOT_AVAILABLE,
+            processor.getMapPositionAt(timestamp(ALIGNED_AT), result)
+        )
+    }
+
+    @Test
+    fun getMapPositionAt_withAKnownAlignment_isAvailableFromTheFirstSample() {
+        val walk = Walk()
+        val truth = MapAlignment().set(TRUE_X, TRUE_Y, 0.0, Math.toRadians(-135.0))
+        val processor = knownAlignmentProcessor(truth)
+        val result = HistoricMapPosition()
+
+        run(processor, walk, emptyList(), to = 1)
+
+        assertEquals(HeadingAidingState.ALIGNED, processor.headingAidingState)
+        assertEquals(
+            HistoricPositionStatus.AVAILABLE,
+            processor.getMapPositionAt(timestamp(0), result)
+        )
+        assertEquals(TRUE_X, result.position[0], 1e-12)
+        assertEquals(TRUE_Y, result.position[1], 1e-12)
+    }
+
+    @Test
+    fun getMapPositionAt_afterAFixIsApplied_givesTheCorrectedPastPositionAndTheCurrentCovariance() {
+        val walk = Walk()
+        val truth = MapAlignment().set(TRUE_X, TRUE_Y, 0.0, Math.toRadians(-135.0))
+        val processor = LocalPoseProcessor(
+            initialVelocity = NEDVelocity(SPEED, 0.0, 0.0),
+            filterSettings = FIX_SETTINGS,
+            externalSettings = ExternalMeasurementSettings(),
+            headingAidingSettings = HeadingAidingSettings(alignmentKnown = true)
+        )
+        processor.mapAlignment = truth
+        val fixes = fixes(walk, MapFrame(), truth)
+        val results = collect(processor)
+        val applied = FIX_PERIOD + FIX_LATENCY
+        val past = applied - 20
+        val readThen = DoubleArray(3)
+        val readBefore = DoubleArray(3)
+        val readAfter = DoubleArray(3)
+        val covarianceThen = PositionCovariance()
+        val covarianceBefore = PositionCovariance()
+        val covarianceAfter = PositionCovariance()
+        val result = HistoricMapPosition()
+
+        run(processor, walk, fixes, to = applied) { index ->
+            if (index == past) {
+                processor.getMapPosition(readThen)
+                assertTrue(processor.getPositionCovariance(covarianceThen, PositionFrame.MAP))
+            }
+        }
+        processor.getMapPosition(readBefore)
+        assertTrue(processor.getPositionCovariance(covarianceBefore, PositionFrame.MAP))
+        assertEquals(
+            HistoricPositionStatus.AVAILABLE,
+            processor.getMapPositionAt(timestamp(past), result)
+        )
+        // nothing has corrected the state yet: the past position is the one read then
+        assertEquals(readThen[0], result.position[0], 1e-12)
+        assertEquals(readThen[1], result.position[1], 1e-12)
+
+        // the sample that processes the first fix
+        run(processor, walk, fixes, from = applied, to = applied + 1)
+        processor.getMapPosition(readAfter)
+        assertTrue(processor.getPositionCovariance(covarianceAfter, PositionFrame.MAP))
+
+        assertTrue(results.single().updateApplied)
+        // at the last sample the query gives the current position and the covariance left by the
+        // update
+        assertEquals(
+            HistoricPositionStatus.AVAILABLE,
+            processor.getMapPositionAt(timestamp(applied), result)
+        )
+        assertEquals(HistoricCovarianceSource.CURRENT, result.covarianceSource)
+        assertEquals(readAfter.toList(), result.position.toList())
+        for (k in 0 until 9) {
+            assertEquals(covarianceAfter.covariance[k], result.covariance.covariance[k], 1e-15)
+        }
+        assertTrue(covarianceAfter.covariance[0] < covarianceBefore.covariance[0])
+
+        // a past position is today's estimate: the correction moved it, it is not what was read
+        // then; its covariance is the current one, not the one the filter had at its time
+        assertEquals(
+            HistoricPositionStatus.AVAILABLE,
+            processor.getMapPositionAt(timestamp(past), result)
+        )
+        val moved = hypot(result.position[0] - readThen[0], result.position[1] - readThen[1])
+        assertTrue("moved $moved", moved > 1e-3)
+        assertEquals(HistoricCovarianceSource.CURRENT, result.covarianceSource)
+        assertEquals(covarianceAfter.covariance.toList(), result.covariance.covariance.toList())
+        assertTrue(result.covariance.covariance[0] < covarianceThen.covariance[0])
     }
 
     @Test

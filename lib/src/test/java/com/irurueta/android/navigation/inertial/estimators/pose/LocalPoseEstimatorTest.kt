@@ -47,6 +47,9 @@ import com.irurueta.android.navigation.inertial.estimators.pose.LocalPoseEstimat
 import com.irurueta.android.navigation.inertial.processors.attitude.AttitudeProcessor
 import com.irurueta.android.navigation.inertial.processors.attitude.ComplementaryAttitudeProcessor
 import com.irurueta.android.navigation.inertial.processors.attitude.KalmanAbsoluteAttitudeProcessor
+import com.irurueta.android.navigation.inertial.processors.external.ExternalMeasurementSettings
+import com.irurueta.android.navigation.inertial.processors.external.HistoricMapPosition
+import com.irurueta.android.navigation.inertial.processors.external.HistoricPositionStatus
 import com.irurueta.android.navigation.inertial.processors.pose.LocalPoseProcessor
 import com.irurueta.android.navigation.inertial.processors.pose.PoseFilterSettings
 import com.irurueta.android.navigation.inertial.processors.pose.zupt.StationarityDetectorSettings
@@ -2296,6 +2299,142 @@ class LocalPoseEstimatorTest {
         estimator.stop()
     }
 
+    @Test
+    fun getMapPositionAt_delegatesToPoseProcessorUnderLock() {
+        val estimator = LocalPoseEstimator(context, externalSettings = ExternalMeasurementSettings())
+        val lock: Any = requireNotNull(estimator.getPrivateProperty("lock"))
+        val poseProcessor = spyk(estimator.poseProcessor())
+        var lockHeld = false
+        every { poseProcessor.getMapPositionAt(any(), any()) }.answers {
+            lockHeld = Thread.holdsLock(lock)
+            HistoricPositionStatus.TOO_OLD
+        }
+        estimator.setPrivateProperty("poseProcessor", poseProcessor)
+        val result = HistoricMapPosition()
+
+        assertFalse(Thread.holdsLock(lock))
+        assertEquals(
+            HistoricPositionStatus.TOO_OLD,
+            estimator.getMapPositionAt(START_TIMESTAMP, result)
+        )
+
+        assertTrue(lockHeld)
+        assertFalse(Thread.holdsLock(lock))
+        verify(exactly = 1) { poseProcessor.getMapPositionAt(START_TIMESTAMP, result) }
+    }
+
+    @Test
+    fun getMapPositionAt_whenSamplesProcessed_returnsMapPositionOfThatTime() {
+        val estimator = LocalPoseEstimator(context, externalSettings = ExternalMeasurementSettings())
+        feed(estimator, ACCELERATION)
+        val result = HistoricMapPosition()
+        val current = DoubleArray(HistoricMapPosition.POSITION_SIZE)
+
+        // at the last processed sample the past position is the current one
+        assertEquals(
+            HistoricPositionStatus.AVAILABLE,
+            estimator.getMapPositionAt(timestamp(SAMPLES - 1), result)
+        )
+        estimator.getMapPosition(current)
+        assertEquals(timestamp(SAMPLES - 1), result.timestampNs)
+        assertArrayEquals(current, result.position, SMALL_ERROR)
+
+        // the history is not extrapolated, and the result is left as it was
+        assertEquals(
+            HistoricPositionStatus.IN_FUTURE,
+            estimator.getMapPositionAt(timestamp(SAMPLES), result)
+        )
+        assertEquals(timestamp(SAMPLES - 1), result.timestampNs)
+        assertArrayEquals(current, result.position, SMALL_ERROR)
+    }
+
+    @Test
+    fun getMapPositionAt_whenNoExternalSettings_returnsNotAvailable() {
+        val estimator = LocalPoseEstimator(context)
+        feed(estimator, 0.0)
+        val result = untouchedHistoricPosition()
+
+        assertNull(estimator.externalSettings)
+        assertEquals(
+            HistoricPositionStatus.NOT_AVAILABLE,
+            estimator.getMapPositionAt(timestamp(SAMPLES - 1), result)
+        )
+        assertEquals(UNTOUCHED_TIMESTAMP, result.timestampNs)
+    }
+
+    @Test
+    fun getMapPositionAt_whenNoSampleProcessed_returnsNotAvailable() {
+        val estimator = LocalPoseEstimator(context, externalSettings = ExternalMeasurementSettings())
+        val result = untouchedHistoricPosition()
+
+        assertEquals(
+            HistoricPositionStatus.NOT_AVAILABLE,
+            estimator.getMapPositionAt(START_TIMESTAMP, result)
+        )
+        assertEquals(UNTOUCHED_TIMESTAMP, result.timestampNs)
+    }
+
+    @Test
+    fun getMapPositionAt_afterReset_returnsNotAvailable() {
+        val estimator = LocalPoseEstimator(context, externalSettings = ExternalMeasurementSettings())
+        spyCollector(estimator, true)
+        assertTrue(estimator.start(START_TIMESTAMP))
+        feed(estimator, 0.0)
+        assertEquals(
+            HistoricPositionStatus.AVAILABLE,
+            estimator.getMapPositionAt(timestamp(SAMPLES - 1), HistoricMapPosition())
+        )
+        estimator.stop()
+
+        // start resets the pose processor, which empties the history
+        assertTrue(estimator.start(RESTART_TIMESTAMP))
+
+        val result = untouchedHistoricPosition()
+        assertEquals(
+            HistoricPositionStatus.NOT_AVAILABLE,
+            estimator.getMapPositionAt(timestamp(SAMPLES - 1), result)
+        )
+        assertEquals(UNTOUCHED_TIMESTAMP, result.timestampNs)
+        estimator.stop()
+    }
+
+    @Test
+    fun getMapPositionAt_whenProcessorRebuiltBySettingsChange_returnsNotAvailableUntilNextSample() {
+        val estimator = LocalPoseEstimator(context, externalSettings = ExternalMeasurementSettings())
+        feed(estimator, 0.0)
+        val previous = estimator.poseProcessor()
+        assertEquals(
+            HistoricPositionStatus.AVAILABLE,
+            estimator.getMapPositionAt(timestamp(SAMPLES - 1), HistoricMapPosition())
+        )
+
+        // a calibration replaces the pose processor: its states start again
+        estimator.calibration = CalibrationResult(accelerometer = AccelerometerCalibration())
+
+        assertNotSame(previous, estimator.poseProcessor())
+        val result = untouchedHistoricPosition()
+        assertEquals(
+            HistoricPositionStatus.NOT_AVAILABLE,
+            estimator.getMapPositionAt(timestamp(SAMPLES - 1), result)
+        )
+        assertEquals(UNTOUCHED_TIMESTAMP, result.timestampNs)
+
+        // the new processor answers again once it has processed samples
+        feed(estimator, 0.0, RESTART_TIMESTAMP)
+        assertEquals(
+            HistoricPositionStatus.AVAILABLE,
+            estimator.getMapPositionAt(timestamp(SAMPLES - 1, RESTART_TIMESTAMP), result)
+        )
+        assertEquals(timestamp(SAMPLES - 1, RESTART_TIMESTAMP), result.timestampNs)
+    }
+
+    /**
+     * Result of a past position query marked with [UNTOUCHED_TIMESTAMP], to check that a query
+     * that does not return [HistoricPositionStatus.AVAILABLE] leaves it as it was.
+     */
+    private fun untouchedHistoricPosition() =
+        HistoricMapPosition().apply { timestampNs = UNTOUCHED_TIMESTAMP }
+
     private fun LocalPoseEstimator.poseProcessor(): LocalPoseProcessor =
         requireNotNull(getPrivateProperty("poseProcessor"))
 
@@ -2661,6 +2800,9 @@ class LocalPoseEstimatorTest {
         const val START_TIMESTAMP = 1_000_000_000L
 
         const val RESTART_TIMESTAMP = 60_000_000_000L
+
+        /** Time (ns) written in a past position result to detect that a query changed it. */
+        const val UNTOUCHED_TIMESTAMP = -1L
 
         const val INTERVAL_NANOS = 20_000_000L
 

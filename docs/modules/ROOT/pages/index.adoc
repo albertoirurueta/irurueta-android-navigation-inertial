@@ -54,8 +54,10 @@ The benefit of the last two must be shown by an experiment on a device, not assu
   handheld walk with a horizontal velocity pseudo-measurement per step. Accuracy measured in simulation only. See
   xref:pedestrian-dead-reckoning.adoc[Pedestrian dead reckoning].
 * *External measurements (aided 6DoF)* -- optional position fixes and ranges to located access points in a map frame,
-  with the alignment of the map, heading aiding, outlier gates and a floor constraint. Accuracy measured in simulation
-  only. See xref:external-measurements.adoc[External measurements] and
+  with the alignment of the map, heading aiding, outlier gates and a floor constraint, and the map position at a past
+  timestamp, to locate readings that arrive late. Accuracy measured in simulation
+  only. See xref:external-measurements.adoc[External measurements],
+  xref:external-measurements.adoc#locating-readings[Locating readings with the fused position] and
   xref:pose-error-state-filter.adoc#position-fix-gate[Absolute position fixes].
 * *Wi-Fi and inertial fused location* -- a sample app screen, a recorder and a replay harness to measure Wi-Fi RTT
   fused with the inertial sensors on a phone. There are a few trial walks, but no accuracy figure yet. See

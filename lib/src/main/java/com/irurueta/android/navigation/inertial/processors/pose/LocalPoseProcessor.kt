@@ -33,6 +33,8 @@ import com.irurueta.android.navigation.inertial.processors.external.ExternalMeas
 import com.irurueta.android.navigation.inertial.processors.external.ExternalMeasurementUpdater
 import com.irurueta.android.navigation.inertial.processors.external.HeadingAidingSettings
 import com.irurueta.android.navigation.inertial.processors.external.HeadingAidingState
+import com.irurueta.android.navigation.inertial.processors.external.HistoricMapPosition
+import com.irurueta.android.navigation.inertial.processors.external.HistoricPositionStatus
 import com.irurueta.android.navigation.inertial.processors.external.MapAlignment
 import com.irurueta.android.navigation.inertial.processors.external.MapFrame
 import com.irurueta.android.navigation.inertial.processors.external.MapGeoReference
@@ -45,6 +47,7 @@ import com.irurueta.android.navigation.inertial.processors.external.PositionFixM
 import com.irurueta.android.navigation.inertial.processors.external.RangeMeasurement
 import com.irurueta.android.navigation.inertial.processors.external.RangeOffsetEstimate
 import com.irurueta.android.navigation.inertial.processors.external.RangeOffsetPrior
+import com.irurueta.android.navigation.inertial.processors.external.StateHistory
 import com.irurueta.android.navigation.inertial.processors.pose.pdr.ActivityClassifier
 import com.irurueta.android.navigation.inertial.processors.pose.pdr.ActivityState
 import com.irurueta.android.navigation.inertial.processors.pose.pdr.PedestrianCalibrator
@@ -530,6 +533,45 @@ import kotlin.math.sqrt
  * consumer default unless `c0` is calibrated with position fixes ([stepLengthOffset] and
  * [stepLengthOffsetVariance] give the calibration, to be used in a later walk), and nothing has been
  * measured on a device. See the *Pedestrian dead reckoning* page (pedestrian-dead-reckoning.adoc).
+ *
+ * ## Map position at a past time
+ *
+ * With [externalSettings] the state of every sample is kept in a short history
+ * ([ExternalMeasurementSettings.historyWindowSeconds], 2 s by default), which is what lets a
+ * delayed measurement be compared with the state of its own time. [getMapPositionAt] reads that
+ * history: it gives the map position `(x, y, height)` the device had at a timestamp of the clock
+ * of the samples, interpolated linearly between the two stored states around it and converted
+ * with [mapFrame] and [mapAlignment], into a reusable [HistoricMapPosition] and with a
+ * [HistoricPositionStatus]. It is meant to give a place to a reading that carries a timestamp but
+ * no position (a radio scan, for example). Nothing is allocated by a query.
+ *
+ * **A past position is a snapshot of today's best estimate, not a replay.** Every correction fed
+ * back to the nominal state (a zero update, a position fix, a range, the floor constraint)
+ * shifts the whole history by the same amount, and the conversion to the map uses the
+ * **current** [mapAlignment]. So the position of one past time changes between two queries when
+ * a correction is applied or the alignment changes in between: it is where the processor now
+ * thinks the device was, not what [getMapPosition] returned then. The shift is one translation
+ * for the whole window (the error is assumed to have changed little in it) and the history is
+ * not smoothed: a correction of the heading does not turn the stored track.
+ *
+ * **Covariance.** With a filter the result also carries a covariance in the map axes: the
+ * *current* position block of the filter, as [getPositionCovariance] gives it
+ * ([HistoricMapPosition.HistoricCovarianceSource.CURRENT]). It is an approximation valid while
+ * the requested time is recent, it costs nothing per sample and it is not smoothed (it does not
+ * shrink with what later measurements taught about that time). Storing the position block the
+ * filter had at every sample and reporting the one of the requested time was implemented,
+ * measured and removed (#94): in simulation its share of errors inside the 95 % region was not
+ * closer to 0.95 than that of the current block at the three rates (0.810 against 0.807 at
+ * 50 Hz, 0.866 against 0.865 at 200 Hz and 0.894 against 0.896 at 500 Hz), because a later
+ * correction moves the stored position and not a stored matrix (figures in
+ * `HistoricMapPositionCovarianceScenariosTest`).
+ *
+ * **Availability.** The query answers [HistoricPositionStatus.NOT_AVAILABLE] without
+ * [externalSettings] and until a sample is processed after construction, after [reset] or after
+ * this processor has replaced another one; [HistoricPositionStatus.NOT_ALIGNED] while the
+ * heading aiding is [HeadingAidingState.UNALIGNED]; [HistoricPositionStatus.TOO_OLD] and
+ * [HistoricPositionStatus.IN_FUTURE] outside the window, with the rule of the measurements (a
+ * time older than the window is too old whatever the ring still holds).
  *
  * @param initialLocation location of the device at the first sample, or `null` when unknown. It
  * is only used to evaluate gravity and to derive absolute frames. The instance is copied: it is
@@ -1127,6 +1169,11 @@ class LocalPoseProcessor(
      * Scratch 3x3 covariance used to give the position covariance in the map frame.
      */
     private val mapCovariance = Matrix(COMPONENTS, COMPONENTS)
+
+    /**
+     * Scratch state interpolated from the history by [getMapPositionAt], in local NED.
+     */
+    private val historicState = ExternalHistoricState()
 
     /**
      * Provides the position covariance block to the external measurements pipeline.
@@ -1871,6 +1918,75 @@ class LocalPoseProcessor(
     fun getMapPosition(result: DoubleArray) {
         require(result.size == COMPONENTS) { "result must have length 3" }
         mapFrame.localNedToMap(dn, de, dd, mapAlignment, result)
+    }
+
+    /**
+     * Gets the position the device had in the map frame at a past time: `(x, y, height above the
+     * floor)` of the state stored in the history of the external measurements, interpolated
+     * linearly at [timestampNs] and converted with [mapFrame] and the **current** [mapAlignment].
+     * At the time of the last processed sample it equals [getMapPosition].
+     *
+     * The answer is a snapshot of the current best estimate of that past position, not a replay
+     * of what was reported then: the history is shifted by every later correction of the filter
+     * and is expressed with the alignment of now, so two queries of the same time can differ (see
+     * *Map position at a past time* in the class documentation).
+     *
+     * The covariance of the result is in the map axes, m²:
+     * - without a filter there is none ([HistoricMapPosition.HistoricCovarianceSource.NONE], the
+     * values are set to zero);
+     * - otherwise it is the current position block, as [getPositionCovariance] with
+     * [PositionFrame.MAP] ([HistoricMapPosition.HistoricCovarianceSource.CURRENT]): the
+     * uncertainty of the position now, not the one the filter had at the requested time, and not
+     * smoothed.
+     *
+     * Nothing is allocated. Thread that processes the samples only: the history is not thread
+     * safe.
+     *
+     * @param timestampNs time of the requested position, in nanoseconds, on the clock of the
+     * samples given to [process].
+     * @param result instance where the time, the position and the covariance are stored when the
+     * returned status is [HistoricPositionStatus.AVAILABLE]. It is left untouched otherwise.
+     * @return [HistoricPositionStatus.NOT_AVAILABLE] without [externalSettings] or when no sample
+     * has been processed since construction, [reset] or the replacement of another processor;
+     * [HistoricPositionStatus.NOT_ALIGNED] when there is heading aiding and its state is
+     * [HeadingAidingState.UNALIGNED]; [HistoricPositionStatus.TOO_OLD] when [timestampNs] is
+     * older than [ExternalMeasurementSettings.historyWindowSeconds] before the last sample or
+     * than the oldest stored state; [HistoricPositionStatus.IN_FUTURE] when it is after the last
+     * sample; [HistoricPositionStatus.AVAILABLE] otherwise.
+     * @see getMapPosition
+     */
+    fun getMapPositionAt(timestampNs: Long, result: HistoricMapPosition): HistoricPositionStatus {
+        val pipeline = externalPipeline ?: return HistoricPositionStatus.NOT_AVAILABLE
+        val state = historicState
+        val status = pipeline.stateAt(timestampNs, state)
+        if (status == StateHistory.Status.EMPTY) {
+            return HistoricPositionStatus.NOT_AVAILABLE
+        }
+        if (headingAiding != null && headingAidingState == HeadingAidingState.UNALIGNED) {
+            return HistoricPositionStatus.NOT_ALIGNED
+        }
+        if (status == StateHistory.Status.TOO_OLD) {
+            return HistoricPositionStatus.TOO_OLD
+        }
+        if (status == StateHistory.Status.IN_FUTURE) {
+            return HistoricPositionStatus.IN_FUTURE
+        }
+
+        result.timestampNs = timestampNs
+        mapFrame.localNedToMap(
+            state.position[0], state.position[1], state.position[2], mapAlignment, result.position
+        )
+        if (driftFilter == null) {
+            result.covariance.covariance.fill(0.0)
+            result.covariance.frame = PositionFrame.MAP
+            result.covarianceSource = HistoricMapPosition.HistoricCovarianceSource.NONE
+            return HistoricPositionStatus.AVAILABLE
+        }
+        readPositionBlock(mapCovariance)
+        result.covarianceSource = HistoricMapPosition.HistoricCovarianceSource.CURRENT
+        mapFrame.rotateCovarianceNedToMap(mapCovariance, mapAlignment, mapCovariance)
+        result.covariance.set(mapCovariance, PositionFrame.MAP)
+        return HistoricPositionStatus.AVAILABLE
     }
 
     /**
@@ -4995,6 +5111,7 @@ class LocalPoseProcessor(
      * that it is either all present or all absent.
      *
      * @property settings settings of the heading aiding.
+     * @param filterSettings settings of the pose filter, used to derive the gate thresholds.
      */
     private class HeadingAiding(
         val settings: HeadingAidingSettings,

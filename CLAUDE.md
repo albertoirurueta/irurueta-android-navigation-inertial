@@ -357,6 +357,25 @@ before changing an area.
     scan results and bursts were measured with no default changed. Known limits: power alone is over-confident with the defaults and
     a `Pt` or `n` error not reported to the filter gives 10 to 72 m; the figures come from the log-distance model, not from a
     device; `irurueta-navigation-indoor` is not a dependency.
+  - map position at a past timestamp (#94, `processors.external.HistoricMapPosition`, `HistoricPositionStatus`,
+    `getMapPositionAt(timestampNs, result)` of `LocalPoseProcessor` and `LocalPoseEstimator`; needs `externalSettings`): the
+    history of the external measurements is interpolated at the timestamp (clock of the inertial samples, supplied by the caller)
+    and converted with the current `mapAlignment`, into a reusable result with a status (`AVAILABLE`, `TOO_OLD`, `IN_FUTURE`,
+    `NOT_ALIGNED`, `NOT_AVAILABLE`); it is meant to locate readings that arrive late. The covariance is the current position block
+    rotated to the map (`covarianceSource` `CURRENT`, `NONE` without filter); storing the block per history entry
+    (`historyStoresCovariance`) was implemented, measured and removed (pooled share inside the 95 % region closer to 0.95 than the
+    current one at 2 of 3 rates, 3 required: 0.8099 / 0.8664 / 0.8935 against 0.8070 / 0.8654 / 0.8956 at 50 / 200 / 500 Hz; about
+    48 kB, 55 % more). In simulation (`HistoricMapPosition*ScenariosTest`, `WalkingWifiScenario.standard`, seeds 1 to 10, delays of
+    0.5 / 1.0 / 1.9 s) the queried position minus the reported one is exactly 0 for pairs with no correction in between and at
+    most 1.8e-13 m after removing the external corrections; later corrections move a position already read (the history is
+    shifted, a new alignment re-expresses it): 1.159 to 2.464 m rms (3D) without measurements (the stop), 2.297 to 4.520 m
+    with fixes and 0.855 to 1.519 m with ranges, true attitude. A query costs 84 to 98 ns with a filter, 51 to 59 ns without one and about 2.5 ns without
+    `externalSettings`; nothing is added to the sample path and the history is 1002 entries of 88 bytes (about 88 kB) with the
+    defaults. Known limits (3 `@Ignore`d tests): the covariance is consistent only where the current one is (true attitude, and
+    Kalman with ranges, shares 0.966 to 1.000) and over-confident with the Kalman attitude without measurements (0.355 to 0.597)
+    or with fixes (0.497 to 0.854); 24 bytes are allocated once at the first stationary sample, also without `externalSettings`
+    (origin not identified); the allocation tests are skipped under the JaCoCo agent, so CI does not run them; not smoothed; using
+    the positions to estimate an access point that already corrects the filter counts information twice. Not measured on a device.
   The filter is to be replaced by the upstream one (#35). The device figures of #17 are still
   to be measured (slot in `docs/modules/ROOT/pages/stationarity-zero-updates.adoc`).
 - **Calibration.** Calibrators were fixed (#18): atomic `start()`, `calibrate()` valid when ready, the solve runs on

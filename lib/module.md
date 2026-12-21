@@ -127,8 +127,14 @@ Measurements from sources external to the inertial sensors, such as Wi-Fi RTT po
 ranges to located access points, expressed in the map frame. `PositionFixMeasurement` and
 `RangeMeasurement` are reusable measurements with their covariance that validate themselves, and
 `ExternalMeasurement` is their common view. `ExternalMeasurementSettings` sets the capacity of the
-pending queue and the time span of the history of filter states, which is how a delayed measurement
-is aligned with the state at its own time. `MapFrame` converts positions, displacements, velocities,
+pending queue and the time span and the sampling of the history of filter states, which is how a
+delayed measurement is aligned with the state at its own time. `StateHistory` is the preallocated ring buffer of those states: it records
+the pose at every kept sample, interpolates position and velocity linearly and the attitude by
+normalised linear interpolation, and shifts its entries when a correction is fed back. Each
+interpolated state is an `ExternalHistoricState`, a reusable snapshot of the position, the velocity
+and the attitude. `HistoricMapPosition` is the reusable result of a query of the map position at a
+past time (its position in the map frame and the current covariance of the position, since the history
+keeps no covariance), and `HistoricPositionStatus` tells whether that query was answered or why not. `MapFrame` converts positions, displacements, velocities,
 covariances and headings between the local NED frame of the filter and a map whose x and y axes are
 horizontal in meters, with the y axis either counter-clockwise or clockwise from x; the start pose of
 the filter in the map is a `MapAlignment`, and `MapGeoReference` optionally places the map on Earth.
@@ -189,6 +195,9 @@ and ECEF frames are derived from the local state. It has no sensor access, so it
 synthetic trajectories. Without a filter, position drifts within seconds; with `PoseFilterSettings`
 it runs the error-state filter below and applies zero-velocity updates while the stationarity
 detector reports the device at rest, which bounds the drift only during those rests.
+With `ExternalMeasurementSettings` it also keeps a short history of its states, so that
+`getMapPositionAt` gives the map position at a past timestamp, a snapshot of the current estimate
+rather than a replay of what was reported then.
 
 `PoseErrorStateKalmanFilter` is the covariance part of a 15-state error-state (indirect) Kalman
 filter that tracks how uncertain the strapdown solution is: attitude, velocity, position and the
