@@ -285,6 +285,33 @@ feature), and with `alignmentKnown` it includes the given uncertainty from the f
 is derived from it; multiply by `errorMarginFactor` for a per-axis margin. Its measured consistency is in
 <<consistency>>.
 
+[[past-position]]
+*Covariance of the map position at a past time (#94).* `getMapPositionAt(timestampNs, result)` (see
+xref:external-measurements.adoc#locating-readings[Locating readings with the fused position]) fills
+`HistoricMapPosition.covariance`, a `PositionCovariance` with frame `MAP`, and says in `covarianceSource` which one it is:
+
+* `CURRENT`: the position block of the filter *at the time of the query*, rotated to the map, the same matrix as
+  `getPositionCovariance(result, PositionFrame.MAP)` bit for bit. It is the uncertainty of the position now, used as an
+  approximation of the one at the requested time. It does not need `estimatePositionCovariance`.
+* `NONE`: no filter runs (`poseFilterSettings = null`); the values are zero, `hasCovariance` is `false` and they must not
+  be read as an exact position.
+
+[source,kotlin]
+----
+val past = HistoricMapPosition()
+val margins = DoubleArray(3)
+if (estimator.getMapPositionAt(timestampNs, past) == HistoricPositionStatus.AVAILABLE && past.hasCovariance) {
+    past.covariance.getMargins(estimator.errorMarginFactor, margins)   // x, y, height, m
+}
+----
+
+It is not the covariance the filter had at the requested time, and it is not smoothed: it does not account for what
+later measurements taught about that time. Keeping the block of every sample in the history and returning the one of the
+requested time was implemented, measured and removed: its share of errors inside the 95% region was closer to 0.95 than
+that of the current block at only two of the three rates (0.8099 against 0.8070 at 50 Hz, 0.8664 against 0.8654 at
+200 Hz, 0.8935 against 0.8956 at 500 Hz; three were required) and it cost about 48 kB more. Its measured consistency is in
+<<consistency>>.
+
 The sample app shows the other figures on its pose and attitude screens; see xref:sample-app.adoc[Sample app].
 
 [[heading-accuracy]]
@@ -398,6 +425,33 @@ exactly at the criterion with 10 seeds). With the Kalman attitude it is over-con
 complementary attitude it is meaningless, because the yaw does not converge. At the moment of alignment (true attitude,
 40 seeds) the reported 24.2° equals the error rms of 24.2°, with 0.925 within 2σ. While the aiding is lost the value
 never decreases (it grows 0.12 to 0.21 °/s).
+* *Map position at a past time* (#94, `HistoricMapPositionCovarianceScenariosTest`, walking scenario, 10 seeds, 50 / 200 /
+  500 Hz, positions queried 0.5, 1.0 and 1.9 s later, the same criterion of 0.80): the current covariance is consistent
+  with the error of a past position wherever it is consistent with the error of the current one, and over-confident
+  where it is not. Share of the errors of the past position inside the 95% ellipsoid, and in brackets the share of the
+  current position:
++
+[cols="2,3,3,3",options="header"]
+|===
+|Attitude
+|No measurements
+|Position fixes of 4 m every 3 s
+|Ranges to 5 access points
+
+|True
+|1.000 (1.000)
+|0.997 to 1.000 (0.998 to 1.000)
+|0.998 to 1.000 (0.996 to 0.998)
+
+|Kalman
+|0.355 to 0.597 (0.358 to 0.598; `@Ignore`d)
+|0.497 to 0.854 (0.473 to 0.755; `@Ignore`d)
+|0.966 to 0.999 (0.942 to 0.994)
+|===
++
+Where it is consistent it is conservative (mean NEES 0.06 to 1.9 against an expected 3; without measurements the
+reported standard deviation is about 114 m for an error of 5 m). The per-case table and the comparison with the stored
+covariance are in xref:external-measurements.adoc#locating-covariance[External measurements].
 
 [[limits]]
 == Assumptions and limits
@@ -415,6 +469,7 @@ never decreases (it grows 0.12 to 0.21 °/s).
 * The geodetic map uses one Jacobian at the start position, so it is not valid for long displacements or at the poles.
 * The position covariance does not include errors that the filter does not model, such as the attitude error of the
   complementary source (0.27 to 0.30 m after a 0.5 m move).
+* The covariance of a map position at a past time is the current one, not smoothed (see <<past-position,Covariance of the map position at a past time>>).
 * A Gaussian error is assumed; heavy-tailed disturbances (hand tremor, magnetic disturbances) are not.
 * The heading accuracy of the Android rotation vector has an undocumented confidence level (see <<heading-accuracy>>).
 

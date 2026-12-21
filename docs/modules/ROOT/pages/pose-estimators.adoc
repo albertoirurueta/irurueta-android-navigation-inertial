@@ -410,7 +410,9 @@ Every numeric value must be finite and positive. They are unvalidated orders of 
 Outputs, under the estimator lock: `headingAidingState`, `getMapYawStandardDeviation()` (the square root of the heading
 variance of the filter, `NaN` while `UNALIGNED`; see xref:uncertainty.adoc#map-yaw[Map yaw standard deviation]),
 `getHeadingCorrection()` and `mapAlignment` (the estimated one once aligned), besides `getMapPosition`,
-`getMapVelocity` and `getMapHeading` of xref:external-measurements.adoc#outputs[External measurements].
+`getMapVelocity` and `getMapHeading` of xref:external-measurements.adoc#outputs[External measurements], and
+`getMapPositionAt` for the position at a past time (see <<map-position-at,Map position now and at a past time>>), which answers `NOT_ALIGNED` while the
+state is `UNALIGNED`.
 
 [#heading-pause]
 === Using heading aiding with the tilt pause
@@ -803,8 +805,8 @@ location, a copy of `initialLocation` is set as their location (WGS84 gravity), 
 `LocalPoseProcessor`; no constructor overload was added. See <<distance>>.
 
 |`externalSettings` (default `null`: off)
-|An `ExternalMeasurementSettings` enables position fixes and ranges in a map frame. See
-xref:external-measurements.adoc[External measurements].
+|An `ExternalMeasurementSettings` enables position fixes and ranges in a map frame, and the history of states that
+`getMapPositionAt` reads (see <<map-position-at,Map position now and at a past time>>). See xref:external-measurements.adoc[External measurements].
 
 |`headingAidingSettings` (default `null`: off)
 |A `HeadingAidingSettings` enables the estimation of the map alignment and the heading correction from position fixes.
@@ -821,6 +823,31 @@ The estimator exposes the outputs of the filter under the same names as the proc
 *Covariances and error margins* (off by default, see xref:uncertainty.adoc[Uncertainty of attitude and position]). `estimatePositionCovariance` and `estimateAttitudeCovariance` choose what is computed, `errorMarginConfidence` (default 0.95) the confidence, and `errorMarginFactor`, `errorMarginFactor2d` and `errorMarginFactor3d` are the cached factors of an axis, an ellipse and an ellipsoid. `getPositionCovariance` and `getPositionErrorMargins` take a `PositionFrame` (`LOCAL_NED`, `POSE`, `ECEF`, `GEODETIC`); `getAttitudeCovariance` and `getAttitudeErrorMargins` work with the `KALMAN` source only, and the covariance is in the body frame (convert it with `AttitudeCovariance.toFrame(AttitudeErrorFrame.NED, …)`, see xref:uncertainty.adoc#pose-attitude-frame[frame of the 6DoF attitude covariance]); `getFilterAttitudeCovariance` is the diagnostic attitude block of the pose filter; `headingAccuracy` is what Android reports with the rotation vector, whose confidence level it does not document. An optional `uncertaintyListener` is called right after the pose listener with reused objects. With the complementary source the attitude has no uncertainty and the position covariance does not contain the 0.27 to 0.30 m error that source causes after a 0.5 m move. Every
 attitude source of the estimator is fused, so `getGyroscopeBias` is the drift rate of that attitude, not the bias of
 the gyroscope (see xref:pose-error-state-filter.adoc#gyro-bias[What the gyroscope-bias state means]).
+
+[#map-position-at]
+*Map position now and at a past time* (needs `externalSettings`, see
+xref:external-measurements.adoc#locating-readings[Locating readings with the fused position]). `getMapPosition(result)`
+fills `(x, y, height)` of the device in the map now. `getMapPositionAt(timestampNs, result: HistoricMapPosition)` gives
+the position it had at a past time, on the clock of the inertial samples, for a reading that is delivered late: it
+interpolates the history of states of the last `historyWindowSeconds` (2 s by default) and converts it with the current
+`mapAlignment`. It returns a `HistoricPositionStatus` and writes the reused result only with `AVAILABLE` (`TOO_OLD`
+before the window, `IN_FUTURE` after the last sample, `NOT_ALIGNED` while a heading aiding is `UNALIGNED`,
+`NOT_AVAILABLE` without `externalSettings` or before the first sample). It can be called from any thread, allocates
+nothing and adds no work per sample.
+
+[source,kotlin]
+----
+val past = HistoricMapPosition()                       // reused
+if (estimator.getMapPositionAt(readingTimestampNs, past) == HistoricPositionStatus.AVAILABLE) {
+    val x = past.position[0]                           // map x, y and height, m
+    val covariance = past.covariance                   // PositionCovariance, frame MAP; only if past.hasCovariance
+}
+----
+
+The answer is today's best estimate of that past position, not what `getMapPosition` returned then: later corrections
+shift the history and a new alignment re-expresses it, by meters across a stop or with position fixes in simulation. The
+covariance is the current one of the position (`covarianceSource` `CURRENT`, or `NONE` without the filter). The same
+method exists on `LocalPoseProcessor`, for the thread that processes the samples.
 
 [#distance]
 *Distance and path length* (off by default, see xref:distance-estimation.adoc[Distance and path length]). With a

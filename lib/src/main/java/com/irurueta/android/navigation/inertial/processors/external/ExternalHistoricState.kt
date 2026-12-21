@@ -30,12 +30,25 @@ import com.irurueta.geometry.Quaternion
  */
 class ExternalHistoricState {
 
+    /**
+     * Time of the snapshot, in nanoseconds.
+     */
     var timestampNs: Long = 0L
 
+    /**
+     * Local NED displacement from the start, 3 entries (north, east, down), in meters.
+     */
     val position: DoubleArray = DoubleArray(3)
 
+    /**
+     * Local NED velocity, 3 entries (north, east, down), in m/s.
+     */
     val velocity: DoubleArray = DoubleArray(3)
 
+    /**
+     * Attitude of the device as the body-to-navigation (NED) quaternion, interpolated and normalised.
+     * Identity by default.
+     */
     val attitude: Quaternion = Quaternion()
 
     /**

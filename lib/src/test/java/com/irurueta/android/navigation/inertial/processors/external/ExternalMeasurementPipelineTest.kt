@@ -16,6 +16,7 @@
 
 package com.irurueta.android.navigation.inertial.processors.external
 
+import com.irurueta.geometry.Quaternion
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -223,6 +224,172 @@ class ExternalMeasurementPipelineTest {
         assertEquals(2L, pipeline.processedCount)
     }
 
+    @Test
+    fun stateAt_beforeAnySample_isEmptyAndKeepsTheState() {
+        val pipeline = ExternalMeasurementPipeline(ExternalMeasurementSettings())
+        val state = ExternalHistoricState()
+        state.timestampNs = 7L
+        state.position[0] = 5.0
+
+        assertEquals(StateHistory.Status.EMPTY, pipeline.stateAt(timestamp(0), state))
+
+        assertEquals(7L, state.timestampNs)
+        assertEquals(5.0, state.position[0], 0.0)
+    }
+
+    @Test
+    fun stateAt_insideTheWindow_interpolatesTheRecordedStates() {
+        val pipeline = ExternalMeasurementPipeline(ExternalMeasurementSettings())
+        // 1 m/s north
+        for (i in 0..10) {
+            pipeline.record(timestamp(i), 0.01 * i, 2.0, -1.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0)
+        }
+        val state = ExternalHistoricState()
+
+        // at a sample, between two samples and at the last sample
+        assertEquals(StateHistory.Status.OK, pipeline.stateAt(timestamp(4), state))
+        assertEquals(timestamp(4), state.timestampNs)
+        assertEquals(0.04, state.position[0], TOLERANCE)
+        assertEquals(2.0, state.position[1], TOLERANCE)
+        assertEquals(-1.0, state.position[2], TOLERANCE)
+        assertEquals(1.0, state.velocity[0], TOLERANCE)
+
+        assertEquals(StateHistory.Status.OK, pipeline.stateAt(timestamp(4) + INTERVAL / 2, state))
+        assertEquals(0.045, state.position[0], TOLERANCE)
+
+        assertEquals(StateHistory.Status.OK, pipeline.stateAt(timestamp(10), state))
+        assertEquals(0.10, state.position[0], TOLERANCE)
+    }
+
+    @Test
+    fun stateAt_afterTheLastSample_isInFutureAndKeepsTheState() {
+        val pipeline = ExternalMeasurementPipeline(ExternalMeasurementSettings())
+        recordConstant(pipeline, nominalWithNorthError(), 11)
+        val state = ExternalHistoricState()
+        state.position[0] = 5.0
+
+        assertEquals(StateHistory.Status.IN_FUTURE, pipeline.stateAt(timestamp(10) + 1L, state))
+
+        assertEquals(5.0, state.position[0], 0.0)
+    }
+
+    @Test
+    fun stateAt_olderThanTheWindowButStillInTheRing_isTooOld() {
+        // the ring holds 102 entries, that is 2 s at this sample interval, for a window of 0.2 s
+        val settings = ExternalMeasurementSettings(
+            historyWindowSeconds = 0.2,
+            historyMinIntervalSeconds = 0.002
+        )
+        val pipeline = ExternalMeasurementPipeline(settings)
+        recordConstant(pipeline, nominalWithNorthError(), 100)
+        assertEquals(100, pipeline.history.size)
+        val state = ExternalHistoricState()
+        state.position[0] = 5.0
+
+        // 0.3 s old and one nanosecond more than the window: too old, although the ring has them
+        assertEquals(StateHistory.Status.TOO_OLD, pipeline.stateAt(timestamp(69), state))
+        assertEquals(StateHistory.Status.TOO_OLD, pipeline.stateAt(timestamp(79) - 1L, state))
+        assertEquals(5.0, state.position[0], 0.0)
+        assertEquals(StateHistory.Status.OK, pipeline.history.interpolate(timestamp(69), state))
+
+        // exactly at the limit of the window: available, as for a measurement
+        assertEquals(StateHistory.Status.OK, pipeline.stateAt(timestamp(79), state))
+        assertEquals(NORTH_ERROR, state.position[0], TOLERANCE)
+    }
+
+    @Test
+    fun stateAt_beforeTheOldestStoredState_isTooOld() {
+        val pipeline = ExternalMeasurementPipeline(ExternalMeasurementSettings())
+        recordConstant(pipeline, nominalWithNorthError(), 3)
+
+        // inside the window, but before the first sample
+        assertEquals(
+            StateHistory.Status.TOO_OLD,
+            pipeline.stateAt(timestamp(0) - 1L, ExternalHistoricState())
+        )
+    }
+
+    @Test
+    fun stateAt_afterRestartHistoryOrReset_isEmptyUntilTheNextSample() {
+        val pipeline = ExternalMeasurementPipeline(ExternalMeasurementSettings())
+        val current = nominalWithNorthError()
+        recordConstant(pipeline, current, 11)
+        val state = ExternalHistoricState()
+        assertEquals(StateHistory.Status.OK, pipeline.stateAt(timestamp(5), state))
+
+        pipeline.restartHistory()
+
+        assertEquals(StateHistory.Status.EMPTY, pipeline.stateAt(timestamp(5), state))
+        pipeline.record(timestamp(11), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0)
+        assertEquals(StateHistory.Status.OK, pipeline.stateAt(timestamp(11), state))
+        // the states of before the restart are gone
+        assertEquals(StateHistory.Status.TOO_OLD, pipeline.stateAt(timestamp(5), state))
+
+        pipeline.reset()
+
+        assertEquals(StateHistory.Status.EMPTY, pipeline.stateAt(timestamp(11), state))
+        pipeline.record(timestamp(12), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0)
+        assertEquals(StateHistory.Status.OK, pipeline.stateAt(timestamp(12), state))
+    }
+
+    @Test
+    fun stateAt_afterShiftHistory_returnsTheCorrectedState() {
+        val pipeline = ExternalMeasurementPipeline(ExternalMeasurementSettings())
+        recordConstant(pipeline, nominalWithNorthError(), 11)
+        val state = ExternalHistoricState()
+
+        pipeline.shiftHistory(-NORTH_ERROR, 0.5, 0.0, 0.0, 0.0, 0.0)
+
+        assertEquals(StateHistory.Status.OK, pipeline.stateAt(timestamp(5), state))
+        assertEquals(0.0, state.position[0], TOLERANCE)
+        assertEquals(0.5, state.position[1], TOLERANCE)
+    }
+
+    @Test
+    fun recordAndStateAt_doNotAllocate() {
+        val iterations = 5_000
+        val state = ExternalHistoricState()
+        val quaternion = Quaternion()
+
+        // reference: what the same number of Quaternion setter calls allocates when another test
+        // left the class instrumented by MockK (see StateHistoryTest), one interpolation per
+        // successful query and two of them per iteration
+        fun setters() {
+            for (i in 0 until 2 * iterations) {
+                quaternion.a = 1.0
+                quaternion.b = 0.0
+                quaternion.c = 0.0
+                quaternion.d = 0.0
+            }
+        }
+
+        val pipeline = ExternalMeasurementPipeline(ExternalMeasurementSettings())
+        var offset = 1
+
+        fun run() {
+            for (i in 0 until iterations) {
+                val t = timestamp(offset + i)
+                pipeline.record(t, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 1.0, 0.0, 0.0, 0.0)
+                pipeline.stateAt(t - INTERVAL / 2, state)
+                pipeline.stateAt(t, state)
+                // rejected queries: in the future and older than the window
+                pipeline.stateAt(t + 1L, state)
+                pipeline.stateAt(t - 10 * NANOS_PER_SECOND, state)
+            }
+            offset += iterations
+        }
+
+        pipeline.record(timestamp(0), 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 1.0, 0.0, 0.0, 0.0)
+        run()
+        run()
+        setters()
+        setters()
+
+        val reference = minAllocatedBytes { setters() }
+        assertEquals(reference, minAllocatedBytes { run() })
+        assertEquals(timestamp(offset - 1), state.timestampNs)
+    }
+
     private fun nominalWithNorthError() = doubleArrayOf(NORTH_ERROR, 0.0, 0.0, 0.0, 0.0, 0.0)
 
     private fun recordConstant(
@@ -273,5 +440,7 @@ class ExternalMeasurementPipelineTest {
         const val NORTH_ERROR = 1.0
 
         const val TOLERANCE = 1e-12
+
+        const val NANOS_PER_SECOND = 1_000_000_000L
     }
 }

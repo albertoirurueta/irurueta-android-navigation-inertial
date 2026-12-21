@@ -9,6 +9,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Map position at a past timestamp (issue #94): `LocalPoseProcessor.getMapPositionAt(timestampNs, result)` and
+  `LocalPoseEstimator.getMapPositionAt(timestampNs, result)` fill a reusable `HistoricMapPosition` (`timestampNs`, `position`,
+  `covariance` in the map frame, `covarianceSource` `NONE` or `CURRENT`, `hasCovariance`, `copyFrom`, `reset`) and return a
+  `HistoricPositionStatus` (`AVAILABLE`, `TOO_OLD`, `IN_FUTURE`, `NOT_ALIGNED`, `NOT_AVAILABLE`). The query interpolates the
+  history of the external measurements (`externalSettings`, `historyWindowSeconds`) and converts it with the current
+  `mapAlignment`, to locate readings that arrive late; it allocates nothing and adds nothing to the sample path. The position is
+  the current best estimate of that time, so later corrections change it, and the covariance is the current one of the
+  position: storing the covariance of every history entry was implemented, measured in simulation and removed. Simulation only;
+  documented in `external-measurements.adoc`.
+
 - Range profiles for received power (issue #93): `RangeMeasurement.profile`, `RangeProfileSettings`,
   `PoseFilterSettings.rangeProfiles` and offset states per (`sourceId`, profile) (also in `RangeOffsetPrior`,
   `RangeOffsetEstimate` and `getRangeOffsetEstimate`). A power converted to a range by the caller can have its own noise

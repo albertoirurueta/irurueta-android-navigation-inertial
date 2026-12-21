@@ -931,6 +931,34 @@ test fixtures with their own `*Test` classes. `ExternalRunFixture` holds the run
 `PoseErrorStateKalmanFilterRangeProfileTest` and `LocalPoseProcessorRangeProfileTest`. Figures in
 xref:external-measurements.adoc#received-power[Received power]; simulation only.
 
+[#historic-position-scenarios]
+=== Map position at a past time (#94)
+
+Three classes of the package `simulation.scenarios` share `HistoricMapPositionFixture` (the measurements of each kind of
+aiding, the processor of a run and a replay that keeps, for every sample, the reported position and how much of every
+later change was a correction). The runs are `WalkingWifiScenario.standard`, seeds 1 to 10, `TYPICAL_PHONE`, default
+filter and `ExternalMeasurementSettings`, heading aiding with a known alignment, at 50, 200 and 500 Hz, without
+measurements, with the synthetic position fixes and with the ranges to 5 access points.
+
+* `HistoricMapPositionScenariosTest` (6 tests, 1 `@Ignore`d): the position queried 0.5, 1.0 and 1.9 s later against the
+  one reported at that sample, with the true attitude. The criteria were written before the figures: every pair
+  available, the difference equal to the corrections applied in between (exactly for the pairs without a zero update,
+  within a bound for the others), the edges of the window and no allocation per sample or per query. The `@Ignore`d test
+  records 24 bytes allocated once at the first stationary sample, also without external settings.
+* `HistoricMapPositionCovarianceScenariosTest` (8 tests, 2 `@Ignore`d): the error of a queried position against the true
+  trajectory with the current covariance and with a copy, kept by the test, of the covariance of the queried time (the
+  stored option that was removed), with the true and the Kalman attitude. It holds the decision rule and asserts its
+  outcome. The `@Ignore`d tests record the over-confident cases (Kalman attitude without measurements and with fixes).
+* `HistoricMapPositionCostBenchmarkTest` (4 tests): time per sample with and without the history and the queries, time
+  per query, memory of the history, and bit-identical outputs with and without queries. Timings are logged, not compared.
+
+The two allocation tests skip themselves under the coverage agent that Gradle attaches to the unit tests of the debug
+variant, so they do not run in CI. Figures are logged with the prefixes `HISTORIC|` and `COST|` and are in
+xref:external-measurements.adoc#locating-readings[Locating readings with the fused position]. Unit tests of the library
+code: `HistoricMapPositionTest`, `HistoricPositionStatusTest`, `ExternalHistoricStateTest` and the `getMapPositionAt` and
+`stateAt` cases of `LocalPoseProcessorExternalMeasurementsTest`, `LocalPoseProcessorHeadingAidingTest`,
+`LocalPoseEstimatorTest` and `ExternalMeasurementPipelineTest`. Simulation only.
+
 [#floor-scenarios]
 === Floor constraint (#61)
 

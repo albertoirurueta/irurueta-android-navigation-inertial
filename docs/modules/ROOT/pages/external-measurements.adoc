@@ -630,6 +630,370 @@ position drift (about a second for the attitude and bias errors), and the window
 (Kalman filter measurement update), 14.1.2 (error-state formulation) and 17.3 (measurement latency and time
 synchronisation).
 
+*What an entry holds, and what it does not (#94).* An entry is one `long` of time, 3 doubles of position, 3 of velocity and
+4 of attitude: 88 bytes, so 88 176 bytes (about 88 kB) of arrays for the 1002 entries of the defaults, allocated once with
+the settings (constructing the history allocates 88 360 bytes). A window of stem:[w] seconds needs
+stem:[(\lceil w / 0.002 \rceil + 2) \cdot 88] bytes: 440 kB for 10 s. Writing an entry per sample costs 0.18 to 0.21
+microseconds with a filter (7 to 11 % of a processor step) and 0.011 to 0.013 without one, on a development machine. The
+history holds *no covariance*. Storing the 3x3 position block of the filter with every entry (6 doubles of its upper
+triangle, 48 096 bytes more with the defaults, 55 % more) was implemented as an opt-in setting, measured and removed: it
+did not describe the error of a past position better than the current block does (see <<locating-covariance>>).
+
+[#locating-readings]
+== Locating readings with the fused position (#94)
+
+WARNING: Simulation only: every figure of this section comes from `HistoricMapPositionScenariosTest`,
+`HistoricMapPositionCovarianceScenariosTest` and `HistoricMapPositionCostBenchmarkTest`. Nothing was measured on a device.
+
+A reading of another sensor or radio (a scan result, a range, a received power) often reaches the application late, and
+it carries the time at which it was taken but not where the device was. The same history that aligns the external
+measurements answers that question:
+
+[source,kotlin]
+----
+val status: HistoricPositionStatus = estimator.getMapPositionAt(timestampNs, result)   // result: HistoricMapPosition
+----
+
+`LocalPoseEstimator.getMapPositionAt` can be called from any thread (it takes the estimator lock);
+`LocalPoseProcessor.getMapPositionAt` belongs to the thread that processes the samples. Both write into a
+`HistoricMapPosition` of the caller, which is reused between queries, and allocate nothing. The feature needs
+`externalSettings`; it is technology-independent (a timestamp in, a map position out) and the library does not depend on
+any radio or indoor positioning library.
+
+*How it works.* The state of the two stored entries around `timestampNs` is interpolated linearly (see <<history>>) and
+the local NED position is converted to the map with the `MapFrame` and the *current* `MapAlignment`, as `getMapPosition`
+does for the current state. At the time of the last processed sample the answer equals `getMapPosition`.
+
+*The result.* `HistoricMapPosition` holds `timestampNs` (the time that was asked for), `position` (`x`, `y` and height
+above the map floor, in meters), `covariance` (a `PositionCovariance` with frame `PositionFrame.MAP`, in m^2^, see
+xref:uncertainty.adoc#past-position[Uncertainty]) and `covarianceSource`: `CURRENT` when a filter runs, or `NONE` without
+one (`poseFilterSettings = null`), in which case the covariance is zero, `hasCovariance` is `false` and it must not be read
+as an exact position. `copyFrom` keeps a result and `reset` restores the defaults.
+
+*The status.* The result is written only with `AVAILABLE`; with any other status it is left untouched, so check the status
+before reading a reused instance.
+
+[cols="1,3,3",options="header"]
+|===
+|`HistoricPositionStatus`
+|When
+|What the caller can do
+
+|`AVAILABLE`
+|The time is inside the window and the map alignment is known.
+|Read the result.
+
+|`TOO_OLD`
+|The time is more than `historyWindowSeconds` before the last sample, or before the oldest stored state (after a start or
+a reset the history is shorter than the window). The rule is the age, as for a stale measurement: the answer is the same
+at every sampling rate, whatever the ring still holds.
+|Discard the reading, or raise `historyWindowSeconds` (below).
+
+|`IN_FUTURE`
+|The time is after the last processed sample. The history is not extrapolated.
+|Ask again after the next sample.
+
+|`NOT_ALIGNED`
+|There is a `headingAidingSettings` and its state is `UNALIGNED`: the map alignment is not known yet. Without heading
+aiding the alignment is the one the caller wrote, as for `getMapPosition`, and this status is never returned.
+|Keep the reading and ask again once aligned, while it is still inside the window.
+
+|`NOT_AVAILABLE`
+|No `externalSettings`, or no sample processed since the construction, the last `start()` or a change that rebuilds the
+processor (applying a calibration).
+|Nothing to query yet.
+|===
+
+*The clock.* `timestampNs` is on the clock of the inertial samples (`SystemClock.elapsedRealtimeNanos`, see
+<<time-base>>), and it must be the time at which the reading *describes the device*, not the time of its delivery. The
+caller supplies and converts it: the readings of `irurueta-navigation-indoor`, for example, carry no timestamp. An error
+of the conversion is an error of the position of stem:[v] times that error.
+
+*Readings older than the window.* The default `historyWindowSeconds` (2 s) covers ranging results, which arrive within
+about a second. The readings of a scan can be older; raise the window to the oldest age to be located. It costs memory
+only (88 bytes per 2 ms: 88 kB for 2 s, 440 kB for 10 s, see <<history>>), not time per sample. Two things come with a
+longer window: the corrections are applied to the whole history as one translation, which assumes that the error changed
+little over the window, and the same window decides which *submitted* measurements are stale, so one that holds old
+readings also lets them correct the filter. That was measured to be worse for results 5 s old or more (see
+<<received-power>>): a reading can be located with the query without being submitted as a measurement.
+
+=== Example: the position and covariance of a late reading
+
+[source,kotlin]
+----
+val estimator = LocalPoseEstimator(
+    context,
+    // readings up to 4 s old can be located: (4 / 0.002 + 2) * 88 bytes = 176 kB of history
+    externalSettings = ExternalMeasurementSettings(historyWindowSeconds = 4.0)
+)
+estimator.mapFrame = MapFrame(yDown = true)
+
+private val past = HistoricMapPosition()   // reused: one instance per thread that queries
+
+// readingTimestampNs: when the reading was taken, in the base of SystemClock.elapsedRealtimeNanos()
+// (converted by the caller). Returns whether `past` now holds where the device was.
+fun locate(readingTimestampNs: Long): Boolean =
+    when (estimator.getMapPositionAt(readingTimestampNs, past)) {
+        HistoricPositionStatus.AVAILABLE -> true
+        HistoricPositionStatus.IN_FUTURE -> false       // ask again after the next sample
+        HistoricPositionStatus.NOT_ALIGNED -> false     // ask again once the heading aiding is aligned
+        HistoricPositionStatus.TOO_OLD -> false         // discard, or raise historyWindowSeconds
+        HistoricPositionStatus.NOT_AVAILABLE -> false   // no externalSettings, or no sample yet
+    }
+
+if (locate(readingTimestampNs)) {
+    val x = past.position[0]
+    val y = past.position[1]
+    val height = past.position[2]
+    if (past.hasCovariance) {
+        // row-major 3x3 in the map axes (x, y, height), m²: the uncertainty of the position NOW
+        val c = past.covariance.covariance
+        val sigmaX = sqrt(c[0])
+        val sigmaY = sqrt(c[4])
+    }
+}
+----
+
+The located readings of a positioning library take a point and a covariance of its coordinates. The adapter is code of
+the caller, as in <<adapter>>; with the 2D types of `irurueta-navigation-indoor` it is the horizontal 2x2 block:
+
+[source,kotlin]
+----
+// Not part of this library: it needs irurueta-navigation-indoor on the caller's side.
+fun <S : RadioSource> toLocatedReading(
+    source: S,
+    distance: Double,
+    distanceStd: Double,
+    past: HistoricMapPosition
+): RangingReadingLocated2D<S> {
+    val covariance = if (past.hasCovariance) {
+        val c = past.covariance.covariance
+        Matrix(2, 2).apply {                      // one per reading that is kept, not per sample
+            setElementAt(0, 0, c[0]); setElementAt(0, 1, c[1])
+            setElementAt(1, 0, c[3]); setElementAt(1, 1, c[4])
+        }
+    } else {
+        null                                      // no filter: no covariance, not an exact position
+    }
+    val position = InhomogeneousPoint2D(past.position[0], past.position[1])
+    return RangingReadingLocated2D(source, distance, position, distanceStd, covariance)
+}
+----
+
+A 3D reading takes the whole matrix (`past.covariance.getCovariance(matrix)` fills a 3x3 `Matrix`). The same position and
+covariance serve a reading of any kind (a range, a received power, a fingerprint).
+
+[#locating-corrections]
+=== A later correction changes a position already read
+
+The answer is a snapshot of the *current* best estimate of where the device was, not a replay of what `getMapPosition`
+returned then:
+
+* every correction fed back to the nominal state (a zero update, a position fix, a range, the floor constraint) is added
+  to every stored state (see <<page-limits>>), so the whole history moves with it;
+* the conversion to the map uses the current `MapAlignment`, so an alignment written later (by the caller, or by the
+  coarse initialisation of the heading aiding) re-expresses every past position.
+
+Two queries of the same time can therefore differ, and a position that was read and kept is not updated: ask again when
+the reading is used, or keep the timestamp and not the position. The shift is one translation for the whole window; the
+history is not smoothed, and a correction of the heading does not turn the stored track.
+
+*Measured.* `WalkingWifiScenario.standard` (a 60 s walk with a stop), seeds 1 to 10, `TYPICAL_PHONE`, true attitude,
+default settings, heading aiding with a known alignment, and three kinds of aiding: none, position fixes of 4 m every 3 s
+(delivered 0.5 s later) and ranges to 5 access points every 1 s (noise 0.75 m, delivered 0.1 s later). After every sample
+the reported map position is kept, and the position of the sample 0.5, 1.0 and 1.9 s older is queried (a *pair*). All the
+pairs are `AVAILABLE` (28 930 to 29 630 per case at 50 Hz, 115 700 to 118 500 at 200 Hz, 289 250 to 296 250 at 500 Hz).
+
+* *Pairs without a zero update in between* (89 to 92 % of them): without measurements the queried position is the
+  reported one bit for bit (difference 0). With fixes and with ranges the difference minus the external corrections
+  applied in between is at most `1.8e-13` m, while those corrections reach 20.2 m (fixes) and 5.3 m (ranges).
+* *Pairs that span the stop*: the zero updates can only be estimated from the outside (the velocity before a zero update
+  is not visible), within a bound of at most 43 / 12 / 6.1 mm at 50 / 200 / 500 Hz. The largest remainder is 8.8 / 2.2 /
+  0.87 mm without measurements, 22.7 / 5.7 / 2.3 mm with fixes and 5.4 / 1.4 / 0.54 mm with ranges, inside that bound.
+* *The edges*: a query at the oldest stored time and at exactly one window before the last sample is `AVAILABLE`; one
+  sample older is `TOO_OLD` (also when the ring still holds that state) and one after the last sample is `IN_FUTURE`.
+
+How much a position already read changes later: queried minus reported, 3D rms / largest and, in brackets, horizontal
+rms / largest, in meters, pooled over the seeds and over every sample of the walk.
+
+[cols="1,1,3,3,3",options="header"]
+|===
+|Aiding
+|Rate
+|0.5 s later
+|1.0 s later
+|1.9 s later
+
+|none |50 Hz |1.196 / 13.17 (0.832 / 9.21) |1.719 / 14.43 (1.214 / 10.71) |2.464 / 15.73 (1.801 / 12.85)
+|none |200 Hz |1.164 / 12.74 (0.789 / 8.61) |1.681 / 13.44 (1.165 / 9.85) |2.423 / 14.97 (1.751 / 11.73)
+|none |500 Hz |1.159 / 12.62 (0.785 / 8.42) |1.678 / 13.26 (1.163 / 9.51) |2.430 / 14.79 (1.761 / 11.63)
+|fixes |50 Hz |2.299 / 20.15 (2.252 / 20.13) |3.266 / 20.15 (3.197 / 20.13) |4.520 / 20.15 (4.416 / 20.13)
+|fixes |200 Hz |2.297 / 20.16 (2.250 / 20.13) |3.262 / 20.16 (3.194 / 20.13) |4.514 / 20.16 (4.411 / 20.13)
+|fixes |500 Hz |2.297 / 20.16 (2.249 / 20.14) |3.262 / 20.16 (3.193 / 20.14) |4.514 / 20.16 (4.410 / 20.14)
+|ranges |50 Hz |0.855 / 4.79 (0.507 / 2.25) |1.210 / 4.79 (0.716 / 2.25) |1.519 / 4.79 (0.859 / 2.55)
+|ranges |200 Hz |0.855 / 5.25 (0.507 / 2.24) |1.210 / 5.25 (0.718 / 2.24) |1.510 / 5.25 (0.860 / 2.54)
+|ranges |500 Hz |0.855 / 5.28 (0.507 / 2.24) |1.210 / 5.28 (0.717 / 2.24) |1.503 / 5.28 (0.860 / 2.54)
+|===
+
+Without measurements the difference is not zero either: every pair that is not quiet spans the stop of the walk, where
+the zero updates move the position by meters (the horizontal error of the inertial sensors alone is about 4 m rms over
+this walk). With the Kalman attitude the shifts are larger (pairs from 5 s after the start): 5.33 to 12.59 m rms (largest 60.8 to 93.4 m) without
+measurements, 2.57 to 6.19 m (21.4 to 51.2 m) with fixes and 0.878 to 2.443 m (4.70 to 7.62 m) with ranges.
+
+The shift takes the position closer to the truth. With the true attitude at 50 Hz (the other rates are within 2 %) the
+rms error of a position goes, from as it was read to as it is queried 0.5 / 1.0 / 1.9 s later, from 5.03 to 4.84 / 4.67 /
+4.36 m without measurements, from 5.40 to 4.91 / 4.51 / 3.99 m with fixes and from 2.13 to 2.01 / 1.93 / 1.84 m with
+ranges.
+
+[#locating-covariance]
+=== The covariance: the current one, and the stored one that was removed
+
+Two matrices could describe the error of a queried past position:
+
+* *A, current*: the position block the filter has at the time of the query, rotated to the map: what
+  `getPositionCovariance(result, PositionFrame.MAP)` gives. It costs nothing. *This is what the library returns*
+  (`covarianceSource = CURRENT`).
+* *B, stored*: the block the filter had at the queried time, kept with every entry of the history (6 doubles, about 48 kB
+  more with the defaults) and interpolated. It is not smoothed either: a later correction moves the stored position and
+  not its matrix. It was an opt-in setting, off by default. *It was implemented, measured and removed*; it is not a
+  setting of the library.
+
+Neither is the covariance of a smoother: none accounts for what measurements later than the queried time taught about
+that time.
+
+*The rule, written before any figure was read.* B is kept only if at 3 of the 3 rates its share of errors inside the 95 %
+region is strictly closer to 0.95 than the share of A, without being over-confident (not below the share of A by more
+than 0.05). The error is the queried position minus the true position at the queried time; it is inside the region when
+stem:[e^T \Sigma^{-1} e \le k^2], stem:[k = 2.80] (`ConfidenceFactor.joint` of 0.95 and 3 dimensions). The share of a rate
+pools the 10 seeds, the three delays, the three kinds of aiding and the true and Kalman attitudes (482 640, 1 930 200 and
+4 825 500 pairs, counted from 5 s after the start).
+
+[cols="1,1,1,1,1,1,2",options="header"]
+|===
+|Rate
+|A, current
+|B, stored
+|B closer to 0.95
+|B not over-confident
+|B passes
+|Cases with B closer
+
+|50 Hz |0.8070 |0.8099 |yes |yes |yes |7 of 18
+|200 Hz |0.8654 |0.8664 |yes |yes |yes |7 of 18
+|500 Hz |0.8956 |0.8935 |no |yes |*no* |3 of 18
+|===
+
+B passes at 2 of the 3 rates and the rule asks for 3. The two differ by 0.1 to 0.3 points of share and B is closer in a
+minority of the cases at every rate, so the setting, the storage and the stored branch of the query were deleted. Before
+the removal the figures of B were checked against the implementation (equal bit for bit in 8 794, 35 170 and 87 925
+queries at 50, 200 and 500 Hz for each kind of aiding); the test keeps measuring B with a copy of its own.
+
+Share inside the 95 % region / mean NEES (expected 3), A then B, per case. _Reference_ is the share of the *current*
+position with the current covariance.
+
+[cols="1,1,1,2,3,3,3",options="header"]
+|===
+|Attitude
+|Aiding
+|Rate
+|Reference
+|0.5 s: A, B
+|1.0 s: A, B
+|1.9 s: A, B
+
+|true |none |50 Hz |1.000 |1.000 / 0.083, 1.000 / 0.084 |1.000 / 0.080, 1.000 / 0.082 |1.000 / 0.089, 1.000 / 0.079
+|true |none |200 Hz |1.000 |1.000 / 0.057, 1.000 / 0.059 |1.000 / 0.055, 1.000 / 0.057 |1.000 / 0.064, 1.000 / 0.055
+|true |none |500 Hz |1.000 |1.000 / 0.057, 1.000 / 0.059 |1.000 / 0.055, 1.000 / 0.057 |1.000 / 0.064, 1.000 / 0.055
+|true |fixes |50 Hz |1.000 |1.000 / 1.872, 1.000 / 1.913 |1.000 / 1.757, 1.000 / 1.808 |0.999 / 1.630, 1.000 / 1.646
+|true |fixes |200 Hz |0.998 |0.998 / 1.826, 0.998 / 1.863 |0.998 / 1.717, 1.000 / 1.762 |0.997 / 1.599, 1.000 / 1.608
+|true |fixes |500 Hz |1.000 |1.000 / 1.809, 1.000 / 1.847 |1.000 / 1.698, 1.000 / 1.745 |0.999 / 1.576, 1.000 / 1.590
+|true |ranges |50 Hz |0.996 |0.998 / 0.803, 0.996 / 0.819 |1.000 / 0.719, 0.999 / 0.698 |1.000 / 0.688, 0.999 / 0.694
+|true |ranges |200 Hz |0.996 |0.998 / 0.787, 0.996 / 0.805 |1.000 / 0.703, 0.999 / 0.685 |1.000 / 0.670, 0.999 / 0.681
+|true |ranges |500 Hz |0.997 to 0.998 |0.999 / 0.759, 0.998 / 0.778 |1.000 / 0.677, 1.000 / 0.665 |1.000 / 0.649, 1.000 / 0.672
+|Kalman |none |50 Hz |0.358 to 0.374 |0.373 / 57.19, 0.382 / 57.98 |0.366 / 55.94, 0.385 / 57.54 |0.355 / 53.91, 0.389 / 56.89
+|Kalman |none |200 Hz |0.388 to 0.404 |0.404 / 17.34, 0.411 / 17.95 |0.398 / 16.75, 0.413 / 17.90 |0.388 / 15.84, 0.418 / 17.75
+|Kalman |none |500 Hz |0.587 to 0.598 |0.597 / 8.444, 0.595 / 7.721 |0.592 / 8.509, 0.589 / 7.412 |0.584 / 8.612, 0.604 / 7.174
+|Kalman |fixes |50 Hz |0.473 to 0.487 |0.497 / 20.37, 0.494 / 21.48 |0.503 / 18.64, 0.498 / 20.58 |0.515 / 16.18, 0.512 / 18.98
+|Kalman |fixes |200 Hz |0.726 to 0.733 |0.762 / 5.258, 0.757 / 5.456 |0.788 / 4.812, 0.782 / 5.119 |0.854 / 4.179, 0.829 / 4.491
+|Kalman |fixes |500 Hz |0.748 to 0.755 |0.781 / 5.332, 0.762 / 5.382 |0.795 / 5.117, 0.767 / 5.172 |0.808 / 4.848, 0.792 / 4.741
+|Kalman |ranges |50 Hz |0.942 to 0.944 |0.974 / 1.536, 0.965 / 1.657 |0.981 / 1.247, 0.984 / 1.187 |0.966 / 1.779, 0.977 / 1.616
+|Kalman |ranges |200 Hz |0.994 |0.996 / 0.897, 0.996 / 0.913 |0.999 / 0.806, 0.999 / 0.778 |0.999 / 0.781, 0.999 / 0.783
+|Kalman |ranges |500 Hz |0.984 |0.986 / 0.939, 0.988 / 0.956 |0.989 / 0.845, 0.992 / 0.816 |0.992 / 0.808, 0.995 / 0.802
+|===
+
+* *The covariance of a past position is consistent wherever the current one is*: with the true attitude and any aiding,
+  and with the Kalman attitude and ranges (36 cases of attitude, aiding, rate and delay), the share is 0.966 to 1.000 and
+  never below the reference by more than 0.001. It is conservative there (mean NEES 0.06 to 1.9 against 3; without
+  measurements the reported standard deviation is about 114 m for an error of 5 m).
+* *It is over-confident where the current one is*: with the Kalman attitude without measurements (0.355 to 0.597) and
+  with position fixes (0.497 to 0.854); 2 `@Ignore`d tests. The current position has the same defect there (reference
+  0.358 to 0.755): it is the known limit of the position covariance with an estimated attitude
+  (xref:uncertainty.adoc#consistency[Measured consistency]), not of the query, and B did not fix it (0.382 to 0.829).
+* *What a stored matrix does not know about the later corrections: all of it.* The matrix of B is the same before and
+  after a shift, while the shift takes the position closer to the truth (<<locating-corrections>>). With the true
+  attitude at 50 Hz its rms standard deviation stays at 113.5 to 115.0 m without measurements, 7.08 to 7.12 m with fixes
+  and 4.04 m with ranges; that of A is within 0.2 % of it without measurements and with ranges and 0.4 / 1.2 / 2.6 %
+  smaller with fixes (7.05 / 7.01 / 6.94 m at 0.5 / 1.0 / 1.9 s), so A follows a tenth of the improvement and B none. The
+  shift is small for the matrix of B with the true attitude (at most 0.1 % of the shifts outside its 95 % region); with
+  the Kalman attitude up to 10.4 % are outside (ranges, 50 Hz, 1.9 s).
+
+[#locating-cost]
+=== Cost
+
+One realisation at each rate, timed on a development machine with the coverage agent of the unit tests attached
+(medians; orders of magnitude, not figures of a phone). Microseconds per sample of the replay and nanoseconds per query.
+
+[cols="3,1,1,1,3",options="header"]
+|===
+|Configuration
+|50 Hz
+|200 Hz
+|500 Hz
+|Query (50 / 200 / 500 Hz)
+
+|filter, no external settings |1.962 |2.136 |2.534 |2.5 / 2.4 / 2.5 ns (not available)
+|filter, no external settings, query per sample |2.042 |2.144 |2.531 |2.4 / 2.4 / 2.5 ns
+|filter, history |2.174 |2.340 |2.711 |84.1 / 90.6 / 98.2 ns
+|filter, history, query per sample |2.238 |2.340 |2.768 |85.4 / 91.3 / 93.7 ns
+|no filter, no external settings |0.060 |0.060 |0.060 |2.5 / 2.4 / 2.3 ns
+|no filter, history |0.073 |0.071 |0.072 |51.7 / 51.2 / 58.9 ns
+|no filter, history, query per sample |0.120 |0.117 |0.115 |51.9 / 52.5 / 58.8 ns
+|===
+
+* *A query* takes 84 to 98 ns with a filter (interpolation, conversion to the map and the current covariance rotated to
+  the map) and 51 to 59 ns without one (no covariance). One query per sample adds at most 3 % to a filtered step.
+* *Without `externalSettings`* a query is one null check, about 2.5 ns, it returns `NOT_AVAILABLE`, and the position,
+  velocity and position covariance of every sample are bit-identical to those of a processor that is never queried
+  (asserted). With `externalSettings` the queries do not change the outputs either (asserted, three queries per sample).
+* *Nothing is added to the sample path*: the cost of the history (0.18 to 0.21 microseconds per sample with a filter) is
+  the one that the external measurements already had, and its memory is in <<history>>.
+* *Allocation*: none per sample and none per query (500 Hz, windows of 10 000 samples with 30 000 queries, 0 bytes while
+  the device walks). In the window that contains the stop 24 bytes are allocated once, at the first sample reported as
+  stationary, with and without `externalSettings`: it does not come from the history, its origin was not identified and
+  it is recorded as an `@Ignore`d test. The allocation tests are skipped under the coverage agent that Gradle attaches to
+  the unit tests of the debug variant, so CI does not run them; the figures were taken without the agent.
+
+[#locating-limits]
+=== Limits
+
+* *An access point that corrects the filter must not be located with these positions.* If an access point already
+  corrects the filter, through its ranges or through position fixes computed from it, the positions the query returns
+  depend on the measurements of that access point. Using them to estimate the position of that same access point counts
+  the same information twice: the estimate looks better than it is and an error of the assumed position confirms itself.
+  Estimate an access point with readings that the filter did not use (do not submit its ranges, nor fixes that include
+  it, while it is being located), or with the positions of a separate estimator that is not corrected by it.
+* *The covariance is the current one*: an approximation that is valid while the queried time is recent, not smoothed, and
+  over-confident wherever the current one is (the Kalman attitude without measurements or with fixes; the complementary
+  attitude was not measured here, and its error is not in the covariance, see
+  xref:uncertainty.adoc#limits[Uncertainty]).
+* *A position already read goes out of date* by meters when a correction arrives (<<locating-corrections>>).
+* *One translation for the whole window*: the history is not smoothed and a heading correction does not turn it.
+* *The check of the pairs that span a stop is only as fine as 6 to 43 mm*: the public interface does not show the velocity
+  before a zero update.
+* 3 `@Ignore`d tests record what does not hold: the two over-confident cases and the 24 bytes above.
+* Estimating the positions of the access points is not part of this library.
+* Simulation only: one walk, white measurement noise, nothing measured on a device.
+
 [#outputs]
 == Outputs and the listener
 
@@ -639,6 +1003,8 @@ synchronisation).
   `MapFrame`: it is the pose heading plus the start heading, expressed in the map.
 * `getPositionCovariance` and `getPositionErrorMargins` accept `PositionFrame.MAP` (see
   xref:uncertainty.adoc[Uncertainty of attitude and position]).
+* `getMapPositionAt(timestampNs, result)` gives the map position the device had at a past time of the history, with
+  the current position covariance and a `HistoricPositionStatus` (#94, see <<locating-readings>>).
 * The start-frame pose used for rendering (`poseTransformation`) is *not changed* by this feature, with or without
   settings.
 * `externalMeasurementListener` (`OnExternalMeasurementProcessedListener`) is notified for every processed measurement,
@@ -684,7 +1050,9 @@ coarse initialisation and from the heading correction.
 
 |`historyWindowSeconds`
 |2.0 s
-|Wi-Fi RTT latency can reach about 1 s, so 2 s leaves margin. A longer window weakens the approximation above.
+|Wi-Fi RTT latency can reach about 1 s, so 2 s leaves margin. A longer window weakens the approximation above. It is
+also how far back `getMapPositionAt` reaches, and it sets the memory of the history: 88 bytes per
+`historyMinIntervalSeconds`, about 88 kB with the defaults and 440 kB for 10 s (see <<history>>).
 
 |`historyMinIntervalSeconds`
 |0.002 s
@@ -697,6 +1065,7 @@ coarse initialisation and from the heading correction.
 
 All values must be finite and positive. They are unvalidated orders of magnitude.
 
+[#page-limits]
 == Limits
 
 * *No correction without heading aiding.* The updater hook is the contract for #59, #60 and #61. The built-in updater of
@@ -718,7 +1087,10 @@ All values must be finite and positive. They are unvalidated orders of magnitude
   delayed measurement is not compared with uncorrected states and the same error is not corrected twice (for example
   the ranges of one epoch). This assumes that the error changed little over the window. The position covariance is read
   again after an applied update.
-* *The current covariance* is used with a past innovation (see <<history>>).
+* *The current covariance* is used with a past innovation (see <<history>>), and it is the one given with a past
+  position; storing it per entry was measured and removed (see <<locating-covariance>>).
+* *Past positions are not independent of the measurements that corrected the filter*, and they change with later
+  corrections (see <<locating-limits>>).
 * *Simulation only.* The figures above come from simulated streams with the true attitude; with an estimated attitude the
   position error that the inertial integration accumulates is larger (see xref:pose-estimators.adoc[Pose estimators]).
 * *Clock offsets.* A wrong conversion of the timestamp of the source is a bias of `v` times the error, exactly as the

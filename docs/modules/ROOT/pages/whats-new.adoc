@@ -4,6 +4,16 @@ NOTE: This documentation was generated with the assistance of AI. Please report 
 
 == Unreleased
 
+* ✨ Map position at a past time (#94): `LocalPoseEstimator.getMapPositionAt(timestampNs, result)` (and the same method of
+`LocalPoseProcessor`) gives where the device was in the map at the timestamp of a reading that arrives late, into a reusable
+`HistoricMapPosition` and with a `HistoricPositionStatus` (`AVAILABLE`, `TOO_OLD`, `IN_FUTURE`, `NOT_ALIGNED`,
+`NOT_AVAILABLE`). It reads the history of the external measurements (`externalSettings`, `historyWindowSeconds`), allocates
+nothing and adds nothing to the sample path (a query takes 84 to 98 ns on a development machine). The position is today's best
+estimate of that time, so later corrections change it, and its covariance is the current one of the position: keeping the
+covariance of every past sample was implemented, measured and removed (not closer to the real error at the three rates, and
+48 kB more). Positions must not be used to locate an access point that already corrects the filter. Simulation only. See
+xref:external-measurements.adoc#locating-readings[Locating readings with the fused position].
+
 * ✅ Received power (RSSI) with the pose filter (#93): evaluated in simulation as ranges converted by the caller (kept) and as a
 power measurement of the filter (implemented, measured and removed: not clearly better, 9 of 18 comparisons). New
 `RangeMeasurement.profile`, `RangeProfileSettings` and `PoseFilterSettings.rangeProfiles` give ranges of a different kind their

@@ -23,11 +23,15 @@ import com.irurueta.android.navigation.inertial.collectors.measurements.SensorCo
 import com.irurueta.android.navigation.inertial.processors.external.ExternalMeasurementKind
 import com.irurueta.android.navigation.inertial.processors.external.ExternalMeasurementResult
 import com.irurueta.android.navigation.inertial.processors.external.ExternalMeasurementSettings
+import com.irurueta.android.navigation.inertial.processors.external.HistoricMapPosition
+import com.irurueta.android.navigation.inertial.processors.external.HistoricMapPosition.HistoricCovarianceSource
+import com.irurueta.android.navigation.inertial.processors.external.HistoricPositionStatus
 import com.irurueta.android.navigation.inertial.processors.external.MapAlignment
 import com.irurueta.android.navigation.inertial.processors.external.MapFrame
 import com.irurueta.android.navigation.inertial.processors.external.MeasurementStatus
 import com.irurueta.android.navigation.inertial.processors.external.PositionFixMeasurement
 import com.irurueta.android.navigation.inertial.processors.external.RangeMeasurement
+import com.irurueta.android.navigation.inertial.processors.external.minAllocatedBytes
 import com.irurueta.android.navigation.inertial.processors.uncertainty.PositionCovariance
 import com.irurueta.android.navigation.inertial.processors.uncertainty.PositionFrame
 import com.irurueta.geometry.Quaternion
@@ -484,6 +488,348 @@ class LocalPoseProcessorExternalMeasurementsTest {
         assertTrue(count > 0)
     }
 
+    @Test
+    fun getMapPositionAt_withoutExternalSettings_isNotAvailable() {
+        val processor = LocalPoseProcessor(filterSettings = PoseFilterSettings())
+        feed(processor, 0, 10)
+        val result = marked()
+
+        assertEquals(
+            HistoricPositionStatus.NOT_AVAILABLE,
+            processor.getMapPositionAt(timestamp(5), result)
+        )
+
+        assertUntouched(result)
+    }
+
+    @Test
+    fun getMapPositionAt_beforeTheFirstSample_isNotAvailable() {
+        val processor = movingProcessor()
+        val result = marked()
+
+        assertEquals(
+            HistoricPositionStatus.NOT_AVAILABLE,
+            processor.getMapPositionAt(timestamp(0), result)
+        )
+
+        assertUntouched(result)
+    }
+
+    @Test
+    fun getMapPositionAt_atTheLastSample_equalsTheCurrentMapPosition() {
+        for (yDown in booleanArrayOf(false, true)) {
+            val processor = movingProcessor()
+            processor.mapFrame = MapFrame(yDown = yDown)
+            processor.mapAlignment.set(10.0, 5.0, 1.5, PI / 3.0)
+            val current = DoubleArray(3)
+            val result = marked()
+
+            // from the first sample on
+            for (last in intArrayOf(1, 2, 51)) {
+                feed(processor, if (last == 1) 0 else last - 1, last)
+                processor.getMapPosition(current)
+
+                assertEquals(
+                    HistoricPositionStatus.AVAILABLE,
+                    processor.getMapPositionAt(timestamp(last - 1), result)
+                )
+
+                assertEquals(timestamp(last - 1), result.timestampNs)
+                assertEquals(current.toList(), result.position.toList())
+            }
+            // no filter: no covariance, and the values left by an earlier use are cleared
+            assertEquals(HistoricCovarianceSource.NONE, result.covarianceSource)
+            assertFalse(result.hasCovariance)
+            assertEquals(PositionFrame.MAP, result.covariance.frame)
+            assertTrue(result.covariance.covariance.all { it == 0.0 })
+        }
+    }
+
+    @Test
+    fun getMapPositionAt_atAnEarlierSample_equalsWhatWasReadThen() {
+        val processor = movingProcessor()
+        processor.mapAlignment.set(10.0, 5.0, 0.0, PI / 2.0)
+        val read = ArrayList<DoubleArray>()
+        for (i in 0 until 51) {
+            feed(processor, i, i + 1)
+            read.add(DoubleArray(3).also { processor.getMapPosition(it) })
+        }
+        val result = HistoricMapPosition()
+
+        // no correction was applied, so the history is what was published
+        for (i in intArrayOf(0, 1, 20, 49, 50)) {
+            assertEquals(
+                HistoricPositionStatus.AVAILABLE,
+                processor.getMapPositionAt(timestamp(i), result)
+            )
+            assertEquals(timestamp(i), result.timestampNs)
+            for (k in 0 until 3) {
+                assertEquals(read[i][k], result.position[k], 1e-12)
+            }
+        }
+        // 1 m/s north with north along the map y axis: 0.4 m at sample 20
+        assertEquals(HistoricPositionStatus.AVAILABLE, processor.getMapPositionAt(timestamp(20), result))
+        assertEquals(10.0, result.position[0], 1e-9)
+        assertEquals(5.4, result.position[1], 1e-9)
+
+        // between two samples the position is interpolated
+        val between = timestamp(20) + INTERVAL / 4
+        assertEquals(HistoricPositionStatus.AVAILABLE, processor.getMapPositionAt(between, result))
+        assertEquals(between, result.timestampNs)
+        for (k in 0 until 3) {
+            assertEquals(0.75 * read[20][k] + 0.25 * read[21][k], result.position[k], 1e-12)
+        }
+    }
+
+    @Test
+    fun getMapPositionAt_afterTheLastSample_isInFuture() {
+        val processor = movingProcessor()
+        feed(processor, 0, 10)
+        val result = marked()
+
+        assertEquals(
+            HistoricPositionStatus.IN_FUTURE,
+            processor.getMapPositionAt(timestamp(9) + 1L, result)
+        )
+
+        assertUntouched(result)
+    }
+
+    @Test
+    fun getMapPositionAt_olderThanTheWindowOrThanTheFirstSample_isTooOld() {
+        val processor = movingProcessor(ExternalMeasurementSettings(historyWindowSeconds = 0.2))
+        feed(processor, 0, 5)
+        val result = marked()
+
+        // inside the window, but before the first sample
+        assertEquals(
+            HistoricPositionStatus.TOO_OLD,
+            processor.getMapPositionAt(timestamp(0) - 1L, result)
+        )
+        assertUntouched(result)
+
+        feed(processor, 5, 60)
+
+        // the ring still holds the state of 0.3 s ago, but the window is 0.2 s
+        assertEquals(
+            HistoricPositionStatus.TOO_OLD,
+            processor.getMapPositionAt(timestamp(44), result)
+        )
+        assertEquals(
+            HistoricPositionStatus.TOO_OLD,
+            processor.getMapPositionAt(timestamp(49) - 1L, result)
+        )
+        assertUntouched(result)
+        // exactly at the limit of the window
+        assertEquals(
+            HistoricPositionStatus.AVAILABLE,
+            processor.getMapPositionAt(timestamp(49), result)
+        )
+        assertEquals(0.98, result.position[0], 1e-9)
+    }
+
+    @Test
+    fun getMapPositionAt_afterTheMapAlignmentChanges_usesTheNewAlignment() {
+        val processor = movingProcessor()
+        feed(processor, 0, 51)
+        val result = HistoricMapPosition()
+        assertEquals(HistoricPositionStatus.AVAILABLE, processor.getMapPositionAt(timestamp(25), result))
+        assertEquals(0.5, result.position[0], 1e-9)
+        assertEquals(0.0, result.position[1], 1e-9)
+
+        // changed in place and assigned: the past position is expressed with the alignment of now
+        processor.mapAlignment.set(10.0, 5.0, 2.0, PI / 2.0)
+        assertEquals(HistoricPositionStatus.AVAILABLE, processor.getMapPositionAt(timestamp(25), result))
+        assertEquals(10.0, result.position[0], 1e-9)
+        assertEquals(5.5, result.position[1], 1e-9)
+        assertEquals(2.0, result.position[2], 1e-6)
+
+        processor.mapAlignment = MapAlignment().set(-1.0, 3.0, 0.0, PI)
+        assertEquals(HistoricPositionStatus.AVAILABLE, processor.getMapPositionAt(timestamp(25), result))
+        assertEquals(-1.5, result.position[0], 1e-9)
+        assertEquals(3.0, result.position[1], 1e-9)
+    }
+
+    @Test
+    fun getMapPositionAt_withFilter_givesTheCurrentCovariance() {
+        val processor = LocalPoseProcessor(
+            initialVelocity = NEDVelocity(1.0, 0.0, 0.0),
+            filterSettings = PoseFilterSettings(),
+            externalSettings = ExternalMeasurementSettings()
+        )
+        processor.mapAlignment.set(10.0, 5.0, 0.0, PI / 3.0)
+        feed(processor, 0, 51)
+        val current = PositionCovariance()
+        assertTrue(processor.getPositionCovariance(current, PositionFrame.MAP))
+        val result = HistoricMapPosition()
+
+        for (index in intArrayOf(10, 50)) {
+            assertEquals(
+                HistoricPositionStatus.AVAILABLE,
+                processor.getMapPositionAt(timestamp(index), result)
+            )
+
+            assertEquals(HistoricCovarianceSource.CURRENT, result.covarianceSource)
+            assertTrue(result.hasCovariance)
+            assertEquals(PositionFrame.MAP, result.covariance.frame)
+            assertEquals(current.covariance.toList(), result.covariance.covariance.toList())
+        }
+        assertTrue(result.covariance.covariance[0] > 0.0)
+    }
+
+    @Test
+    fun getMapPositionAt_afterReset_isNotAvailableUntilANewSample() {
+        val processor = movingProcessor()
+        feed(processor, 0, 10)
+        val result = marked()
+        assertEquals(HistoricPositionStatus.AVAILABLE, processor.getMapPositionAt(timestamp(5), marked()))
+
+        processor.reset()
+
+        assertEquals(HistoricPositionStatus.NOT_AVAILABLE, processor.getMapPositionAt(timestamp(5), result))
+        assertEquals(HistoricPositionStatus.NOT_AVAILABLE, processor.getMapPositionAt(timestamp(9), result))
+        assertUntouched(result)
+
+        feed(processor, 10, 11)
+
+        assertEquals(HistoricPositionStatus.AVAILABLE, processor.getMapPositionAt(timestamp(10), result))
+        // the device is at the start again
+        assertEquals(0.0, result.position[0], 0.0)
+        // the states of before the reset are gone
+        assertEquals(HistoricPositionStatus.TOO_OLD, processor.getMapPositionAt(timestamp(5), result))
+    }
+
+    @Test
+    fun getMapPositionAt_afterAdoptingThePipelineOfAnotherProcessor_isNotAvailableUntilANewSample() {
+        val old = movingProcessor()
+        feed(old, 0, 10)
+        assertEquals(HistoricPositionStatus.AVAILABLE, old.getMapPositionAt(timestamp(5), marked()))
+        val replacement = movingProcessor()
+        val result = marked()
+
+        replacement.adoptExternalMeasurements(old)
+
+        // the history of the replaced processor is not the one of the new start frame
+        assertEquals(
+            HistoricPositionStatus.NOT_AVAILABLE,
+            replacement.getMapPositionAt(timestamp(5), result)
+        )
+        assertEquals(HistoricPositionStatus.NOT_AVAILABLE, old.getMapPositionAt(timestamp(5), result))
+        assertUntouched(result)
+
+        feed(replacement, 10, 12)
+
+        assertEquals(
+            HistoricPositionStatus.AVAILABLE,
+            replacement.getMapPositionAt(timestamp(11), result)
+        )
+        assertEquals(0.02, result.position[0], 1e-9)
+        assertEquals(
+            HistoricPositionStatus.TOO_OLD,
+            replacement.getMapPositionAt(timestamp(5), result)
+        )
+    }
+
+    @Test
+    fun getMapPositionAt_doesNotAllocate() {
+        val iterations = 2_000
+        val quaternion = Quaternion()
+
+        // reference: what the Quaternion setters of one interpolation per query allocate when
+        // another test left the class instrumented by MockK (zero otherwise, see StateHistoryTest)
+        fun setters() {
+            for (i in 0 until 4 * iterations) {
+                quaternion.a = 1.0
+                quaternion.b = 0.0
+                quaternion.c = 0.0
+                quaternion.d = 0.0
+            }
+        }
+
+        for (filter in booleanArrayOf(false, true)) {
+            val processor = LocalPoseProcessor(
+                initialVelocity = NEDVelocity(1.0, 0.0, 0.0),
+                filterSettings = if (filter) PoseFilterSettings() else null,
+                externalSettings = ExternalMeasurementSettings()
+            )
+            processor.mapAlignment.set(10.0, 5.0, 0.0, PI / 3.0)
+            feed(processor, 0, 51)
+            val result = HistoricMapPosition()
+            var available = 0
+
+            fun run() {
+                for (i in 0 until iterations) {
+                    val t = timestamp(i % 50) + (i % 7) * 1_000_000L
+                    // every status of a processor with samples
+                    if (processor.getMapPositionAt(t, result) == HistoricPositionStatus.AVAILABLE) {
+                        available++
+                    }
+                    processor.getMapPositionAt(timestamp(50), result)
+                    processor.getMapPositionAt(timestamp(51), result)
+                    processor.getMapPositionAt(timestamp(0) - INTERVAL, result)
+                }
+            }
+
+            run()
+            run()
+            setters()
+            setters()
+
+            val reference = minAllocatedBytes { setters() }
+            assertEquals(reference, minAllocatedBytes { run() })
+            assertTrue(available > 0)
+            assertEquals(
+                if (filter) HistoricCovarianceSource.CURRENT else HistoricCovarianceSource.NONE,
+                result.covarianceSource
+            )
+        }
+    }
+
+    @Test
+    fun processing_tenSecondsAt500HzWithQueriesOfAPastPosition_doesNotAllocateAfterWarmUp() {
+        // the coverage agent instruments the code and allocates on its own
+        Assume.assumeTrue(
+            "coverage agent present",
+            System.getProperty("jacoco-agent.destfile") == null &&
+                    ManagementFactory.getRuntimeMXBean().inputArguments
+                        .none { it.contains("jacoco") }
+        )
+        val processor = LocalPoseProcessor(
+            initialVelocity = NEDVelocity(1.0, 0.0, 0.0),
+            filterSettings = PoseFilterSettings(),
+            externalSettings = ExternalMeasurementSettings()
+        )
+        val attitude = Quaternion(1.0, 0.0, 0.0, 0.0)
+        val accelerometer = measurement()
+        val result = HistoricMapPosition()
+        var index = 0
+        var available = 0
+
+        // one pass is 10 s of samples at 500 Hz with a query of 6 ms ago every 5 samples
+        fun runTenSeconds() {
+            for (i in 0 until SAMPLES_PER_RUN) {
+                val t = START + index * RATE_INTERVAL
+                processor.process(attitude, accelerometer, t)
+                if (index > 10 && index % SAMPLES_PER_MEASUREMENT == 0 &&
+                    processor.getMapPositionAt(t - 3 * RATE_INTERVAL, result) ==
+                    HistoricPositionStatus.AVAILABLE
+                ) {
+                    available++
+                }
+                index++
+            }
+        }
+
+        runTenSeconds()
+
+        // one-off allocations of the virtual machine (compilation) fall in the first windows: with
+        // 3 windows the smallest was sometimes 352 or 744 bytes, a per-sample allocation would show
+        // in every one
+        assertEquals(0L, minAllocatedBytes { runTenSeconds() })
+        assertTrue(available > 0)
+        assertEquals(HistoricCovarianceSource.CURRENT, result.covarianceSource)
+    }
+
     private fun collect(processor: LocalPoseProcessor): ArrayList<ExternalMeasurementResult> {
         val results = ArrayList<ExternalMeasurementResult>()
         processor.externalMeasurementListener =
@@ -494,6 +840,34 @@ class LocalPoseProcessorExternalMeasurementsTest {
                     results.add(copy)
                 }
         return results
+    }
+
+    /**
+     * Result with recognisable values, to check that a query that does not answer
+     * [HistoricPositionStatus.AVAILABLE] leaves it as it was (see [assertUntouched]).
+     *
+     * @return a new marked result.
+     */
+    private fun marked(): HistoricMapPosition {
+        val result = HistoricMapPosition()
+        result.timestampNs = MARK_TIMESTAMP
+        result.position.fill(MARK)
+        result.covariance.covariance.fill(MARK)
+        result.covarianceSource = HistoricCovarianceSource.CURRENT
+        return result
+    }
+
+    /**
+     * Asserts that a result made by [marked] still holds its marks.
+     *
+     * @param result result to check.
+     */
+    private fun assertUntouched(result: HistoricMapPosition) {
+        assertEquals(MARK_TIMESTAMP, result.timestampNs)
+        assertTrue(result.position.all { it == MARK })
+        assertTrue(result.covariance.covariance.all { it == MARK })
+        assertEquals(PositionFrame.MAP, result.covariance.frame)
+        assertEquals(HistoricCovarianceSource.CURRENT, result.covarianceSource)
     }
 
     private fun movingProcessor(
@@ -563,5 +937,11 @@ class LocalPoseProcessorExternalMeasurementsTest {
         const val SAMPLES_PER_RUN = 5_000
 
         const val SAMPLES_PER_MEASUREMENT = 5
+
+        /** Value written in every entry of a marked result. */
+        const val MARK = 77.0
+
+        /** Timestamp of a marked result, in nanoseconds. */
+        const val MARK_TIMESTAMP = 123L
     }
 }
