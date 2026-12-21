@@ -585,6 +585,15 @@ offsets of the two kinds never share a slot, while the rejection score that trig
 `rangeNoiseInflation`, `positiveRangeInnovationInflation`, `rangeGateConfidence` and `rangeOffsetModel` (`null` inherits).
 Profile 0 and the default (empty list) change nothing. Priors and estimates of offsets take the profile too.
 
+* *Rejections of a profile.* `RangeProfileSettings.countsForReinitialisation = false` keeps the ranges of a profile that the
+  gate drops out of the rejection score (and the accepted ones do not lower it), so heavy-tailed ranges such as those
+  converted from power cannot re-initialise a filter that the RTT ranges track well. `null` inherits `true`.
+* *Result of the listener.* `ExternalMeasurementResult.profile` is the profile of the processed range (0 for a fix), which
+  tells apart the results of the two kinds of range of one `sourceId`.
+* *A range without offset state while other offsets are estimated* (a profile with `rangeOffsetModel = NONE`, or the default
+  ranges when only a profile estimates offsets) still corrects the offsets it is correlated with, as a measurement that does not
+  observe them, so the joint covariance of the 15 states and the offsets stays consistent.
+
 [#history]
 == The history and its approximation
 
@@ -633,7 +642,7 @@ synchronisation).
 * The start-frame pose used for rendering (`poseTransformation`) is *not changed* by this feature, with or without
   settings.
 * `externalMeasurementListener` (`OnExternalMeasurementProcessedListener`) is notified for every processed measurement,
-  accepted or rejected, with a reused `ExternalMeasurementResult`: `kind`, `sourceId`, `timestampNs`, `status`
+  accepted or rejected, with a reused `ExternalMeasurementResult`: `kind`, `sourceId`, `profile` (of a range), `timestampNs`, `status`
   (`ACCEPTED`, `REJECTED_STALE`, `REJECTED_INVALID`, `REJECTED_NOT_READY`), `latencySeconds`, the `innovation` (NED, only
   the first `innovationSize` entries are valid), `normalisedInnovationSquared` and `updateApplied`. Copy it with
   `copyFrom` to keep it.

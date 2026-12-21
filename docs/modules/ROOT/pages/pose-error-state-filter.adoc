@@ -536,7 +536,7 @@ reduced update in the tests.
 |`minRangeDistanceMeters` |0.05 m |Below it the direction is ill-defined and the range is ignored.
 |`maxRangeOffsetSlots` |8 |Access points whose offset is estimated at once; fewer than the visible ones recycles slots, which have to be learnt again.
 |`rangeOffsetModel` |`NONE` |`RANDOM_CONSTANT`, `GAUSS_MARKOV` or not estimated.
-|`rangeProfiles` |empty |`RangeProfileSettings` for the ranges of profile `k >= 1` (`RangeMeasurement.profile`, element `k - 1`): own `rangeNoiseInflation`, `positiveRangeInnovationInflation`, `rangeGateConfidence` and `rangeOffsetModel` (`null` inherits). One offset state is kept per (`sourceId`, profile). Used for ranges converted from a received power; see xref:external-measurements.adoc#received-power[Received power].
+|`rangeProfiles` |empty |`RangeProfileSettings` for the ranges of profile `k >= 1` (`RangeMeasurement.profile`, element `k - 1`): own `rangeNoiseInflation`, `positiveRangeInnovationInflation`, `rangeGateConfidence`, `rangeOffsetModel` and `countsForReinitialisation` (`null` inherits). One offset state is kept per (`sourceId`, profile). Used for ranges converted from a received power; see xref:external-measurements.adoc#received-power[Received power].
 |`rangeOffsetInitialSd` |3 m |Standard deviation of an offset without prior.
 |`rangeOffsetProcessNoise` |0.01 m²/s |Power spectral density of the noise driving an offset.
 |`rangeOffsetTimeConstantSeconds` |300 s |Correlation time of the Gauss-Markov model.

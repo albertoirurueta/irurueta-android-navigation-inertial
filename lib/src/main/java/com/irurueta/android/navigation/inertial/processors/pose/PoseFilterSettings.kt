@@ -268,7 +268,7 @@ import kotlin.math.sqrt
  * suspended constraint resumes with the reference re-anchored; 0 resumes at once. Default
  * [DEFAULT_FLOOR_CHANGE_SETTLE_SECONDS].
  * @property rangeProfiles overrides of the range settings ([rangeNoiseInflation], [positiveRangeInnovationInflation],
- * [rangeGateConfidence], [rangeOffsetModel]) for the ranges whose
+ * [rangeGateConfidence], [rangeOffsetModel], and whether their rejections count for the re-initialisation) for the ranges whose
  * [com.irurueta.android.navigation.inertial.processors.external.RangeMeasurement.profile] is `k >= 1`: element
  * `k - 1` of this list (see [RangeProfileSettings]). Profile 0, and any profile without element, uses the values of this
  * class, so the default (an empty list) changes nothing. Applies to the built-in updater only. Default empty.
@@ -466,6 +466,16 @@ data class PoseFilterSettings(
      */
     fun rangeOffsetModelOf(profile: Int): RangeOffsetModel =
         profileOf(profile)?.rangeOffsetModel ?: rangeOffsetModel
+
+    /**
+     * Whether a range of a profile that the gate drops counts for the re-initialisation of the filter
+     * ([rangeReinitialisationCount]): the override of [rangeProfiles], `true` otherwise.
+     *
+     * @param profile profile of the range, 0 for the default one.
+     * @return `true` if its rejections count.
+     */
+    fun rangeCountsForReinitialisationOf(profile: Int): Boolean =
+        profileOf(profile)?.countsForReinitialisation ?: true
 
     /**
      * Whether the offset of some range is estimated, with the default settings or with those of a profile.

@@ -1015,6 +1015,8 @@ class PoseErrorStateKalmanFilter(
             innovation,
             augmentedCorrections
         )
+        // a range without offset state still corrects the offsets it is correlated with
+        offsets?.updateRangeWithoutOffset(unitNed, p, s, innovation)
 
         // scratch = (I − K H) P = P − K w
         for (i in 0 until STATE_SIZE) {

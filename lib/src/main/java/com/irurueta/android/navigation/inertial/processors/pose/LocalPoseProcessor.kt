@@ -4383,12 +4383,15 @@ class LocalPoseProcessor(
             if (!(nis <= gateThreshold)) {
                 if (settings.rangeGateAction != PositionFixGateAction.INFLATE || nis.isNaN()) {
                     rejectedRangeCount++
-                    recordRejectedRange(
-                        filter,
-                        range.sourceId,
-                        delta - filter.rangeOffsetOf(offsetSource, profile),
-                        settings.rangeReinitialisationCount
-                    )
+                    // a profile can keep its rejections out of the score (heavy-tailed ranges)
+                    if (settings.rangeCountsForReinitialisationOf(profile)) {
+                        recordRejectedRange(
+                            filter,
+                            range.sourceId,
+                            delta - filter.rangeOffsetOf(offsetSource, profile),
+                            settings.rangeReinitialisationCount
+                        )
+                    }
                     return false
                 }
                 variance *= nis / gateThreshold
@@ -4406,7 +4409,9 @@ class LocalPoseProcessor(
             if (inflated) {
                 inflatedRangeCount++
             }
-            rangeRejectionScore = max(0.0, rangeRejectionScore - ACCEPTED_RANGE_SCORE)
+            if (settings.rangeCountsForReinitialisationOf(profile)) {
+                rangeRejectionScore = max(0.0, rangeRejectionScore - ACCEPTED_RANGE_SCORE)
+            }
             feedBack(errors)
             if (positionHeld) {
                 val position = PoseErrorStateKalmanFilter.POSITION_INDEX

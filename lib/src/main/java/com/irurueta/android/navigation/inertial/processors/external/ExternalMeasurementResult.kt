@@ -32,6 +32,8 @@ package com.irurueta.android.navigation.inertial.processors.external
  * @property normalisedInnovationSquared squared normalised innovation, `NaN` when no filter is
  * available to compute it.
  * @property updateApplied true if the updater corrected the state.
+ * @property profile profile of the processed range ([RangeMeasurement.profile]), which tells apart the kinds of range
+ * of one `sourceId`; 0 for a position fix and for a range of the default profile.
  */
 class ExternalMeasurementResult {
 
@@ -61,6 +63,9 @@ class ExternalMeasurementResult {
     var updateApplied: Boolean = false
         private set
 
+    var profile: Int = 0
+        private set
+
     /**
      * Fills the result in place, without allocating.
      *
@@ -72,6 +77,7 @@ class ExternalMeasurementResult {
      * @param innovationSize number of valid entries of [innovation], 0 to 3.
      * @param normalisedInnovationSquared squared normalised innovation, `NaN` if not available.
      * @param updateApplied true if the state was corrected.
+     * @param profile profile of the range ([RangeMeasurement.profile]), 0 for a position fix.
      * @throws IllegalArgumentException if [innovationSize] is not between 0 and 3.
      */
     fun set(
@@ -82,7 +88,8 @@ class ExternalMeasurementResult {
         latencySeconds: Double,
         innovationSize: Int = 0,
         normalisedInnovationSquared: Double = Double.NaN,
-        updateApplied: Boolean = false
+        updateApplied: Boolean = false,
+        profile: Int = 0
     ) {
         require(innovationSize in 0..INNOVATION_SIZE) {
             "innovationSize must be between 0 and $INNOVATION_SIZE, but was $innovationSize"
@@ -95,6 +102,7 @@ class ExternalMeasurementResult {
         this.innovationSize = innovationSize
         this.normalisedInnovationSquared = normalisedInnovationSquared
         this.updateApplied = updateApplied
+        this.profile = profile
     }
 
     /**
@@ -111,6 +119,7 @@ class ExternalMeasurementResult {
         innovationSize = other.innovationSize
         normalisedInnovationSquared = other.normalisedInnovationSquared
         updateApplied = other.updateApplied
+        profile = other.profile
         other.innovation.copyInto(innovation)
     }
 

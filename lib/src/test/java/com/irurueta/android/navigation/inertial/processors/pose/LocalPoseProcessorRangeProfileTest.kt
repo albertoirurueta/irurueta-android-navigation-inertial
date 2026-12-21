@@ -21,6 +21,7 @@ import com.irurueta.android.navigation.inertial.collectors.measurements.SensorCo
 import com.irurueta.android.navigation.inertial.processors.external.ExternalMeasurementSettings
 import com.irurueta.android.navigation.inertial.processors.external.HeadingAidingSettings
 import com.irurueta.android.navigation.inertial.processors.external.MapFrame
+import com.irurueta.android.navigation.inertial.processors.external.OnExternalMeasurementProcessedListener
 import com.irurueta.android.navigation.inertial.processors.external.RangeMeasurement
 import com.irurueta.android.navigation.inertial.processors.external.RangeOffsetEstimate
 import com.irurueta.android.navigation.inertial.processors.external.RangeOffsetPrior
@@ -177,6 +178,34 @@ class LocalPoseProcessorRangeProfileTest {
         run(twoPoints, listOf(Range(SOURCE, 0, 12.0), Range(SOURCE_SOUTH, 0, 12.0)), every = 2, samples = 100)
 
         assertTrue(twoPoints.rangeReinitialisationCount > 0)
+    }
+
+    @Test
+    fun rejectionScore_profileThatDoesNotCount_neverTriggersTheReinitialisation() {
+        // wrong ranges of two located points re-initialise the filter with the default profile settings ...
+        val counting = processor(profiles = listOf(RangeProfileSettings()))
+        run(counting, listOf(Range(SOURCE, 1, 12.0), Range(SOURCE_SOUTH, 1, 12.0)), every = 2, samples = 100)
+
+        assertTrue(counting.rangeReinitialisationCount > 0)
+
+        // ... and never when their profile keeps its rejections out of the score
+        val excluded = processor(profiles = listOf(RangeProfileSettings(countsForReinitialisation = false)))
+        run(excluded, listOf(Range(SOURCE, 1, 12.0), Range(SOURCE_SOUTH, 1, 12.0)), every = 2, samples = 100)
+
+        assertTrue(excluded.rejectedRangeCount > 10)
+        assertEquals(0, excluded.rangeReinitialisationCount)
+    }
+
+    @Test
+    fun listenerResult_carriesTheProfileOfTheRange() {
+        val processor = processor(profiles = listOf(RangeProfileSettings()))
+        val profiles = ArrayList<Int>()
+        processor.externalMeasurementListener =
+            OnExternalMeasurementProcessedListener { profiles.add(it.profile) }
+
+        run(processor, listOf(Range(SOURCE, 0, 0.1), Range(SOURCE, 1, 0.1)))
+
+        assertEquals(listOf(0, 1), profiles.sorted())
     }
 
     /** Creates a processor with range-only updates, the given offset [model], [profiles] and positive inflation. */

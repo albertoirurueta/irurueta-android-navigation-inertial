@@ -631,6 +631,49 @@ internal class RangeOffsetStates(
     }
 
     /**
+     * Applies a range that does not observe any offset (`H = (0 0 −uᵀ 0 0)`, no offset column) to
+     * the offsets: `g_x = P Hᵀ`, `g_o = Cᵀ Hᵀ` and `K_o = g_o / S`, the scalar form of
+     * [updateBlock]. It is what keeps the joint covariance consistent when a range without offset
+     * state (a profile that does not estimate offsets) is applied while other offsets exist.
+     *
+     * @param unit unit vector `u` from the located point to the device, at least 3 elements.
+     * @param p covariance `P` of the filter **before** the update, 15 × 15 row-major and symmetric.
+     * @param innovationVariance innovation variance `S` of the range, in m², positive.
+     * @param innovation innovation `δz = r − ĥ`.
+     */
+    fun updateRangeWithoutOffset(
+        unit: DoubleArray,
+        p: DoubleArray,
+        innovationVariance: Double,
+        innovation: Double
+    ) {
+        if (occupiedCount == 0) {
+            return
+        }
+        for (i in 0 until STATE_SIZE) {
+            var sum = 0.0
+            for (c in 0 until MEASUREMENT_SIZE) {
+                sum -= p[i * STATE_SIZE + POSITION_INDEX + c] * unit[c]
+            }
+            gx[i * MEASUREMENT_SIZE] = sum
+        }
+        val inverse = 1.0 / innovationVariance
+        for (s in 0 until maxSlots) {
+            if (!occupied[s]) {
+                continue
+            }
+            var dot = 0.0
+            for (c in 0 until MEASUREMENT_SIZE) {
+                dot -= unit[c] * cross[(POSITION_INDEX + c) * maxSlots + s]
+            }
+            go[s * MEASUREMENT_SIZE] = dot
+            ko[s * MEASUREMENT_SIZE] = dot * inverse
+        }
+        tmp[0] = innovation
+        apply(1, tmp)
+    }
+
+    /**
      * Applies `C ← C − g_x K_oᵀ`, `Σ ← Σ − K_o g_oᵀ` and `ô ← ô + K_o δz` with the buffers
      * [gx], [go] and [ko] already filled, symmetrising `Σ`.
      *

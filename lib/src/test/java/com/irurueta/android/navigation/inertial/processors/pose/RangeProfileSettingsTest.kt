@@ -17,6 +17,8 @@ package com.irurueta.android.navigation.inertial.processors.pose
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertThrows
 import org.junit.Test
 
@@ -33,6 +35,19 @@ class RangeProfileSettingsTest {
         assertNull(profile.positiveRangeInnovationInflation)
         assertNull(profile.rangeGateConfidence)
         assertNull(profile.rangeOffsetModel)
+        assertNull(profile.countsForReinitialisation)
+    }
+
+    @Test
+    fun rangeCountsForReinitialisationOf_isTrueUnlessTheProfileSaysOtherwise() {
+        val settings = PoseFilterSettings(
+            rangeProfiles = listOf(RangeProfileSettings(), RangeProfileSettings(countsForReinitialisation = false))
+        )
+
+        assertTrue(settings.rangeCountsForReinitialisationOf(0))
+        assertTrue(settings.rangeCountsForReinitialisationOf(1))
+        assertFalse(settings.rangeCountsForReinitialisationOf(2))
+        assertTrue(settings.rangeCountsForReinitialisationOf(3))
     }
 
     @Test

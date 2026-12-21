@@ -37,13 +37,19 @@ package com.irurueta.android.navigation.inertial.processors.pose
  * of the ranges of this profile is not estimated; otherwise it is estimated in a state of its own (keyed by the
  * `sourceId` and the profile) with that dynamics, which are applied per state. The other offset parameters (initial
  * standard deviation, process noise, time constant, number of slots) are shared.
+ * @property countsForReinitialisation whether a range of this profile that the gate drops counts for the
+ * re-initialisation of the filter ([PoseFilterSettings.rangeReinitialisationCount]). `false` is for ranges with
+ * heavy-tailed errors (for example converted from a received power): their rejections say little about the state, and
+ * with more precise ranges of another profile tracking well they must not make the covariance large again. `null`
+ * inherits `true`, the behaviour of the default profile.
  * @throws IllegalArgumentException if a value is out of its range.
  */
 data class RangeProfileSettings(
     val rangeNoiseInflation: Double? = null,
     val positiveRangeInnovationInflation: Double? = null,
     val rangeGateConfidence: Double? = null,
-    val rangeOffsetModel: RangeOffsetModel? = null
+    val rangeOffsetModel: RangeOffsetModel? = null,
+    val countsForReinitialisation: Boolean? = null
 ) {
     init {
         require(rangeNoiseInflation == null || (rangeNoiseInflation.isFinite() && rangeNoiseInflation >= 1.0)) {
