@@ -633,28 +633,6 @@ class HeadingAidingScenariosTest {
         assertNone(stepModelPositionFailures(ScenarioSupport.RATES_HZ.filter { it >= MIN_KALMAN_RATE_HZ }))
     }
 
-    private fun stepModelPositionFailures(rates: List<Int>): List<String> {
-        val failures = ArrayList<String>()
-        for (yaw in START_YAWS_DEG) {
-            for (rate in rates) {
-                val off = results(rate, Config(Source.KALMAN, yaw)).map { it.end.positionError }.average()
-                val runs = results(rate, Config(Source.KALMAN, yaw, stepLengthC0 = StepLengthSettings.DEFAULT_C0))
-                val on = runs.map { it.end.positionError }.average()
-                println(
-                    ("HEADING|steps|position|kalman|start yaw=%.0f deg|%d Hz|mean error at 60 s off=%.2f m " +
-                            "on=%.2f m max on=%.2f m|step updates=%.1f rejected=%.1f").format(
-                        yaw, rate, off, on, runs.maxOf { it.end.positionError },
-                        runs.map { it.stepUpdates }.average(), runs.map { it.rejectedStepUpdates }.average()
-                    )
-                )
-                if (!(on <= off)) {
-                    failures.add("kalman, start yaw $yaw, $rate Hz: $on m with the step model, $off m without")
-                }
-            }
-        }
-        return failures
-    }
-
     /**
      * The step model must keep the convergence: the yaw error over the seeds (rms) at 60 s must be
      * below the one at 30 s, as it is without the step model with the true attitude.
@@ -2229,6 +2207,35 @@ class HeadingAidingScenariosTest {
     /** Share of the points whose yaw error is within twice the reported standard deviation. */
     private fun shareWithin(points: List<Point>): Double =
         points.count { abs(it.yawError) <= CONSISTENCY_SIGMAS * it.sigma }.toDouble() / points.size
+
+    /**
+     * Compares the mean horizontal position error at 60 s with and without the step model, with the
+     * Kalman attitude, for every start yaw, and prints both.
+     *
+     * @param rates sampling rates to compare, in Hz.
+     * @return one message per start yaw and rate at which the step model makes the position worse.
+     */
+    private fun stepModelPositionFailures(rates: List<Int>): List<String> {
+        val failures = ArrayList<String>()
+        for (yaw in START_YAWS_DEG) {
+            for (rate in rates) {
+                val off = results(rate, Config(Source.KALMAN, yaw)).map { it.end.positionError }.average()
+                val runs = results(rate, Config(Source.KALMAN, yaw, stepLengthC0 = StepLengthSettings.DEFAULT_C0))
+                val on = runs.map { it.end.positionError }.average()
+                println(
+                    ("HEADING|steps|position|kalman|start yaw=%.0f deg|%d Hz|mean error at 60 s off=%.2f m " +
+                            "on=%.2f m max on=%.2f m|step updates=%.1f rejected=%.1f").format(
+                        yaw, rate, off, on, runs.maxOf { it.end.positionError },
+                        runs.map { it.stepUpdates }.average(), runs.map { it.rejectedStepUpdates }.average()
+                    )
+                )
+                if (!(on <= off)) {
+                    failures.add("kalman, start yaw $yaw, $rate Hz: $on m with the step model, $off m without")
+                }
+            }
+        }
+        return failures
+    }
 
     /** Results of a combination at a rate, one per seed of [SEEDS], in order. */
     private fun results(rate: Int, config: Config): List<RunResult> =

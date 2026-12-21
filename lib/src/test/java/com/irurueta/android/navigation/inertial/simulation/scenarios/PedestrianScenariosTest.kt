@@ -180,21 +180,22 @@ class PedestrianScenariosTest {
                 "attitude (3.93 degrees on average against 0.81 at 200 Hz, wrong by more than 2 degrees " +
                 "from 11.5 s, long before the first rejection; KalmanAttitudeWalkingDiagnosticsTest); at " +
                 "200 and 500 Hz the heading error of the attitude source is not corrected by velocity " +
-                "updates. Production is unchanged; recommended minimum rate with the Kalman attitude: " +
-                "200 Hz."
+                "updates, which leaves 500 Hz above the bound. Production is unchanged; recommended " +
+                "minimum rate with the Kalman attitude: 200 Hz."
     )
     @Test
     fun noWifi_kalmanAttitudeOracleStepLength_driftIsBelowFivePercentOfTheDistance() {
         assertNone("drift with the Kalman attitude", kalmanOracleDriftFailures(RATES.toList()))
     }
 
+    /**
+     * With the Kalman attitude and the true `c0`, the drift without fixes at 200 Hz (4.22 %) is below
+     * 5 % of the distance (#99). The `@Ignore`d test of all the rates keeps 50 Hz (81.89 %) and
+     * 500 Hz (5.14 %), which are above it; the bound is the same.
+     */
     @Test
-    fun noWifi_kalmanAttitudeOracleStepLength_atLeast200Hz_driftIsBelowFivePercentOfTheDistance() {
-        // 500 Hz is 5.14 % (worst 5.41 %), above the 5 % of the @Ignore'd test: guard the supported range
-        assertNone(
-            "drift with the Kalman attitude",
-            kalmanOracleDriftFailures(RATES.filter { it >= 200 }, MAX_SUPPORTED_KALMAN_DRIFT_PERCENT)
-        )
+    fun noWifi_kalmanAttitudeOracleStepLength_at200Hz_driftIsBelowFivePercentOfTheDistance() {
+        assertNone("drift with the Kalman attitude", kalmanOracleDriftFailures(listOf(KALMAN_PASSING_RATE_HZ)))
     }
 
     @Test
@@ -455,16 +456,21 @@ class PedestrianScenariosTest {
         assertNone("filter faults", failures)
     }
 
-    private fun kalmanOracleDriftFailures(
-        rates: List<Int>, maxDriftPercent: Double = MAX_DRIFT_PERCENT
-    ): List<String> {
+    /**
+     * Drift without fixes of the Kalman attitude with the true `c0`, logged with and without
+     * pedestrian dead reckoning.
+     *
+     * @param rates sampling rates to measure, in Hz.
+     * @return one message per rate whose mean drift is not below [MAX_DRIFT_PERCENT].
+     */
+    private fun kalmanOracleDriftFailures(rates: List<Int>): List<String> {
         val failures = ArrayList<String>()
         for (rate in rates) {
             val off = summary(rate, Config("kalman off", null, source = Source.KALMAN))
             val on = summary(rate, Config("kalman option1 oracle", oracle(), source = Source.KALMAN))
             logSummary(rate, "kalman attitude|no fixes|off", off)
             logSummary(rate, "kalman attitude|no fixes|option 1, oracle c0", on)
-            if (!(on.meanDriftPercent < maxDriftPercent)) {
+            if (!(on.meanDriftPercent < MAX_DRIFT_PERCENT)) {
                 failures.add("$rate Hz: drift ${on.meanDriftPercent} %")
             }
         }
@@ -529,8 +535,8 @@ class PedestrianScenariosTest {
         private const val MAX_STEP_LENGTH_ERROR = 0.1
         private const val MAX_DRIFT_PERCENT = 5.0
 
-        /** Bound of the supported rates (200 and 500 Hz) of the Kalman attitude: 4.22 and 5.14 % measured (#99). */
-        private const val MAX_SUPPORTED_KALMAN_DRIFT_PERCENT = 6.0
+        /** Rate, in Hz, at which the drift of the Kalman attitude without fixes is below the bound (#99). */
+        private const val KALMAN_PASSING_RATE_HZ = 200
         private const val LONG_WALK_LAPS = 8
         private const val MAX_LONG_WALK_RMS = 3.0
         private const val MAX_LONG_WALK_C0_ERROR = 0.05
