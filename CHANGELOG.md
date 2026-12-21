@@ -9,6 +9,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Range profiles for received power (issue #93): `RangeMeasurement.profile`, `RangeProfileSettings`,
+  `PoseFilterSettings.rangeProfiles` and offset states per (`sourceId`, profile) (also in `RangeOffsetPrior`,
+  `RangeOffsetEstimate` and `getRangeOffsetEstimate`). A power converted to a range by the caller can have its own noise
+  inflation, gate and offset model; with the defaults nothing changes. A power measurement of the filter was implemented,
+  measured in simulation and removed. Simulation only; documented in `external-measurements.adoc`. A profile can keep its
+  rejections out of the re-initialisation score (`countsForReinitialisation`), `ExternalMeasurementResult.profile` reports
+  the profile of a processed range, and a range without offset state now also updates the offsets it is correlated with.
+
 - Fused location screen in the sample app (issue #63): Wi-Fi RTT ranging (`AndroidRttRangingSource`, `RttPermissions`), a
   weighted Gauss-Newton Wi-Fi only position (`WifiPositionSolver`), a floor plan file format (`FusedFloorPlanParser`), a
   `FusedLocationSession` that feeds ranges or fixes to `LocalPoseEstimator`, a Compose floor plan with 95 % ellipses, heading

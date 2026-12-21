@@ -428,6 +428,15 @@ internal class ExternalMeasurementPipeline(val settings: ExternalMeasurementSett
     }
 
     /**
+     * Gets the profile reported with the result of a measurement.
+     *
+     * @param measurement processed measurement.
+     * @return [RangeMeasurement.profile] of a range, 0 otherwise.
+     */
+    private fun profileOf(measurement: ExternalMeasurement): Int =
+        if (measurement is RangeMeasurement) measurement.profile else 0
+
+    /**
      * Records the rejection of a measurement: it is counted as stale or as invalid, and [result]
      * is set with the given status and latency. No innovation is computed and no update is made.
      *
@@ -441,7 +450,10 @@ internal class ExternalMeasurementPipeline(val settings: ExternalMeasurementSett
         } else {
             invalid.incrementAndGet()
         }
-        result.set(slot.kind, measurement.sourceId, measurement.timestampNs, status, latency)
+        result.set(
+            slot.kind, measurement.sourceId, measurement.timestampNs, status, latency,
+            profile = profileOf(measurement)
+        )
     }
 
     /**
@@ -503,7 +515,7 @@ internal class ExternalMeasurementPipeline(val settings: ExternalMeasurementSett
                 invalid.incrementAndGet()
                 result.set(
                     slot.kind, measurement.sourceId, measurement.timestampNs,
-                    MeasurementStatus.REJECTED_INVALID, latency
+                    MeasurementStatus.REJECTED_INVALID, latency, profile = profileOf(measurement)
                 )
                 return
             }
@@ -549,7 +561,7 @@ internal class ExternalMeasurementPipeline(val settings: ExternalMeasurementSett
         processed.incrementAndGet()
         result.set(
             slot.kind, measurement.sourceId, measurement.timestampNs,
-            MeasurementStatus.ACCEPTED, latency, size, nis, applied
+            MeasurementStatus.ACCEPTED, latency, size, nis, applied, profileOf(measurement)
         )
     }
 

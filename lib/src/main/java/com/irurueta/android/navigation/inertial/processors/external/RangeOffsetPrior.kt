@@ -33,12 +33,17 @@ package com.irurueta.android.navigation.inertial.processors.external
  * [RangeMeasurement.sourceId].
  *
  * @property sourceId identifier of the access point.
+ * @property profile profile of the ranges of the offset ([RangeMeasurement.profile]): an access point has one offset per
+ * profile. Default 0.
  * @property offsetMeters initial offset, in meters; the measured range is the true distance plus the offset.
  * @property offsetStandardDeviation standard deviation of [offsetMeters], in meters, strictly positive.
  */
 class RangeOffsetPrior {
 
     var sourceId: Int = 0
+        private set
+
+    var profile: Int = 0
         private set
 
     var offsetMeters: Double = 0.0
@@ -53,9 +58,11 @@ class RangeOffsetPrior {
      * @param sourceId identifier of the access point.
      * @param offsetMeters initial offset, in meters.
      * @param offsetStandardDeviation standard deviation of the offset, in meters.
+     * @param profile profile of the ranges of the offset, 0 by default.
      */
-    fun set(sourceId: Int, offsetMeters: Double, offsetStandardDeviation: Double) {
+    fun set(sourceId: Int, offsetMeters: Double, offsetStandardDeviation: Double, profile: Int = 0) {
         this.sourceId = sourceId
+        this.profile = profile
         this.offsetMeters = offsetMeters
         this.offsetStandardDeviation = offsetStandardDeviation
     }
@@ -67,6 +74,7 @@ class RangeOffsetPrior {
      */
     fun copyFrom(other: RangeOffsetPrior) {
         sourceId = other.sourceId
+        profile = other.profile
         offsetMeters = other.offsetMeters
         offsetStandardDeviation = other.offsetStandardDeviation
     }
@@ -77,5 +85,5 @@ class RangeOffsetPrior {
      * @return true if the prior can be used.
      */
     fun isValid(): Boolean =
-        offsetMeters.isFinite() && offsetStandardDeviation.isFinite() && offsetStandardDeviation > 0.0
+        profile >= 0 && offsetMeters.isFinite() && offsetStandardDeviation.isFinite() && offsetStandardDeviation > 0.0
 }

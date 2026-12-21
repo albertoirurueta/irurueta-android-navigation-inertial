@@ -323,7 +323,7 @@ object RttRangeSimulator {
      * @param stream index of the stream ([MEASUREMENT_STREAM] or [OBSTRUCTION_STREAM]).
      * @return seed of the generator.
      */
-    private fun streamSeed(seed: Long, accessPointId: String, stream: Long): Long {
+    internal fun streamSeed(seed: Long, accessPointId: String, stream: Long): Long {
         var z = seed + GOLDEN_GAMMA * (accessPointId.hashCode().toLong() * 2L + stream)
         z = (z xor (z ushr 30)) * MIX_MULTIPLIER_1
         z = (z xor (z ushr 27)) * MIX_MULTIPLIER_2

@@ -35,6 +35,7 @@ class ExternalMeasurementResultTest {
         assertEquals(0, r.innovationSize)
         assertTrue(r.normalisedInnovationSquared.isNaN())
         assertFalse(r.updateApplied)
+        assertEquals(0, r.profile)
     }
 
     @Test
@@ -49,6 +50,10 @@ class ExternalMeasurementResultTest {
         assertEquals(1, r.innovationSize)
         assertEquals(2.5, r.normalisedInnovationSquared, 0.0)
         assertTrue(r.updateApplied)
+        assertEquals(0, r.profile)
+
+        r.set(ExternalMeasurementKind.RANGE, 2, 99L, MeasurementStatus.ACCEPTED, 0.4, 1, 2.5, true, 3)
+        assertEquals(3, r.profile)
     }
 
     @Test
@@ -65,7 +70,7 @@ class ExternalMeasurementResultTest {
     @Test
     fun copyFrom_copiesEverything() {
         val a = ExternalMeasurementResult()
-        a.set(ExternalMeasurementKind.POSITION_FIX, 1, 5L, MeasurementStatus.REJECTED_STALE, 1.5, 2)
+        a.set(ExternalMeasurementKind.POSITION_FIX, 1, 5L, MeasurementStatus.REJECTED_STALE, 1.5, 2, profile = 2)
         a.innovation[0] = 1.0
         a.innovation[1] = 2.0
         val b = ExternalMeasurementResult()
@@ -74,6 +79,7 @@ class ExternalMeasurementResultTest {
         assertEquals(2, b.innovationSize)
         assertEquals(1.5, b.latencySeconds, 0.0)
         assertArrayEquals(a.innovation, b.innovation, 0.0)
+        assertEquals(2, b.profile)
     }
 
     @Test

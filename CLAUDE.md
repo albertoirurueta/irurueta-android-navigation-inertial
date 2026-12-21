@@ -347,6 +347,16 @@ before changing an area.
     better than the velocity update with fixes every 3 s (0.71 to 0.76 against 1.32 m) but 2 to 3 times worse without them;
     the default `c0` leaves the distance 13 % short; pocket, running and stairs are not modelled; defaults are unvalidated and
     nothing is measured on a device (the 20 m line and loop replays are skipped without recordings).
+  - received power (RSSI, #93, `RangeProfileSettings`, `RangeMeasurement.profile`, `PoseFilterSettings.rangeProfiles`): the caller
+    converts a power to a range (`PowerToRangeAdapter` in the test fixture; the standard deviation evaluated at a fixed reference
+    distance, not at the measured one: 27 % short otherwise) and submits it as a range; a power measurement of the filter
+    (option 2) was implemented, measured and removed (lower RMS in 9 of 18 comparisons, so not clearly better). `sourceId` is the
+    located point and the profile tells the kinds apart (offset states per (`sourceId`, profile), rejection score per point);
+    the default profile changes nothing. In simulation power only is 15.1 m with the defaults and 6.3 m (true attitude) / 7.1 m
+    (Kalman) with a profile of noise inflation 10 and positive inflation 6, power with RTT stays within 0.3 % of RTT alone; old
+    scan results and bursts were measured with no default changed. Known limits: power alone is over-confident with the defaults and
+    a `Pt` or `n` error not reported to the filter gives 10 to 72 m; the figures come from the log-distance model, not from a
+    device; `irurueta-navigation-indoor` is not a dependency.
   The filter is to be replaced by the upstream one (#35). The device figures of #17 are still
   to be measured (slot in `docs/modules/ROOT/pages/stationarity-zero-updates.adoc`).
 - **Calibration.** Calibrators were fixed (#18): atomic `start()`, `calibrate()` valid when ready, the solve runs on

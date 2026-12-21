@@ -945,6 +945,8 @@ class PoseErrorStateKalmanFilter(
      * `K = g_x / S` and `P ← P − K g_xᵀ − g_x Kᵀ + S K Kᵀ` (Joseph form with the heading row of
      * `K` possibly zeroed). The distance clones of the [augmentation] receive the gain of the
      * filter but keep no correlation with the offsets (first-order approximation).
+     * @param profile profile of the range (`RangeMeasurement.profile`), 0 by default: with offset states the
+     * offset is that of the pair ([sourceId], [profile]), so two kinds of range of one access point do not share it.
      * @return the 15 estimated errors `[δψ, δv, δp, b_a, b_g]` (error = estimate − truth) to feed
      * back: subtract `δψ`, `δv`, `δp` from the nominal state and add the bias elements to the
      * bias estimates (see the class documentation). The array is owned by the filter and
@@ -959,7 +961,8 @@ class PoseErrorStateKalmanFilter(
         unitNed: DoubleArray,
         variance: Double,
         applyHeadingGain: Boolean,
-        sourceId: Int = RangeOffsetStates.NO_SOURCE
+        sourceId: Int = RangeOffsetStates.NO_SOURCE,
+        profile: Int = 0
     ): DoubleArray {
         requireRange(innovation, unitNed, variance)
         val offsets = rangeOffsets
@@ -967,6 +970,7 @@ class PoseErrorStateKalmanFilter(
             return updateRangeWithOffset(
                 offsets,
                 sourceId,
+                profile,
                 innovation,
                 unitNed,
                 variance,
@@ -1011,6 +1015,8 @@ class PoseErrorStateKalmanFilter(
             innovation,
             augmentedCorrections
         )
+        // a range without offset state still corrects the offsets it is correlated with
+        offsets?.updateRangeWithoutOffset(unitNed, p, s, innovation)
 
         // scratch = (I − K H) P = P − K w
         for (i in 0 until STATE_SIZE) {
@@ -1056,6 +1062,7 @@ class PoseErrorStateKalmanFilter(
      * with [rangeOffsets] set the innovation is corrected with the estimated offset and `S`
      * includes its variance and its covariance with the position (see [updateRange]). No slot is
      * assigned.
+     * @param profile profile of the range, 0 by default (see [updateRange]).
      * @return the statistic, unitless, or [Double.NaN] when `S` is not positive.
      * @throws IllegalArgumentException if [innovation] is not finite, [unitNed] has fewer than 3
      * elements or one of the used ones is not finite, or [variance] is not finite and positive.
@@ -1064,15 +1071,16 @@ class PoseErrorStateKalmanFilter(
         innovation: Double,
         unitNed: DoubleArray,
         variance: Double,
-        sourceId: Int = RangeOffsetStates.NO_SOURCE
+        sourceId: Int = RangeOffsetStates.NO_SOURCE,
+        profile: Int = 0
     ): Double {
         requireRange(innovation, unitNed, variance)
         val offsets = rangeOffsets
         if (offsets != null && sourceId != RangeOffsetStates.NO_SOURCE) {
-            val slot = offsets.findSlot(sourceId)
+            val slot = offsets.findSlot(sourceId, profile)
             val s = rangeInnovationVariance(unitNed, variance) +
-                    2.0 * offsets.rangeCross(slot, unitNed) + offsets.varianceOf(sourceId)
-            val delta = innovation - offsets.offsetOf(sourceId)
+                    2.0 * offsets.rangeCross(slot, unitNed) + offsets.varianceOf(sourceId, profile)
+            val delta = innovation - offsets.offsetOf(sourceId, profile)
             return if (s > 0.0 && s.isFinite()) delta * delta / s else Double.NaN
         }
         val s = rangeInnovationVariance(unitNed, variance)
@@ -1893,10 +1901,11 @@ class PoseErrorStateKalmanFilter(
      * Nothing of the filter is modified and no slot is assigned.
      *
      * @param sourceId identifier of the access point, or [RangeOffsetStates.NO_SOURCE].
+     * @param profile profile of the range, 0 by default.
      * @return the offset `ô`, in m; zero without [rangeOffsets] or without identifier.
      */
-    internal fun rangeOffsetOf(sourceId: Int): Double =
-        if (sourceId == RangeOffsetStates.NO_SOURCE) 0.0 else rangeOffsets?.offsetOf(sourceId) ?: 0.0
+    internal fun rangeOffsetOf(sourceId: Int, profile: Int = 0): Double =
+        if (sourceId == RangeOffsetStates.NO_SOURCE) 0.0 else rangeOffsets?.offsetOf(sourceId, profile) ?: 0.0
 
     /**
      * Copies the transition matrix `Φ` built by the last propagation that had a non-zero
@@ -2017,6 +2026,7 @@ class PoseErrorStateKalmanFilter(
      *
      * @param offsets offset states of the filter.
      * @param sourceId identifier of the access point.
+     * @param profile profile of the range.
      * @param rawInnovation innovation `r − ĥ` without the offset.
      * @param unitNed unit vector, at least 3 finite elements.
      * @param variance noise variance `R`, finite and positive.
@@ -2028,6 +2038,7 @@ class PoseErrorStateKalmanFilter(
     private fun updateRangeWithOffset(
         offsets: RangeOffsetStates,
         sourceId: Int,
+        profile: Int,
         rawInnovation: Double,
         unitNed: DoubleArray,
         variance: Double,
@@ -2037,14 +2048,14 @@ class PoseErrorStateKalmanFilter(
         val u0 = unitNed[0]
         val u1 = unitNed[1]
         val u2 = unitNed[2]
-        val delta = rawInnovation - offsets.offsetOf(sourceId)
+        val delta = rawInnovation - offsets.offsetOf(sourceId, profile)
         val s = rangeInnovationVariance(unitNed, variance) +
-                2.0 * offsets.rangeCross(offsets.findSlot(sourceId), unitNed) +
-                offsets.varianceOf(sourceId)
+                2.0 * offsets.rangeCross(offsets.findSlot(sourceId, profile), unitNed) +
+                offsets.varianceOf(sourceId, profile)
         check(s > 0.0 && s.isFinite()) { "innovation covariance is not positive definite" }
 
         // from here the slot of the access point exists (a new one starts uncorrelated, as assumed)
-        val slot = offsets.acquire(sourceId)
+        val slot = offsets.acquire(sourceId, profile)
 
         // g_x = P Hᵀ + C e_s, with H = −uᵀ on the position states
         for (i in 0 until STATE_SIZE) {
