@@ -287,7 +287,7 @@ The following is recorded as an `@Ignore`d test in `PedestrianScenariosTest` tha
 
 * *Kalman attitude without fixes* (all the figures of this item with `c0` 0.64 m). The mean drift is 81.89 % at 50 Hz (the attitude filter diverges in some runs, worst
 181 %), 4.22 % at 200 Hz and 5.14 % at 500 Hz (RMS 16.893, 1.899 and 2.316 m against 52.267, 28.483 and 20.720 m without
-PDR). The heading error of the attitude source is not corrected by velocity updates: the update does not observe heading. With
+PDR). The cause at 50 Hz is the tilt of the Kalman attitude (3.93° on average against 0.81° and 1.10° at 200 and 500 Hz, above 2° from 11.5 s in every seed, some 37 s before the first rejected step update at 48 to 52 s; see xref:kalman-attitude.adoc#rate-behaviour[Behaviour with the sample rate]): a wrong tilt makes the gravity compensation leave a horizontal residual that the integration turns into velocity, and the step update does not observe it. A true tilt with the Kalman heading removes the divergence (2.11 m), a Kalman tilt with the true heading keeps it (46.91 m). Neither multiplying the accelerometer covariance by 4 (40.43 m) nor disabling the norm gate (47.10 m) fixes it. Use 200 Hz or more (#99). The heading error of the attitude source is also not corrected by velocity updates: the update does not observe heading. With
 fixes every 3 s the error is 16.633, 2.005 and 2.789 m (20.939, 7.202 and 6.678 m without PDR) against fixes alone at 5.745 m.
 
 Other limits:

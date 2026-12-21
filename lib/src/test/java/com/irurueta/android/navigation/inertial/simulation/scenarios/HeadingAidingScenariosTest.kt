@@ -152,7 +152,7 @@ import kotlin.math.sqrt
  *   which is what a caller gets, it holds too: Kalman 16.3 / 14.0 / 12.6° at 30 s and 9.7 / 15.5 /
  *   16.7° at 60 s, true 12.6 to 12.8° and 13.7 to 14.1°, covered. Three `@Ignore`d tests: single
  *   seeds reach 36 to 38° at 60 s, the error is not smaller at 60 s than at 30 s, and at 50 Hz
- *   the position at 60 s is worse (47.2 m against 33.8 m; 52.2 m with the default gate).
+ *   the position at 60 s is worse (47.15 m against 33.79 m; 52.2 m with the default gate; cause and recommended minimum rate of 200 Hz in #99).
  * - **Complementary attitude (#58 Task 9.6, #81 Task 5): rejected.** With the complementary
  *   attitude the map yaw does not converge: 131 to 157° rms at 30 s and 60 s, at most 0.1 of the
  *   runs within 2 sigma, because its tilt error under the accelerations of the walk (the same
@@ -606,33 +606,31 @@ class HeadingAidingScenariosTest {
      * horizontal position error at 60 s with and without it.
      */
     @Ignore(
-        "Known limit (#81, #62): at 50 Hz with the Kalman attitude the step model makes the " +
-                "position at 60 s worse (mean 47.2 m against 33.8 m, largest 106 m; 17 of the 94 " +
-                "step updates are rejected by the gate), although the heading is better: the " +
-                "attitude of the Kalman filter diverges at 50 Hz in some seeds. At 200 and 500 Hz " +
-                "it is better (2.38 and 2.85 m against 4.14 and 5.74 m, no update rejected)."
+        "Known limit (#99, #81, #62), re-measured: at 50 Hz with the Kalman attitude the step model makes " +
+                "the position at 60 s worse (mean 47.15 m against 33.79 m, largest 106.2 m; 17 of the 94 " +
+                "step updates are rejected by the gate), although the heading is better. The cause is the " +
+                "tilt of the Kalman attitude, not the step model: at 50 Hz it is on average 3.93 degrees off " +
+                "(0.81 at 200 Hz) and wrong by more than 2 degrees from 11.5 s, about 37 s before the first " +
+                "rejected update (48 to 52 s), so the rejections are a symptom; with the true tilt and the " +
+                "Kalman heading the divergence disappears, while scaling the accelerometer covariance as at " +
+                "200 Hz or disabling the norm gate does not remove it (class KDoc of " +
+                "KalmanAttitudeWalkingDiagnosticsTest). Production is unchanged. Recommended minimum rate " +
+                "with the Kalman attitude: 200 Hz (2.38 and 2.85 m against 4.14 and 5.74 m at 200 and " +
+                "500 Hz, no update rejected), guarded by the test of the supported rates."
     )
     @Test
     fun convergence_stepModel_kalmanAttitude_positionErrorIsNotAboveTheOneWithoutTheStepModel() {
-        val failures = ArrayList<String>()
-        for (yaw in START_YAWS_DEG) {
-            for (rate in ScenarioSupport.RATES_HZ) {
-                val off = results(rate, Config(Source.KALMAN, yaw)).map { it.end.positionError }.average()
-                val runs = results(rate, Config(Source.KALMAN, yaw, stepLengthC0 = StepLengthSettings.DEFAULT_C0))
-                val on = runs.map { it.end.positionError }.average()
-                println(
-                    ("HEADING|steps|position|kalman|start yaw=%.0f deg|%d Hz|mean error at 60 s off=%.2f m " +
-                            "on=%.2f m max on=%.2f m|step updates=%.1f rejected=%.1f").format(
-                        yaw, rate, off, on, runs.maxOf { it.end.positionError },
-                        runs.map { it.stepUpdates }.average(), runs.map { it.rejectedStepUpdates }.average()
-                    )
-                )
-                if (!(on <= off)) {
-                    failures.add("kalman, start yaw $yaw, $rate Hz: $on m with the step model, $off m without")
-                }
-            }
-        }
-        assertNone(failures)
+        assertNone(stepModelPositionFailures(ScenarioSupport.RATES_HZ.toList()))
+    }
+
+    /**
+     * The supported range of the Kalman attitude with the step model (#99): from 200 Hz the step
+     * model does not make the position at 60 s worse. It prints the same figures as the `@Ignore`d
+     * test of all the rates.
+     */
+    @Test
+    fun convergence_stepModel_kalmanAttitude_atLeast200Hz_positionErrorIsNotAboveTheOneWithoutTheStepModel() {
+        assertNone(stepModelPositionFailures(ScenarioSupport.RATES_HZ.filter { it >= MIN_KALMAN_RATE_HZ }))
     }
 
     /**
@@ -2210,6 +2208,35 @@ class HeadingAidingScenariosTest {
     private fun shareWithin(points: List<Point>): Double =
         points.count { abs(it.yawError) <= CONSISTENCY_SIGMAS * it.sigma }.toDouble() / points.size
 
+    /**
+     * Compares the mean horizontal position error at 60 s with and without the step model, with the
+     * Kalman attitude, for every start yaw, and prints both.
+     *
+     * @param rates sampling rates to compare, in Hz.
+     * @return one message per start yaw and rate at which the step model makes the position worse.
+     */
+    private fun stepModelPositionFailures(rates: List<Int>): List<String> {
+        val failures = ArrayList<String>()
+        for (yaw in START_YAWS_DEG) {
+            for (rate in rates) {
+                val off = results(rate, Config(Source.KALMAN, yaw)).map { it.end.positionError }.average()
+                val runs = results(rate, Config(Source.KALMAN, yaw, stepLengthC0 = StepLengthSettings.DEFAULT_C0))
+                val on = runs.map { it.end.positionError }.average()
+                println(
+                    ("HEADING|steps|position|kalman|start yaw=%.0f deg|%d Hz|mean error at 60 s off=%.2f m " +
+                            "on=%.2f m max on=%.2f m|step updates=%.1f rejected=%.1f").format(
+                        yaw, rate, off, on, runs.maxOf { it.end.positionError },
+                        runs.map { it.stepUpdates }.average(), runs.map { it.rejectedStepUpdates }.average()
+                    )
+                )
+                if (!(on <= off)) {
+                    failures.add("kalman, start yaw $yaw, $rate Hz: $on m with the step model, $off m without")
+                }
+            }
+        }
+        return failures
+    }
+
     /** Results of a combination at a rate, one per seed of [SEEDS], in order. */
     private fun results(rate: Int, config: Config): List<RunResult> =
         checkNotNull(campaign()[Key(rate, config)]) { "no runs of $config at $rate Hz" }
@@ -3070,6 +3097,9 @@ class HeadingAidingScenariosTest {
 
     /** Constants of the runs and the results of the campaigns, shared by the tests. */
     private companion object {
+        /** Minimum rate in Hz at which the Kalman attitude is supported with the step model (#99). */
+        const val MIN_KALMAN_RATE_HZ = 200
+
         /** Logger of the measurement tables of #80. */
         val LOGGER: Logger = Logger.getLogger(HeadingAidingScenariosTest::class.java.name)
 

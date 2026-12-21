@@ -566,6 +566,32 @@ sample.
 * The estimator cannot provide position: this is a 3DoF filter (see xref:pose-estimators.adoc[Pose estimators]).
 * The covariance contains only the modelled errors (white noise and bias random walks). With systematic magnetometer errors the true heading error of the simulated phone is about 5.9° against a reported standard deviation of about 0.12°, and the pitch error under a slow rotation is also not contained (probably gyroscope scale and cross-coupling, not verified). See xref:uncertainty.adoc[Uncertainty of attitude and position].
 
+[[rate-behaviour]]
+== Behaviour with the sample rate (#99)
+
+At 50 Hz the tilt of the filter is clearly worse than at 200 and 500 Hz while walking, and a 6DoF position that depends on it
+diverges (#99). Measured with the simulated walk (`WalkingWifiScenario.standard`, seeds 1 to 10, `KalmanAttitudeWalkingDiagnosticsTest`):
+
+[cols="1,1,1,1"]
+|===
+|Rate |Mean tilt error |Mean position error at 60 s, heading aiding, step model off / on |Drift of PDR without fixes
+
+|50 Hz |3.93° |33.79 / 47.15 m (maximum 106.23 m, 77 step updates applied, 17 rejected) |81.89 % (worst run 181.16 %)
+|200 Hz |0.81° |4.14 / 2.38 m |4.22 %
+|500 Hz |1.10° |5.74 / 2.85 m |5.14 %
+|===
+
+* The tilt error is above 2° from 11.5 s in every seed, about 37 s before the first rejected step update (48 to 52 s), so the
+  divergence is a consequence of the tilt and not of the step model.
+* Replacing the tilt by the true one (keeping the Kalman heading) removes the divergence (2.11 m); replacing the heading (keeping the Kalman
+  tilt) does not (46.91 m). Multiplying the accelerometer covariance by 4 (40.43 m) or disabling the norm gate (47.10 m) does not help.
+* The error exists with ideal sensors (3.65°, 1.72° and 0.38° at 50, 100 and 200 Hz): it scales with the sample interval, so it probably comes
+  from the discretisation of the prediction and of the linearised correction (the rotation is applied once per sample while
+  the walk accelerates and rotates within the sample interval; the mechanism was not isolated), not from sensor errors. The rate scaling of the measurement
+  covariance (see <<rate-scaling>> above) keeps the correction gain per unit time, but cannot remove that error.
+* *Decision:* no production change. The recommended minimum rate for the Kalman attitude with the 6DoF pipeline, heading aiding or pedestrian
+  dead reckoning is *200 Hz*. At 50 Hz use the rotation vector or accept the figures above. Not measured on a device.
+
 [[measured]]
 == Measured behaviour
 
