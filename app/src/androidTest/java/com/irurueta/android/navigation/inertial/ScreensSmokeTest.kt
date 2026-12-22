@@ -210,10 +210,15 @@ class ScreensSmokeTest {
 
     /**
      * The calibration experiment screen (Compose) shows its title.
+     *
+     * The screen requests the fine location permission when it is created (the magnetometer is
+     * only calibrated with a known location). The test does not grant it and dismisses the
+     * request, which covers the screen, before looking for the title.
      */
     @Test
     fun calibrationExperimentActivity_whenLaunched_showsTitle() {
         ActivityScenario.launch(CalibrationExperimentActivity::class.java).use { scenario ->
+            dismissPermissionRequest(scenario)
             val title = InstrumentationRegistry.getInstrumentation().targetContext
                 .getString(R.string.calibration_experiment_title)
             composeRule.onNodeWithText(title).assertIsDisplayed()
