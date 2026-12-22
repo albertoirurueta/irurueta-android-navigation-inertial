@@ -94,6 +94,15 @@ class VariantMetricsRowTest {
     }
 
     @Test
+    fun rotation_showsRotationAndPositionErrors_withoutDrift() {
+        show(ExperimentFixtures.row("rotation", "minimal"))
+
+        composeRule.onNodeWithContentDescription(
+            "Android. Position error: 0.031 m. Rotation error: 1.234 º"
+        ).assertIsDisplayed()
+    }
+
+    @Test
     fun rowIsOneAccessibilityNodeWithNameAndContent() {
         show(ExperimentFixtures.row("default", "minimal"))
 
@@ -104,7 +113,7 @@ class VariantMetricsRowTest {
 
     @Test
     fun accessibility_report() {
-        for (state in ExperimentFixtures.STATES) for (size in ExperimentFixtures.SIZES) {
+        for (state in ExperimentFixtures.ROW_STATES) for (size in ExperimentFixtures.SIZES) {
             show(ExperimentFixtures.row(state, size))
             val density = RuntimeEnvironment.getApplication().resources.displayMetrics.density
             val report = UiAccessibility.check(

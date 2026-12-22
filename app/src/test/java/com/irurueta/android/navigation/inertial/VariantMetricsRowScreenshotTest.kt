@@ -34,7 +34,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * Captures [VariantMetricsRow] in every state (default, running, empty, error) with minimal,
+ * Captures [VariantMetricsRow] in every state (default, running, empty, error, rotation) with minimal,
  * typical and many (long text) content, in LTR/RTL and light/dark, as
  * `.ui-screenshots/component/VariantMetricsRow/<state>--<direction>--<theme>--<size>.png`.
  * One test instance per combination, because a single compose activity can only be captured once
@@ -89,7 +89,7 @@ class VariantMetricsRowScreenshotTest(
          */
         @JvmStatic
         @ParameterizedRobolectricTestRunner.Parameters(name = "{0}-{1}-rtl={2}-dark={3}")
-        fun parameters(): List<Array<Any>> = ExperimentFixtures.STATES.flatMap { state ->
+        fun parameters(): List<Array<Any>> = ExperimentFixtures.ROW_STATES.flatMap { state ->
             ExperimentFixtures.SIZES.flatMap { size ->
                 listOf(false, true).flatMap { rtl ->
                     listOf(false, true).map { dark -> arrayOf<Any>(state, size, rtl, dark) }

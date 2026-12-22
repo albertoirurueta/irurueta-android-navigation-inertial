@@ -301,6 +301,18 @@ private val DEFAULT_STATIONARITY_DETECTOR_SETTINGS = StationarityDetectorSetting
  * settings given explicitly at construction are never replaced. It can only be changed while the
  * estimator is not running.
  *
+ * With [AttitudeSource.KALMAN] the noise profile also gives the noise of the attitude filter
+ * ([SensorNoiseProfile.toKalmanNoiseParameters]), which has no setting of this estimator: the
+ * gyroscope noise PSD and the accelerometer and magnetometer standard deviations, the default of
+ * the processor being kept for any value the profile does not have. When the accelerometer or
+ * magnetometer noise comes from a PSD, the innovation gate of that sensor uses the white noise of
+ * one sample at the actual sample rate
+ * ([KalmanAbsoluteAttitudeProcessor.isAccelerometerNoiseMeasured] and
+ * [KalmanAbsoluteAttitudeProcessor.isMagnetometerNoiseMeasured]), as
+ * [com.irurueta.android.navigation.inertial.estimators.attitude.KalmanAbsoluteAttitudeEstimator.fromCalibration]
+ * does. A calibration without noise profile, or `null`, gives the defaults of the processor. The
+ * bias random walk PSDs are always the default ones.
+ *
  * ## Pedestrian dead reckoning
  *
  * With [pedestrianSettings] (off by default, which leaves every result unchanged; it needs
@@ -734,8 +746,12 @@ class LocalPoseEstimator(
      * they were given explicitly at construction (settings passed by the caller are kept even
      * when they equal the defaults). Setting `null` restores the settings given at construction.
      *
-     * The pose processor is rebuilt, so the pose estimated so far is discarded; it is reset by
-     * [start] anyway.
+     * The noise profile also gives the noise of the Kalman attitude filter of
+     * [AttitudeSource.KALMAN] (see *Calibration* in the class documentation); without one, or with
+     * `null`, the filter has its default noise values.
+     *
+     * The pose processor and the Kalman attitude filter are rebuilt, so the pose and attitude
+     * estimated so far are discarded; they are reset by [start] anyway.
      *
      * Each sensor is corrected only when the result has a block for it; the others keep the
      * compensation Android reports. The result must have been solved with the sensor types this
@@ -1181,30 +1197,10 @@ class LocalPoseEstimator(
 
     /**
      * Kalman attitude filter with its own copy of the initial location. Only created for
-     * [AttitudeSource.KALMAN].
+     * [AttitudeSource.KALMAN]. Its noise values are constructor values of the processor, so it is
+     * built again when [calibration] changes. Guarded by [lock].
      */
-    private val kalmanProcessor: KalmanAbsoluteAttitudeProcessor? =
-        if (attitudeSource == AttitudeSource.KALMAN) {
-            val processor = KalmanAbsoluteAttitudeProcessor(
-                location = initialLocation?.let { Location(it) },
-                currentDate = if (useMagnetometer) timestamp else null,
-                useMagnetometer = useMagnetometer,
-                computeExternalAcceleration = false,
-                computeEulerAngles = false,
-                computeCovariances = false,
-                computeEulerAnglesCovariance = false
-            )
-            if (useMagnetometer) {
-                processor.worldMagneticModel = worldMagneticModel
-                processor.useWorldMagneticModel = useWorldMagneticModel && initialLocation != null
-            } else {
-                // no north reference: the declination is not needed (its default is on)
-                processor.useWorldMagneticModel = false
-            }
-            processor
-        } else {
-            null
-        }
+    private var kalmanProcessor: KalmanAbsoluteAttitudeProcessor? = createKalmanProcessor(null)
 
     /**
      * Decides when the tilt correction of [kalmanProcessor] is paused, see
@@ -1918,11 +1914,56 @@ class LocalPoseEstimator(
     }
 
     /**
+     * Builds the Kalman attitude filter from the settings given at construction, without a
+     * measurement corrector.
+     *
+     * @param noise noise profile of the calibration, or `null` to keep the default noise values
+     * of the processor. A value missing from the profile also keeps the default one.
+     * @return the filter, or `null` when the attitude source is not [AttitudeSource.KALMAN].
+     */
+    private fun createKalmanProcessor(
+        noise: SensorNoiseProfile?
+    ): KalmanAbsoluteAttitudeProcessor? {
+        if (attitudeSource != AttitudeSource.KALMAN) {
+            return null
+        }
+        // an empty profile gives the default noise values of the processor
+        val parameters = (noise ?: SensorNoiseProfile()).toKalmanNoiseParameters()
+        val processor = KalmanAbsoluteAttitudeProcessor(
+            location = initialLocation?.let { Location(it) },
+            currentDate = if (useMagnetometer) timestamp else null,
+            useMagnetometer = useMagnetometer,
+            computeExternalAcceleration = false,
+            computeEulerAngles = false,
+            computeCovariances = false,
+            computeEulerAnglesCovariance = false,
+            gyroscopeNoisePsd = parameters.gyroscopeNoisePsd,
+            accelerometerNoiseStandardDeviation = parameters.accelerometerNoiseStandardDeviation,
+            magnetometerNoiseStandardDeviation = parameters.magnetometerNoiseStandardDeviation
+        )
+        // the noise of the filter is the measured white noise only if it comes from a PSD
+        processor.isAccelerometerNoiseMeasured =
+            SensorNoiseProfile.isValidPsd(noise?.accelerometerPsd)
+        processor.isMagnetometerNoiseMeasured =
+            SensorNoiseProfile.isValidPsd(noise?.magnetometerPsd)
+        if (useMagnetometer) {
+            processor.worldMagneticModel = worldMagneticModel
+            processor.useWorldMagneticModel = useWorldMagneticModel && initialLocation != null
+        } else {
+            // no north reference: the declination is not needed (its default is on)
+            processor.useWorldMagneticModel = false
+        }
+        return processor
+    }
+
+    /**
      * Applies a calibration to the pose processor and to the attitude processors. The pose
      * processor is rebuilt with the filter and detector settings derived from the calibration
-     * noise profile when those settings were left at their defaults, and the measurement
-     * corrector of every processor is set. When [useMagnetometer] is `false` the magnetometer block
-     * of the calibration is not applied: the corrector keeps accelerometer and gyroscope only.
+     * noise profile when those settings were left at their defaults, the Kalman attitude filter
+     * ([AttitudeSource.KALMAN]) is rebuilt with the noise values of the profile (its defaults
+     * without one), and the measurement corrector of every processor is set. When
+     * [useMagnetometer] is `false` the magnetometer block of the calibration is not applied: the
+     * corrector keeps accelerometer and gyroscope only.
      *
      * Must be called while holding [lock].
      *
@@ -1963,7 +2004,10 @@ class LocalPoseEstimator(
         processor.adoptFloorReference(current)
         poseProcessor = processor
         complementaryProcessor?.measurementCorrector = corrector
-        kalmanProcessor?.measurementCorrector = corrector
+        // the noise values are constructor values of the filter, so it is built again
+        kalmanProcessor = createKalmanProcessor(noise)?.also {
+            it.measurementCorrector = corrector
+        }
     }
 
     /**

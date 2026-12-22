@@ -210,10 +210,15 @@ class ScreensSmokeTest {
 
     /**
      * The calibration experiment screen (Compose) shows its title.
+     *
+     * The screen requests the fine location permission when it is created (the magnetometer is
+     * only calibrated with a known location). The test does not grant it and dismisses the
+     * request, which covers the screen, before looking for the title.
      */
     @Test
     fun calibrationExperimentActivity_whenLaunched_showsTitle() {
         ActivityScenario.launch(CalibrationExperimentActivity::class.java).use { scenario ->
+            dismissPermissionRequest(scenario)
             val title = InstrumentationRegistry.getInstrumentation().targetContext
                 .getString(R.string.calibration_experiment_title)
             composeRule.onNodeWithText(title).assertIsDisplayed()
@@ -321,9 +326,15 @@ class ScreensSmokeTest {
         /**
          * Resource name of the deny button of the system permission request. The package of the
          * permission controller differs between devices, so only the identifier is matched.
+         *
+         * Two screens request the fine location permission (the 6DoF screen and the calibration
+         * experiment screen), so two tests deny it in the same run, in any order. The second
+         * request of an application shows a different button, "Don't allow and don't ask again"
+         * (`permission_deny_and_dont_ask_again_button`), which is matched too; after it the
+         * system shows no more requests.
          */
         val PERMISSION_DENY_BUTTON_PATTERN: Pattern =
-            Pattern.compile(".*:id/permission_deny_button")
+            Pattern.compile(".*:id/permission_deny(_and_dont_ask_again)?_button")
 
         /**
          * Resource name of the "Wait" button of the system dialog shown when an application is

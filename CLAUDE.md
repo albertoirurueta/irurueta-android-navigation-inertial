@@ -391,7 +391,13 @@ before changing an area.
   500 Hz) it cuts the attitude error from about 5.9 to 0.7 degrees and the 6DoF rest drift to about a third; it does not
   reach the oracle (0.7 to 0.8 degrees remain, an `@Ignore`d test). The benefit on a device is not measured, so the
   removal of calibrators that do not help is deferred to a follow-up issue (rule in
-  `docs/modules/ROOT/pages/calibration-experiment.adoc`).
+  `docs/modules/ROOT/pages/calibration-experiment.adoc`). Since #70 `LocalPoseEstimator` with the Kalman attitude source
+  also takes the attitude filter noise from the profile (setting `calibration` discards the last Kalman attitude), and
+  the sample app calibrates accelerometer, gyroscope and magnetometer together (`Gg` is not estimated with the
+  defaults; the magnetometer block is kept only when the location is known, because without it the soft iron scale is
+  arbitrary and the Kalman norm gate can reject every sample; 14 still positions are needed, the first is not counted)
+  and measures a noise profile at rest, starting 1.5 s after the Start tap; it does not run the single-sensor calibrators, so the follow-up has
+  to measure or remove them. #70 stays open until the device runs are recorded.
 - **Device.** None of the above has been validated on a device; the evidence is simulation, except for a
   few trial walks with Wi-Fi ranges on one phone (#63, "Limits" of `docs/modules/ROOT/pages/wifi-fusion.adoc`) that are
   not an accuracy figure. The sample app has five screens (3DoF attitude, 6DoF pose, fused location, sensor recorder,
@@ -401,8 +407,9 @@ before changing an area.
   Android, not an error); both screens can apply the stored calibration. Its rendering (cube in front at start,
   world-fixed, atomic handoff to the GL thread) is checked by unit tests on the matrices only, and the instrumented smoke
   tests (`app/src/androidTest`) run in CI on an emulator only. The calibration experiment screen
-  (`CalibrationExperimentScreen`) measures the variants on a phone; its device columns in the docs are still
-  "not measured".
+  (`CalibrationExperimentScreen`) measures the variants on a phone (rest, move, 90 degree rotation and half turn, with
+  the complementary or the Kalman attitude filter, and with and without the noise profile); nothing has been run on a
+  phone and its device columns in the docs are still "not measured".
 
 Unit tests currently verify getters, defaults and wiring, and in places assert the buggy
 behaviour. A passing test is not evidence that an algorithm is right; prefer tests that

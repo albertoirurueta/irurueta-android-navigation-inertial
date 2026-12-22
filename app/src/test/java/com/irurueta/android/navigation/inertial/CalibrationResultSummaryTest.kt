@@ -19,13 +19,17 @@ import com.irurueta.algebra.Matrix
 import com.irurueta.android.navigation.inertial.calibration.AccelerometerCalibration
 import com.irurueta.android.navigation.inertial.calibration.CalibrationResult
 import com.irurueta.android.navigation.inertial.calibration.GyroscopeCalibration
+import com.irurueta.android.navigation.inertial.calibration.MagnetometerCalibration
+import com.irurueta.android.navigation.inertial.calibration.noise.SensorNoiseProfile
 import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorType
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Tests of [CalibrationResultSummary], which converts the accelerometer calibration from the NED
+ * Tests of [CalibrationResultSummary], which converts a calibration result from the NED
  * body axes of the library (`x_ned = y_device`, `y_ned = x_device`, `z_ned = -z_device`) to device
  * axes.
  */
@@ -52,9 +56,10 @@ class CalibrationResultSummaryTest {
 
         assertEquals(42L, summary.timestampMillis)
         assertEquals(25.0, requireNotNull(summary.temperatureCelsius), 0.0)
-        assertEquals(AccelerometerSensorType.ACCELEROMETER, summary.sensorType)
+        val accelerometer = requireNotNull(summary.accelerometer)
+        assertEquals(AccelerometerSensorType.ACCELEROMETER, accelerometer.sensorType)
         // device x = ned y, device y = ned x, device z = -ned z
-        assertEquals(listOf(0.2, 0.1, -0.3), summary.bias)
+        assertEquals(listOf(0.2, 0.1, -0.3), accelerometer.bias)
         // M_device[i][j] = s_i s_j M_ned[p(i)][p(j)], p = (1, 0, 2), s = (1, 1, -1)
         val expected = listOf(
             0.022, 0.021, -0.023,
@@ -62,7 +67,7 @@ class CalibrationResultSummaryTest {
             -0.032, -0.031, 0.033
         )
         for (i in 0 until 9) {
-            assertEquals("element $i", expected[i], summary.scaleAndCrossCoupling[i], 1e-12)
+            assertEquals("element $i", expected[i], accelerometer.scaleAndCrossCoupling[i], 1e-12)
         }
     }
 
@@ -72,12 +77,34 @@ class CalibrationResultSummaryTest {
 
         val summary = requireNotNull(CalibrationResultSummary.from(result))
 
-        assertEquals(List(9) { 0.0 }, summary.scaleAndCrossCoupling)
+        assertEquals(List(9) { 0.0 }, summary.accelerometer?.scaleAndCrossCoupling)
         assertNull(summary.temperatureCelsius)
+        assertNull(summary.gyroscopeBias)
+        assertNull(summary.magnetometerHardIron)
+        assertFalse(summary.hasNoiseProfile)
     }
 
     @Test
-    fun from_withoutAccelerometerBlock_returnsNull() {
-        assertNull(CalibrationResultSummary.from(CalibrationResult(gyroscope = GyroscopeCalibration())))
+    fun from_convertsGyroscopeAndMagnetometerToDeviceAxes() {
+        val result = CalibrationResult(
+            gyroscope = GyroscopeCalibration(0.01, 0.02, 0.03),
+            magnetometer = MagnetometerCalibration(1e-5, 2e-5, 3e-5),
+            noise = SensorNoiseProfile(gyroscopeStandardDeviation = 0.001)
+        )
+
+        val summary = requireNotNull(CalibrationResultSummary.from(result))
+
+        assertNull(summary.accelerometer)
+        assertEquals(listOf(0.02, 0.01, -0.03), summary.gyroscopeBias)
+        val hardIron = requireNotNull(summary.magnetometerHardIron)
+        for ((i, expected) in listOf(20.0, 10.0, -30.0).withIndex()) {
+            assertEquals("axis $i", expected, hardIron[i], 1e-9)
+        }
+        assertTrue(summary.hasNoiseProfile)
+    }
+
+    @Test
+    fun from_withoutSensorBlocks_returnsNull() {
+        assertNull(CalibrationResultSummary.from(CalibrationResult()))
     }
 }

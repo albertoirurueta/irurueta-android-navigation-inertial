@@ -27,12 +27,14 @@ import java.util.Locale
  * @property protocol protocol that was run.
  * @property variants metrics rows of the run.
  * @property calibrationTimestampMillis time of the library calibration used, or null when none.
+ * @property attitudeFilter attitude filter of the variants of the run.
  */
 class ExperimentReport(
     val device: DeviceInfo,
     val protocol: ExperimentProtocol,
     val variants: List<VariantMetricsState>,
-    val calibrationTimestampMillis: Long? = null
+    val calibrationTimestampMillis: Long? = null,
+    val attitudeFilter: ExperimentAttitudeFilter = ExperimentAttitudeFilter.COMPLEMENTARY
 ) {
 
     /**
@@ -47,6 +49,7 @@ class ExperimentReport(
         appendLine("Timestamp: ${Instant.ofEpochMilli(device.timestampMillis)}")
         appendLine("Battery temperature: ${device.batteryTemperatureCelsius?.let { format(it) + " C" } ?: "unknown"}")
         appendLine("Protocol: ${protocol.name} (${format(protocol.durationSeconds)} s)")
+        appendLine("Attitude filter: ${attitudeFilter.name}")
         appendLine(
             "Library calibration: " +
                     (calibrationTimestampMillis?.let { Instant.ofEpochMilli(it).toString() } ?: "none")
@@ -55,6 +58,7 @@ class ExperimentReport(
             append("- ${variant.name} [${variant.status.name}]")
             variant.attitudeDriftDegrees?.let { append(", attitude drift ${format(it)} deg") }
             variant.positionErrorMeters?.let { append(", position error ${format(it)} m") }
+            variant.rotationErrorDegrees?.let { append(", rotation error ${format(it)} deg") }
             variant.error?.let { append(", error: $it") }
             appendLine()
         }
@@ -63,7 +67,7 @@ class ExperimentReport(
     /**
      * Formats the report as a JSON object.
      *
-     * @return JSON text with a `device`, a `protocol` and a `variants` array.
+     * @return JSON text with a `device`, a `protocol`, an `attitudeFilter` and a `variants` array.
      */
     fun toJson(): String = buildString {
         append("{\n")
@@ -75,6 +79,7 @@ class ExperimentReport(
         append("  },\n")
         append("  \"protocol\": ${quote(protocol.name)},\n")
         append("  \"durationSeconds\": ${number(protocol.durationSeconds)},\n")
+        append("  \"attitudeFilter\": ${quote(attitudeFilter.name)},\n")
         append("  \"calibrationTimestamp\": ${calibrationTimestampMillis?.let { quote(Instant.ofEpochMilli(it).toString()) } ?: "null"},\n")
         append("  \"variants\": [")
         variants.forEachIndexed { i, v ->
@@ -82,6 +87,7 @@ class ExperimentReport(
             append("    {\"id\": ${quote(v.id)}, \"name\": ${quote(v.name)}, \"status\": ${quote(v.status.name)}, ")
             append("\"attitudeDriftDegrees\": ${number(v.attitudeDriftDegrees)}, ")
             append("\"positionErrorMeters\": ${number(v.positionErrorMeters)}, ")
+            append("\"rotationErrorDegrees\": ${number(v.rotationErrorDegrees)}, ")
             append("\"error\": ${v.error?.let { quote(it) } ?: "null"}}")
         }
         append(if (variants.isEmpty()) "]\n" else "\n  ]\n")

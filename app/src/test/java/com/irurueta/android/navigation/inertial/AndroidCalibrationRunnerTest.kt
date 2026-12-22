@@ -18,17 +18,32 @@ package com.irurueta.android.navigation.inertial
 import android.content.Context
 import android.hardware.Sensor
 import android.hardware.SensorManager
+import android.location.Location
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import com.irurueta.android.navigation.inertial.app.R
 import com.irurueta.android.navigation.inertial.calibration.BaseStaticIntervalWithMeasurementGeneratorCalibrator
 import com.irurueta.android.navigation.inertial.calibration.CalibrationResult
 import com.irurueta.android.navigation.inertial.calibration.CalibratorErrorReason
-import com.irurueta.android.navigation.inertial.calibration.StaticIntervalAccelerometerCalibrator
+import com.irurueta.android.navigation.inertial.calibration.StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator
+import com.irurueta.android.navigation.inertial.calibration.noise.AccelerometerNoiseEstimator
+import com.irurueta.android.navigation.inertial.calibration.noise.GyroscopeNoiseEstimator
+import com.irurueta.android.navigation.inertial.calibration.noise.MagnetometerNoiseEstimator
+import com.irurueta.android.navigation.inertial.calibration.noise.SensorNoiseProfile
+import com.irurueta.algebra.Matrix
+import com.irurueta.navigation.inertial.calibration.BodyKinematicsSequence
 import com.irurueta.navigation.inertial.calibration.StandardDeviationBodyKinematics
+import com.irurueta.navigation.inertial.calibration.StandardDeviationTimedBodyKinematics
+import com.irurueta.navigation.inertial.calibration.StandardDeviationBodyMagneticFluxDensity
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
+import org.junit.AfterClass
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -53,10 +68,20 @@ class AndroidCalibrationRunnerTest {
 
     private lateinit var listener: RecordingListener
 
+    private lateinit var accelerometerNoise: AccelerometerNoiseEstimator
+
+    private lateinit var gyroscopeNoise: GyroscopeNoiseEstimator
+
+    private lateinit var magnetometerNoise: MagnetometerNoiseEstimator
+
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
-        runner = AndroidCalibrationRunner(context)
+        accelerometerNoise = mockk(relaxed = true)
+        gyroscopeNoise = mockk(relaxed = true)
+        magnetometerNoise = mockk(relaxed = true)
+        val estimators = NoiseEstimators(accelerometerNoise, gyroscopeNoise, magnetometerNoise)
+        runner = AndroidCalibrationRunner(context, { estimators })
         listener = RecordingListener()
     }
 
@@ -144,14 +169,11 @@ class AndroidCalibrationRunnerTest {
     }
 
     @Test
-    fun generatedAccelerometerMeasurementListener_whenCalledOnBackgroundThread_notifiesOnMainLooper() {
+    fun generatedMeasurementListeners_whenAllSensorsRecorded_notifyOnMainLooper() {
         assertForwardedOnMainLooper("onPositionRecorded") { calibrator ->
-            calibrator.generatedAccelerometerMeasurementListener?.onGeneratedAccelerometerMeasurement(
-                calibrator,
-                StandardDeviationBodyKinematics(),
-                FOUND,
-                REQUIRED
-            )
+            accelerometerRecorded(calibrator, FOUND)
+            gyroscopeRecorded(calibrator, FOUND)
+            magnetometerRecorded(calibrator, FOUND)
         }
     }
 
@@ -168,20 +190,197 @@ class AndroidCalibrationRunnerTest {
     }
 
     @Test
-    fun generatedAccelerometerMeasurementListener_passesFoundAndRequiredMeasurements() {
+    fun generatedMeasurementListeners_reportTheSmallestCountOnce() {
         val calibrator = runner.createCalibrator(listener)
 
         onBackgroundThread {
-            calibrator.generatedAccelerometerMeasurementListener?.onGeneratedAccelerometerMeasurement(
-                calibrator,
-                StandardDeviationBodyKinematics(),
-                FOUND,
-                REQUIRED
-            )
+            accelerometerRecorded(calibrator, 2)
+            magnetometerRecorded(calibrator, 2)
+            gyroscopeRecorded(calibrator, 1)
+            accelerometerRecorded(calibrator, 3)
+            gyroscopeRecorded(calibrator, 2)
+            magnetometerRecorded(calibrator, 3)
         }
         idleMainLooper()
 
-        assertEquals(listOf(FOUND to REQUIRED), listener.positions)
+        assertEquals(listOf(1 to REQUIRED, 2 to REQUIRED), listener.positions)
+    }
+
+    @Test
+    fun generatedMeasurementListeners_neverExceedTheRequiredCount() {
+        val calibrator = runner.createCalibrator(listener)
+
+        onBackgroundThread {
+            accelerometerRecorded(calibrator, REQUIRED + 2)
+            gyroscopeRecorded(calibrator, REQUIRED + 1)
+            magnetometerRecorded(calibrator, REQUIRED + 3)
+        }
+        idleMainLooper()
+
+        assertEquals(listOf(REQUIRED to REQUIRED), listener.positions)
+    }
+
+    @Test
+    fun unreliableGravity_stopsTheRunAndNotifiesReadableText() {
+        addSensors()
+        assertTrue(runner.start(listener))
+        idleMainLooper()
+        every { accelerometerNoise.running } returns true
+        val calibrator = currentCalibrator()
+
+        onBackgroundThread {
+            calibrator.unreliableGravityNormEstimationListener
+                ?.onUnreliableGravityEstimation(calibrator)
+            calibrator.staticIntervalDetectedListener?.onStaticIntervalDetected(calibrator)
+        }
+        idleMainLooper()
+
+        assertEquals(
+            listOf(context.getString(R.string.calibrator_error_unreliable_gravity)),
+            listener.errors
+        )
+        assertEquals(listOf("onError"), listener.events)
+        assertFalse(calibrator.running)
+        verify { accelerometerNoise.stop() }
+    }
+
+    @Test
+    fun start_startsTheThreeNoiseEstimatorsAndStopStopsTheRunningOnes() {
+        addSensors()
+
+        assertTrue(runner.start(listener))
+        // the estimators wait for the vibration of the start tap to end
+        advanceMainLooper(NoiseEstimators.START_DELAY_MILLIS - 1)
+        verify(exactly = 0) { accelerometerNoise.start() }
+        advanceMainLooper(1)
+        verify {
+            accelerometerNoise.start()
+            gyroscopeNoise.start()
+            magnetometerNoise.start()
+        }
+        every { gyroscopeNoise.running } returns true
+        runner.stop()
+
+        verify { gyroscopeNoise.stop() }
+        verify(exactly = 0) { accelerometerNoise.stop() }
+    }
+
+    @Test
+    fun stop_beforeTheNoiseDelayEnds_neverStartsTheNoiseEstimators() {
+        addSensors()
+        assertTrue(runner.start(listener))
+
+        runner.stop()
+        advanceMainLooper(10 * NoiseEstimators.START_DELAY_MILLIS)
+
+        verify(exactly = 0) { accelerometerNoise.start() }
+    }
+
+    @Test
+    fun initializationCompleted_beforeTheNoiseDelayEnds_neverStartsTheNoiseEstimators() {
+        addSensors()
+        assertTrue(runner.start(listener))
+        val calibrator = currentCalibrator()
+
+        calibrator.initializationCompletedListener?.onInitializationCompleted(calibrator)
+        advanceMainLooper(10 * NoiseEstimators.START_DELAY_MILLIS)
+
+        verify(exactly = 0) { accelerometerNoise.start() }
+        runner.stop()
+    }
+
+    @Test
+    fun start_whenANoiseEstimatorCannotStart_stillStarts() {
+        addSensors()
+        every { magnetometerNoise.start() } throws IllegalStateException("no sensor")
+
+        assertTrue(runner.start(listener))
+        advanceMainLooper(NoiseEstimators.START_DELAY_MILLIS)
+
+        verify { magnetometerNoise.start() }
+        runner.stop()
+    }
+
+    @Test
+    fun start_whenMagnetometerUnavailable_returnsFalseWithoutNoiseEstimation() {
+        addSensors(Sensor.TYPE_MAGNETIC_FIELD_UNCALIBRATED)
+
+        assertFalse(runner.start(listener))
+
+        verify(exactly = 0) { accelerometerNoise.start() }
+    }
+
+    @Test
+    fun initializationCompleted_stopsTheRunningNoiseEstimators() {
+        val calibrator = runner.createCalibrator(listener)
+        every { magnetometerNoise.running } returns true
+
+        calibrator.initializationCompletedListener?.onInitializationCompleted(calibrator)
+        idleMainLooper()
+
+        verify { magnetometerNoise.stop() }
+    }
+
+    @Test
+    fun errorListener_stopsTheRunningNoiseEstimators() {
+        val calibrator = runner.createCalibrator(listener)
+        every { accelerometerNoise.running } returns true
+
+        calibrator.errorListener?.onError(calibrator, CalibratorErrorReason.UNRELIABLE_SENSOR)
+        idleMainLooper()
+
+        verify { accelerometerNoise.stop() }
+    }
+
+    @Test
+    fun calibrationCompleted_buildsResultWithTheThreeSensorsAndTheNoise() {
+        stubNoise()
+        val estimators = NoiseEstimators(accelerometerNoise, gyroscopeNoise, magnetometerNoise)
+        val located = AndroidCalibrationRunner(context, { estimators }, { createLocation() })
+        val calibrator = located.createCalibrator(listener)
+        assertNotNull(calibrator.location)
+        calibrator.initializationCompletedListener?.onInitializationCompleted(calibrator)
+        idleMainLooper()
+
+        calibrator.calibrationCompletedListener?.onCalibrationCompleted(solvedCalibrator())
+
+        val result = listener.results.single()
+        assertEquals(0.1, checkNotNull(result.accelerometer).biasX, 0.0)
+        assertEquals(0.2, checkNotNull(result.gyroscope).biasX, 0.0)
+        assertEquals(0.3, checkNotNull(result.magnetometer).hardIronX, 0.0)
+        assertEquals(
+            SensorNoiseProfile(
+                accelerometerStandardDeviation = 1.0,
+                gyroscopeStandardDeviation = 2.0,
+                accelerometerPsd = 3.0,
+                gyroscopePsd = 4.0
+            ),
+            result.noise
+        )
+    }
+
+    @Test
+    fun calibrationCompleted_whenNoLocation_buildsResultWithoutMagnetometer() {
+        val calibrator = runner.createCalibrator(listener)
+        assertNull(calibrator.location)
+
+        calibrator.calibrationCompletedListener?.onCalibrationCompleted(solvedCalibrator())
+
+        val result = listener.results.single()
+        assertNotNull(result.accelerometer)
+        assertNotNull(result.gyroscope)
+        assertNull(result.magnetometer)
+    }
+
+    @Test
+    fun calibrationCompleted_whenNoNoiseResult_buildsResultWithoutProfile() {
+        val calibrator = runner.createCalibrator(listener)
+        calibrator.initializationCompletedListener?.onInitializationCompleted(calibrator)
+        idleMainLooper()
+
+        calibrator.calibrationCompletedListener?.onCalibrationCompleted(solvedCalibrator())
+
+        assertNull(listener.results.single().noise)
     }
 
     @Test
@@ -290,7 +489,7 @@ class AndroidCalibrationRunnerTest {
      */
     private fun assertForwardedOnMainLooper(
         expectedEvent: String,
-        invoke: (StaticIntervalAccelerometerCalibrator) -> Unit
+        invoke: (StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator) -> Unit
     ) {
         val calibrator = runner.createCalibrator(listener)
 
@@ -316,17 +515,102 @@ class AndroidCalibrationRunnerTest {
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(millis))
     }
 
-    private fun addSensors() {
+    private fun addSensors(except: Int? = null) {
         val sensorManager = context.getSystemService(SensorManager::class.java)
         val shadowSensorManager = shadowOf(sensorManager)
-        shadowSensorManager.addSensor(ShadowSensor.newInstance(Sensor.TYPE_ACCELEROMETER_UNCALIBRATED))
-        shadowSensorManager.addSensor(ShadowSensor.newInstance(Sensor.TYPE_GRAVITY))
+        listOf(
+            Sensor.TYPE_ACCELEROMETER_UNCALIBRATED,
+            Sensor.TYPE_GYROSCOPE_UNCALIBRATED,
+            Sensor.TYPE_MAGNETIC_FIELD_UNCALIBRATED,
+            Sensor.TYPE_GRAVITY
+        ).filter { it != except }
+            .forEach { shadowSensorManager.addSensor(ShadowSensor.newInstance(it)) }
     }
 
-    private fun currentCalibrator(): StaticIntervalAccelerometerCalibrator {
+    private fun accelerometerRecorded(
+        calibrator: StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator,
+        found: Int
+    ) {
+        calibrator.generatedAccelerometerMeasurementListener?.onGeneratedAccelerometerMeasurement(
+            calibrator,
+            StandardDeviationBodyKinematics(),
+            found,
+            REQUIRED
+        )
+    }
+
+    private fun gyroscopeRecorded(
+        calibrator: StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator,
+        found: Int
+    ) {
+        calibrator.generatedGyroscopeMeasurementListener?.onGeneratedGyroscopeMeasurement(
+            calibrator,
+            BodyKinematicsSequence<StandardDeviationTimedBodyKinematics>(),
+            found,
+            REQUIRED
+        )
+    }
+
+    private fun magnetometerRecorded(
+        calibrator: StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator,
+        found: Int
+    ) {
+        calibrator.generatedMagnetometerMeasurementListener?.onGeneratedMagnetometerMeasurement(
+            calibrator,
+            StandardDeviationBodyMagneticFluxDensity(),
+            found,
+            REQUIRED
+        )
+    }
+
+    /**
+     * Gives the accelerometer and gyroscope estimators a result; the magnetometer one has none.
+     */
+    private fun stubNoise() {
+        every { accelerometerNoise.resultAvailable } returns true
+        every { accelerometerNoise.averageStandardDeviation } returns 1.0
+        every { accelerometerNoise.averageNoisePsd } returns 3.0
+        every { gyroscopeNoise.resultAvailable } returns true
+        every { gyroscopeNoise.averageStandardDeviation } returns 2.0
+        every { gyroscopeNoise.averageNoisePsd } returns 4.0
+        every { magnetometerNoise.resultAvailable } returns false
+    }
+
+    /**
+     * Creates a location for the calibrator.
+     *
+     * @return a location with latitude, longitude and altitude.
+     */
+    private fun createLocation(): Location = Location("test").apply {
+        latitude = 41.38
+        longitude = 2.17
+        altitude = 12.0
+    }
+
+    private fun solvedCalibrator(): StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator {
+        val solved = mockk<StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator>(
+            relaxed = true
+        )
+        every { solved.estimatedAccelerometerBiasX } returns 0.1
+        every { solved.estimatedAccelerometerBiasY } returns 0.0
+        every { solved.estimatedAccelerometerBiasZ } returns 0.0
+        every { solved.estimatedAccelerometerMa } returns Matrix(3, 3)
+        every { solved.estimatedGyroscopeBiasX } returns 0.2
+        every { solved.estimatedGyroscopeBiasY } returns 0.0
+        every { solved.estimatedGyroscopeBiasZ } returns 0.0
+        every { solved.estimatedGyroscopeMg } returns Matrix(3, 3)
+        every { solved.estimatedGyroscopeGg } returns Matrix(3, 3)
+        every { solved.estimatedMagnetometerHardIronX } returns 0.3
+        every { solved.estimatedMagnetometerHardIronY } returns 0.0
+        every { solved.estimatedMagnetometerHardIronZ } returns 0.0
+        every { solved.estimatedMagnetometerMm } returns Matrix(3, 3)
+        return solved
+    }
+
+    private fun currentCalibrator(): StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator {
         val field = AndroidCalibrationRunner::class.java.getDeclaredField("calibrator")
         field.isAccessible = true
-        val calibrator = field.get(runner) as? StaticIntervalAccelerometerCalibrator
+        val calibrator = field.get(runner) as? StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator
         return checkNotNull(calibrator) { "no running calibrator" }
     }
 
@@ -378,8 +662,14 @@ class AndroidCalibrationRunnerTest {
         }
     }
 
-    private companion object {
-        const val FOUND = 4
-        const val REQUIRED = 13
+    companion object {
+        private const val FOUND = 4
+        private const val REQUIRED = 13
+
+        @AfterClass
+        @JvmStatic
+        fun tearDownClass() {
+            releaseMocks()
+        }
     }
 }

@@ -60,13 +60,54 @@ class ExperimentReportTest {
     }
 
     @Test
+    fun toText_andToJson_containTheFilterAndTheRotationError() {
+        val report = ExperimentReport(
+            device,
+            ExperimentProtocol.HALF_TURN,
+            listOf(
+                VariantMetricsState(
+                    "ANDROID_CALIBRATED", "Android calibrated", VariantStatus.DEFAULT,
+                    positionErrorMeters = 0.5, rotationErrorDegrees = 2.5
+                )
+            ),
+            attitudeFilter = ExperimentAttitudeFilter.KALMAN
+        )
+
+        val text = report.toText()
+        val json = report.toJson()
+
+        assertTrue(text.contains("Protocol: HALF_TURN (60.0000 s)"))
+        assertTrue(text.contains("Attitude filter: KALMAN"))
+        assertTrue(
+            text.contains("- Android calibrated [DEFAULT], position error 0.5000 m, rotation error 2.5000 deg")
+        )
+        assertTrue(json.contains("\"attitudeFilter\": \"KALMAN\""))
+        assertTrue(json.contains("\"rotationErrorDegrees\": 2.5, \"error\": null"))
+    }
+
+    @Test
+    fun toText_andToJson_defaultToTheComplementaryFilter_withoutRotationError() {
+        val report = ExperimentReport(device, ExperimentProtocol.REST_POSE, variants)
+
+        assertTrue(report.toText().contains("Attitude filter: COMPLEMENTARY"))
+        assertTrue(!report.toText().contains("rotation error"))
+        assertTrue(report.toJson().contains("\"attitudeFilter\": \"COMPLEMENTARY\""))
+        assertTrue(report.toJson().contains("\"rotationErrorDegrees\": null"))
+    }
+
+    @Test
     fun toJson_escapesAndNullsMissingValues() {
         val json = ExperimentReport(device, ExperimentProtocol.REST_POSE, variants, null).toJson()
 
         assertTrue(json.contains("\"model\": \"Pixel \\\"X\\\"\""))
         assertTrue(json.contains("\"batteryTemperatureCelsius\": 31.5"))
         assertTrue(json.contains("\"calibrationTimestamp\": null"))
-        assertTrue(json.contains("\"attitudeDriftDegrees\": 0.25, \"positionErrorMeters\": 0.0125, \"error\": null"))
+        assertTrue(
+            json.contains(
+                "\"attitudeDriftDegrees\": 0.25, \"positionErrorMeters\": 0.0125, " +
+                        "\"rotationErrorDegrees\": null, \"error\": null"
+            )
+        )
         assertTrue(json.contains("\"error\": \"no\\nresult\""))
         assertTrue(json.contains("\"attitudeDriftDegrees\": null, \"positionErrorMeters\": null"))
     }

@@ -362,7 +362,7 @@ expected gravity from the `averageNorm` of a `GravityNormEstimator`.
 
 * `LocalPoseEstimator`: when its `calibration` has a `noise` profile, the pose filter and stationarity detector
   settings are derived from it *only if they were left at their defaults*; settings passed at construction are never
-  replaced.
+  replaced. With the Kalman attitude source the noise of its attitude filter is taken from the profile as well.
 * `KalmanAbsoluteAttitudeEstimator`: its noise values are constructor arguments, so the companion factory
   `fromCalibration(...)` reads them from the profile; a value given explicitly wins.
 

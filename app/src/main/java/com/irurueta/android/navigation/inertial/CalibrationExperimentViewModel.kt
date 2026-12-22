@@ -28,12 +28,15 @@ import java.io.IOException
  *
  * @property sensorUnavailable calibrator or estimator could not start because a sensor is missing.
  * @property noCalibration the library variant needs a calibration result and there is none.
+ * @property noNoiseProfile the variant without noise needs a calibration result with a noise
+ * profile and there is none.
  * @property noSavedResult there is no saved calibration result to restore.
  * @property storageFailed template of the storage failure, receives the detail.
  */
 data class ExperimentMessages(
     val sensorUnavailable: String,
     val noCalibration: String,
+    val noNoiseProfile: String,
     val noSavedResult: String,
     val storageFailed: (String) -> String
 )
@@ -86,8 +89,8 @@ class CalibrationExperimentViewModel(
 
     /**
      * Monitor guarding the fields of a run ([metrics], [failures], [running],
-     * [firstTimestampNanos], [lastPublishNanos], [runProtocol] and
-     * [reportCalibrationTimestamp]), which are shared by the UI thread and the sensor threads.
+     * [firstTimestampNanos], [lastPublishNanos], [runProtocol],
+     * [runAttitudeFilter] and [reportCalibrationTimestamp]), which are shared by the UI thread and the sensor threads.
      */
     private val lock = Any()
 
@@ -126,6 +129,12 @@ class CalibrationExperimentViewModel(
      * another protocol afterwards does not change the report. Written under [lock].
      */
     private var runProtocol = ExperimentProtocol.REST_POSE
+
+    /**
+     * Attitude filter of the current or last run, captured when the run starts like
+     * [runProtocol]. Written under [lock].
+     */
+    private var runAttitudeFilter = ExperimentAttitudeFilter.COMPLEMENTARY
 
     /**
      * Time of the calibration result used by the library variant in the current or last run, in
@@ -406,22 +415,36 @@ class CalibrationExperimentViewModel(
     }
 
     /**
-     * Starts every variant with the selected protocol. The library variant fails when there is no
-     * calibration result. Ignored while the experiment or the calibrator is running.
+     * Selects the attitude filter of the next run. Ignored while the experiment is running.
+     *
+     * @param attitudeFilter filter to select.
+     */
+    fun selectAttitudeFilter(attitudeFilter: ExperimentAttitudeFilter) {
+        if (!state.running) {
+            state = state.copy(attitudeFilter = attitudeFilter)
+        }
+    }
+
+    /**
+     * Starts every variant with the selected protocol and attitude filter. The library variant
+     * fails when there is no calibration result, and the variant without noise also when the
+     * result has no noise profile. Ignored while the experiment or the calibrator is running.
      */
     fun startExperiment() {
         if (state.running || state.calibratorPhase == CalibratorPhase.RUNNING) {
             return
         }
         val protocol = state.protocol
+        val attitudeFilter = state.attitudeFilter
         val calibration = result
-        val toRun = ExperimentVariant.entries.filterTo(HashSet()) {
-            it != ExperimentVariant.LIBRARY_CALIBRATION || calibration != null
-        }
         val failed = HashMap<ExperimentVariant, String>()
         if (calibration == null) {
             failed[ExperimentVariant.LIBRARY_CALIBRATION] = messages.noCalibration
         }
+        if (calibration?.noise == null) {
+            failed[ExperimentVariant.LIBRARY_CALIBRATION_WITHOUT_NOISE] = messages.noNoiseProfile
+        }
+        val toRun = ExperimentVariant.entries.filterTo(HashSet()) { it !in failed }
         synchronized(lock) {
             metrics.clear()
             failures.clear()
@@ -429,11 +452,14 @@ class CalibrationExperimentViewModel(
             firstTimestampNanos = -1L
             lastPublishNanos = 0L
             runProtocol = protocol
+            runAttitudeFilter = attitudeFilter
             reportCalibrationTimestamp = calibration?.timestampMillis
             toRun.forEach { metrics[it] = ExperimentMetrics(protocol.expectedDisplacementMeters) }
             running = true
         }
-        val engineFailures = experimentEngine.start(toRun, calibration) { variant, timestamp, attitude, position ->
+        val engineFailures = experimentEngine.start(
+            toRun, calibration, attitudeFilter
+        ) { variant, timestamp, attitude, position ->
             onSample(variant, timestamp, attitude, position)
         }
         synchronized(lock) {
@@ -475,7 +501,9 @@ class CalibrationExperimentViewModel(
         if (!state.canExport) {
             return null
         }
-        return ExperimentReport(deviceInfo(), runProtocol, state.variants, reportCalibrationTimestamp)
+        return ExperimentReport(
+            deviceInfo(), runProtocol, state.variants, reportCalibrationTimestamp, runAttitudeFilter
+        )
     }
 
     /**
@@ -543,8 +571,9 @@ class CalibrationExperimentViewModel(
      * UI thread.
      *
      * @return one row per variant, in declaration order: an error row when the variant failed,
-     * an empty or running row when it has no samples yet, and otherwise its attitude drift and
-     * position error.
+     * an empty or running row when it has no samples yet, and otherwise its position error and
+     * either its attitude drift or, for a protocol with a rotation, its rotation error (the
+     * angle from the start is then the rotation itself, not drift).
      */
     private fun rows(): List<VariantMetricsState> = ExperimentVariant.entries.map { variant ->
         val failure = failures[variant]
@@ -564,8 +593,15 @@ class CalibrationExperimentViewModel(
             else -> VariantMetricsState(
                 id = variant.name, name = variantName(variant),
                 status = if (running) VariantStatus.RUNNING else VariantStatus.DEFAULT,
-                attitudeDriftDegrees = variantMetrics.attitudeDriftDegrees,
-                positionErrorMeters = variantMetrics.positionErrorMeters
+                attitudeDriftDegrees = if (runProtocol.expectedRotationDegrees == null) {
+                    variantMetrics.attitudeDriftDegrees
+                } else {
+                    null
+                },
+                positionErrorMeters = variantMetrics.positionErrorMeters,
+                rotationErrorDegrees = runProtocol.expectedRotationDegrees?.let {
+                    variantMetrics.rotationErrorDegrees(it)
+                }
             )
         }
     }

@@ -23,11 +23,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -258,11 +262,59 @@ class CalibrationExperimentScreenTest {
             "2.100",
             "-0.900",
             "-1.200",
-            "1.600"
+            "1.600",
+            "Noise profile: measured",
+            "Gyroscope bias (rad/s, device axes)",
+            "x 0.0123",
+            "y -0.0234",
+            "z 0.0345",
+            "Magnetometer hard iron (µT, device axes)",
+            "x 12.34",
+            "y -23.45",
+            "z 34.56"
         )) {
             scrollTo(text)
             composeRule.onNodeWithText(text).assertIsDisplayed()
         }
+        assertAbsent("not calibrated")
+    }
+
+    @Test
+    fun result_ofAccelerometerOnly_saysTheOtherBlocksAreAbsent() {
+        show(ExperimentFixtures.screen("result-accelerometer-only", "minimal"))
+
+        for (text in listOf(
+            "x 0.0213",
+            "Noise profile: not measured",
+            "Gyroscope: not calibrated",
+            "Magnetometer: not calibrated (its calibration needs the location of the device)"
+        )) {
+            scrollTo(text)
+            composeRule.onNodeWithText(text).assertIsDisplayed()
+        }
+        assertAbsent("Gyroscope bias")
+        assertAbsent("Magnetometer hard iron")
+    }
+
+    @Test
+    fun result_withoutAccelerometer_saysItIsAbsent() {
+        val state = ExperimentFixtures.screen("result", "minimal")
+        show(state.copy(resultSummary = ExperimentFixtures.RESULT_SUMMARY.copy(accelerometer = null)))
+
+        scrollTo("Accelerometer: not calibrated")
+        composeRule.onNodeWithText("Accelerometer: not calibrated").assertIsDisplayed()
+        assertAbsent("Sensor: uncalibrated accelerometer")
+    }
+
+    @Test
+    fun result_cardDescribesEveryBlock() {
+        show(ExperimentFixtures.screen("result", "minimal"))
+
+        composeRule.onNode(hasScrollAction()).performScrollToNode(
+            hasContentDescription("gyroscope bias and magnetometer hard iron", substring = true)
+        )
+        composeRule.onNodeWithContentDescription("noise profile", substring = true)
+            .assertIsDisplayed()
     }
 
     @Test
@@ -309,6 +361,71 @@ class CalibrationExperimentScreenTest {
         composeRule.onNodeWithText("Move 0.5 m and stop (15 s)").performClick()
 
         assertEquals(ExperimentProtocol.MOVE, selected)
+    }
+
+    @Test
+    fun protocolSelector_offersTheRotationAndHalfTurnRuns() {
+        val selected = mutableListOf<ExperimentProtocol>()
+        show(
+            ExperimentFixtures.screen("empty", "minimal"),
+            CalibrationExperimentEvents(onProtocolSelected = { selected.add(it) })
+        )
+
+        composeRule.onNodeWithText("Rotate 90 º and stop (15 s)").performClick()
+        composeRule.onNodeWithText("Half turn and stop (60 s)").performClick()
+
+        assertEquals(
+            listOf(ExperimentProtocol.ROTATION, ExperimentProtocol.HALF_TURN), selected
+        )
+    }
+
+    @Test
+    fun instruction_followsTheSelectedProtocol() {
+        for ((protocol, instruction) in listOf(
+            ExperimentProtocol.REST_ATTITUDE to "Put the device flat on the table",
+            ExperimentProtocol.REST_POSE to "Put the device flat on the table",
+            ExperimentProtocol.MOVE to "move the device 0.5 m",
+            ExperimentProtocol.ROTATION to
+                    "rotate the device 90 degrees flat on the table, then leave it still",
+            ExperimentProtocol.HALF_TURN to
+                    "turn it half a turn flat on the table, then leave it still"
+        )) {
+            show(ExperimentFixtures.screen("empty", "minimal").copy(protocol = protocol))
+
+            composeRule.onNodeWithText(instruction, substring = true).assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun filterSelector_marksAndReportsTheFilter() {
+        val selected = mutableListOf<ExperimentAttitudeFilter>()
+        show(
+            ExperimentFixtures.screen("empty", "minimal"),
+            CalibrationExperimentEvents(onAttitudeFilterSelected = { selected.add(it) })
+        )
+
+        composeRule.onNodeWithText("Complementary").assertIsSelected()
+        composeRule.onNodeWithText("Kalman").assertIsNotSelected().performClick()
+
+        assertEquals(listOf(ExperimentAttitudeFilter.KALMAN), selected)
+    }
+
+    @Test
+    fun filterSelector_isDisabledWhileRunning() {
+        show(ExperimentFixtures.screen("running-half-turn", "minimal"))
+
+        composeRule.onNodeWithText("Complementary").assertIsNotEnabled()
+        composeRule.onNodeWithText("Kalman").assertIsNotEnabled()
+    }
+
+    @Test
+    fun rotationRun_showsTheRotationErrorInTheRows() {
+        show(ExperimentFixtures.screen("rotation", "minimal"))
+
+        composeRule.onNodeWithText("Kalman").assertIsSelected()
+        composeRule.onNode(hasScrollAction())
+            .performScrollToNode(hasText("Rotation error: 1.234 º"))
+        composeRule.onNodeWithText("Rotation error: 1.234 º").assertIsDisplayed()
     }
 
     @Test
@@ -378,6 +495,7 @@ class CalibrationExperimentScreenTest {
                             onSaveResult = { events.onSaveResult() },
                             onRestoreResult = { events.onRestoreResult() },
                             onProtocolSelected = { events.onProtocolSelected(it) },
+                            onAttitudeFilterSelected = { events.onAttitudeFilterSelected(it) },
                             onStartExperiment = { events.onStartExperiment() },
                             onStopExperiment = { events.onStopExperiment() },
                             onExportText = { events.onExportText() },

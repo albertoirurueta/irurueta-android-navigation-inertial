@@ -1,4 +1,5 @@
 = Calibration experiment
+:stem: latexmath
 
 NOTE: This documentation was generated with the assistance of AI. Please report any inaccuracies.
 
@@ -17,26 +18,65 @@ two different devices.
 
 . Let the device rest for 10 minutes so that it is at a stable temperature; note the battery temperature that the report
   records as a warm-device proxy.
-. *Calibrate*: press Start calibration, keep the device completely still on a steady surface until initialization
-  completes, then move it into 13 different still positions, holding each for about 2 seconds, until the calibrator is
-  done; then Save result. The steps are described in <<calibration-steps>>.
-. Put the device on a table and run the three variants at the same time, which share the same motion: Android calibrated
-  sensor types, uncalibrated sensor types with the Android bias, and the library calibration.
-.. Rest, attitude: 300 s.
-.. Rest, 6DoF: 60 s.
-.. Move 0.5 m and stop: 15 s to perform it (the error is measured at the end).
-. Share the report as text or JSON (device model, Android version, timestamp, battery temperature, metrics per variant).
+. *Calibrate*: grant the location permission (the magnetometer is only calibrated with a known location), press Start
+  calibration, keep the device completely still on a steady surface until initialization completes, then move it into
+  13 more still positions (14 with the first one, which is not counted), holding each for about 2 seconds and turning
+  it smoothly between them, away from magnets and metal objects, and move it once more after the last one, until the
+  calibrator is done; then Save result. The steps are described in <<calibration-steps>>.
+. Choose the *attitude filter* (complementary or Kalman), which is the same for every variant of a run, and run each
+  protocol once with each filter. All variants run at the same time and share the same motion:
+  Android calibrated sensor types, uncalibrated sensor types with the Android bias, the library calibration and the
+  library calibration without its noise profile.
+.. At rest, attitude: 300 s, device flat on the table.
+.. At rest, 6DoF: 60 s, device flat on the table.
+.. Move 0.5 m and stop: 15 s. Press Start, then move the device and leave it still.
+.. Rotate 90° and stop: 15 s. Press Start, then rotate the device 90 degrees flat on the table and leave it still
+   (use a table edge or a square as the reference: the error of the hand is part of the figure).
+.. Half turn and stop: 60 s. Press Start, then turn the device half a turn flat on the table and leave it still. The
+   long run gives the heading time to settle.
+. Share the report as text or JSON (device model, Android version, timestamp, battery temperature, protocol, attitude
+  filter and metrics per variant).
 . Repeat after the device has warmed up (for example after 10 minutes of use) to measure warm repeatability: the same
   calibration applied to the same protocol.
 . Repeat with several delays (50 to 500 Hz) when the device allows it.
 
+=== Metrics of the app
+
+`ExperimentMetrics` computes, for each variant, from the first sample of the run (the reference) to the last one:
+
+* *Attitude drift*: the largest angle between the first attitude and any later one, in degrees. It is shown for the
+  protocols without a rotation.
+* *Rotation error*: stem:[\lvert \angle(q_0, q_n) - \theta \rvert] for the expected angle stem:[\theta] (90 or 180
+  degrees), shown instead of the drift by the two rotation protocols. The angle between two attitudes is at most 180
+  degrees, so a half turn read as stem:[180 + e] counts as stem:[180 - e], with the same error stem:[e]. The direction
+  of the turn is not checked.
+* *Position error*: stem:[\lvert \lVert p_n - p_0 \rVert - d \rvert] in meters, with stem:[d = 0.5] m for the move
+  and 0 otherwise. It is the value at the end of the run, not the largest one.
+
+Because the first sample is the reference, the device must not move before Start is pressed.
+
 [#calibration-steps]
 == Calibration steps
 
-The *Calibrate* region runs a `StaticIntervalAccelerometerCalibrator` with its default settings
-(`AndroidCalibrationRunner`, see xref:calibrators.adoc[Calibrators] and
-xref:static-interval-detection.adoc[Static interval detection]). A run goes through three steps, and the screen tells
-the user what to do in each one.
+The *Calibrate* region runs a `StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator` with its default settings
+on the uncalibrated sensors (`AndroidCalibrationRunner`, see xref:calibrators.adoc[Calibrators] and
+xref:static-interval-detection.adoc[Static interval detection]). From one session it solves the accelerometer bias and
+scale and cross-coupling matrix, the gyroscope bias and scale and cross-coupling matrix (the g-dependent matrix
+stem:[G_g] is not estimated with the defaults, so it stays zero) and the magnetometer hard and soft iron. A
+device without one of those sensors cannot be calibrated: the screen reports that a sensor is not available. A run
+goes through three steps, and the screen tells the user what to do in each one.
+
+*Location.* The screen asks for the fine location permission and each run reads the last known location when it
+starts. With a location the calibrator takes the gravity norm from the WGS84 model and the norm of the magnetic field
+from the World Magnetic Model at that place and date. Without one (no permission, or no location known yet) the gravity
+norm comes from the gravity sensor, and the magnetometer could only be fitted to the raw field norm of the
+initialization. That norm includes the hard iron of the uncalibrated sensor, so the corrected field would have an
+arbitrary scale (see xref:calibrators.adoc[Calibrators]), and the norm gate of the Kalman attitude filter, which
+compares it with the World Magnetic Model when the estimator has a location, would reject every magnetometer sample.
+For that reason a run without a location gives a result *without magnetometer block*: the card reads "Magnetometer:
+not calibrated (its calibration needs the location of the device)" and the estimators keep the Android compensation
+for that sensor. The World Magnetic Model norm is not the local norm indoors; the gate accepts a difference of up to
+50 %. Not measured on a device.
 
 [cols="1,3,3",options="header"]
 |===
@@ -45,7 +85,7 @@ the user what to do in each one.
 |What the screen shows
 
 |Initialization
-|Measures the accelerometer noise at rest over `initialStaticSamples` samples (5000 by default, about 10 to 25 s at the
+|Measures the sensor noise at rest over `initialStaticSamples` samples (5000 by default, about 10 to 25 s at the
 fastest rate). The device must stay completely still, ideally on a flat, steady surface: a sudden or overall excessive
 movement fails the run (`SUDDEN_EXCESSIVE_MOVEMENT_DETECTED_DURING_INITIALIZATION`,
 `OVERALL_EXCESSIVE_MOVEMENT_DETECTED_DURING_INITIALIZATION`), and the screen then asks to start again.
@@ -56,10 +96,14 @@ movement fails the run (`SUDDEN_EXCESSIVE_MOVEMENT_DETECTED_DURING_INITIALIZATIO
 |Detects still and moving intervals from the noise level measured at initialization. With the default model (general
 scale and cross-coupling, unknown bias) 13 positions are required (`minimumRequiredMeasurements`). A still interval
 must last at least `minStaticSamples` samples (2 × 101 = 202, about 0.4 to 1 s depending on the rate). A position is
-counted when the device *moves away* from it, not while it is held, and the initialization position counts as the
-first one. A still interval shorter than `minStaticSamples` is reported as skipped and not counted.
-|After initialization, "Initialization complete. Now move the device to a different position and hold it still", with
-face up, face down and each edge as examples. Then a *Still* or *Moving* chip (text and icon, not colour alone) with
+counted when the device *moves away* from it, not while it is held. The number shown is the smallest of the
+accelerometer, gyroscope and magnetometer measurement counts, which is the gyroscope one: a gyroscope measurement is
+the turn between two still positions and it is generated when the device leaves the second one. So the initialization
+position is the starting reference and is not counted, position n is shown when the device moves away from the still
+position n + 1 of the run, and a run needs 14 still positions in total and a last move away. A still interval shorter
+than `minStaticSamples` is reported as skipped and not counted.
+|After initialization, "Initialization complete. This first position is the starting reference and is not counted.
+Now move the device to a different position and hold it still", with face up, face down and each edge as examples. Then a *Still* or *Moving* chip (text and icon, not colour alone) with
 the matching instruction. While moving away from a position that was just counted the text is "Position n recorded",
 since that is when the library counts it. A progress bar "Positions recorded: n of 13" follows and, when the last hold
 was too short, a note that it was not counted, kept until the next position is recorded. The library reports the
@@ -68,7 +112,7 @@ movement.
 
 |Solve
 |When the required count is reached the calibrator stops collecting (`solveCalibrationWhenEnoughMeasurements`) and
-solves the bias and the scale and cross-coupling matrix on a background executor.
+solves the three sensors on a background executor.
 |"All positions recorded. Solving the calibration…" with an indeterminate progress bar, then the result (or a readable
 error) in the status text. *Stop calibration* is disabled while solving, and pausing the screen does not stop a solve:
 the view model ignores `stopCalibration()` in this step and `AndroidCalibrationRunner.stop()` leaves a solving
@@ -77,10 +121,19 @@ calibrator's run current, so the result is still delivered.
 
 The progress item is shown only while a run is in progress and is a polite live region, so TalkBack announces the step
 changes and the count. Errors are shown as text mapped from `CalibratorErrorReason` (moved during initialization,
-unreliable sensor, solve failed, no result), not as enum names.
+unreliable sensor, unreliable gravity estimation, solve failed, no result), not as enum names.
+
+*Noise measurement.* During initialization `AccelerometerNoiseEstimator`, `GyroscopeNoiseEstimator` and
+`MagnetometerNoiseEstimator` run beside the calibrator (`NoiseEstimators`, see
+xref:noise-estimation.adoc[Noise estimation]). They start 1.5 s after the calibrator (`START_DELAY_MILLIS`), so that
+the vibration of the tap on Start is not measured as noise, and each runs for 3 s whatever its sample rate
+(`StopMode.MAX_DURATION_ONLY`), so they end 4.5 s after Start, before the initialization does. Whether 1.5 s is enough
+is not measured on a device. They are stopped when initialization ends, on error and on Stop. `SensorNoiseProfile.fromEstimators(...)` keeps what finished with a
+reliable result and leaves the values of the others empty, without failing the run; when none did, the result has no
+noise profile.
 
 *Threading.* The calibrator raises the initialization, still, moving, skipped, recorded-position and generator error
-events on the sensor collector thread; `AndroidCalibrationRunner` posts each of them to the main looper. Solving
+events (and the unreliable gravity event) on sensor collector threads; `AndroidCalibrationRunner` posts each of them to the main looper. Solving
 started, the result and solve errors already arrive on the calibrator's `callbackHandler`, the main thread. Every event
 therefore reaches `CalibrationRunner.Listener` and the Compose state of `CalibrationExperimentViewModel` on the main
 thread. Events of a run that was stopped or replaced are dropped (a run counter), and the view model ignores any event
@@ -105,12 +158,18 @@ checks this for every calibrator and that disabling the check (`Double.MAX_VALUE
 calibrator simulation tests check that a still initialization at 50, 200 and 500 Hz still calibrates with the defaults.
 
 *Calibration result card.* When a result is in memory (just solved, or restored) and the calibrator is not running, a
-"Calibration result" card shows when it was solved, the device temperature, the sensor type it applies to, whether it is
-the stored result, the accelerometer bias in m/s² and `Ma - I` in units of 10⁻³ (scale factor errors on the diagonal,
-cross-couplings off it). The library stores the calibration in NED body axes; the card converts it to device axes
+"Calibration result" card shows when it was solved, the device temperature, whether it is the stored result, whether it
+has a noise profile, the accelerometer sensor type, bias in m/s² and `Ma - I` in units of 10⁻³ (scale factor errors on
+the diagonal, cross-couplings off it), the gyroscope bias in rad/s and the magnetometer hard iron in µT. A block the
+result does not have, as in a result stored by an earlier version of the app that calibrated the accelerometer only,
+reads "not calibrated". The library stores the calibration in NED body axes; the card converts it to device axes
 (`CalibrationResultSummary`: `x_device = y_ned`, `y_device = x_ned`, `z_device = -z_ned`).
 
-*Where the result is used.* The result in memory is the one the "library calibration" variant of the experiment uses.
+*Where the result is used.* The result in memory is the one the two library variants of the experiment use: "library
+calibration" as it is, and "library calibration without noise profile" with the profile removed (it reports an error
+when the result has none). The profile sets the pose filter and stationarity detector noise and, with the Kalman
+filter, the attitude filter noise (see xref:calibration-application.adoc#noise-profile[Noise profile]); with the
+complementary filter it cannot change the attitude.
 *Save result* writes it to app storage (`CalibrationResultStore`), and only the stored result is used by the 3DoF and 6DoF
 screens, when their "Use stored calibration" switch is on (the switch is shown only when a result is stored).
 *Restore result* loads the stored result back into memory, for example after reopening the screen.
@@ -142,19 +201,30 @@ the 6DoF rest drift to about a third; the move-and-stop error falls to half or l
 attitude: 0.7 to 0.8 degrees remain at rest. That is recorded as an `@Ignore`d test asserting the correct bound; the cause
 is not isolated (candidates: the unobservable antisymmetric cross-coupling, magnetometer soft iron up to scale).
 
-.Per sensor and per metric, device results
-[cols="2,2,2,2,2",options="header"]
+.Per metric, device results
+[cols="2,3,2,1,2,1,1",options="header"]
 |===
-|Sensor |Metric |Simulation |Device 1 |Device 2
+|Sensor mainly exercised |Metric of the app |Protocol |Filter |Simulation (A to C) |Device 1 |Device 2
 
-|Accelerometer |Attitude rest 300 s |5.9 to 0.7 deg (all rates) |_not measured_ |_not measured_
-|Accelerometer |6DoF rest 60 s, max |1.1 cm to 0.3-0.4 cm |_not measured_ |_not measured_
-|Accelerometer |6DoF move and stop |see table above |_not measured_ |_not measured_
-|Gyroscope |Attitude after a 90 degree rotation |4.4-4.7 to 0.8-0.9 deg |_not measured_ |_not measured_
-|Magnetometer |Heading (Kalman absolute) |not simulated separately |_not measured_ |_not measured_
-|Noise profile |6DoF with derived settings |not simulated |_not measured_ |_not measured_
-|Warm repeatability |Same calibration, warm device |not modelled (no temperature drift) |_not measured_ |_not measured_
+|Accelerometer, gyroscope |Attitude drift |Rest, attitude (300 s) |Comp |5.9 to 0.7-0.8 deg |_not measured_ |_not measured_
+|Accelerometer, gyroscope |Attitude drift |Rest, attitude (300 s) |Kal |5.9 to 0.7-0.8 deg |_not measured_ |_not measured_
+|Accelerometer |Position error |Rest, 6DoF (60 s) |Comp |not simulated |_not measured_ |_not measured_
+|Accelerometer |Position error |Rest, 6DoF (60 s) |Kal |0.7 to 0.15-0.25 cm (largest, not the end value) |_not measured_ |_not measured_
+|Accelerometer |Position error |Move 0.5 m and stop (15 s) |Comp |not simulated |_not measured_ |_not measured_
+|Accelerometer |Position error |Move 0.5 m and stop (15 s) |Kal |3.1-4.4 to 0.3-1.0 cm (at 30 s) |_not measured_ |_not measured_
+|Gyroscope |Rotation error |Rotate 90° (15 s) |Comp |4.5-4.6 to 0.8 deg |_not measured_ |_not measured_
+|Gyroscope |Rotation error |Rotate 90° (15 s) |Kal |4.7 to 0.8-0.9 deg |_not measured_ |_not measured_
+|Magnetometer |Rotation error (heading) |Half turn (60 s) |Comp |not simulated |_not measured_ |_not measured_
+|Magnetometer |Rotation error (heading) |Half turn (60 s) |Kal |not simulated |_not measured_ |_not measured_
+|All |Position error |Rotate 90° and half turn |Comp and Kal |not simulated |_not measured_ |_not measured_
+|Noise profile |Position error, with against without profile |Rest 6DoF and move |Comp and Kal |not simulated |_not measured_ |_not measured_
+|Noise profile |Attitude drift and rotation error, with against without profile |Rest attitude and rotations |Kal |not simulated |_not measured_ |_not measured_
+|Warm repeatability |Spread of the same metric, warm device |any |Comp and Kal |not modelled (no temperature drift) |_not measured_ |_not measured_
 |===
+
+The library variants apply the three sensors together, so a metric cannot be attributed to one sensor alone: the first
+column only says which error it is most sensitive to. The simulation column is not the same quantity as the app metric
+(it compares with the true attitude and position); it only gives the order of magnitude.
 
 == Decision rule
 
@@ -167,3 +237,7 @@ After the device results exist:
   if they show no measurable gain on at least two devices.
 * The removal is *not* part of the change that introduced this page: it needs the device numbers and is deferred to a
   follow-up issue, opened once they are recorded here.
+
+NOTE: The sample app runs `StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator` only. The single-sensor
+calibrators and the other combined ones are not run by it, so this experiment gives no device figure for them: the
+follow-up issue has to measure them or remove them.

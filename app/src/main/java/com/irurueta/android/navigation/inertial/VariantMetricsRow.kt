@@ -32,8 +32,8 @@ import androidx.compose.ui.unit.dp
 import com.irurueta.android.navigation.inertial.app.R
 
 /**
- * Component showing the metrics of one experiment variant: its name, the attitude drift and the
- * position error.
+ * Component showing the metrics of one experiment variant: its name, the attitude drift, the
+ * position error and the rotation error, each only when known.
  *
  * States ([VariantMetricsState.status]): [VariantStatus.DEFAULT] shows the metrics,
  * [VariantStatus.RUNNING] shows "Running" and the partial metrics, [VariantStatus.EMPTY] shows
@@ -58,6 +58,9 @@ fun VariantMetricsRow(state: VariantMetricsState, modifier: Modifier = Modifier)
                 }
                 state.positionErrorMeters?.let {
                     add(stringResource(R.string.variant_position_error_meters, it))
+                }
+                state.rotationErrorDegrees?.let {
+                    add(stringResource(R.string.variant_rotation_error_degrees, it))
                 }
             }
         }

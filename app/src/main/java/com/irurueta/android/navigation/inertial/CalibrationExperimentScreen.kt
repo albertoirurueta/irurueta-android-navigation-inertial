@@ -69,6 +69,7 @@ import java.util.Date
  * @property onSaveResult the user pressed Save result.
  * @property onRestoreResult the user pressed Restore result.
  * @property onProtocolSelected the user picked a protocol.
+ * @property onAttitudeFilterSelected the user picked an attitude filter.
  * @property onStartExperiment the user pressed Start experiment.
  * @property onStopExperiment the user pressed Stop experiment.
  * @property onExportText the user pressed Share as text.
@@ -80,6 +81,7 @@ data class CalibrationExperimentEvents(
     val onSaveResult: () -> Unit = {},
     val onRestoreResult: () -> Unit = {},
     val onProtocolSelected: (ExperimentProtocol) -> Unit = {},
+    val onAttitudeFilterSelected: (ExperimentAttitudeFilter) -> Unit = {},
     val onStartExperiment: () -> Unit = {},
     val onStopExperiment: () -> Unit = {},
     val onExportText: () -> Unit = {},
@@ -93,8 +95,8 @@ data class CalibrationExperimentEvents(
  *
  * - "Calibrate": start or stop the calibrator, its status text, the guidance and progress of the
  *   running calibration ([CalibrationProgress]), save and restore of the result,
- * - "Experiment": protocol selector, start or stop, elapsed time, share buttons and one
- *   [VariantMetricsRow] per variant. The rows are a lazy list keyed by variant id.
+ * - "Experiment": protocol selector with the instruction of the selected protocol, attitude
+ *   filter selector, start or stop, elapsed time, share buttons and one [VariantMetricsRow] per variant. The rows are a lazy list keyed by variant id.
  *
  * @param state state to render.
  * @param events callbacks for the user actions.
@@ -173,28 +175,31 @@ fun CalibrationExperimentScreen(
                 Column(Modifier.selectableGroup()) {
                     Text(text = stringResource(R.string.experiment_protocol_label))
                     for (protocol in ExperimentProtocol.entries) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .selectable(
-                                    selected = state.protocol == protocol,
-                                    enabled = !state.running,
-                                    role = Role.RadioButton,
-                                    onClick = { events.onProtocolSelected(protocol) }
-                                ),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            RadioButton(
-                                selected = state.protocol == protocol,
-                                onClick = null,
-                                enabled = !state.running
-                            )
-                            Text(
-                                text = stringResource(protocol.labelRes()),
-                                modifier = Modifier.padding(start = 8.dp)
-                            )
-                        }
+                        RadioOption(
+                            textRes = protocol.labelRes(),
+                            selected = state.protocol == protocol,
+                            enabled = !state.running,
+                            onClick = { events.onProtocolSelected(protocol) }
+                        )
+                    }
+                }
+            }
+            item(key = "experiment-instruction", contentType = "text") {
+                Text(
+                    text = stringResource(state.protocol.instructionRes()),
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+                )
+            }
+            item(key = "experiment-filter", contentType = "controls") {
+                Column(Modifier.selectableGroup()) {
+                    Text(text = stringResource(R.string.experiment_filter_label))
+                    for (filter in ExperimentAttitudeFilter.entries) {
+                        RadioOption(
+                            textRes = filter.labelRes(),
+                            selected = state.attitudeFilter == filter,
+                            enabled = !state.running,
+                            onClick = { events.onAttitudeFilterSelected(filter) }
+                        )
                     }
                 }
             }
@@ -234,6 +239,34 @@ fun CalibrationExperimentScreen(
 }
 
 /**
+ * One option of a single choice selector: a full-width row of at least 48 dp with a radio button
+ * and its label, which together are one selectable node.
+ *
+ * @param textRes string resource of the label.
+ * @param selected true when this option is the selected one.
+ * @param enabled false to render the option disabled and ignore clicks.
+ * @param onClick called when the user picks the option.
+ */
+@Composable
+private fun RadioOption(textRes: Int, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .selectable(
+                selected = selected,
+                enabled = enabled,
+                role = Role.RadioButton,
+                onClick = onClick
+            ),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        RadioButton(selected = selected, onClick = null, enabled = enabled)
+        Text(text = stringResource(textRes), modifier = Modifier.padding(start = 8.dp))
+    }
+}
+
+/**
  * String resource of the label of a protocol.
  *
  * @return resource id.
@@ -242,6 +275,32 @@ fun ExperimentProtocol.labelRes(): Int = when (this) {
     ExperimentProtocol.REST_ATTITUDE -> R.string.experiment_protocol_rest_attitude
     ExperimentProtocol.REST_POSE -> R.string.experiment_protocol_rest_pose
     ExperimentProtocol.MOVE -> R.string.experiment_protocol_move
+    ExperimentProtocol.ROTATION -> R.string.experiment_protocol_rotation
+    ExperimentProtocol.HALF_TURN -> R.string.experiment_protocol_half_turn
+}
+
+/**
+ * String resource of the instruction of a protocol: what the user has to do during the run.
+ *
+ * @return resource id.
+ */
+fun ExperimentProtocol.instructionRes(): Int = when (this) {
+    ExperimentProtocol.REST_ATTITUDE,
+    ExperimentProtocol.REST_POSE -> R.string.experiment_instruction_rest
+
+    ExperimentProtocol.MOVE -> R.string.experiment_instruction_move
+    ExperimentProtocol.ROTATION -> R.string.experiment_instruction_rotation
+    ExperimentProtocol.HALF_TURN -> R.string.experiment_instruction_half_turn
+}
+
+/**
+ * String resource of the name of an attitude filter.
+ *
+ * @return resource id.
+ */
+fun ExperimentAttitudeFilter.labelRes(): Int = when (this) {
+    ExperimentAttitudeFilter.COMPLEMENTARY -> R.string.attitude_source_complementary
+    ExperimentAttitudeFilter.KALMAN -> R.string.attitude_source_kalman
 }
 
 /**
@@ -253,6 +312,8 @@ fun ExperimentVariant.labelRes(): Int = when (this) {
     ExperimentVariant.ANDROID_CALIBRATED -> R.string.variant_android_calibrated
     ExperimentVariant.ANDROID_UNCALIBRATED -> R.string.variant_android_uncalibrated
     ExperimentVariant.LIBRARY_CALIBRATION -> R.string.variant_library_calibration
+    ExperimentVariant.LIBRARY_CALIBRATION_WITHOUT_NOISE ->
+        R.string.variant_library_calibration_without_noise
 }
 
 /**
@@ -447,11 +508,11 @@ private fun PositionsProgress(state: CalibrationExperimentUiState) {
 
 /**
  * Card with the calibration result in memory (solved or restored), shown below the calibrate
- * controls while the calibrator is not running: when it was solved, the device temperature, the
- * sensor type it applies to, whether it is the stored result (the one the 3DoF and 6DoF screens
- * use), the bias per device axis in m/s², and the scale factor errors (diagonal) and
- * cross-couplings (off the diagonal) of `Ma - I` in units of 10⁻³. Values are in device axes, see
- * [CalibrationResultSummary].
+ * controls while the calibrator is not running: when it was solved, the device temperature,
+ * whether it is the stored result (the one the 3DoF and 6DoF screens use), the accelerometer,
+ * gyroscope and magnetometer blocks and whether it holds a noise profile. A block the result does
+ * not have is replaced by a text saying that the sensor is not calibrated. Values are in device
+ * axes, see [CalibrationResultSummary].
  *
  * @param summary result to show.
  * @param saved true when the result is the stored one.
@@ -463,7 +524,6 @@ private fun CalibrationResultCard(summary: CalibrationResultSummary, saved: Bool
         DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
             .format(Date(summary.timestampMillis))
     }
-    val matrix = summary.scaleAndCrossCoupling
     OutlinedCard(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -485,38 +545,102 @@ private fun CalibrationResultCard(summary: CalibrationResultSummary, saved: Bool
             )
             Text(
                 text = stringResource(
-                    if (summary.sensorType == AccelerometerSensorType.ACCELEROMETER) {
-                        R.string.calibration_result_sensor_calibrated
-                    } else {
-                        R.string.calibration_result_sensor_uncalibrated
-                    }
-                )
-            )
-            Text(
-                text = stringResource(
                     if (saved) R.string.calibration_result_saved else R.string.calibration_result_not_saved
                 )
             )
             Text(
-                text = stringResource(R.string.calibration_result_bias_title),
-                style = MaterialTheme.typography.labelLarge,
-                modifier = Modifier.padding(top = 8.dp)
-            )
-            AxisValuesRow(label = null, values = summary.bias, format = R.string.calibration_result_bias_value)
-            Text(
-                text = stringResource(R.string.calibration_result_matrix_title),
-                style = MaterialTheme.typography.labelLarge,
-                modifier = Modifier.padding(top = 8.dp)
-            )
-            for ((row, axis) in AXES.withIndex()) {
-                AxisValuesRow(
-                    label = axis,
-                    values = List(3) { matrix[3 * row + it] * MILLI },
-                    format = R.string.calibration_result_matrix_value
+                text = stringResource(
+                    if (summary.hasNoiseProfile) {
+                        R.string.calibration_result_noise_measured
+                    } else {
+                        R.string.calibration_result_noise_not_measured
+                    }
                 )
-            }
+            )
+            AccelerometerBlock(summary.accelerometer)
+            VectorBlock(
+                values = summary.gyroscopeBias,
+                title = R.string.calibration_result_gyroscope_bias_title,
+                format = R.string.calibration_result_gyroscope_bias_value,
+                absent = R.string.calibration_result_gyroscope_absent
+            )
+            VectorBlock(
+                values = summary.magnetometerHardIron,
+                title = R.string.calibration_result_hard_iron_title,
+                format = R.string.calibration_result_hard_iron_value,
+                absent = R.string.calibration_result_magnetometer_absent
+            )
         }
     }
+}
+
+/**
+ * Accelerometer part of [CalibrationResultCard]: the sensor type it applies to, the bias per
+ * device axis in m/s², and the scale factor errors (diagonal) and cross-couplings (off the
+ * diagonal) of `Ma - I` in units of 10⁻³.
+ *
+ * @param accelerometer block to show, or null when the result has none.
+ */
+@Composable
+private fun AccelerometerBlock(accelerometer: AccelerometerSummary?) {
+    if (accelerometer == null) {
+        Text(
+            text = stringResource(R.string.calibration_result_accelerometer_absent),
+            modifier = Modifier.padding(top = 8.dp)
+        )
+        return
+    }
+    Text(
+        text = stringResource(
+            if (accelerometer.sensorType == AccelerometerSensorType.ACCELEROMETER) {
+                R.string.calibration_result_sensor_calibrated
+            } else {
+                R.string.calibration_result_sensor_uncalibrated
+            }
+        ),
+        modifier = Modifier.padding(top = 8.dp)
+    )
+    VectorBlock(
+        values = accelerometer.bias,
+        title = R.string.calibration_result_bias_title,
+        format = R.string.calibration_result_bias_value,
+        absent = R.string.calibration_result_accelerometer_absent
+    )
+    Text(
+        text = stringResource(R.string.calibration_result_matrix_title),
+        style = MaterialTheme.typography.labelLarge,
+        modifier = Modifier.padding(top = 8.dp)
+    )
+    for ((row, axis) in AXES.withIndex()) {
+        AxisValuesRow(
+            label = axis,
+            values = List(3) { accelerometer.scaleAndCrossCoupling[3 * row + it] * MILLI },
+            format = R.string.calibration_result_matrix_value
+        )
+    }
+}
+
+/**
+ * A titled vector of [CalibrationResultCard], with one value per device axis, or a text saying it
+ * is absent.
+ *
+ * @param values the three values in device axes order, or null when the result has none.
+ * @param title string resource of the title of the values.
+ * @param format string resource formatting one value.
+ * @param absent string resource shown when there are no values.
+ */
+@Composable
+private fun VectorBlock(values: List<Double>?, title: Int, format: Int, absent: Int) {
+    if (values == null) {
+        Text(text = stringResource(absent), modifier = Modifier.padding(top = 8.dp))
+        return
+    }
+    Text(
+        text = stringResource(title),
+        style = MaterialTheme.typography.labelLarge,
+        modifier = Modifier.padding(top = 8.dp)
+    )
+    AxisValuesRow(label = null, values = values, format = format)
 }
 
 /**

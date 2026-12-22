@@ -80,10 +80,11 @@ rotation vector is not ground truth: the angle says how far the library is from 
 When the switch is on, the stored result is set on the `calibration` property of the fused estimator before it starts,
 so its raw samples are corrected with the library calibration instead of the bias reported by Android (see
 xref:calibration-application.adoc[Applying a calibration]). `AttitudeEstimator` has no `calibration` property, because
-Android computes the rotation vector from its own sensor compensation. That is why the switch is disabled for that
-source and the reference estimator is never calibrated. The switch keeps its position while disabled, so it applies
-again when a fused source is selected. A result solved with other sensor types than the ones the estimator uses is
-rejected: the estimator runs without it and the switch goes back to off.
+Android computes the rotation vector from its own sensor compensation. That is why the switch is turned off and
+disabled for that source, and why the reference estimator is never calibrated. The switch does not come back on when a
+fused source is selected: it is only enabled again, and has to be turned on to apply the calibration. A result solved
+with other sensor types than the ones the estimator uses is rejected: the estimator runs without it and the switch goes
+back to off.
 
 == Inputs
 

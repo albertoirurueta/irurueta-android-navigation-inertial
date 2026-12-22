@@ -18,6 +18,7 @@ package com.irurueta.android.navigation.inertial
 
 import com.irurueta.android.navigation.inertial.calibration.AccelerometerCalibration
 import com.irurueta.android.navigation.inertial.calibration.CalibrationResult
+import com.irurueta.android.navigation.inertial.calibration.noise.SensorNoiseProfile
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -60,15 +61,18 @@ class CalibrationExperimentViewModelTest {
         var listener: ExperimentEngine.Listener? = null
         var started: Set<ExperimentVariant>? = null
         var calibration: CalibrationResult? = null
+        var attitudeFilter: ExperimentAttitudeFilter? = null
         var stops = 0
 
         override fun start(
             variants: Set<ExperimentVariant>,
             calibration: CalibrationResult?,
+            attitudeFilter: ExperimentAttitudeFilter,
             listener: ExperimentEngine.Listener
         ): Map<ExperimentVariant, String> {
             started = variants
             this.calibration = calibration
+            this.attitudeFilter = attitudeFilter
             this.listener = listener
             return failures
         }
@@ -82,7 +86,7 @@ class CalibrationExperimentViewModelTest {
         accelerometer = AccelerometerCalibration(0.01, 0.02, 0.03), timestampMillis = 5L
     )
 
-    private val messages = ExperimentMessages("no sensor", "no calibration", "no saved", { "storage: $it" })
+    private val messages = ExperimentMessages("no sensor", "no calibration", "no noise", "no saved", { "storage: $it" })
 
     private lateinit var runner: FakeRunner
     private lateinit var engine: FakeEngine
@@ -426,19 +430,89 @@ class CalibrationExperimentViewModelTest {
         val library = viewModel.state.variants.first { it.id == ExperimentVariant.LIBRARY_CALIBRATION.name }
         assertEquals(VariantStatus.ERROR, library.status)
         assertEquals("no calibration", library.error)
+        val withoutNoise = row(ExperimentVariant.LIBRARY_CALIBRATION_WITHOUT_NOISE)
+        assertEquals(VariantStatus.ERROR, withoutNoise.status)
+        assertEquals("no noise", withoutNoise.error)
         assertEquals(VariantStatus.RUNNING, viewModel.state.variants.first().status)
     }
 
     @Test
-    fun startExperiment_withCalibration_runsAllVariantsWithIt() {
+    fun startExperiment_withCalibrationAndNoise_runsAllVariantsWithIt() {
+        val withNoise = result.copy(noise = SensorNoiseProfile(accelerometerStandardDeviation = 0.02))
+        viewModel.startCalibration()
+        runner.listener?.onCompleted(withNoise)
+
+        viewModel.startExperiment()
+
+        assertEquals(ExperimentVariant.entries.toSet(), engine.started)
+        assertEquals(withNoise, engine.calibration)
+        assertEquals(ExperimentAttitudeFilter.COMPLEMENTARY, engine.attitudeFilter)
+        assertTrue(viewModel.state.variants.all { it.status == VariantStatus.RUNNING })
+    }
+
+    @Test
+    fun startExperiment_withCalibrationWithoutNoise_skipsTheVariantWithoutNoise() {
         viewModel.startCalibration()
         runner.listener?.onCompleted(result)
 
         viewModel.startExperiment()
 
-        assertEquals(ExperimentVariant.entries.toSet(), engine.started)
-        assertEquals(result, engine.calibration)
-        assertTrue(viewModel.state.variants.all { it.status == VariantStatus.RUNNING })
+        assertEquals(
+            ExperimentVariant.entries.toSet() - ExperimentVariant.LIBRARY_CALIBRATION_WITHOUT_NOISE,
+            engine.started
+        )
+        val skipped = row(ExperimentVariant.LIBRARY_CALIBRATION_WITHOUT_NOISE)
+        assertEquals(VariantStatus.ERROR, skipped.status)
+        assertEquals("no noise", skipped.error)
+        assertEquals(VariantStatus.RUNNING, row(ExperimentVariant.LIBRARY_CALIBRATION).status)
+    }
+
+    @Test
+    fun selectAttitudeFilter_isUsedByTheRunAndItsReport_andIgnoredWhileRunning() {
+        viewModel.selectAttitudeFilter(ExperimentAttitudeFilter.KALMAN)
+        assertEquals(ExperimentAttitudeFilter.KALMAN, viewModel.state.attitudeFilter)
+        viewModel.startExperiment()
+
+        viewModel.selectAttitudeFilter(ExperimentAttitudeFilter.COMPLEMENTARY)
+
+        assertEquals(ExperimentAttitudeFilter.KALMAN, viewModel.state.attitudeFilter)
+        assertEquals(ExperimentAttitudeFilter.KALMAN, engine.attitudeFilter)
+        sample(ExperimentVariant.ANDROID_CALIBRATED, 0L, 0.0, 0.0)
+        viewModel.stopExperiment()
+        // a selection made after the run does not change its report
+        viewModel.selectAttitudeFilter(ExperimentAttitudeFilter.COMPLEMENTARY)
+        assertEquals(ExperimentAttitudeFilter.KALMAN, viewModel.buildReport()?.attitudeFilter)
+    }
+
+    @Test
+    fun rotationProtocol_reportsRotationErrorInsteadOfDrift() {
+        viewModel.selectProtocol(ExperimentProtocol.ROTATION)
+        viewModel.startExperiment()
+
+        sample(ExperimentVariant.ANDROID_CALIBRATED, 0L, 0.0, 0.0)
+        sample(ExperimentVariant.ANDROID_CALIBRATED, 1_000_000_000L, 87.0, 0.02)
+        viewModel.stopExperiment()
+
+        val row = row(ExperimentVariant.ANDROID_CALIBRATED)
+        assertEquals(3.0, row.rotationErrorDegrees!!, 1e-9)
+        assertNull(row.attitudeDriftDegrees)
+        assertEquals(0.02, row.positionErrorMeters!!, 1e-9)
+    }
+
+    @Test
+    fun halfTurnProtocol_runsForSixtySeconds() {
+        viewModel.selectProtocol(ExperimentProtocol.HALF_TURN)
+        viewModel.startExperiment()
+
+        sample(ExperimentVariant.ANDROID_CALIBRATED, 0L, 0.0, 0.0)
+        sample(ExperimentVariant.ANDROID_CALIBRATED, 59_000_000_000L, 182.0, 0.0)
+        assertTrue(viewModel.state.running)
+        sample(ExperimentVariant.ANDROID_CALIBRATED, 60_000_000_000L, 182.0, 0.0)
+
+        assertFalse(viewModel.state.running)
+        assertEquals(
+            2.0, row(ExperimentVariant.ANDROID_CALIBRATED).rotationErrorDegrees!!, 1e-9
+        )
     }
 
     @Test
@@ -563,7 +637,7 @@ class CalibrationExperimentViewModelTest {
         assertNotNull(report)
         assertEquals(DEVICE, report!!.device)
         assertEquals(ExperimentProtocol.MOVE, report.protocol)
-        assertEquals(3, report.variants.size)
+        assertEquals(ExperimentVariant.entries.size, report.variants.size)
         assertNull(report.calibrationTimestampMillis)
     }
 
@@ -594,6 +668,10 @@ class CalibrationExperimentViewModelTest {
         assertEquals(skipped, state.lastPositionSkipped)
         assertEquals(recorded, state.lastPositionRecorded)
     }
+
+    /** Row of [variant] in the current state. */
+    private fun row(variant: ExperimentVariant) =
+        viewModel.state.variants.first { it.id == variant.name }
 
     private fun sample(variant: ExperimentVariant, timestamp: Long, yawDegrees: Double, y: Double) {
         val half = Math.toRadians(yawDegrees) / 2.0

@@ -37,7 +37,7 @@ class ExperimentMetricsTest {
         assertNull(metrics.attitudeDriftDegrees)
         assertNull(metrics.positionErrorMeters)
         assertNull(metrics.durationSeconds)
-        assertNull(metrics.errorAfterRotationDegrees())
+        assertNull(metrics.rotationErrorDegrees(90.0))
         assertNull(metrics.snapshot().attitudeDriftDegrees)
     }
 
@@ -62,8 +62,6 @@ class ExperimentMetricsTest {
         addYaw(metrics, 3_000_000_000L, 11.0)
 
         assertEquals(2.0, metrics.attitudeDriftDegrees!!, 1e-9)
-        // the last attitude is 1 degree from the first one
-        assertEquals(1.0, metrics.errorAfterRotationDegrees()!!, 1e-9)
         assertEquals(3.0, metrics.durationSeconds!!, 1e-12)
         assertEquals(4, metrics.sampleCount)
     }
@@ -89,33 +87,55 @@ class ExperimentMetricsTest {
     }
 
     @Test
-    fun errorAfterRotation_withExpectedAttitude_isAngleToIt() {
-        val metrics = ExperimentMetrics()
-        addYaw(metrics, 0L, 0.0)
-        addYaw(metrics, 1L, 90.0)
-        val half = Math.toRadians(88.0) / 2.0
+    fun rotationError_ofQuarterTurn_isDifferenceToNinetyDegrees() {
+        for (yaw in doubleArrayOf(88.0, 92.0, -88.0, -92.0)) {
+            val metrics = ExperimentMetrics()
+            addYaw(metrics, 0L, 30.0)
+            addYaw(metrics, 1L, 30.0 + yaw)
 
-        val error = metrics.errorAfterRotationDegrees(cos(half), 0.0, 0.0, sin(half))
-
-        assertEquals(2.0, error!!, 1e-9)
+            assertEquals("yaw $yaw", 2.0, metrics.rotationErrorDegrees(90.0)!!, 1e-9)
+        }
     }
 
     @Test
-    fun errorAfterRotation_withInvalidExpectedAttitude_throws() {
+    fun rotationError_ofHalfTurn_isTheSameOnBothSidesOfHalfATurn() {
+        // 182 degrees reads as 178 degrees the other way round, which is still 2 degrees of error
+        for (yaw in doubleArrayOf(178.0, 182.0, -178.0, -182.0)) {
+            val metrics = ExperimentMetrics()
+            addYaw(metrics, 0L, 10.0)
+            addYaw(metrics, 1L, 10.0 + yaw)
+
+            assertEquals("yaw $yaw", 2.0, metrics.rotationErrorDegrees(180.0)!!, 1e-9)
+        }
+        val exact = ExperimentMetrics()
+        addYaw(exact, 0L, 0.0)
+        addYaw(exact, 1L, 180.0)
+
+        assertEquals(0.0, exact.rotationErrorDegrees(180.0)!!, 1e-9)
+    }
+
+    @Test
+    fun rotationError_usesTheLastAttitudeOnly() {
+        val metrics = ExperimentMetrics()
+        addYaw(metrics, 0L, 0.0)
+        addYaw(metrics, 1L, 120.0)
+        addYaw(metrics, 2L, 89.0)
+
+        assertEquals(1.0, metrics.rotationErrorDegrees(90.0)!!, 1e-9)
+    }
+
+    @Test
+    fun rotationError_withExpectedAngleOutOfRange_throws() {
         val metrics = ExperimentMetrics()
         addYaw(metrics, 0L, 0.0)
 
-        try {
-            metrics.errorAfterRotationDegrees(0.0, 0.0, 0.0, 0.0)
-            fail("expected IllegalArgumentException")
-        } catch (expected: IllegalArgumentException) {
-            // expected
-        }
-        try {
-            metrics.errorAfterRotationDegrees(Double.NaN, 0.0, 0.0, 0.0)
-            fail("expected IllegalArgumentException")
-        } catch (expected: IllegalArgumentException) {
-            // expected
+        for (expectedDegrees in doubleArrayOf(-1.0, 180.1, Double.NaN, Double.POSITIVE_INFINITY)) {
+            try {
+                metrics.rotationErrorDegrees(expectedDegrees)
+                fail("expected IllegalArgumentException")
+            } catch (expected: IllegalArgumentException) {
+                // expected
+            }
         }
     }
 
@@ -170,7 +190,6 @@ class ExperimentMetricsTest {
 
         assertEquals(2, snapshot.sampleCount)
         assertEquals(4.0, snapshot.attitudeDriftDegrees!!, 1e-9)
-        assertEquals(4.0, snapshot.errorAfterRotationDegrees!!, 1e-9)
         assertEquals(0.0, snapshot.positionErrorMeters!!, 0.0)
         assertEquals(2.0, snapshot.durationSeconds!!, 1e-12)
         assertEquals(0, metrics.sampleCount)
