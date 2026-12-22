@@ -17,6 +17,7 @@
 package com.irurueta.android.navigation.inertial
 
 import android.content.Context
+import android.location.Location
 import android.os.Handler
 import android.os.Looper
 import com.irurueta.android.navigation.inertial.app.R
@@ -44,16 +45,29 @@ import com.irurueta.android.navigation.inertial.calibration.noise.SensorNoisePro
  * measures the noise at rest (initialization), then held still in several different positions.
  * Once enough positions are recorded, the accelerometer bias and scale/cross-coupling, the
  * gyroscope bias and scale/cross-coupling and the magnetometer hard and soft iron are solved in
- * the background (g-dependent gyroscope biases are not estimated, the calibrator's default). No
- * location is given to the calibrator: the gravity norm comes from the gravity sensor and the soft
- * iron is known up to a global scale.
+ * the background (g-dependent gyroscope biases are not estimated, the calibrator's default).
  *
- * During the initialization, [NoiseEstimators] also measure the noise of the three sensors; they
- * are stopped when it ends and the resulting profile is stored in the [CalibrationResult]. A
- * sensor without a reliable noise estimation leaves its values null without failing the run.
+ * When [location] gives a location, the calibrator takes the gravity norm from the WGS84 model
+ * and the norm of the magnetic field from the World Magnetic Model at that place and at the
+ * current date. Without one, the gravity norm comes from the gravity sensor and the magnetometer
+ * could only be fitted to the raw field norm of the initialization, which includes the hard iron
+ * of the uncalibrated sensor: the corrected field would then have an arbitrary scale, and a filter
+ * that compares its norm with the World Magnetic Model (the norm gate of the Kalman attitude
+ * filter) would reject every sample. So without a location the result has no magnetometer block,
+ * and the estimators keep the compensation Android reports for that sensor.
+ *
+ * During the initialization, [NoiseEstimators] also measure the noise of the three sensors. They
+ * start [NoiseEstimators.START_DELAY_MILLIS] after the calibrator, so that the vibration of the
+ * tap that started the run is not measured as noise; they are stopped when the initialization
+ * ends and the resulting profile is stored in the [CalibrationResult]. A sensor without a
+ * reliable noise estimation leaves its values null without failing the run.
  *
  * The recorded positions reported to the listener are the smallest of the accelerometer,
- * gyroscope and magnetometer measurement counts, never more than the required number.
+ * gyroscope and magnetometer measurement counts, never more than the required number. The
+ * gyroscope measures the turn between two still positions and its measurement is generated when
+ * the device leaves the second one, so its count is the smallest: the position of the
+ * initialization is the starting reference and is not counted, and position `n` is reported when
+ * the device moves away from the still position `n + 1` of the run.
  *
  * Every event reaches the [CalibrationRunner.Listener] on the main thread:
  * - the initialization, still, moving, skipped-position, recorded-position, unreliable gravity and
@@ -73,11 +87,14 @@ import com.irurueta.android.navigation.inertial.calibration.noise.SensorNoisePro
  *
  * @property context Android context used to access the sensors and the error texts.
  * @property noiseEstimatorsFactory creates the noise estimators of a run.
+ * @property location provider of the location of the device, read when a run starts, or of null
+ * when it is not known (the magnetometer is then not calibrated).
  * @property temperatureCelsius provider of the device temperature stored with the result.
  */
 class AndroidCalibrationRunner(
     private val context: Context,
     private val noiseEstimatorsFactory: (Context) -> NoiseEstimators = NoiseEstimators::create,
+    private val location: () -> Location? = { null },
     private val temperatureCelsius: () -> Double? = { null }
 ) : CalibrationRunner {
 
@@ -97,6 +114,11 @@ class AndroidCalibrationRunner(
      * first one.
      */
     private var noiseEstimators: NoiseEstimators? = null
+
+    /**
+     * Pending delayed start of the noise estimators, or null when none is scheduled.
+     */
+    private var noiseStart: Runnable? = null
 
     /**
      * Identifier of the current run. It is incremented by [stop] (and therefore by every [start]),
@@ -127,7 +149,7 @@ class AndroidCalibrationRunner(
         return try {
             newCalibrator.start()
             calibrator = newCalibrator
-            noiseEstimators?.start()
+            scheduleNoiseStart()
             startProgressPolling(newCalibrator, listener)
             true
         } catch (_: IllegalStateException) {
@@ -145,6 +167,7 @@ class AndroidCalibrationRunner(
      */
     override fun stop() {
         cancelProgressPolling()
+        cancelNoiseStart()
         noiseEstimators?.stop()
         if (calibrator?.isSolving == true) {
             return
@@ -169,6 +192,10 @@ class AndroidCalibrationRunner(
      * The noise estimators of the run are created here, without starting them: they are stopped
      * when initialization ends, on error and on [stop].
      *
+     * The location is read here once: the calibrator uses it for the gravity and magnetic field
+     * norms, and the magnetometer block is removed from the result when there is none (see the
+     * class description).
+     *
      * @param listener receives the progress and the outcome on the main thread.
      * @return a calibrator that is not running.
      */
@@ -182,14 +209,17 @@ class AndroidCalibrationRunner(
         // only accessed on the main thread
         var noise: SensorNoiseProfile? = null
         val positions = PositionProgress(listener)
+        val calibrationLocation = location()
         return StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator(
             context,
+            location = calibrationLocation,
             initializationStartedListener = OnInitializationStartedListener {
                 postIfCurrent(isCurrent) { listener.onInitializing() }
             },
             initializationCompletedListener = OnInitializationCompletedListener {
                 postIfCurrent(isCurrent) {
                     cancelProgressPolling()
+                    cancelNoiseStart()
                     estimators.stop()
                     noise = estimators.profile()
                     listener.onInitialized()
@@ -198,6 +228,7 @@ class AndroidCalibrationRunner(
             errorListener = OnErrorListener { _, reason ->
                 postIfCurrent(isCurrent) {
                     cancelProgressPolling()
+                    cancelNoiseStart()
                     estimators.stop()
                     listener.onError(errorText(reason))
                 }
@@ -247,7 +278,10 @@ class AndroidCalibrationRunner(
                         noise
                     )
                     if (result != null) {
-                        listener.onCompleted(result)
+                        // without a location the scale of the magnetometer calibration is unknown
+                        listener.onCompleted(
+                            if (calibrationLocation != null) result else result.copy(magnetometer = null)
+                        )
                     } else {
                         listener.onError(context.getString(R.string.calibrator_error_no_result))
                     }
@@ -265,6 +299,29 @@ class AndroidCalibrationRunner(
      */
     private fun postIfCurrent(isCurrent: () -> Boolean, action: () -> Unit) {
         mainHandler.post { if (isCurrent()) action() }
+    }
+
+    /**
+     * Schedules the start of the noise estimators of the current run
+     * [NoiseEstimators.START_DELAY_MILLIS] from now, replacing a pending one.
+     */
+    private fun scheduleNoiseStart() {
+        cancelNoiseStart()
+        val estimators = noiseEstimators ?: return
+        val start = Runnable {
+            noiseStart = null
+            estimators.start()
+        }
+        noiseStart = start
+        mainHandler.postDelayed(start, NoiseEstimators.START_DELAY_MILLIS)
+    }
+
+    /**
+     * Cancels the pending start of the noise estimators, if any.
+     */
+    private fun cancelNoiseStart() {
+        noiseStart?.let { mainHandler.removeCallbacks(it) }
+        noiseStart = null
     }
 
     /**

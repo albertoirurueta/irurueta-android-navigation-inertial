@@ -394,7 +394,9 @@ before changing an area.
   `docs/modules/ROOT/pages/calibration-experiment.adoc`). Since #70 `LocalPoseEstimator` with the Kalman attitude source
   also takes the attitude filter noise from the profile (setting `calibration` discards the last Kalman attitude), and
   the sample app calibrates accelerometer, gyroscope and magnetometer together (`Gg` is not estimated with the
-  defaults) and measures a noise profile at rest; it does not run the single-sensor calibrators, so the follow-up has
+  defaults; the magnetometer block is kept only when the location is known, because without it the soft iron scale is
+  arbitrary and the Kalman norm gate can reject every sample; 14 still positions are needed, the first is not counted)
+  and measures a noise profile at rest, starting 1.5 s after the Start tap; it does not run the single-sensor calibrators, so the follow-up has
   to measure or remove them. #70 stays open until the device runs are recorded.
 - **Device.** None of the above has been validated on a device; the evidence is simulation, except for a
   few trial walks with Wi-Fi ranges on one phone (#63, "Limits" of `docs/modules/ROOT/pages/wifi-fusion.adoc`) that are

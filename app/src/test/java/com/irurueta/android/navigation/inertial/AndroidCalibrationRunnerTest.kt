@@ -18,6 +18,7 @@ package com.irurueta.android.navigation.inertial
 import android.content.Context
 import android.hardware.Sensor
 import android.hardware.SensorManager
+import android.location.Location
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import com.irurueta.android.navigation.inertial.app.R
@@ -41,6 +42,7 @@ import org.junit.AfterClass
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -247,6 +249,10 @@ class AndroidCalibrationRunnerTest {
         addSensors()
 
         assertTrue(runner.start(listener))
+        // the estimators wait for the vibration of the start tap to end
+        advanceMainLooper(NoiseEstimators.START_DELAY_MILLIS - 1)
+        verify(exactly = 0) { accelerometerNoise.start() }
+        advanceMainLooper(1)
         verify {
             accelerometerNoise.start()
             gyroscopeNoise.start()
@@ -260,11 +266,38 @@ class AndroidCalibrationRunnerTest {
     }
 
     @Test
+    fun stop_beforeTheNoiseDelayEnds_neverStartsTheNoiseEstimators() {
+        addSensors()
+        assertTrue(runner.start(listener))
+
+        runner.stop()
+        advanceMainLooper(10 * NoiseEstimators.START_DELAY_MILLIS)
+
+        verify(exactly = 0) { accelerometerNoise.start() }
+    }
+
+    @Test
+    fun initializationCompleted_beforeTheNoiseDelayEnds_neverStartsTheNoiseEstimators() {
+        addSensors()
+        assertTrue(runner.start(listener))
+        val calibrator = currentCalibrator()
+
+        calibrator.initializationCompletedListener?.onInitializationCompleted(calibrator)
+        advanceMainLooper(10 * NoiseEstimators.START_DELAY_MILLIS)
+
+        verify(exactly = 0) { accelerometerNoise.start() }
+        runner.stop()
+    }
+
+    @Test
     fun start_whenANoiseEstimatorCannotStart_stillStarts() {
         addSensors()
         every { magnetometerNoise.start() } throws IllegalStateException("no sensor")
 
         assertTrue(runner.start(listener))
+        advanceMainLooper(NoiseEstimators.START_DELAY_MILLIS)
+
+        verify { magnetometerNoise.start() }
         runner.stop()
     }
 
@@ -302,7 +335,10 @@ class AndroidCalibrationRunnerTest {
     @Test
     fun calibrationCompleted_buildsResultWithTheThreeSensorsAndTheNoise() {
         stubNoise()
-        val calibrator = runner.createCalibrator(listener)
+        val estimators = NoiseEstimators(accelerometerNoise, gyroscopeNoise, magnetometerNoise)
+        val located = AndroidCalibrationRunner(context, { estimators }, { createLocation() })
+        val calibrator = located.createCalibrator(listener)
+        assertNotNull(calibrator.location)
         calibrator.initializationCompletedListener?.onInitializationCompleted(calibrator)
         idleMainLooper()
 
@@ -321,6 +357,19 @@ class AndroidCalibrationRunnerTest {
             ),
             result.noise
         )
+    }
+
+    @Test
+    fun calibrationCompleted_whenNoLocation_buildsResultWithoutMagnetometer() {
+        val calibrator = runner.createCalibrator(listener)
+        assertNull(calibrator.location)
+
+        calibrator.calibrationCompletedListener?.onCalibrationCompleted(solvedCalibrator())
+
+        val result = listener.results.single()
+        assertNotNull(result.accelerometer)
+        assertNotNull(result.gyroscope)
+        assertNull(result.magnetometer)
     }
 
     @Test
@@ -525,6 +574,17 @@ class AndroidCalibrationRunnerTest {
         every { gyroscopeNoise.averageStandardDeviation } returns 2.0
         every { gyroscopeNoise.averageNoisePsd } returns 4.0
         every { magnetometerNoise.resultAvailable } returns false
+    }
+
+    /**
+     * Creates a location for the calibrator.
+     *
+     * @return a location with latitude, longitude and altitude.
+     */
+    private fun createLocation(): Location = Location("test").apply {
+        latitude = 41.38
+        longitude = 2.17
+        altitude = 12.0
     }
 
     private fun solvedCalibrator(): StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator {

@@ -20,6 +20,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.irurueta.android.navigation.inertial.calibration.noise.AccelerometerNoiseEstimator
 import com.irurueta.android.navigation.inertial.calibration.noise.GyroscopeNoiseEstimator
 import com.irurueta.android.navigation.inertial.calibration.noise.MagnetometerNoiseEstimator
+import com.irurueta.android.navigation.inertial.calibration.noise.StopMode
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -61,7 +62,7 @@ class NoiseEstimatorsTest {
     }
 
     @Test
-    fun create_usesTheShortDurationForTheThreeSensors() {
+    fun create_usesTheSameFixedDurationForTheThreeSensors() {
         val context: Context = ApplicationProvider.getApplicationContext()
 
         val estimators = NoiseEstimators.create(context)
@@ -72,6 +73,14 @@ class NoiseEstimatorsTest {
                 estimators.accelerometer.maxDurationMillis,
                 estimators.gyroscope.maxDurationMillis,
                 estimators.magnetometer.maxDurationMillis
+            ).distinct()
+        )
+        assertEquals(
+            listOf(StopMode.MAX_DURATION_ONLY),
+            listOf(
+                estimators.accelerometer.stopMode,
+                estimators.gyroscope.stopMode,
+                estimators.magnetometer.stopMode
             ).distinct()
         )
     }

@@ -18,10 +18,11 @@ two different devices.
 
 . Let the device rest for 10 minutes so that it is at a stable temperature; note the battery temperature that the report
   records as a warm-device proxy.
-. *Calibrate*: press Start calibration, keep the device completely still on a steady surface until initialization
-  completes, then move it into 13 different still positions, holding each for about 2 seconds and turning it smoothly
-  between them, away from magnets and metal objects, until the calibrator is done; then Save result. The steps are
-  described in <<calibration-steps>>.
+. *Calibrate*: grant the location permission (the magnetometer is only calibrated with a known location), press Start
+  calibration, keep the device completely still on a steady surface until initialization completes, then move it into
+  13 more still positions (14 with the first one, which is not counted), holding each for about 2 seconds and turning
+  it smoothly between them, away from magnets and metal objects, and move it once more after the last one, until the
+  calibrator is done; then Save result. The steps are described in <<calibration-steps>>.
 . Choose the *attitude filter* (complementary or Kalman), which is the same for every variant of a run, and run each
   protocol once with each filter. All variants run at the same time and share the same motion:
   Android calibrated sensor types, uncalibrated sensor types with the Android bias, the library calibration and the
@@ -61,10 +62,21 @@ The *Calibrate* region runs a `StaticIntervalAccelerometerGyroscopeAndMagnetomet
 on the uncalibrated sensors (`AndroidCalibrationRunner`, see xref:calibrators.adoc[Calibrators] and
 xref:static-interval-detection.adoc[Static interval detection]). From one session it solves the accelerometer bias and
 scale and cross-coupling matrix, the gyroscope bias and scale and cross-coupling matrix (the g-dependent matrix
-stem:[G_g] is not estimated with the defaults, so it stays zero) and the magnetometer hard and soft iron. No location
-is given, so the gravity norm comes from the gravity sensor and the soft iron is known only up to a global scale. A
+stem:[G_g] is not estimated with the defaults, so it stays zero) and the magnetometer hard and soft iron. A
 device without one of those sensors cannot be calibrated: the screen reports that a sensor is not available. A run
 goes through three steps, and the screen tells the user what to do in each one.
+
+*Location.* The screen asks for the fine location permission and each run reads the last known location when it
+starts. With a location the calibrator takes the gravity norm from the WGS84 model and the norm of the magnetic field
+from the World Magnetic Model at that place and date. Without one (no permission, or no location known yet) the gravity
+norm comes from the gravity sensor, and the magnetometer could only be fitted to the raw field norm of the
+initialization. That norm includes the hard iron of the uncalibrated sensor, so the corrected field would have an
+arbitrary scale (see xref:calibrators.adoc[Calibrators]), and the norm gate of the Kalman attitude filter, which
+compares it with the World Magnetic Model when the estimator has a location, would reject every magnetometer sample.
+For that reason a run without a location gives a result *without magnetometer block*: the card reads "Magnetometer:
+not calibrated (its calibration needs the location of the device)" and the estimators keep the Android compensation
+for that sensor. The World Magnetic Model norm is not the local norm indoors; the gate accepts a difference of up to
+50 %. Not measured on a device.
 
 [cols="1,3,3",options="header"]
 |===
@@ -84,10 +96,14 @@ movement fails the run (`SUDDEN_EXCESSIVE_MOVEMENT_DETECTED_DURING_INITIALIZATIO
 |Detects still and moving intervals from the noise level measured at initialization. With the default model (general
 scale and cross-coupling, unknown bias) 13 positions are required (`minimumRequiredMeasurements`). A still interval
 must last at least `minStaticSamples` samples (2 × 101 = 202, about 0.4 to 1 s depending on the rate). A position is
-counted when the device *moves away* from it, not while it is held, and the initialization position counts as the
-first one. The number shown is the smallest of the accelerometer, gyroscope and magnetometer measurement counts. A still interval shorter than `minStaticSamples` is reported as skipped and not counted.
-|After initialization, "Initialization complete. Now move the device to a different position and hold it still", with
-face up, face down and each edge as examples. Then a *Still* or *Moving* chip (text and icon, not colour alone) with
+counted when the device *moves away* from it, not while it is held. The number shown is the smallest of the
+accelerometer, gyroscope and magnetometer measurement counts, which is the gyroscope one: a gyroscope measurement is
+the turn between two still positions and it is generated when the device leaves the second one. So the initialization
+position is the starting reference and is not counted, position n is shown when the device moves away from the still
+position n + 1 of the run, and a run needs 14 still positions in total and a last move away. A still interval shorter
+than `minStaticSamples` is reported as skipped and not counted.
+|After initialization, "Initialization complete. This first position is the starting reference and is not counted.
+Now move the device to a different position and hold it still", with face up, face down and each edge as examples. Then a *Still* or *Moving* chip (text and icon, not colour alone) with
 the matching instruction. While moving away from a position that was just counted the text is "Position n recorded",
 since that is when the library counts it. A progress bar "Positions recorded: n of 13" follows and, when the last hold
 was too short, a note that it was not counted, kept until the next position is recorded. The library reports the
@@ -109,8 +125,10 @@ unreliable sensor, unreliable gravity estimation, solve failed, no result), not 
 
 *Noise measurement.* During initialization `AccelerometerNoiseEstimator`, `GyroscopeNoiseEstimator` and
 `MagnetometerNoiseEstimator` run beside the calibrator (`NoiseEstimators`, see
-xref:noise-estimation.adoc[Noise estimation]), each until 1000 samples or 5 s, whichever comes first. They are stopped
-when initialization ends, on error and on Stop. `SensorNoiseProfile.fromEstimators(...)` keeps what finished with a
+xref:noise-estimation.adoc[Noise estimation]). They start 1.5 s after the calibrator (`START_DELAY_MILLIS`), so that
+the vibration of the tap on Start is not measured as noise, and each runs for 3 s whatever its sample rate
+(`StopMode.MAX_DURATION_ONLY`), so they end 4.5 s after Start, before the initialization does. Whether 1.5 s is enough
+is not measured on a device. They are stopped when initialization ends, on error and on Stop. `SensorNoiseProfile.fromEstimators(...)` keeps what finished with a
 reliable result and leaves the values of the others empty, without failing the run; when none did, the result has no
 noise profile.
 

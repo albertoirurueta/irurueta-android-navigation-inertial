@@ -34,7 +34,8 @@ step (`calibrationStep`, see xref:calibration-experiment.adoc#calibration-steps[
 
 * *Initializing*: a warning icon and text in the error colour, "Keep the device completely still", and a determinate
   progress bar "Initializing: n %". Positions are not mentioned yet.
-* *Waiting for position*: "Initialization complete", with the orientations to use. It stays until the device first
+* *Waiting for position*: "Initialization complete", a note that this first position is not counted, and the
+  orientations to use. It stays until the device first
   moves, even though the library reports the device as still right after initialization.
 * *Moving* and *Still*: a chip with an icon and the state name (tertiary container colours when moving, secondary when
   still) and what to do in that state. While moving away from a position that was just counted, the text is
@@ -208,7 +209,7 @@ image::ui/screen/CalibrationExperimentScreen/result--ltr--light--typical.png[Cal
 === Result with the accelerometer only
 
 A stored result of an earlier version of the app: the gyroscope and magnetometer read "not calibrated" and the noise
-profile "not measured".
+profile "not measured". The magnetometer also reads "not calibrated" after a run without a known location.
 
 image::ui/screen/CalibrationExperimentScreen/result-accelerometer-only--ltr--light--typical.png[Calibration experiment screen, result with the accelerometer only, left-to-right, light theme]
 

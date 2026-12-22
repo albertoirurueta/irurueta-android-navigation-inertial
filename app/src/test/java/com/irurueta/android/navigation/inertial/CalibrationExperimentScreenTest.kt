@@ -287,7 +287,7 @@ class CalibrationExperimentScreenTest {
             "x 0.0213",
             "Noise profile: not measured",
             "Gyroscope: not calibrated",
-            "Magnetometer: not calibrated"
+            "Magnetometer: not calibrated (its calibration needs the location of the device)"
         )) {
             scrollTo(text)
             composeRule.onNodeWithText(text).assertIsDisplayed()

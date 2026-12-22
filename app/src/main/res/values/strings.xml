@@ -77,7 +77,7 @@
     <string name="calibrator_idle">Not calibrated. Press Start, then first keep the device completely still on a steady surface until initialization completes. After that, move it into several different positions and hold it still in each one, turning it smoothly between positions. Keep away from magnets and metal objects.</string>
     <string name="calibrator_running">Calibrating.</string>
     <string name="calibration_step_initializing">Keep the device completely still. Place it on a flat, steady surface and do not touch it until initialization completes.</string>
-    <string name="calibration_step_initialized">Initialization complete. Now move the device to a different position and hold it still. Use different orientations: face up, face down and on each edge.</string>
+    <string name="calibration_step_initialized">Initialization complete. This first position is the starting reference and is not counted. Now move the device to a different position and hold it still. Use different orientations: face up, face down and on each edge.</string>
     <string name="calibration_step_moving">Moving. Place the device in a new position and hold it still.</string>
     <string name="calibration_step_still">Still. Hold this position for about 2 seconds, then move to the next one. A position is counted when you move away from it.</string>
     <string name="calibration_position_recorded" tools:ignore="PluralsCandidate">Position %1$d recorded. Move to a different position and hold it still.</string>
@@ -103,7 +103,7 @@
     <string name="calibration_result_gyroscope_absent">Gyroscope: not calibrated</string>
     <string name="calibration_result_hard_iron_title">Magnetometer hard iron (µT, device axes)</string>
     <string name="calibration_result_hard_iron_value">%1$.2f</string>
-    <string name="calibration_result_magnetometer_absent">Magnetometer: not calibrated</string>
+    <string name="calibration_result_magnetometer_absent">Magnetometer: not calibrated (its calibration needs the location of the device)</string>
     <string name="calibration_result_noise_measured">Noise profile: measured</string>
     <string name="calibration_result_noise_not_measured">Noise profile: not measured</string>
     <string name="calibration_step_solving">All positions recorded. Solving the calibration…</string>

@@ -22,6 +22,7 @@ import com.irurueta.android.navigation.inertial.calibration.noise.AccelerometerN
 import com.irurueta.android.navigation.inertial.calibration.noise.GyroscopeNoiseEstimator
 import com.irurueta.android.navigation.inertial.calibration.noise.MagnetometerNoiseEstimator
 import com.irurueta.android.navigation.inertial.calibration.noise.SensorNoiseProfile
+import com.irurueta.android.navigation.inertial.calibration.noise.StopMode
 
 /**
  * The three noise estimators that [AndroidCalibrationRunner] runs while the calibrator measures
@@ -103,10 +104,20 @@ class NoiseEstimators(
 
     companion object {
         /**
-         * Longest estimation of each sensor, in milliseconds. It is shorter than the
-         * initialization of the calibrator, so that slow sensors (magnetometer) still finish.
+         * Time, in milliseconds, that [AndroidCalibrationRunner] waits after the start of a run
+         * before it starts the estimators. The run starts with a tap on the screen, and the
+         * vibration of that tap would otherwise be measured as sensor noise.
          */
-        const val MAX_DURATION_MILLIS = 5000L
+        const val START_DELAY_MILLIS = 1500L
+
+        /**
+         * Duration of the estimation of each sensor, in milliseconds. Every estimator runs for
+         * this time whatever its sample rate ([StopMode.MAX_DURATION_ONLY]), so the slow
+         * magnetometer finishes too. With [START_DELAY_MILLIS] it ends 4.5 s after the start of
+         * the run, before the initialization of the calibrator does (5000 samples, 5 s or more
+         * up to 1000 Hz).
+         */
+        const val MAX_DURATION_MILLIS = 3000L
 
         /**
          * Tag of the log messages.
@@ -121,9 +132,21 @@ class NoiseEstimators(
          * @return estimators that are not running.
          */
         fun create(context: Context): NoiseEstimators = NoiseEstimators(
-            AccelerometerNoiseEstimator(context, maxDurationMillis = MAX_DURATION_MILLIS),
-            GyroscopeNoiseEstimator(context, maxDurationMillis = MAX_DURATION_MILLIS),
-            MagnetometerNoiseEstimator(context, maxDurationMillis = MAX_DURATION_MILLIS)
+            AccelerometerNoiseEstimator(
+                context,
+                maxDurationMillis = MAX_DURATION_MILLIS,
+                stopMode = StopMode.MAX_DURATION_ONLY
+            ),
+            GyroscopeNoiseEstimator(
+                context,
+                maxDurationMillis = MAX_DURATION_MILLIS,
+                stopMode = StopMode.MAX_DURATION_ONLY
+            ),
+            MagnetometerNoiseEstimator(
+                context,
+                maxDurationMillis = MAX_DURATION_MILLIS,
+                stopMode = StopMode.MAX_DURATION_ONLY
+            )
         )
     }
 }

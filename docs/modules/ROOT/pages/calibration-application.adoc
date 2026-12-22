@@ -143,9 +143,11 @@ calibration, ...)` instead of a setter.
 
 == The sample app
 
-The calibration experiment screen of the sample app builds a result with all three blocks and a noise profile measured
-at rest (xref:calibration-experiment.adoc#calibration-steps[Calibration steps]), with
-`fromAccelerometerGyroscopeAndMagnetometerCalibrator`.
+The calibration experiment screen of the sample app builds a result with a noise profile measured at rest
+(xref:calibration-experiment.adoc#calibration-steps[Calibration steps]), with
+`fromAccelerometerGyroscopeAndMagnetometerCalibrator`. It has all three blocks when the location of the device is
+known; without a location it removes the magnetometer block, because the soft iron scale would then be arbitrary and
+the norm gate of the Kalman attitude filter could reject every magnetometer sample.
 
 == Persistence
 
