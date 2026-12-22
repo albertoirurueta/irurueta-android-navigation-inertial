@@ -34,7 +34,8 @@ import org.robolectric.annotation.GraphicsMode
 
 /**
  * Captures [CalibrationExperimentScreen] in every state (default, running, empty, error and the
- * calibrating steps initializing, still and solving) with
+ * calibrating steps initializing, still and solving, and a result with every block or with the
+ * accelerometer only, a finished rotation run and a running half-turn run) with
  * minimal (1 variant), typical (3) and many (12) variants, in LTR/RTL and light/dark, as
  * `.ui-screenshots/screen/CalibrationExperimentScreen/<state>--<direction>--<theme>--<size>.png`.
  * One test instance per combination, because a single compose activity can only be captured once
@@ -47,7 +48,7 @@ import org.robolectric.annotation.GraphicsMode
  */
 @RunWith(ParameterizedRobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(qualifiers = "w360dp-h1200dp-xxhdpi")
+@Config(qualifiers = "w360dp-h1600dp-xxhdpi")
 class CalibrationExperimentScreenshotTest(
     private val stateName: String,
     private val sizeName: String,

@@ -953,6 +953,11 @@ estimator.start()
   then corrects only the accelerometer and gyroscope samples given to the pose processor.
 * When the result carries a `SensorNoiseProfile`, `poseFilterSettings` and `stationarityDetectorSettings` are derived
   from it, but only if they were left at their defaults at construction: settings passed explicitly win.
+* With `KALMAN` the profile also gives the noise of the attitude filter (gyroscope PSD, accelerometer and magnetometer
+  standard deviations), with the processor defaults for what it lacks (see
+  xref:calibration-application.adoc#noise-profile[Noise profile]).
+* Setting `calibration` discards the pose estimated so far and, with `KALMAN`, the last attitude estimate and its
+  covariance.
 
 How the result is built, stored and applied is in xref:calibration-application.adoc[Applying a calibration]. In
 simulation it reduces the 6DoF drift at rest to about a third; on a device the benefit is _not measured_ (see

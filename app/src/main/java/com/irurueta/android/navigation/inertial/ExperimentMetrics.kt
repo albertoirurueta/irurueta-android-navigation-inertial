@@ -31,9 +31,11 @@ import kotlin.math.sqrt
  *
  * - attitude drift: largest angle between `q_0` and any `q_i`, in degrees. The device is at rest
  *   during a rest protocol, so any angle is drift,
- * - error after rotation: angle between `q_n` and the expected final attitude, in degrees. The
- *   expected attitude defaults to `q_0` (the user rotates the device and brings it back to the
- *   starting orientation),
+ * - rotation error: `| angle(q_0, q_n) - expected |`, in degrees, after the user rotates the
+ *   device by a known angle and leaves it there. The device does not return to the start, which
+ *   would cancel a gyroscope scale error. The angle between two attitudes is at most 180 degrees,
+ *   so around a half turn a rotation of `180 + e` degrees reads `180 - e` and its error is still
+ *   `e`. The direction of the rotation is not checked,
  * - position error: `| ||p_n - p_0|| - expectedDisplacementMeters |`, in meters. At rest the
  *   expected displacement is zero (position drift), after a move it is the length of the move.
  *
@@ -179,35 +181,25 @@ class ExperimentMetrics(val expectedDisplacementMeters: Double = 0.0) {
     }
 
     /**
-     * Error after a rotation: angle between the last attitude and an expected one.
+     * Error of a rotation of known size: difference between the angle from the first to the last
+     * attitude and the expected angle.
      *
-     * @param w scalar part of the expected attitude, or `null` to expect the first attitude.
-     * @param x first vector component of the expected attitude.
-     * @param y second vector component of the expected attitude.
-     * @param z third vector component of the expected attitude.
-     * @return angle in degrees, or `null` when there are no samples.
-     * @throws IllegalArgumentException if the expected quaternion has zero norm or is not finite.
+     * @param expectedDegrees angle the device was rotated, in degrees between 0 and 180.
+     * @return error in degrees, or `null` when there are no samples.
+     * @throws IllegalArgumentException if [expectedDegrees] is not between 0 and 180.
      */
     @Throws(IllegalArgumentException::class)
-    fun errorAfterRotationDegrees(
-        w: Double? = null,
-        x: Double = 0.0,
-        y: Double = 0.0,
-        z: Double = 0.0
-    ): Double? {
+    fun rotationErrorDegrees(expectedDegrees: Double): Double? {
+        require(expectedDegrees in 0.0..MAX_ANGLE_DEGREES) {
+            "expectedDegrees must be between 0 and 180"
+        }
         if (sampleCount == 0) {
             return null
         }
-        if (w == null) {
-            return angleDegrees(firstAttitude, lastAttitude[0], lastAttitude[1], lastAttitude[2], lastAttitude[3])
-        }
-        require(w.isFinite() && x.isFinite() && y.isFinite() && z.isFinite()) {
-            "expected attitude must be finite"
-        }
-        val norm = sqrt(w * w + x * x + y * y + z * z)
-        require(norm > 0.0) { "expected attitude must not be zero" }
-        val expected = doubleArrayOf(w / norm, x / norm, y / norm, z / norm)
-        return angleDegrees(expected, lastAttitude[0], lastAttitude[1], lastAttitude[2], lastAttitude[3])
+        val angle = angleDegrees(
+            firstAttitude, lastAttitude[0], lastAttitude[1], lastAttitude[2], lastAttitude[3]
+        )
+        return abs(angle - expectedDegrees)
     }
 
     /**
@@ -219,7 +211,6 @@ class ExperimentMetrics(val expectedDisplacementMeters: Double = 0.0) {
         sampleCount = sampleCount,
         durationSeconds = durationSeconds,
         attitudeDriftDegrees = attitudeDriftDegrees,
-        errorAfterRotationDegrees = errorAfterRotationDegrees(),
         positionErrorMeters = positionErrorMeters
     )
 
@@ -264,6 +255,11 @@ class ExperimentMetrics(val expectedDisplacementMeters: Double = 0.0) {
          * Factor that converts nanoseconds to seconds.
          */
         const val NANOS_TO_SECONDS = 1e-9
+
+        /**
+         * Largest angle between two attitudes, in degrees.
+         */
+        const val MAX_ANGLE_DEGREES = 180.0
     }
 }
 
@@ -273,13 +269,11 @@ class ExperimentMetrics(val expectedDisplacementMeters: Double = 0.0) {
  * @property sampleCount number of samples.
  * @property durationSeconds elapsed time between the first and last sample, or `null`.
  * @property attitudeDriftDegrees largest angle from the initial attitude in degrees, or `null`.
- * @property errorAfterRotationDegrees angle between final and expected attitude in degrees, or `null`.
  * @property positionErrorMeters position error in meters, or `null`.
  */
 data class ExperimentResult(
     val sampleCount: Int,
     val durationSeconds: Double?,
     val attitudeDriftDegrees: Double?,
-    val errorAfterRotationDegrees: Double?,
     val positionErrorMeters: Double?
 )

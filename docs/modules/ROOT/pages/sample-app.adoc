@@ -45,8 +45,9 @@ is the data source of the xref:complementary-attitude.adoc#device-validation[dev
 xref:ui/screens/SensorRecorderScreen.adoc[Sensor recorder screen].
 
 |`CalibrationExperimentActivity`
-|Runs a static interval calibrator and compares, on the same motion, Android calibrated sensors, the Android bias and
-the library calibration. See xref:ui/screens/CalibrationExperimentScreen.adoc[Calibration experiment screen] and
+|Calibrates the accelerometer, gyroscope and magnetometer, measures their noise, and compares, on the same motion,
+Android calibrated sensors, the Android bias and the library calibration with and without the noise profile, at rest,
+after a move and after a rotation, with the complementary or the Kalman attitude filter. See xref:ui/screens/CalibrationExperimentScreen.adoc[Calibration experiment screen] and
 xref:calibration-experiment.adoc[Calibration experiment].
 
 |`FusedLocationActivity`

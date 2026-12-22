@@ -1366,6 +1366,126 @@ class LocalPoseEstimatorTest {
     }
 
     @Test
+    fun calibration_whenNoiseProfile_givesItsNoiseToKalmanProcessor() {
+        val estimator = LocalPoseEstimator(context, attitudeSource = AttitudeSource.KALMAN)
+
+        estimator.calibration = CalibrationResult(noise = NOISE)
+
+        val parameters = NOISE.toKalmanNoiseParameters()
+        val processor = requireNotNull(estimator.kalmanProcessor())
+        assertEquals(parameters.gyroscopeNoisePsd, processor.gyroscopeNoisePsd, 0.0)
+        assertEquals(
+            parameters.accelerometerNoiseStandardDeviation,
+            processor.accelerometerNoiseStandardDeviation,
+            0.0
+        )
+        assertEquals(
+            parameters.magnetometerNoiseStandardDeviation,
+            processor.magnetometerNoiseStandardDeviation,
+            0.0
+        )
+        assertTrue(processor.isAccelerometerNoiseMeasured)
+        // the profile has no magnetometer PSD
+        assertFalse(processor.isMagnetometerNoiseMeasured)
+    }
+
+    @Test
+    fun calibration_whenMagnetometerPsd_marksMagnetometerNoiseAsMeasured() {
+        val estimator = LocalPoseEstimator(context, attitudeSource = AttitudeSource.KALMAN)
+        val noise = SensorNoiseProfile(magnetometerPsd = 1e-14)
+
+        estimator.calibration = CalibrationResult(noise = noise)
+
+        val processor = requireNotNull(estimator.kalmanProcessor())
+        assertEquals(
+            noise.toKalmanNoiseParameters().magnetometerNoiseStandardDeviation,
+            processor.magnetometerNoiseStandardDeviation,
+            0.0
+        )
+        assertTrue(processor.isMagnetometerNoiseMeasured)
+        assertFalse(processor.isAccelerometerNoiseMeasured)
+    }
+
+    @Test
+    fun calibration_whenNoNoiseProfile_keepsDefaultKalmanNoise() {
+        val estimator = LocalPoseEstimator(context, attitudeSource = AttitudeSource.KALMAN)
+        assertDefaultKalmanNoise(estimator)
+
+        estimator.calibration = CalibrationResult(accelerometer = AccelerometerCalibration())
+
+        assertDefaultKalmanNoise(estimator)
+    }
+
+    @Test
+    fun calibration_whenNullAfterNoiseProfile_restoresDefaultKalmanNoise() {
+        val estimator = LocalPoseEstimator(context, attitudeSource = AttitudeSource.KALMAN)
+        estimator.calibration = CalibrationResult(noise = NOISE)
+
+        estimator.calibration = null
+
+        assertDefaultKalmanNoise(estimator)
+    }
+
+    @Test
+    fun calibration_whenKalmanRebuilt_keepsLocationDateAndMagneticModelSettings() {
+        val location = createLocation()
+        val worldMagneticModel = WorldMagneticModel()
+        val timestamp = Date(WMM_TIME_MILLIS)
+        val estimator = LocalPoseEstimator(
+            context,
+            location,
+            attitudeSource = AttitudeSource.KALMAN,
+            useWorldMagneticModel = true,
+            worldMagneticModel = worldMagneticModel,
+            timestamp = timestamp
+        )
+        val previous = requireNotNull(estimator.kalmanProcessor())
+
+        estimator.calibration = CalibrationResult(noise = NOISE)
+
+        val processor = requireNotNull(estimator.kalmanProcessor())
+        assertNotSame(previous, processor)
+        assertTrue(processor.useMagnetometer)
+        assertFalse(processor.computeExternalAcceleration)
+        assertFalse(processor.computeEulerAngles)
+        assertFalse(processor.computeCovariances)
+        assertFalse(processor.computeEulerAnglesCovariance)
+        assertTrue(processor.useWorldMagneticModel)
+        assertSame(worldMagneticModel, processor.worldMagneticModel)
+        assertSame(timestamp, processor.currentDate)
+        assertAbout(location, processor.location)
+
+        val disabled = LocalPoseEstimator(
+            context,
+            location,
+            attitudeSource = AttitudeSource.KALMAN,
+            useMagnetometer = false,
+            timestamp = timestamp
+        )
+        disabled.calibration = CalibrationResult(noise = NOISE)
+
+        val relative = requireNotNull(disabled.kalmanProcessor())
+        assertFalse(relative.useMagnetometer)
+        assertFalse(relative.useWorldMagneticModel)
+        assertNull(relative.currentDate)
+    }
+
+    @Test
+    fun calibration_whenNoiseProfileAndOtherSources_createsNoKalmanProcessor() {
+        val rotationVector = LocalPoseEstimator(context)
+        val complementary =
+            LocalPoseEstimator(context, attitudeSource = AttitudeSource.COMPLEMENTARY)
+        val complementaryProcessor = complementary.complementaryProcessor()
+
+        rotationVector.calibration = CalibrationResult(noise = NOISE)
+        complementary.calibration = CalibrationResult(noise = NOISE)
+
+        assertNull(rotationVector.kalmanProcessor())
+        assertNull(complementary.kalmanProcessor())
+        assertSame(complementaryProcessor, complementary.complementaryProcessor())
+    }
+
+    @Test
     fun calibration_whenNull_restoresUncorrectedProcessorAndGivenSettings() {
         val location = createLocation()
         val estimator = LocalPoseEstimator(context, location)
@@ -2446,6 +2566,27 @@ class LocalPoseEstimatorTest {
 
     private fun LocalPoseEstimator.kalmanProcessor(): KalmanAbsoluteAttitudeProcessor? =
         getPrivateProperty("kalmanProcessor")
+
+    private fun assertDefaultKalmanNoise(estimator: LocalPoseEstimator) {
+        val processor = requireNotNull(estimator.kalmanProcessor())
+        assertEquals(
+            KalmanAbsoluteAttitudeProcessor.DEFAULT_GYROSCOPE_NOISE_PSD,
+            processor.gyroscopeNoisePsd,
+            0.0
+        )
+        assertEquals(
+            KalmanAbsoluteAttitudeProcessor.DEFAULT_ACCELEROMETER_NOISE_STANDARD_DEVIATION,
+            processor.accelerometerNoiseStandardDeviation,
+            0.0
+        )
+        assertEquals(
+            KalmanAbsoluteAttitudeProcessor.DEFAULT_MAGNETOMETER_NOISE_STANDARD_DEVIATION,
+            processor.magnetometerNoiseStandardDeviation,
+            0.0
+        )
+        assertFalse(processor.isAccelerometerNoiseMeasured)
+        assertFalse(processor.isMagnetometerNoiseMeasured)
+    }
 
     private fun LocalPoseEstimator.rotationVectorCollector():
             AttitudeAccelerometerAndGyroscopeSyncedSensorCollector? =

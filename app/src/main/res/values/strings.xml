@@ -74,7 +74,7 @@
     <string name="calibration_experiment_title">Calibration experiment</string>
     <string name="calibrate_region_title">Calibrate</string>
     <string name="calibrate_region_description">Calibration section</string>
-    <string name="calibrator_idle">Not calibrated. Press Start, then first keep the device completely still on a steady surface until initialization completes. After that, move it into several different positions and hold it still in each one.</string>
+    <string name="calibrator_idle">Not calibrated. Press Start, then first keep the device completely still on a steady surface until initialization completes. After that, move it into several different positions and hold it still in each one, turning it smoothly between positions. Keep away from magnets and metal objects.</string>
     <string name="calibrator_running">Calibrating.</string>
     <string name="calibration_step_initializing">Keep the device completely still. Place it on a flat, steady surface and do not touch it until initialization completes.</string>
     <string name="calibration_step_initialized">Initialization complete. Now move the device to a different position and hold it still. Use different orientations: face up, face down and on each edge.</string>
@@ -85,7 +85,7 @@
     <string name="calibration_positions_progress">Positions recorded: %1$d of %2$d</string>
     <string name="calibration_initialization_progress">Initializing: %1$d%%</string>
     <string name="calibration_result_title">Calibration result</string>
-    <string name="calibration_result_description">Calibration result: accelerometer bias and scale and cross-coupling, in device axes</string>
+    <string name="calibration_result_description">Calibration result: accelerometer bias and scale and cross-coupling, gyroscope bias and magnetometer hard iron in device axes, and whether a noise profile was measured</string>
     <string name="calibration_result_solved_at">Solved: %1$s</string>
     <string name="calibration_result_temperature">Temperature: %1$.1f °C</string>
     <string name="calibration_result_temperature_unknown">Temperature: unknown</string>
@@ -97,6 +97,15 @@
     <string name="calibration_result_bias_value">%1$.4f</string>
     <string name="calibration_result_matrix_title">Scale (diagonal) and cross-coupling (×10⁻³)</string>
     <string name="calibration_result_matrix_value">%1$.3f</string>
+    <string name="calibration_result_accelerometer_absent">Accelerometer: not calibrated</string>
+    <string name="calibration_result_gyroscope_bias_title">Gyroscope bias (rad/s, device axes)</string>
+    <string name="calibration_result_gyroscope_bias_value">%1$.4f</string>
+    <string name="calibration_result_gyroscope_absent">Gyroscope: not calibrated</string>
+    <string name="calibration_result_hard_iron_title">Magnetometer hard iron (µT, device axes)</string>
+    <string name="calibration_result_hard_iron_value">%1$.2f</string>
+    <string name="calibration_result_magnetometer_absent">Magnetometer: not calibrated</string>
+    <string name="calibration_result_noise_measured">Noise profile: measured</string>
+    <string name="calibration_result_noise_not_measured">Noise profile: not measured</string>
     <string name="calibration_step_solving">All positions recorded. Solving the calibration…</string>
     <string name="calibration_state_still">Still</string>
     <string name="calibration_state_moving">Moving</string>
@@ -104,6 +113,7 @@
     <string name="calibrator_error">Calibration failed: %1$s</string>
     <string name="calibrator_error_moved_during_initialization">The device moved during initialization. Start again and keep it completely still on a steady surface until initialization completes.</string>
     <string name="calibrator_error_unreliable_sensor">A sensor used by the calibration reported unreliable measurements. Start again.</string>
+    <string name="calibrator_error_unreliable_gravity">The gravity sensor reported unreliable measurements, so gravity could not be estimated. Start again with the device still on a steady surface.</string>
     <string name="calibrator_error_solve_failed">The calibration could not be solved from the recorded positions. Start again and hold the device still in more clearly different positions.</string>
     <string name="calibrator_error_no_result">The calibration was solved but produced no result. Start again.</string>
     <string name="calibrator_start">Start calibration</string>
@@ -116,6 +126,13 @@
     <string name="experiment_protocol_rest_attitude">At rest, attitude (300 s)</string>
     <string name="experiment_protocol_rest_pose">At rest, 6DoF (60 s)</string>
     <string name="experiment_protocol_move">Move 0.5 m and stop (15 s)</string>
+    <string name="experiment_protocol_rotation">Rotate 90 º and stop (15 s)</string>
+    <string name="experiment_protocol_half_turn">Half turn and stop (60 s)</string>
+    <string name="experiment_instruction_rest">Put the device flat on the table and do not touch it until the run ends.</string>
+    <string name="experiment_instruction_move">Press Start, then move the device 0.5 m and leave it still.</string>
+    <string name="experiment_instruction_rotation">Press Start, then rotate the device 90 degrees flat on the table, then leave it still.</string>
+    <string name="experiment_instruction_half_turn">Press Start, then turn it half a turn flat on the table, then leave it still.</string>
+    <string name="experiment_filter_label">Attitude filter</string>
     <string name="experiment_start">Start experiment</string>
     <string name="experiment_stop">Stop experiment</string>
     <string name="experiment_elapsed_seconds">Elapsed: %1$d s</string>
@@ -125,6 +142,8 @@
     <string name="variant_android_calibrated">Android calibrated sensors</string>
     <string name="variant_android_uncalibrated">Uncalibrated sensors with Android bias</string>
     <string name="variant_library_calibration">Library calibration</string>
+    <string name="variant_library_calibration_without_noise">Library calibration without noise profile</string>
+    <string name="variant_rotation_error_degrees">Rotation error: %1$.3f º</string>
     <string name="variant_attitude_drift_degrees">Attitude drift: %1$.3f º</string>
     <string name="variant_position_error_meters">Position error: %1$.3f m</string>
     <string name="variant_empty">No data yet</string>
@@ -133,6 +152,7 @@
     <string name="variant_row_description">%1$s. %2$s</string>
     <string name="experiment_sensor_unavailable">A required sensor is not available</string>
     <string name="experiment_no_calibration">No calibration result: calibrate or restore one first</string>
+    <string name="experiment_no_noise_profile">No noise profile to remove: calibrate or restore a result that has one</string>
     <string name="experiment_no_saved_result">There is no saved result</string>
     <string name="experiment_storage_failed">Storage failed: %1$s</string>
 </resources>

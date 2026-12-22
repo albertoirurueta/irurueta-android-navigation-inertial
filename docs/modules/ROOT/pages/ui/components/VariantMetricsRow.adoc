@@ -2,8 +2,8 @@
 
 NOTE: This documentation was generated with the assistance of AI. Please report any inaccuracies.
 
-`VariantMetricsRow` shows the name of one experiment variant and its metrics: the attitude drift in degrees and the
-position error in meters, or why there are none. It is a stateless Compose component of the sample app.
+`VariantMetricsRow` shows the name of one experiment variant and its metrics: the attitude drift or rotation error in
+degrees and the position error in meters, or why there are none. It is a stateless Compose component of the sample app.
 
 == Where it is used
 
@@ -19,7 +19,7 @@ Composed by xref:ui/screens/CalibrationExperimentScreen.adoc[Calibration experim
 
 |`state`
 |`VariantMetricsState`
-|Stable `id`, display `name`, `status`, `attitudeDriftDegrees`, `positionErrorMeters` (both optional) and `error`
+|Stable `id`, display `name`, `status`, `attitudeDriftDegrees`, `positionErrorMeters`, `rotationErrorDegrees` (all optional) and `error`
 (shown only for `ERROR`).
 
 |`modifier`
@@ -55,6 +55,12 @@ None: the row is read-only.
 | image::ui/component/VariantMetricsRow/default--rtl--light--typical.png[Variant metrics row, default state, right-to-left, light theme]
 | image::ui/component/VariantMetricsRow/default--rtl--dark--typical.png[Variant metrics row, default state, right-to-left, dark theme]
 |===
+
+=== Rotation
+
+A rotation run: the rotation error takes the place of the attitude drift.
+
+image::ui/component/VariantMetricsRow/rotation--ltr--light--typical.png[Variant metrics row, rotation run, left-to-right, light theme]
 
 === Running
 

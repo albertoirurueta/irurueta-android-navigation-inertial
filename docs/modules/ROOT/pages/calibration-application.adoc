@@ -30,7 +30,8 @@ flowchart LR
   to the processors of the estimator. It exists on `ComplementaryAttitudeEstimator`, `KalmanAbsoluteAttitudeEstimator`,
   `GeomagneticAttitudeEstimator`, the leveling estimators, `RelativeGyroscopeAttitudeEstimator` and
   `LocalPoseEstimator`. Every one of them rejects the change while it is running (`IllegalStateException`). The
-  attitude estimators hand the corrector to their existing processors; `LocalPoseEstimator` rebuilds its pose processor.
+  attitude estimators hand the corrector to their existing processors; `LocalPoseEstimator` rebuilds its pose processor
+  and, with the Kalman attitude source, its attitude filter (see <<noise-profile>>).
   `AttitudeEstimator` (Android rotation vector) has no `calibration`.
 . Each processor reads the raw NED triad of the sample (`toRawTriad()`), corrects it into a reusable triad and goes on
   as before. No object is allocated per sample.
@@ -104,6 +105,7 @@ checked.
 In `LocalPoseProcessor` the stationarity detector and the error-state filter see the corrected data. The filter keeps
 estimating an accelerometer bias; with a calibration that state is the residual after the correction.
 
+[#noise-profile]
 == Noise profile
 
 `SensorNoiseProfile` holds per-sample standard deviations and PSDs for the accelerometer, gyroscope and magnetometer, all
@@ -125,9 +127,25 @@ xref:kalman-attitude.adoc#rate-scaling[Rate scaling].
 
 When a `CalibrationResult` carrying a noise profile is set on a `LocalPoseEstimator`, the filter and detector settings
 are derived from it only if they were not given at construction: settings passed explicitly win, even when they equal
-the defaults. `KalmanAbsoluteAttitudeEstimator`
+the defaults.
+
+With `AttitudeSource.KALMAN`, `LocalPoseEstimator` also builds its attitude filter with
+`toKalmanNoiseParameters()` of the profile, and sets `isAccelerometerNoiseMeasured` and `isMagnetometerNoiseMeasured`
+when the PSD of that sensor is finite and positive, as `fromCalibration` does. These values are not settings of the
+estimator, so there is nothing to override: a value the profile does not have, a result without profile and
+`calibration = null` give the processor defaults. The bias random walk PSDs are always the default ones. Because the
+filter is built again, setting `calibration` after `stop()` also discards the last Kalman attitude estimate and its
+covariance.
+
+`KalmanAbsoluteAttitudeEstimator`
 takes its noise values from constructor arguments, so it offers a companion factory `fromCalibration(context,
 calibration, ...)` instead of a setter.
+
+== The sample app
+
+The calibration experiment screen of the sample app builds a result with all three blocks and a noise profile measured
+at rest (xref:calibration-experiment.adoc#calibration-steps[Calibration steps]), with
+`fromAccelerometerGyroscopeAndMagnetometerCalibrator`.
 
 == Persistence
 

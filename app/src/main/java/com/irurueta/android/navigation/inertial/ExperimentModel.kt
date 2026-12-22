@@ -31,7 +31,24 @@ enum class ExperimentVariant {
     ANDROID_UNCALIBRATED,
 
     /** Uncalibrated Android sensor types, compensated with the library [CalibrationResult]. */
-    LIBRARY_CALIBRATION
+    LIBRARY_CALIBRATION,
+
+    /**
+     * Same as [LIBRARY_CALIBRATION] with the noise profile removed from the [CalibrationResult],
+     * to measure what the noise profile adds. It needs a result that has a noise profile.
+     */
+    LIBRARY_CALIBRATION_WITHOUT_NOISE
+}
+
+/**
+ * Attitude filter used by every [ExperimentVariant] of a run.
+ */
+enum class ExperimentAttitudeFilter {
+    /** Complementary attitude filter. */
+    COMPLEMENTARY,
+
+    /** Error-state Kalman attitude filter, which also takes its noise from a noise profile. */
+    KALMAN
 }
 
 /**
@@ -39,8 +56,15 @@ enum class ExperimentVariant {
  *
  * @property durationSeconds time the variants run before stopping automatically, in seconds.
  * @property expectedDisplacementMeters length of the move the user must perform, zero at rest.
+ * @property expectedRotationDegrees angle the user must rotate the device, in degrees between 0
+ * and 180, or null when the protocol has no rotation. A protocol with a rotation is judged by its
+ * rotation error instead of its attitude drift.
  */
-enum class ExperimentProtocol(val durationSeconds: Double, val expectedDisplacementMeters: Double) {
+enum class ExperimentProtocol(
+    val durationSeconds: Double,
+    val expectedDisplacementMeters: Double,
+    val expectedRotationDegrees: Double? = null
+) {
     /** Device at rest, attitude metrics (300 s). */
     REST_ATTITUDE(300.0, 0.0),
 
@@ -48,7 +72,16 @@ enum class ExperimentProtocol(val durationSeconds: Double, val expectedDisplacem
     REST_POSE(60.0, 0.0),
 
     /** Move 0.5 m and stop (15 s to do it). */
-    MOVE(15.0, 0.5)
+    MOVE(15.0, 0.5),
+
+    /** Rotate the device 90 degrees flat on the table and leave it still (15 s). */
+    ROTATION(15.0, 0.0, 90.0),
+
+    /**
+     * Turn the device half a turn flat on the table and leave it still (60 s, which gives the
+     * heading time to settle).
+     */
+    HALF_TURN(60.0, 0.0, 180.0)
 }
 
 /**
@@ -76,6 +109,8 @@ enum class VariantStatus {
  * @property status visual state.
  * @property attitudeDriftDegrees attitude drift in degrees, or null when unknown.
  * @property positionErrorMeters position error in meters, or null when unknown.
+ * @property rotationErrorDegrees difference between the rotated angle and the expected one in
+ * degrees, or null when unknown or when the protocol has no rotation.
  * @property error reason of the failure, only shown when [status] is [VariantStatus.ERROR].
  */
 @Immutable
@@ -85,6 +120,7 @@ data class VariantMetricsState(
     val status: VariantStatus = VariantStatus.EMPTY,
     val attitudeDriftDegrees: Double? = null,
     val positionErrorMeters: Double? = null,
+    val rotationErrorDegrees: Double? = null,
     val error: String? = null
 )
 
@@ -159,6 +195,7 @@ enum class CalibrationStep {
  * @property hasSavedResult true when a calibration result is stored in app storage.
  * @property storageError reason why the result could not be saved or restored, or null.
  * @property protocol selected experiment protocol.
+ * @property attitudeFilter selected attitude filter of the variants.
  * @property running true while the experiment runs.
  * @property elapsedSeconds seconds elapsed in the current run.
  * @property variants metrics rows, one per variant.
@@ -179,6 +216,7 @@ data class CalibrationExperimentUiState(
     val hasSavedResult: Boolean = false,
     val storageError: String? = null,
     val protocol: ExperimentProtocol = ExperimentProtocol.REST_POSE,
+    val attitudeFilter: ExperimentAttitudeFilter = ExperimentAttitudeFilter.COMPLEMENTARY,
     val running: Boolean = false,
     val elapsedSeconds: Int = 0,
     val variants: List<VariantMetricsState> = emptyList()
@@ -323,13 +361,16 @@ interface ExperimentEngine {
      * Starts the given variants.
      *
      * @param variants variants to run.
-     * @param calibration calibration used by [ExperimentVariant.LIBRARY_CALIBRATION].
+     * @param calibration calibration used by [ExperimentVariant.LIBRARY_CALIBRATION] and, without
+     * its noise profile, by [ExperimentVariant.LIBRARY_CALIBRATION_WITHOUT_NOISE].
+     * @param attitudeFilter attitude filter of every variant.
      * @param listener receives the samples. It is called on a sensor thread.
      * @return the variants that could not start with the reason, empty when all of them started.
      */
     fun start(
         variants: Set<ExperimentVariant>,
         calibration: CalibrationResult?,
+        attitudeFilter: ExperimentAttitudeFilter,
         listener: Listener
     ): Map<ExperimentVariant, String>
 

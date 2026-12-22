@@ -3,9 +3,9 @@
 NOTE: This documentation was generated with the assistance of AI. Please report any inaccuracies.
 
 `CalibrationExperimentScreen` (hosted by `CalibrationExperimentActivity`, state kept by `CalibrationExperimentViewModel`)
-runs one static interval calibrator, saves and restores its `CalibrationResult`, and compares on the same motion the
-three sensor configurations that decide whether calibration helps: Android calibrated sensor types, uncalibrated types
-with the Android bias, and the library calibration. It exports the metrics so they can be pasted into
+calibrates the accelerometer, gyroscope and magnetometer, saves and restores the `CalibrationResult`, and compares on
+the same motion the four variants that decide whether calibration helps: Android calibrated sensor types, uncalibrated
+types with the Android bias, the library calibration and the library calibration without its noise profile. It exports the metrics so they can be pasted into
 xref:calibration-experiment.adoc[Calibration experiment]. Device figures are produced here; none has been measured yet.
 
 == Where it is used
@@ -46,8 +46,10 @@ Outside initialization, once the number of required positions is known, a determ
 n of N" follow, and a note in the error colour when the last still interval was too short to be counted.
 
 |Experiment
-|Protocol selector (*At rest, attitude (300 s)*, *At rest, 6DoF (60 s)*, *Move 0.5 m and stop (15 s)*), start or stop,
-elapsed seconds, the *Share as text* and *Share as JSON* buttons (enabled when a variant has metrics) and one
+|Protocol selector (*At rest, attitude (300 s)*, *At rest, 6DoF (60 s)*, *Move 0.5 m and stop (15 s)*,
+*Rotate 90 º and stop (15 s)*, *Half turn and stop (60 s)*), the instruction of the selected protocol (a polite live
+region), the attitude filter selector (*Complementary* or *Kalman*; both selectors are disabled while running), start
+or stop, elapsed seconds, the *Share as text* and *Share as JSON* buttons (enabled when a variant has metrics) and one
 xref:ui/components/VariantMetricsRow.adoc[Variant metrics row] per variant, in a lazy list keyed by variant id.
 |===
 
@@ -62,7 +64,7 @@ xref:ui/components/VariantMetricsRow.adoc[Variant metrics row] per variant, in a
 |`state`
 |`CalibrationExperimentUiState`
 |Calibrator phase (`IDLE`, `RUNNING`, `DONE`, `ERROR`) and error, whether a result is in memory or stored, storage error,
-selected `ExperimentProtocol`, running flag, elapsed seconds and the `VariantMetricsState` of each variant. The progress
+selected `ExperimentProtocol` and `ExperimentAttitudeFilter`, running flag, elapsed seconds and the `VariantMetricsState` of each variant. The progress
 of a running calibration is read from the fields below.
 
 |`state.calibrationStep`
@@ -96,6 +98,8 @@ recorded".
 |`state.resultSummary`
 |`CalibrationResultSummary?`
 |Calibration result in memory (solved or restored), in device axes, shown in the result card; null when there is none.
+Its accelerometer block, gyroscope bias and magnetometer hard iron are each optional, and `hasNoiseProfile` tells
+whether a noise profile was measured.
 
 |`state.resultSaved`
 |`Boolean`
@@ -122,6 +126,10 @@ recorded".
 |`ExperimentProtocol`
 |The user picks a protocol.
 
+|`onAttitudeFilterSelected`
+|`ExperimentAttitudeFilter`
+|The user picks the attitude filter.
+
 |`onStartExperiment`, `onStopExperiment`
 |none
 |The user starts or stops a run.
@@ -139,7 +147,7 @@ recorded".
 
 === Default
 
-Metrics available for the variants (three variants, typical size).
+Metrics available for the variants (the fixture shows three rows at typical size; the app has four variants).
 
 [cols="1h,2a,2a",options="header",frame=none,grid=none]
 |===
@@ -191,10 +199,30 @@ image::ui/screen/CalibrationExperimentScreen/calibrating-solving--ltr--light--ty
 
 === Result
 
-A calibration was solved and not saved yet: the result card shows when it was solved, the temperature, the sensor type,
-that it is not saved, the bias in m/s² and the scale and cross-coupling matrix in units of 10⁻³, in device axes.
+A calibration was solved and not saved yet: the result card shows when it was solved, the temperature, that it is not
+saved, that a noise profile was measured, the accelerometer sensor type, bias in m/s² and scale and cross-coupling
+matrix in units of 10⁻³, the gyroscope bias in rad/s and the magnetometer hard iron in µT, in device axes.
 
 image::ui/screen/CalibrationExperimentScreen/result--ltr--light--typical.png[Calibration experiment screen, solved result shown in the result card, left-to-right, light theme]
+
+=== Result with the accelerometer only
+
+A stored result of an earlier version of the app: the gyroscope and magnetometer read "not calibrated" and the noise
+profile "not measured".
+
+image::ui/screen/CalibrationExperimentScreen/result-accelerometer-only--ltr--light--typical.png[Calibration experiment screen, result with the accelerometer only, left-to-right, light theme]
+
+=== Rotation run
+
+A finished 90 degree rotation run with the Kalman filter: the rows show the position error and the rotation error.
+
+image::ui/screen/CalibrationExperimentScreen/rotation--ltr--light--typical.png[Calibration experiment screen, finished rotation run with the Kalman filter, left-to-right, light theme]
+
+=== Running a half turn
+
+The half turn protocol is running: the selectors are disabled.
+
+image::ui/screen/CalibrationExperimentScreen/running-half-turn--ltr--light--typical.png[Calibration experiment screen, half turn run in progress, left-to-right, light theme]
 
 === Empty
 

@@ -595,7 +595,7 @@ reach the oracle: 0.7° to 0.8° remain at rest, recorded as the `@Ignore`d test
 Android removes most of the bias itself, while in the simulation the "Android only" variant removes nothing: the simulated gain is the
 most favourable case for calibration, not a prediction of what a phone shows. The device columns of
 xref:calibration-experiment.adoc[Calibration experiment] read _not measured_; the calibration experiment screen of the
-sample app is how to fill them.
+sample app is how to fill them, at rest, after a move and after a rotation, with either attitude filter.
 
 The rule of that page decides which calibrators stay once the figures exist: a calibrator (or a variant) is kept if
 applying its result improves at least one metric on at least two devices, beyond the run-to-run spread of the warm

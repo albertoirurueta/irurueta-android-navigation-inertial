@@ -19,6 +19,7 @@ package com.irurueta.android.navigation.inertial
 import com.irurueta.android.navigation.inertial.calibration.CalibrationResult
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 /**
@@ -50,6 +51,29 @@ class ExperimentModelTest {
         assertEquals(0, state.measurementsFound)
         assertEquals(0, state.measurementsRequired)
         assertFalse(state.lastPositionSkipped)
+    }
+
+    @Test
+    fun protocols_defineDurationAndExpectedRotation() {
+        assertEquals(15.0, ExperimentProtocol.ROTATION.durationSeconds, 0.0)
+        assertEquals(90.0, ExperimentProtocol.ROTATION.expectedRotationDegrees!!, 0.0)
+        assertEquals(60.0, ExperimentProtocol.HALF_TURN.durationSeconds, 0.0)
+        assertEquals(180.0, ExperimentProtocol.HALF_TURN.expectedRotationDegrees!!, 0.0)
+        for (protocol in listOf(
+            ExperimentProtocol.REST_ATTITUDE, ExperimentProtocol.REST_POSE, ExperimentProtocol.MOVE
+        )) {
+            assertNull(protocol.expectedRotationDegrees)
+        }
+        for (protocol in listOf(ExperimentProtocol.ROTATION, ExperimentProtocol.HALF_TURN)) {
+            assertEquals(0.0, protocol.expectedDisplacementMeters, 0.0)
+        }
+    }
+
+    @Test
+    fun uiState_defaults_useTheComplementaryFilter() {
+        assertEquals(
+            ExperimentAttitudeFilter.COMPLEMENTARY, CalibrationExperimentUiState().attitudeFilter
+        )
     }
 
     @Test

@@ -23,8 +23,11 @@ import com.irurueta.android.navigation.inertial.app.R
 import com.irurueta.android.navigation.inertial.calibration.BaseStaticIntervalWithMeasurementGeneratorCalibrator
 import com.irurueta.android.navigation.inertial.calibration.CalibrationResult
 import com.irurueta.android.navigation.inertial.calibration.CalibratorErrorReason
-import com.irurueta.android.navigation.inertial.calibration.StaticIntervalAccelerometerCalibrator
-import com.irurueta.android.navigation.inertial.calibration.StaticIntervalAccelerometerCalibrator.OnGeneratedAccelerometerMeasurementListener
+import com.irurueta.android.navigation.inertial.calibration.StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator
+import com.irurueta.android.navigation.inertial.calibration.StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator.OnGeneratedAccelerometerMeasurementListener
+import com.irurueta.android.navigation.inertial.calibration.StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator.OnGeneratedGyroscopeMeasurementListener
+import com.irurueta.android.navigation.inertial.calibration.StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator.OnGeneratedMagnetometerMeasurementListener
+import com.irurueta.android.navigation.inertial.calibration.StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator.OnUnreliableGravityEstimationListener
 import com.irurueta.android.navigation.inertial.calibration.StaticIntervalWithMeasurementGeneratorCalibrator.OnCalibrationCompletedListener
 import com.irurueta.android.navigation.inertial.calibration.StaticIntervalWithMeasurementGeneratorCalibrator.OnCalibrationSolvingStartedListener
 import com.irurueta.android.navigation.inertial.calibration.StaticIntervalWithMeasurementGeneratorCalibrator.OnDynamicIntervalDetectedListener
@@ -33,16 +36,28 @@ import com.irurueta.android.navigation.inertial.calibration.StaticIntervalWithMe
 import com.irurueta.android.navigation.inertial.calibration.StaticIntervalWithMeasurementGeneratorCalibrator.OnInitializationStartedListener
 import com.irurueta.android.navigation.inertial.calibration.StaticIntervalWithMeasurementGeneratorCalibrator.OnStaticIntervalDetectedListener
 import com.irurueta.android.navigation.inertial.calibration.StaticIntervalWithMeasurementGeneratorCalibrator.OnStaticIntervalSkippedListener
+import com.irurueta.android.navigation.inertial.calibration.noise.SensorNoiseProfile
 
 /**
- * [CalibrationRunner] backed by a [StaticIntervalAccelerometerCalibrator]: the device is first
- * kept completely still while the calibrator measures the noise at rest (initialization), then
- * held still in several different positions. Once enough positions are recorded, the
- * accelerometer bias and scale/cross-coupling are solved in the background.
+ * [CalibrationRunner] backed by a [StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator]
+ * on the uncalibrated sensors: the device is first kept completely still while the calibrator
+ * measures the noise at rest (initialization), then held still in several different positions.
+ * Once enough positions are recorded, the accelerometer bias and scale/cross-coupling, the
+ * gyroscope bias and scale/cross-coupling and the magnetometer hard and soft iron are solved in
+ * the background (g-dependent gyroscope biases are not estimated, the calibrator's default). No
+ * location is given to the calibrator: the gravity norm comes from the gravity sensor and the soft
+ * iron is known up to a global scale.
+ *
+ * During the initialization, [NoiseEstimators] also measure the noise of the three sensors; they
+ * are stopped when it ends and the resulting profile is stored in the [CalibrationResult]. A
+ * sensor without a reliable noise estimation leaves its values null without failing the run.
+ *
+ * The recorded positions reported to the listener are the smallest of the accelerometer,
+ * gyroscope and magnetometer measurement counts, never more than the required number.
  *
  * Every event reaches the [CalibrationRunner.Listener] on the main thread:
- * - the initialization, still, moving, skipped-position, recorded-position and generator error
- *   events are raised by the calibrator on the sensor collector thread and are posted to the main
+ * - the initialization, still, moving, skipped-position, recorded-position, unreliable gravity and
+ *   generator error events are raised on sensor collector threads and are posted to the main
  *   looper;
  * - solving started, the solved result and solve errors already arrive on the calibrator's
  *   `callbackHandler`, which is the main thread.
@@ -57,10 +72,12 @@ import com.irurueta.android.navigation.inertial.calibration.StaticIntervalWithMe
  * per sample.
  *
  * @property context Android context used to access the sensors and the error texts.
+ * @property noiseEstimatorsFactory creates the noise estimators of a run.
  * @property temperatureCelsius provider of the device temperature stored with the result.
  */
 class AndroidCalibrationRunner(
     private val context: Context,
+    private val noiseEstimatorsFactory: (Context) -> NoiseEstimators = NoiseEstimators::create,
     private val temperatureCelsius: () -> Double? = { null }
 ) : CalibrationRunner {
 
@@ -73,7 +90,13 @@ class AndroidCalibrationRunner(
      * Calibrator of the current run, or null when none has been started or it was stopped. It is
      * only set when the calibrator started successfully.
      */
-    private var calibrator: StaticIntervalAccelerometerCalibrator? = null
+    private var calibrator: StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator? = null
+
+    /**
+     * Noise estimators of the last calibrator built by [createCalibrator], or null before the
+     * first one.
+     */
+    private var noiseEstimators: NoiseEstimators? = null
 
     /**
      * Identifier of the current run. It is incremented by [stop] (and therefore by every [start]),
@@ -95,8 +118,8 @@ class AndroidCalibrationRunner(
      * reports that initialization has completed, the run fails or [stop] is called.
      *
      * @param listener receives the progress and the outcome on the main thread.
-     * @return false when the accelerometer (or the gravity sensor used to estimate the gravity
-     * norm) is not available.
+     * @return false when the accelerometer, gyroscope or magnetometer (or the gravity sensor used
+     * to estimate the gravity norm) is not available.
      */
     override fun start(listener: CalibrationRunner.Listener): Boolean {
         stop()
@@ -104,6 +127,7 @@ class AndroidCalibrationRunner(
         return try {
             newCalibrator.start()
             calibrator = newCalibrator
+            noiseEstimators?.start()
             startProgressPolling(newCalibrator, listener)
             true
         } catch (_: IllegalStateException) {
@@ -112,8 +136,8 @@ class AndroidCalibrationRunner(
     }
 
     /**
-     * Stops the current calibrator, if any, cancels the progress polling and drops every event
-     * of the stopped run that is still pending. Must be called on the main thread.
+     * Stops the current calibrator, if any, and the noise estimators, cancels the progress polling
+     * and drops every event of the stopped run that is still pending. Must be called on the main thread.
      *
      * A calibrator that is solving (every position recorded, collection already stopped) is
      * left alone: its run stays current, so the solved result or the solve error is still
@@ -121,6 +145,7 @@ class AndroidCalibrationRunner(
      */
     override fun stop() {
         cancelProgressPolling()
+        noiseEstimators?.stop()
         if (calibrator?.isSolving == true) {
             return
         }
@@ -141,15 +166,23 @@ class AndroidCalibrationRunner(
      * `OVERALL_EXCESSIVE_MOVEMENT_DETECTED_DURING_INITIALIZATION`, which is shown as a readable
      * error, and stop collecting.
      *
+     * The noise estimators of the run are created here, without starting them: they are stopped
+     * when initialization ends, on error and on [stop].
+     *
      * @param listener receives the progress and the outcome on the main thread.
      * @return a calibrator that is not running.
      */
     internal fun createCalibrator(
         listener: CalibrationRunner.Listener
-    ): StaticIntervalAccelerometerCalibrator {
+    ): StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator {
         val calibratorRun = run
         val isCurrent = { calibratorRun == run }
-        return StaticIntervalAccelerometerCalibrator(
+        val estimators = noiseEstimatorsFactory(context)
+        noiseEstimators = estimators
+        // only accessed on the main thread
+        var noise: SensorNoiseProfile? = null
+        val positions = PositionProgress(listener)
+        return StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator(
             context,
             initializationStartedListener = OnInitializationStartedListener {
                 postIfCurrent(isCurrent) { listener.onInitializing() }
@@ -157,12 +190,15 @@ class AndroidCalibrationRunner(
             initializationCompletedListener = OnInitializationCompletedListener {
                 postIfCurrent(isCurrent) {
                     cancelProgressPolling()
+                    estimators.stop()
+                    noise = estimators.profile()
                     listener.onInitialized()
                 }
             },
             errorListener = OnErrorListener { _, reason ->
                 postIfCurrent(isCurrent) {
                     cancelProgressPolling()
+                    estimators.stop()
                     listener.onError(errorText(reason))
                 }
             },
@@ -177,8 +213,25 @@ class AndroidCalibrationRunner(
             },
             generatedAccelerometerMeasurementListener =
                 OnGeneratedAccelerometerMeasurementListener { _, _, found, required ->
-                    postIfCurrent(isCurrent) { listener.onPositionRecorded(found, required) }
+                    postIfCurrent(isCurrent) { positions.onAccelerometer(found, required) }
                 },
+            generatedGyroscopeMeasurementListener =
+                OnGeneratedGyroscopeMeasurementListener { _, _, found, required ->
+                    postIfCurrent(isCurrent) { positions.onGyroscope(found, required) }
+                },
+            generatedMagnetometerMeasurementListener =
+                OnGeneratedMagnetometerMeasurementListener { _, _, found, required ->
+                    postIfCurrent(isCurrent) { positions.onMagnetometer(found, required) }
+                },
+            unreliableGravityNormEstimationListener = OnUnreliableGravityEstimationListener {
+                postIfCurrent(isCurrent) {
+                    // the calibrator keeps collecting after this event, so the run is stopped here
+                    stop()
+                    listener.onError(
+                        context.getString(R.string.calibrator_error_unreliable_gravity)
+                    )
+                }
+            },
             calibrationSolvingStartedListener = OnCalibrationSolvingStartedListener {
                 // already on the main thread (calibrator callbackHandler)
                 if (isCurrent()) listener.onSolving()
@@ -187,10 +240,11 @@ class AndroidCalibrationRunner(
                 // already on the main thread (calibrator callbackHandler)
                 if (isCurrent()) {
                     cancelProgressPolling()
-                    val result = CalibrationResult.fromAccelerometerCalibrator(
+                    val result = CalibrationResult.fromAccelerometerGyroscopeAndMagnetometerCalibrator(
                         solved,
                         System.currentTimeMillis(),
-                        temperatureCelsius()
+                        temperatureCelsius(),
+                        noise
                     )
                     if (result != null) {
                         listener.onCompleted(result)
@@ -217,8 +271,8 @@ class AndroidCalibrationRunner(
      * Schedules the polling of the initialization progress of [calibrator]: immediately and then
      * every [PROGRESS_POLLING_PERIOD_MILLIS] until cancelled.
      *
-     * [StaticIntervalAccelerometerCalibrator.numberOfProcessedAccelerometerMeasurements] is
-     * written on the sensor collector thread without synchronization and is read here, on the main
+     * [StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator]
+     * `.numberOfProcessedAccelerometerMeasurements` is written on the sensor collector thread without synchronization and is read here, on the main
      * thread, only to display the progress: a value that is one or a few samples behind is
      * harmless.
      *
@@ -226,7 +280,7 @@ class AndroidCalibrationRunner(
      * @param listener receives [CalibrationRunner.Listener.onInitializationProgress].
      */
     private fun startProgressPolling(
-        calibrator: StaticIntervalAccelerometerCalibrator,
+        calibrator: StaticIntervalAccelerometerGyroscopeAndMagnetometerCalibrator,
         listener: CalibrationRunner.Listener
     ) {
         cancelProgressPolling()
@@ -267,6 +321,82 @@ class AndroidCalibrationRunner(
                 R.string.calibrator_error_solve_failed
         }
     )
+
+    /**
+     * Number of positions recorded by a run: the smallest of the counts of the three sensors,
+     * because the calibration can only be solved once all of them have enough measurements. Only
+     * accessed on the main thread.
+     *
+     * @property listener receives the new number of positions when it increases.
+     */
+    private class PositionProgress(private val listener: CalibrationRunner.Listener) {
+
+        /**
+         * Measurements generated by the accelerometer so far.
+         */
+        private var accelerometer = 0
+
+        /**
+         * Measurements generated by the gyroscope so far.
+         */
+        private var gyroscope = 0
+
+        /**
+         * Measurements generated by the magnetometer so far.
+         */
+        private var magnetometer = 0
+
+        /**
+         * Last number of positions notified.
+         */
+        private var reported = 0
+
+        /**
+         * Updates the accelerometer count.
+         *
+         * @param found measurements of the accelerometer so far.
+         * @param required measurements needed to solve.
+         */
+        fun onAccelerometer(found: Int, required: Int) {
+            accelerometer = found
+            report(required)
+        }
+
+        /**
+         * Updates the gyroscope count.
+         *
+         * @param found measurements of the gyroscope so far.
+         * @param required measurements needed to solve.
+         */
+        fun onGyroscope(found: Int, required: Int) {
+            gyroscope = found
+            report(required)
+        }
+
+        /**
+         * Updates the magnetometer count.
+         *
+         * @param found measurements of the magnetometer so far.
+         * @param required measurements needed to solve.
+         */
+        fun onMagnetometer(found: Int, required: Int) {
+            magnetometer = found
+            report(required)
+        }
+
+        /**
+         * Notifies the listener when the number of positions of all sensors has increased.
+         *
+         * @param required measurements needed to solve.
+         */
+        private fun report(required: Int) {
+            val found = minOf(accelerometer, gyroscope, magnetometer).coerceAtMost(required)
+            if (found > reported) {
+                reported = found
+                listener.onPositionRecorded(found, required)
+            }
+        }
+    }
 
     companion object {
         /**

@@ -4,6 +4,14 @@ NOTE: This documentation was generated with the assistance of AI. Please report 
 
 == Unreleased
 
+* ✨ Calibration use completed and made measurable (#70): the sample app calibrates the accelerometer, gyroscope and
+magnetometer and stores a noise profile measured at rest, and its calibration experiment adds rotate 90° and half turn
+runs, a complementary or Kalman filter selector and a variant without the noise profile. Nothing has been measured on a
+device and no calibrator has been removed. See xref:calibration-experiment.adoc[Calibration experiment].
+* 🐛 `LocalPoseEstimator` with the Kalman attitude source now takes the attitude filter noise from the noise profile of
+its `calibration` (before, only the pose filter and the stationarity detector used it). Setting `calibration` now
+also discards the last Kalman attitude estimate. See
+xref:calibration-application.adoc#noise-profile[Noise profile].
 * ✨ Map position at a past time (#94): `LocalPoseEstimator.getMapPositionAt(timestampNs, result)` (and the same method of
 `LocalPoseProcessor`) gives where the device was in the map at the timestamp of a reading that arrives late, into a reusable
 `HistoricMapPosition` and with a `HistoricPositionStatus` (`AVAILABLE`, `TOO_OLD`, `IN_FUTURE`, `NOT_ALIGNED`,

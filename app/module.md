@@ -25,7 +25,8 @@ covered without that padding.
 
 The calibration experiment is also in this package. `CalibrationExperimentActivity` hosts
 `CalibrationExperimentScreen`, whose logic is in `CalibrationExperimentViewModel`. The view model runs
-a `CalibrationRunner` (`AndroidCalibrationRunner`, an accelerometer calibrator from `lib`) and stores
+a `CalibrationRunner` (`AndroidCalibrationRunner`, the accelerometer, gyroscope and magnetometer
+calibrator from `lib`, with `NoiseEstimators` measuring a noise profile at rest) and stores
 its `CalibrationResult` through `CalibrationResultStore`. It also runs every `ExperimentVariant` at the
 same time through an `ExperimentEngine` (`AndroidExperimentEngine`, one pose estimator per variant)
 and computes the `ExperimentMetrics` of each one: attitude drift, error after a rotation and position

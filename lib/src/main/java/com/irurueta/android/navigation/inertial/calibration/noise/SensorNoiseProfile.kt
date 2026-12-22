@@ -157,6 +157,14 @@ data class SensorNoiseProfile(
         )
 
         /**
+         * Indicates whether a PSD of a noise profile was measured.
+         *
+         * @param psd PSD to check, or null.
+         * @return true if it is finite and positive.
+         */
+        internal fun isValidPsd(psd: Double?): Boolean = validOrNull(psd) != null
+
+        /**
          * Returns the estimator if it has a reliable result.
          *
          * @param estimator estimator to check, or null.

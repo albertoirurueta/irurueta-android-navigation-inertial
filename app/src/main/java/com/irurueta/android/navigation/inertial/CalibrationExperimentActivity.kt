@@ -27,7 +27,7 @@ import com.irurueta.android.navigation.inertial.app.R
  * Hosts [CalibrationExperimentScreen]: a device experiment that runs one calibrator, saves and
  * restores its result in the app storage (`filesDir/calibration/accelerometer.properties`),
  * compares Android calibrated sensors, uncalibrated sensors with Android bias and the library
- * calibration, and shares the metrics as text or JSON through the share sheet.
+ * calibration with and without its noise profile, and shares the metrics as text or JSON through the share sheet.
  *
  * All logic lives in [CalibrationExperimentViewModel]; this activity wires the Android sensors,
  * storage and share sheet, and stops everything in [onPause].
@@ -60,6 +60,7 @@ class CalibrationExperimentActivity : AppCompatActivity() {
             messages = ExperimentMessages(
                 sensorUnavailable = getString(R.string.experiment_sensor_unavailable),
                 noCalibration = getString(R.string.experiment_no_calibration),
+                noNoiseProfile = getString(R.string.experiment_no_noise_profile),
                 noSavedResult = getString(R.string.experiment_no_saved_result),
                 storageFailed = { getString(R.string.experiment_storage_failed, it) }
             ),
@@ -74,6 +75,7 @@ class CalibrationExperimentActivity : AppCompatActivity() {
             onSaveResult = model::saveResult,
             onRestoreResult = model::restoreResult,
             onProtocolSelected = model::selectProtocol,
+            onAttitudeFilterSelected = model::selectAttitudeFilter,
             onStartExperiment = model::startExperiment,
             onStopExperiment = model::stopExperiment,
             onExportText = { share(model.buildReport()?.toText()) },

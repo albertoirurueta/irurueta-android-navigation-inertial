@@ -597,22 +597,13 @@ class KalmanAbsoluteAttitudeEstimator(
             // the noise of the filter is the measured white noise only if it comes from a PSD
             estimator.processor.isAccelerometerNoiseMeasured =
                 accelerometerNoiseStandardDeviation == null &&
-                        isValidPsd(calibration.noise?.accelerometerPsd)
+                        SensorNoiseProfile.isValidPsd(calibration.noise?.accelerometerPsd)
             estimator.processor.isMagnetometerNoiseMeasured =
                 magnetometerNoiseStandardDeviation == null &&
-                        isValidPsd(calibration.noise?.magnetometerPsd)
+                        SensorNoiseProfile.isValidPsd(calibration.noise?.magnetometerPsd)
             estimator.calibration = calibration
             return estimator
         }
-
-        /**
-         * Indicates whether a PSD of a noise profile was measured.
-         *
-         * @param psd PSD to check, or null.
-         * @return true if it is finite and positive.
-         */
-        private fun isValidPsd(psd: Double?): Boolean =
-            psd != null && psd.isFinite() && psd > 0.0
     }
 
     /**

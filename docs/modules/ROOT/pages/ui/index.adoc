@@ -39,8 +39,8 @@ xref:ui/screens/LocalPoseEstimatorActivity.adoc[Pose estimator screen].
 |`MainActivity` "Sensor Recorder" button
 
 |`CalibrationExperimentActivity` (`CalibrationExperimentScreen`, Compose)
-|Runs a calibrator, saves and restores its result and compares Android calibrated sensors, Android bias and the library
-calibration on the same motion. See xref:ui/screens/CalibrationExperimentScreen.adoc[Calibration experiment screen].
+|Calibrates the three sensors, saves and restores the result and compares Android calibrated sensors, Android bias and
+the library calibration (with and without its noise profile) on the same motion. See xref:ui/screens/CalibrationExperimentScreen.adoc[Calibration experiment screen].
 |`MainActivity` "Calibration Experiment" button
 
 |`FusedLocationActivity` (`FusedLocationScreen`, Compose)
@@ -69,7 +69,7 @@ OpenGL surface; see xref:ui/screens/LocalPoseEstimatorActivity.adoc[Pose estimat
 |`LocalPoseEstimatorActivity` (scene renderer, default)
 
 |`VariantMetricsRow` (Compose)
-|Name and attitude drift and position error of one experiment variant. See
+|Name, attitude drift or rotation error, and position error of one experiment variant. See
 xref:ui/components/VariantMetricsRow.adoc[Variant metrics row].
 |`CalibrationExperimentScreen`
 
