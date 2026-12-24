@@ -499,6 +499,9 @@ class PoseErrorStateKalmanFilter(
      */
     private val rangeGainTerm = DoubleArray(STATE_SIZE)
 
+    /** Temporary storage of the validation of noise covariances, see [requirePositionNoise]. */
+    private val covarianceWorkspace = DoubleArray(CovarianceChecks.WORKSPACE_SIZE)
+
     init {
         requireNonNegative(gyroscopeNoisePsd, "gyroscopeNoisePsd")
         requireNonNegative(accelerometerNoisePsd, "accelerometerNoisePsd")
@@ -2468,7 +2471,7 @@ class PoseErrorStateKalmanFilter(
      * symmetric, positive semi-definite matrix.
      */
     private fun requirePositionNoise(noiseCovarianceNed: Matrix, size: Int) {
-        require(CovarianceChecks.isValid(noiseCovarianceNed, size, false)) {
+        require(CovarianceChecks.isValid(noiseCovarianceNed, size, false, covarianceWorkspace)) {
             "noiseCovarianceNed must be 3x3 with a finite, symmetric and positive " +
                     "semi-definite leading block"
         }

@@ -4750,7 +4750,10 @@ class LocalPoseProcessor(
             }
         }
         mapFrame.rotateCovarianceMapToNed(fix.covariance, mapAlignment, aiding.fixCovariance)
-        if (!CovarianceChecks.isValid(aiding.fixCovariance, size, false)) {
+        if (!CovarianceChecks.isValid(
+                aiding.fixCovariance, size, false, aiding.covarianceWorkspace
+            )
+        ) {
             // a covariance at the limit of what a fix accepts can leave it once rotated: the
             // filter would reject it with an exception on the thread that delivers the samples
             return false
@@ -5176,6 +5179,11 @@ class LocalPoseProcessor(
          * Scratch 3x3 covariance of a position fix rotated to NED, in m².
          */
         val fixCovariance = Matrix(COMPONENTS, COMPONENTS)
+
+        /**
+         * Temporary storage of the validation of [fixCovariance].
+         */
+        val covarianceWorkspace = DoubleArray(CovarianceChecks.WORKSPACE_SIZE)
 
         /**
          * Scratch vector in the map frame.

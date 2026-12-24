@@ -128,8 +128,8 @@ class LocalPoseProcessorHeadingAidingRobustnessTest {
 
     @Test
     fun fixWhoseCovarianceIsNotValidOnceRotated_isNotAppliedAndDoesNotThrow() {
-        // accepted as a fix (its determinant is inside the tolerance), but rotated by 45 degrees
-        // its diagonal is (1 + rho, 1 - rho), with a negative element
+        // accepted as a fix (its correlation exceeds 1 by less than the threshold), but rotated by
+        // 45 degrees its diagonal is (1 + rho, 1 - rho), with a negative element
         val rho = 1.0 + 4e-10
         val covariance = covarianceMatrix(1.0, rho, 0.0, rho, 1.0, 0.0, 0.0, 0.0, 1e-4)
         val processor = knownAlignmentProcessor(Math.PI / 4.0)

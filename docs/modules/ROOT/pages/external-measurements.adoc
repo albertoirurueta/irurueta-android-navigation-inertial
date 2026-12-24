@@ -86,8 +86,25 @@ the frame with the alignment below, and they are exact round trips.
   `setElementAt` are plain reads and writes of the internal buffer, so there is no performance reason for arrays. Only
   `PoseErrorStateKalmanFilter` and `PositionCovariance`, which are older than this feature, keep their row-major
   arrays; the position block of the filter is copied element by element into a matrix.
-* *The validity check of a covariance* (finite, symmetric, positive semi-definite, positive diagonal) is local
-  (`CovarianceChecks`) until `irurueta-algebra` offers it.
+* *The validity check of a covariance is the one of `irurueta-algebra`*,
+  `Utils.isValidCovariance(m, n, DEFAULT_COVARIANCE_THRESHOLD, workspace)` (1.7.0 or later), on the leading stem:[n \times n]
+  block (2x2 for a measurement without height), with stem:[t = 10^{-9}]. The comparisons are relative to the variances, so
+  they do not depend on the units of each component:
+** all elements are finite and no variance is negative;
+** stem:[\lvert a_{ij} - a_{ji} \rvert \le t \sqrt{a_{ii} a_{jj}}] for every pair;
+** the row and column of a zero variance are exactly zero;
+** the correlation matrix stem:[D^{-1/2} A D^{-1/2}] (stem:[D] the diagonal) is positive semi-definite up to stem:[t], so
+   singular matrices, such as fully correlated components, are accepted.
+
++
+A large variance therefore does not hide an error of the other components, and a rounding residue left on a component that
+should have zero variance makes the matrix invalid. The library adds two rules of its own: the matrix is 3x3, and the
+diagonal of a position fix is strictly positive (a zero variance would claim an exactly known coordinate). Each instance
+that validates covariances owns a preallocated workspace, so nothing is allocated.
++
+A fix is checked in the map frame when it is submitted and again after its covariance is rotated to the local NED frame. A
+singular covariance that passes the first check can fail the second when the map yaw turns a horizontal axis into one with
+about zero variance; that fix is then not applied, without an exception.
 
 [#alignment]
 == The alignment
@@ -438,6 +455,8 @@ than at 200 and 500 Hz (the cause was not investigated).
   They copy the measurement into a preallocated slot of the queue under a short dedicated lock, *without taking the
   estimator lock*, so a submitter never waits for the processing of a sample, and they allocate nothing (the primitive
   forms reuse a thread-local scratch measurement).
+* One measurement instance must not be validated or submitted by two threads at the same time: `isValid()`, which the
+  submission calls, uses a workspace of the instance. Use one instance per thread.
 * The queue is drained on the sensor thread *after* each sample is processed, not before the next one. The history then
   already contains the state at that sample, so every measurement with stem:[t_m \le t_k] is interpolated instead of
   extrapolated. For the filter this is equivalent to draining before the next sample.

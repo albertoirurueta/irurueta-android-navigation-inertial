@@ -287,7 +287,8 @@ updater. Ranges are ignored by it. A fix applied by the updater of the caller do
 alignment, so with an updater that applies every fix the alignment must be given (`alignmentKnown`); once there is an
 alignment, such a fix counts for the timeout like one applied by the built-in updater. The timeout counts from the
 newest fix applied: a fix delivered late with an older timestamp does not bring it forward. A fix whose covariance is
-no longer valid once rotated to the start frame is not applied.
+no longer valid once rotated to the start frame is not applied (see
+xref:external-measurements.adoc[the validity check of a covariance]).
 
 [cols="1,5",options="header"]
 |===

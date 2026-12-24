@@ -17,7 +17,7 @@
 package com.irurueta.android.navigation.inertial.processors.external
 
 import com.irurueta.algebra.Matrix
-import kotlin.math.abs
+import com.irurueta.algebra.Utils
 
 /**
  * Validation and copy helpers of the 3x3 covariance matrices of the external measurements, which
@@ -31,69 +31,56 @@ internal object CovarianceChecks {
     const val ROWS = 3
 
     /**
-     * Relative tolerance used for the symmetry and positive semi-definiteness checks.
+     * Number of elements of the workspace that [isValid] needs.
      */
-    private const val TOLERANCE = 1e-9
+    const val WORKSPACE_SIZE = ROWS * ROWS
 
     /**
-     * Checks that the leading `n x n` block of a 3x3 matrix is finite, symmetric and
-     * positive semi-definite, and that its diagonal is strictly positive when [strictlyPositive]
-     * is true (not negative otherwise).
+     * Checks that the leading `n x n` block of a 3x3 matrix is a valid covariance, and that its
+     * diagonal is strictly positive when [strictlyPositive] is true.
      *
-     * @param m 3x3 matrix.
+     * The covariance check is the one of irurueta-algebra, [Utils.isValidCovariance] with
+     * [Utils.DEFAULT_COVARIANCE_THRESHOLD] (`t = 1e-9`). It is relative to the variances, so it
+     * does not depend on the units of each component:
+     *
+     * - all elements are finite and no variance is negative;
+     * - `|a_ij - a_ji| <= t * sqrt(a_ii * a_jj)` for every pair;
+     * - the row and column of a zero variance are exactly zero;
+     * - the correlation matrix `D^-1/2 A D^-1/2` (`D` the diagonal) is positive semi-definite up
+     *   to `t`, so singular matrices, such as fully correlated components, are accepted.
+     *
+     * Because every pair is compared with its own variances, a large variance does not hide an
+     * error of the other components. A rounding residue left on a component that should have zero
+     * variance (for example after a rotation) can make a degenerate matrix invalid.
+     *
+     * The strictly positive diagonal is a rule of this library, not of a covariance: a position
+     * fix with a zero variance would claim an exactly known coordinate.
+     *
+     * Nothing is allocated. The caller owns [workspace], which is overwritten: each instance that
+     * validates covariances keeps its own, because measurements are validated on the threads of
+     * the callers while the filter runs on the sensor thread.
+     *
+     * @param m 3x3 matrix; any other size is invalid. Not modified.
      * @param n dimension of the leading block, 2 or 3.
      * @param strictlyPositive true to require a diagonal greater than zero.
+     * @param workspace temporary storage of at least [WORKSPACE_SIZE] elements.
      * @return true if the block is a valid covariance.
+     * @throws IllegalArgumentException if, for a 3x3 matrix, [n] or the size of [workspace] is
+     * rejected by [Utils.isValidCovariance].
      */
-    fun isValid(m: Matrix, n: Int, strictlyPositive: Boolean): Boolean {
+    fun isValid(m: Matrix, n: Int, strictlyPositive: Boolean, workspace: DoubleArray): Boolean {
         if (m.rows != ROWS || m.columns != ROWS) {
             return false
         }
-        for (i in 0 until n) {
-            for (j in 0 until n) {
-                if (!m.getElementAt(i, j).isFinite()) {
+        if (strictlyPositive) {
+            for (i in 0 until n) {
+                // negated comparison also rejects NaN
+                if (!(m.getElementAt(i, i) > 0.0)) {
                     return false
                 }
             }
         }
-        var scale = 0.0
-        for (i in 0 until n) {
-            val d = m.getElementAt(i, i)
-            if (d < 0.0 || (strictlyPositive && d <= 0.0)) {
-                return false
-            }
-            if (d > scale) {
-                scale = d
-            }
-        }
-        val tol = TOLERANCE * (if (scale > 0.0) scale else 1.0)
-        for (i in 0 until n) {
-            for (j in i + 1 until n) {
-                val a = m.getElementAt(i, j)
-                if (abs(a - m.getElementAt(j, i)) > tol) {
-                    return false
-                }
-                // 2x2 principal minor
-                if (m.getElementAt(i, i) * m.getElementAt(j, j) - a * a < -tol * scale) {
-                    return false
-                }
-            }
-        }
-        if (n == 3) {
-            val det = m.getElementAt(0, 0) *
-                (m.getElementAt(1, 1) * m.getElementAt(2, 2) -
-                    m.getElementAt(1, 2) * m.getElementAt(2, 1)) -
-                m.getElementAt(0, 1) *
-                (m.getElementAt(1, 0) * m.getElementAt(2, 2) -
-                    m.getElementAt(1, 2) * m.getElementAt(2, 0)) +
-                m.getElementAt(0, 2) *
-                (m.getElementAt(1, 0) * m.getElementAt(2, 1) -
-                    m.getElementAt(1, 1) * m.getElementAt(2, 0))
-            if (det < -tol * scale * scale) {
-                return false
-            }
-        }
-        return true
+        return Utils.isValidCovariance(m, n, Utils.DEFAULT_COVARIANCE_THRESHOLD, workspace)
     }
 
     /**

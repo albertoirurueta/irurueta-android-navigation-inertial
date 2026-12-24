@@ -22,7 +22,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Assume
 import org.junit.Test
+import java.lang.management.ManagementFactory
 
 class RangeMeasurementTest {
 
@@ -162,6 +164,31 @@ class RangeMeasurementTest {
         third[8] = -1.0
         assertTrue(range(cov = third).isValid())
         assertFalse(range(h = 0.0, cov = third).isValid())
+    }
+
+    @Test
+    fun isValid_allocatesNothing() {
+        // the coverage agent instruments the code and allocates on its own
+        Assume.assumeTrue(
+            "coverage agent present",
+            System.getProperty("jacoco-agent.destfile") == null &&
+                    ManagementFactory.getRuntimeMXBean().inputArguments
+                        .none { it.contains("jacoco") }
+        )
+        val m = RangeMeasurement()
+        val cov = covarianceMatrix(2.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 2.0)
+        m.set(1L, 1, 5.0, 1.0, 0.0, 0.0, 0.0, cov)
+        var valid = true
+        val run = {
+            for (i in 0 until 10_000) {
+                valid = m.isValid() && valid
+            }
+        }
+        run()
+
+        val reference = minAllocatedBytes { }
+        assertEquals(reference, minAllocatedBytes { run() })
+        assertTrue(valid)
     }
 
     private fun range(

@@ -186,6 +186,31 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- `irurueta-algebra` 1.8.0-SNAPSHOT is now a direct `api` dependency (it arrived transitively as 1.4.1). Release 1.7.0
+  cannot be used in an Android application: it ships a `com.irurueta.statistics.package-info` class that
+  `irurueta-statistics` also ships, so the duplicate class check of the build fails. The snapshot brings
+  `irurueta-statistics` 1.5.0-SNAPSHOT, and both are resolved from the snapshot repository of Maven Central
+  (`settings.gradle.kts`, which replaces the retired `oss.sonatype.org` one). A release of this library needs a release of
+  `irurueta-algebra` first.
+- The covariance of external measurements is validated with `Utils.isValidCovariance` of `irurueta-algebra` instead of a
+  local check (issue #78). This applies to `PositionFixMeasurement.isValid()`, `RangeMeasurement.isValid()`, the submission
+  of measurements, the built-in position fix updater and `PoseErrorStateKalmanFilter.updatePosition` /
+  `reinitialisePosition`. The rules of a 3x3 matrix and of a strictly positive diagonal for position fixes are unchanged.
+  Symmetry and definiteness are now relative to the variances of each pair of components instead of the largest variance, so
+  the following, accepted before, are rejected (nothing rejected before was found to be accepted now):
+  - an asymmetry that is small against the largest variance but large against the variances of its own pair;
+  - any non-zero correlation of a component with zero variance;
+  - an indefinite matrix that one large variance hid;
+  - an indefinite matrix with huge or tiny elements (for example 1e200 or 1e-200), whose products overflowed or underflowed;
+  - other matrices close to the threshold, because 3x3 definiteness is now judged on the correlation matrix.
+
+  A singular fix covariance with a positive diagonal can still be a valid fix in the map frame and be rejected once rotated to
+  the local NED frame, when the map yaw leaves a horizontal axis with about zero variance and only a rounding residue; the
+  built-in updater then does not apply the fix (no exception). `updatePosition` and `reinitialisePosition` throw
+  `IllegalArgumentException` for such matrices of a caller, and a range whose point covariance has a residue on a zero
+  variance axis is rejected at submission. Positive definite covariances were not rejected in sweeps of rotations.
+  `isValid()` of both measurements uses a workspace of the instance: do not call it, or submit the same instance, from two
+  threads at once.
 - Heading aiding with the attitude sources (issue #81): `LocalPoseEstimator` throws `IllegalArgumentException` at construction
   when `headingAidingSettings` without `alignmentKnown` is given with `AttitudeSource.COMPLEMENTARY` (the map yaw does not converge, 131 to 157 degrees rms
   in simulation). With the Kalman source the tilt pause and shorter initialisation windows were measured and do not fix the
