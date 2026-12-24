@@ -36,8 +36,7 @@ interface ExternalMeasurement {
     val sourceId: Int
 
     /**
-     * Checks whether the measurement can be used by a filter. An implementation may use temporary
-     * storage of the instance, so do not call it concurrently on the same instance.
+     * Checks whether the measurement can be used by a filter.
      *
      * @return true if all the values are finite where required and the covariance is a valid one.
      */

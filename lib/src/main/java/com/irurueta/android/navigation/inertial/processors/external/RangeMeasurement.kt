@@ -106,11 +106,6 @@ class RangeMeasurement : ExternalMeasurement {
         private set
 
     /**
-     * Temporary storage of [isValid], owned by this instance so that nothing is allocated.
-     */
-    private val workspace = DoubleArray(CovarianceChecks.WORKSPACE_SIZE)
-
-    /**
      * True when the located point has no height, that is, when [height] is `NaN`.
      */
     val is2D: Boolean
@@ -212,8 +207,8 @@ class RangeMeasurement : ExternalMeasurement {
      * [rangeStandardDeviation] is finite and positive, [x] and [y] are finite, [height] is finite
      * or `NaN`, and the relevant block of [pointCovariance] is finite, symmetric and positive
      * semi-definite (zeros are valid), relative to the variances as
-     * `com.irurueta.algebra.Utils.isValidCovariance` does. It uses a workspace of the instance,
-     * so do not call it concurrently on the same instance.
+     * `com.irurueta.algebra.Utils.isValidCovariance` does. It only reads the range, so it can be
+     * called from any thread.
      *
      * @return true if the range is valid.
      */
@@ -230,6 +225,6 @@ class RangeMeasurement : ExternalMeasurement {
         if (!is2D && !height.isFinite()) {
             return false
         }
-        return CovarianceChecks.isValid(pointCovariance, if (is2D) 2 else 3, false, workspace)
+        return CovarianceChecks.isValid(pointCovariance, if (is2D) 2 else 3, false)
     }
 }

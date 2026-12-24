@@ -57,11 +57,6 @@ class PositionFixMeasurement : ExternalMeasurement {
     val covariance: Matrix = Matrix(CovarianceChecks.ROWS, CovarianceChecks.ROWS)
 
     /**
-     * Temporary storage of [isValid], owned by this instance so that nothing is allocated.
-     */
-    private val workspace = DoubleArray(CovarianceChecks.WORKSPACE_SIZE)
-
-    /**
      * True when the fix has no height, that is, when [height] is `NaN`.
      */
     val is2D: Boolean
@@ -111,7 +106,7 @@ class PositionFixMeasurement : ExternalMeasurement {
      * the relevant block of [covariance] (2x2 for a 2D fix, 3x3 otherwise) is finite, symmetric,
      * positive semi-definite and has a strictly positive diagonal. Symmetry and definiteness are
      * checked relative to the variances, as `com.irurueta.algebra.Utils.isValidCovariance` does.
-     * It uses a workspace of the instance, so do not call it concurrently on the same instance.
+     * It only reads the fix, so it can be called from any thread.
      *
      * @return true if the fix is valid.
      */
@@ -122,7 +117,7 @@ class PositionFixMeasurement : ExternalMeasurement {
         if (!is2D && !height.isFinite()) {
             return false
         }
-        return CovarianceChecks.isValid(covariance, if (is2D) 2 else 3, true, workspace)
+        return CovarianceChecks.isValid(covariance, if (is2D) 2 else 3, true)
     }
 
     /**

@@ -46,6 +46,29 @@ The library exposes `com.irurueta:irurueta-algebra`, `com.irurueta:irurueta-navi
 so their types (for example `Matrix`, `Quaternion`, `ECEFFrame`, `NEDVelocity`, `AccelerationTriad`) are available to your
 code transitively.
 
+[NOTE]
+====
+The development version depends on `irurueta-algebra` 1.8.0-SNAPSHOT until that version is released. A project that
+uses a development version of this library must also resolve snapshots of `com.irurueta` from the snapshot repository of
+Maven Central:
+
+[source,kotlin]
+----
+dependencyResolutionManagement {
+    repositories {
+        google()
+        mavenCentral()
+        maven(url = "https://central.sonatype.com/repository/maven-snapshots/") {
+            mavenContent { snapshotsOnly() }
+            content { includeGroup("com.irurueta") }
+        }
+    }
+}
+----
+
+A released version of this library depends only on released versions, so it needs no snapshot repository.
+====
+
 == Permissions
 
 The library manifest declares the following permissions, which are merged into your application:

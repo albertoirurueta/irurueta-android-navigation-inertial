@@ -18,10 +18,12 @@ package com.irurueta.android.navigation.inertial.processors.external
 
 import com.irurueta.algebra.Matrix
 import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.PI
 import kotlin.math.atan2
 
@@ -29,9 +31,6 @@ import kotlin.math.atan2
  * Tests of [CovarianceChecks.isValid].
  */
 class CovarianceChecksTest {
-
-    /** Temporary storage of the check, reused by all the tests. */
-    private val workspace = DoubleArray(CovarianceChecks.WORKSPACE_SIZE)
 
     @Test
     fun isValid_matrixThatIsNot3x3_false() {
@@ -88,7 +87,7 @@ class CovarianceChecksTest {
         for (value in doubleArrayOf(
             Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY
         )) {
-            for (index in 0 until CovarianceChecks.WORKSPACE_SIZE) {
+            for (index in 0 until CovarianceChecks.ROWS * CovarianceChecks.ROWS) {
                 val cov = Matrix.identity(3, 3)
                 cov.setElementAtIndex(index, value)
 
@@ -155,10 +154,28 @@ class CovarianceChecksTest {
     }
 
     @Test
-    fun isValid_insufficientWorkspace_throws() {
-        assertThrows(IllegalArgumentException::class.java) {
-            CovarianceChecks.isValid(Matrix.identity(3, 3), 3, false, DoubleArray(4))
+    fun isValid_sameMatrixFromSeveralThreads_isAlwaysRight() {
+        // the check is a read of the matrix: each thread uses its own temporary storage
+        val valid = covarianceMatrix(4.0, 2.0, 1.0, 2.0, 3.0, 0.5, 1.0, 0.5, 2.0)
+        val c = 0.9
+        val invalid = covarianceMatrix(1.0, c, -c, c, 1.0, c, -c, c, 1.0)
+        val wrong = AtomicInteger()
+        val start = CountDownLatch(1)
+        val threads = List(THREADS) {
+            Thread {
+                start.await()
+                for (i in 0 until CALLS_PER_THREAD) {
+                    if (!isValid(valid, 3) || isValid(invalid, 3)) {
+                        wrong.incrementAndGet()
+                    }
+                }
+            }
         }
+        threads.forEach { it.start() }
+        start.countDown()
+        threads.forEach { it.join() }
+
+        assertEquals(0, wrong.get())
     }
 
     @Test
@@ -200,21 +217,134 @@ class CovarianceChecksTest {
     }
 
     @Test
-    fun isValid_singularCovarianceRotatedOntoAnAxis_falseBecauseOfRoundingResidue() {
+    fun removeRotationResidue_singularCovarianceRotatedOntoAnAxis_becomesValid() {
         // full correlation at 45 degrees: rotated by that yaw one variance should be zero but is
-        // about 1e-32 and its covariance about 1e-16, which was accepted before
+        // about 1e-32 and its covariances about 1e-16, which the check rejects
         val cov = covarianceMatrix(1.0, 1.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0)
         assertTrue(isValid(cov, 2, strictlyPositive = true))
         val rotated = Matrix(3, 3)
+        for (yDown in booleanArrayOf(false, true)) {
+            for (quarter in 0 until 4) {
+                val yaw = atan2(1.0, 1.0) + quarter * PI / 2.0
+                MapFrame(yDown).rotateCovarianceMapToNed(cov, alignment(yaw), rotated)
+                if (quarter == 0 && !yDown) {
+                    assertFalse(isValid(rotated, 2, strictlyPositive = false))
+                }
 
-        MapFrame().rotateCovarianceMapToNed(cov, alignment(atan2(1.0, 1.0)), rotated)
+                CovarianceChecks.removeRotationResidue(rotated, 2)
 
-        assertFalse(isValid(rotated, 2, strictlyPositive = false))
+                assertTrue("yaw $yaw", isValid(rotated, 2, strictlyPositive = false))
+                assertTrue("yaw $yaw", isValid(rotated, 3, strictlyPositive = false))
+                // the whole variance is on one horizontal axis and the other one is exactly zero
+                val north = rotated.getElementAt(0, 0)
+                val east = rotated.getElementAt(1, 1)
+                assertEquals(2.0, north + east, 1e-12)
+                assertEquals(0.0, minOf(north, east), 0.0)
+                assertEquals(0.0, rotated.getElementAt(0, 1), 0.0)
+                assertEquals(0.0, rotated.getElementAt(1, 0), 0.0)
+                assertEquals(1.0, rotated.getElementAt(2, 2), 0.0)
+            }
+        }
     }
 
-    /** Calls the check with the workspace of the test. */
+    @Test
+    fun removeRotationResidue_makesThePairsEqual() {
+        val cov = covarianceMatrix(4.0, 2.0, 1.0, 2.0 + 1e-12, 3.0, 0.5, 1.0, 0.5 - 1e-12, 2.0)
+
+        CovarianceChecks.removeRotationResidue(cov, 3)
+
+        assertEquals(cov.getElementAt(0, 1), cov.getElementAt(1, 0), 0.0)
+        assertEquals(2.0 + 0.5e-12, cov.getElementAt(0, 1), 1e-15)
+        assertEquals(cov.getElementAt(1, 2), cov.getElementAt(2, 1), 0.0)
+        assertEquals(0.5 - 0.5e-12, cov.getElementAt(1, 2), 1e-15)
+        assertArrayEquals(doubleArrayOf(4.0, 3.0, 2.0), diagonalOf(cov), 0.0)
+    }
+
+    @Test
+    fun removeRotationResidue_smallButMeaningfulVariance_isKept() {
+        // a variance 1e-10 times the largest one is far above the residue of a rotation
+        val values = doubleArrayOf(1.0, 5e-6, 0.0, 5e-6, 1e-10, 0.0, 0.0, 0.0, 1.0)
+        val cov = covarianceMatrix(*values)
+
+        CovarianceChecks.removeRotationResidue(cov, 3)
+
+        assertArrayEquals(values, rowMajor(cov), 0.0)
+        assertTrue(isValid(cov, 3))
+    }
+
+    @Test
+    fun removeRotationResidue_blockOf2_leavesTheThirdRowAndColumn() {
+        val cov = covarianceMatrix(2.0, 1e-16, 7.0, -1e-16, 1e-32, 5.0, 3.0, 9.0, -1.0)
+
+        CovarianceChecks.removeRotationResidue(cov, 2)
+
+        assertArrayEquals(
+            doubleArrayOf(2.0, 0.0, 7.0, 0.0, 0.0, 5.0, 3.0, 9.0, -1.0), rowMajor(cov), 0.0
+        )
+    }
+
+    @Test
+    fun removeRotationResidue_doesNotRepairAnInvalidCovariance() {
+        // a negative variance beyond the residue, and a correlation above one
+        val negative = covarianceMatrix(2.0, 0.0, 0.0, 0.0, -1e-9, 0.0, 0.0, 0.0, 1.0)
+        val correlated = covarianceMatrix(1.0, 2.0, 0.0, 2.0, 1.0, 0.0, 0.0, 0.0, 1.0)
+        for (cov in listOf(negative, correlated)) {
+            val before = rowMajor(cov)
+
+            CovarianceChecks.removeRotationResidue(cov, 3)
+
+            assertArrayEquals(before, rowMajor(cov), 0.0)
+            assertFalse(isValid(cov, 3, strictlyPositive = false))
+        }
+    }
+
+    @Test
+    fun removeRotationResidue_withoutAFinitePositiveVariance_doesNothing() {
+        val matrices = listOf(
+            diagonal(0.0, 0.0, 0.0),
+            diagonal(-1.0, -2.0, -3.0),
+            covarianceMatrix(Double.NaN, 1.0, 0.0, 2.0, Double.NaN, 0.0, 0.0, 0.0, Double.NaN),
+            covarianceMatrix(Double.POSITIVE_INFINITY, 1.0, 0.0, 2.0, 1.0, 0.0, 0.0, 0.0, 1.0)
+        )
+        for (cov in matrices) {
+            val before = rowMajor(cov)
+
+            CovarianceChecks.removeRotationResidue(cov, 3)
+
+            assertArrayEquals(before, rowMajor(cov), 0.0)
+        }
+    }
+
+    @Test
+    fun removeRotationResidue_covariancesRotatedToNed_keepsThemValidAndAlmostEqual() {
+        val covariances = listOf(
+            diagonal(1e4, 1e-2, 1.0),
+            covarianceMatrix(4.0, 3.999999996, 0.0, 3.999999996, 4.0, 0.0, 0.0, 0.0, 1.0),
+            outer(3.0, 1.0, 2.0)
+        )
+        val rotated = Matrix(3, 3)
+        val cleaned = Matrix(3, 3)
+        val yaws = DoubleArray(721) { -PI + it * PI / 360.0 }
+        for (covariance in covariances) {
+            for (yaw in yaws) {
+                MapFrame().rotateCovarianceMapToNed(covariance, alignment(yaw), rotated)
+                cleaned.copyFrom(rotated)
+
+                CovarianceChecks.removeRotationResidue(cleaned, 3)
+
+                assertTrue("yaw $yaw", isValid(cleaned, 3, strictlyPositive = false))
+                assertArrayEquals(rowMajor(rotated), rowMajor(cleaned), 1e-11)
+            }
+        }
+    }
+
+    /** Calls the check, by default with a strictly positive diagonal. */
     private fun isValid(m: Matrix, n: Int, strictlyPositive: Boolean = true): Boolean =
-        CovarianceChecks.isValid(m, n, strictlyPositive, workspace)
+        CovarianceChecks.isValid(m, n, strictlyPositive)
+
+    /** Diagonal of a 3x3 matrix. */
+    private fun diagonalOf(m: Matrix): DoubleArray =
+        doubleArrayOf(m.getElementAt(0, 0), m.getElementAt(1, 1), m.getElementAt(2, 2))
 
     /** 3x3 diagonal matrix. */
     private fun diagonal(a: Double, b: Double, c: Double): Matrix =
@@ -226,4 +356,12 @@ class CovarianceChecksTest {
 
     /** Alignment at the origin of the map with the given yaw. */
     private fun alignment(yaw: Double): MapAlignment = MapAlignment().set(0.0, 0.0, 0.0, yaw)
+
+    private companion object {
+        /** Threads of the concurrency test. */
+        const val THREADS = 8
+
+        /** Checks made by each thread of the concurrency test. */
+        const val CALLS_PER_THREAD = 20_000
+    }
 }

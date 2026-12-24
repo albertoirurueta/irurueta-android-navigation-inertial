@@ -99,12 +99,18 @@ the frame with the alignment below, and they are exact round trips.
 +
 A large variance therefore does not hide an error of the other components, and a rounding residue left on a component that
 should have zero variance makes the matrix invalid. The library adds two rules of its own: the matrix is 3x3, and the
-diagonal of a position fix is strictly positive (a zero variance would claim an exactly known coordinate). Each instance
-that validates covariances owns a preallocated workspace, so nothing is allocated.
+diagonal of a position fix is strictly positive (a zero variance would claim an exactly known coordinate). The temporary
+storage of the check is one array per thread, so the check only reads the measurement, can be called from any thread and
+allocates nothing after the first call of a thread.
 +
-A fix is checked in the map frame when it is submitted and again after its covariance is rotated to the local NED frame. A
-singular covariance that passes the first check can fail the second when the map yaw turns a horizontal axis into one with
-about zero variance; that fix is then not applied, without an exception.
+A fix is checked in the map frame when it is submitted and again after its covariance is rotated to the local NED frame.
+The rotation is computed in floating point, so its result is not exactly symmetric, and a variance that should be zero (a
+singular covariance, such as a position known only along a corridor, whose null direction the map yaw aligns with north or
+east) comes out as a residue of about stem:[10^{-32}] with covariances of about stem:[10^{-16}]. Before the second check the
+residue is removed: every pair stem:[a_{ij}], stem:[a_{ji}] is replaced by its mean, and the row and column of a variance
+of at most stem:[10^{-12}] times the largest one are set to zero. A valid fix is therefore not dropped because of the
+rotation. This does not repair an invalid covariance: one at the limit of the first check (a correlation above one by
+less than stem:[t]) can still fail the second, and that fix is then not applied, without an exception.
 
 [#alignment]
 == The alignment
@@ -455,8 +461,8 @@ than at 200 and 500 Hz (the cause was not investigated).
   They copy the measurement into a preallocated slot of the queue under a short dedicated lock, *without taking the
   estimator lock*, so a submitter never waits for the processing of a sample, and they allocate nothing (the primitive
   forms reuse a thread-local scratch measurement).
-* One measurement instance must not be validated or submitted by two threads at the same time: `isValid()`, which the
-  submission calls, uses a workspace of the instance. Use one instance per thread.
+* `isValid()`, which the submission calls, only reads the measurement, so the same instance can be validated and submitted
+  from several threads as long as none of them modifies it.
 * The queue is drained on the sensor thread *after* each sample is processed, not before the next one. The history then
   already contains the state at that sample, so every measurement with stem:[t_m \le t_k] is interpolated instead of
   extrapolated. For the filter this is equivalent to draining before the next sample.
