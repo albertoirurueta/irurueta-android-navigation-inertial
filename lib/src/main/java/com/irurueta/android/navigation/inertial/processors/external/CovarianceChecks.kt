@@ -90,8 +90,9 @@ internal object CovarianceChecks {
         }
         if (strictlyPositive) {
             for (i in 0 until n) {
-                // negated comparison also rejects NaN
-                if (!(m.getElementAt(i, i) > 0.0)) {
+                val variance = m.getElementAt(i, i)
+                // NaN compares false with everything, so it is rejected explicitly
+                if (variance.isNaN() || variance <= 0.0) {
                     return false
                 }
             }
