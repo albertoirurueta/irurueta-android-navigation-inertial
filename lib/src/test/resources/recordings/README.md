@@ -53,12 +53,16 @@ Walks recorded on a Pixel 7a with the fused location screen on 17 December 2026,
 | `walk-no-sigma-20261217.csv.gz` | 4 min, plan without position uncertainty |
 | `walk-sigma-1m-20261217.csv.gz` | 3.5 min, plan with 1 m of uncertainty per access point |
 | `checkpoints-20261217.csv.gz` | 3 min, five checkpoints marked (`.truth.csv`), map never aligned |
-| `checkpoints-attic-first-20261217.csv.gz` | 2.5 min, aligned in the attic, then the five checkpoints (fused 36 m RMS with the defaults, 6.3 m replayed with pedestrian dead reckoning) |
-| `checkpoints-pdr-options-20261217.csv.gz` | 2 min, with its options (pedestrian dead reckoning on), aligned in the attic: fused 5.5 m RMS (8.1 m maximum) on the phone, 5.9 m replayed with the recorded options and 12.2 m without pedestrian dead reckoning |
-| `checkpoints-pdr-20261217.csv.gz` | 2.5 min, pedestrian dead reckoning switched on, aligned only at 126 s: one checkpoint scored per source (Wi-Fi 3.2 m, fused 15.9 m on the phone, 1.2 m replayed with pedestrian dead reckoning) |
+| `checkpoints-attic-first-20261217.csv.gz` | 2.5 min, aligned in the attic, then the five checkpoints (fused 28.0 m RMS replayed without pedestrian dead reckoning, 8.2 m with it) |
+| `checkpoints-pdr-options-20261217.csv.gz` | 2 min, with its options (pedestrian dead reckoning on), aligned in the attic: fused 5.5 m RMS (8.1 m maximum) on the phone, 5.7 m replayed with the recorded options and 15.1 m (three checkpoints) without pedestrian dead reckoning |
+| `checkpoints-pdr-20261217.csv.gz` | 2.5 min, pedestrian dead reckoning switched on, aligned only at 126 s: one checkpoint scored per source (Wi-Fi 3.2 m, fused 15.9 m on the phone, 17.2 m replayed with pedestrian dead reckoning) |
 
 The walks other than `checkpoints-pdr-options` were recorded before the app wrote the options of the screen (`OPTION` lines), so the replay cannot tell how
 they were made. Newer recordings are also replayed with their own options (`<name>/recorded`).
+
+The replay feeds the filter what the screen did: the recorded rotation vector of Android as attitude, the uncertainty
+of each access point with its ranges, and horizontal fixes ("Ground-truth protocol" in `wifi-fusion.adoc`). The figures above are
+the ones of that replay.
 
 `plan.txt` is the plan they were made with (each recording also carries its `ACCESS_POINT` lines). Three of the six
 access points answer Wi-Fi RTT; the map aligned only near the attic access point. They were recorded while the app was

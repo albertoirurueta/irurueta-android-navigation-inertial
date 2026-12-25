@@ -163,6 +163,25 @@ the test fixture, implemented in the app by `CheckpointErrors` (sources `WIFI` a
 scores a recording offline the same way (`WifiDeviceRecordingReplayTest`, surveyed truth in an optional `<base>.truth.csv`
 with `id,x,y` lines).
 
+A replay is only useful if it reproduces the phone, so it feeds the filter what the screen fed it:
+
+* the attitude is the recorded rotation vector of Android, the default attitude source of `LocalPoseEstimator` and so the
+  one of the screen. Recordings without it (the synthetic ones), and runs without the magnetometer, in which the screen
+  uses the game rotation vector that is not recorded, are replayed with `KalmanAbsoluteAttitudeProcessor`, which is then
+  not the attitude the phone ran with;
+* each range carries the covariance of the surveyed position of its access point (the `sigma` of the plan, recorded in
+  the `ACCESS_POINT` line). Without it the filter trusts the plan to the precision of the ranges and rejects the ranges
+  that disagree with it;
+* the fixes are horizontal only. The height and its variance in a `POSITION_FIX` line are the assumed height of the
+  device, written to complete the line, and are not submitted.
+
+On a walk at home with a plan of 1 m of uncertainty (26 December 2026, a trial, not a result of the experiments) the screen
+showed a fused RMS of 2.74 m (maximum 4.63 m) at five checkpoints and its replay gives 2.73 m (4.64 m), with no range rejected
+in either. Before these three points were the same as on the phone the replay of that recording gave 38.95 m, rejected a
+third of the ranges and re-initialised the filter 13 times: almost all of it came from the missing covariance of the access
+points (2.64 m with it alone). The phone runs at about 470 Hz and the recorder stores the sensors at 200 Hz, so the two are
+close, not equal.
+
 == Experiments and procedure
 
 Each experiment is run on each phone, recorded, and replayed. `WifiDeviceRecordingReplayTest` takes, for an experiment
@@ -366,13 +385,14 @@ Whatever the figures show, they are to be recorded here, including the cases in 
   1.7 m. The first checkpoint walk scored one Wi-Fi position (1.86 m) and no fused one. A second one, aligned in the attic first,
   scored the fused position at five checkpoints with 38.9 m RMS on the phone (defaults of the screen): with only two access
   points answering after the attic, the filter estimated speeds of up to 5.6 m/s, rejected their ranges for about 40 s and
-  drifted 70 m. Replayed with pedestrian dead reckoning the same walk gives 6.3 m RMS (8.2 m maximum), and with the floor
-  constraint 265 m. A third walk with the pedestrian dead reckoning switch on aligned the map only at 126 s (three Wi-Fi positions in the
-  attic were not enough) and scored one checkpoint per source: Wi-Fi 3.2 m, fused 15.9 m on the phone and 1.2 m replayed
+  drifted 70 m. Replayed with pedestrian dead reckoning the same walk gives 8.2 m RMS (13.5 m maximum), and 28.0 m
+  without it (the floor constraint gave 265 m with the replay as it was before 26 December 2026; not repeated). A third walk with the pedestrian dead reckoning switch on aligned the map only at 126 s (three Wi-Fi positions in the
+  attic were not enough) and scored one checkpoint per source: Wi-Fi 3.2 m, fused 15.9 m on the phone and 17.2 m replayed
   with pedestrian dead reckoning. The options of the screen were not recorded yet, so the replay cannot confirm how the phone
   ran.
   A fourth walk, the first that records its options, confirms pedestrian dead reckoning on the phone: fused 5.5 m RMS
-  (8.1 m maximum) at the five checkpoints, 5.9 m when replayed with its recorded options and 12.2 m replayed without it. Wi-Fi
+  (8.1 m maximum) at the five checkpoints, 5.7 m (7.8 m maximum) when replayed with its recorded options, and 15.1 m at the three checkpoints after the alignment
+  when replayed without it. Wi-Fi
   alone scored one checkpoint (3.0 m): three access points answered together only in the attic and near the end.
   Since then the *Pedestrian dead reckoning* switch of the screen is on by default.
   Few walks, with checkpoints only as good as the access point positions (about 1 m): not an accuracy figure.
