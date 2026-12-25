@@ -120,13 +120,14 @@ sensor lines:
 
 |`OPTION`
 |`OPTION,timestampNs,name,value`: one option of the run (`source`, `magnetometer`, `floorConstraint`, `pedestrian`,
-`headingAiding`, `alignmentKnown`, `deviceHeightMeters`, `solverWindowSeconds`, `calibration`), written when the recording
-starts and again, all of them, when an option changes
+`headingAiding`, `alignmentKnown`, `deviceHeightMeters`, `solverWindowSeconds`, `calibration`) or the `yDown` flag of the
+plan, written when the recording starts and again, all of them, when an option changes
 |===
 
 Timestamps are strictly increasing per range access point and per fix, and non-decreasing for checkpoints and options.
 The replay of the recorded settings (`recorded` in its output, besides `ranges` and `fixes`) uses the first value of each
-option; recordings made before 18 December 2026 have no options. For a recording of a named experiment every value is also
+option; recordings made before 18 December 2026 have no options. Every replay uses the map frame of the plan of the run
+(`yDown`; a recording without it, made before 25 December 2026, is taken as `yDown=false`). For a recording of a named experiment every value is also
 checked against the experiment (see <<running-the-experiments>>). The app writer
 (`SensorRecordingWriter`) and the fixture writer (`RecordingWriter`) produce the same bytes for the same events, which is
 tested. Files go to `getExternalFilesDir(null)/recordings/<name>.csv`; copy them to `lib/src/test/resources/recordings`.

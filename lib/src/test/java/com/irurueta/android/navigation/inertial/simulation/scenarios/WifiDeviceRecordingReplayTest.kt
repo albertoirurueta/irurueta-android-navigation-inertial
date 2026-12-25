@@ -21,6 +21,7 @@ import com.irurueta.android.navigation.inertial.processors.external.ExternalMeas
 import com.irurueta.android.navigation.inertial.processors.external.HeadingAidingSettings
 import com.irurueta.android.navigation.inertial.processors.external.HeadingAidingState
 import com.irurueta.android.navigation.inertial.processors.external.MapAlignment
+import com.irurueta.android.navigation.inertial.processors.external.MapFrame
 import com.irurueta.android.navigation.inertial.processors.external.OnExternalMeasurementProcessedListener
 import com.irurueta.android.navigation.inertial.processors.external.PositionFixMeasurement
 import com.irurueta.android.navigation.inertial.processors.external.RangeMeasurement
@@ -339,6 +340,42 @@ class WifiDeviceRecordingReplayTest {
     }
 
     @Test
+    fun replay_yDownRecording_isReplayedInTheMapFrameOfItsPlan() {
+        val scenario = WalkingWifiScenario.standard(RATE_HZ)
+        val truth = checkpointTruth(scenario)
+        val checkpoints = truth.keys.map {
+            RecordedCheckpoint(SensorStreamSimulator.START_TIMESTAMP_NS + it.toLong() * NS_PER_S, it)
+        }
+        val recording = syntheticRecording(scenario, checkpoints)
+        val expected = replay(recording, BASELINE, truth, useRanges = true)
+
+        // the same walk on a plan whose y axis points down: y changes sign everywhere
+        val mirroredTruth = truth.mapValues { doubleArrayOf(it.value[0], -it.value[1]) }
+        val yDown = RecordedOption(SensorStreamSimulator.START_TIMESTAMP_NS, Y_DOWN_OPTION, "true")
+        val actual = replay(mirrored(recording, listOf(yDown)), BASELINE, mirroredTruth, useRanges = true)
+
+        assertTrue(expected.appliedRanges > 0)
+        assertEquals(expected.appliedRanges, actual.appliedRanges)
+        assertEquals(expected.fused.size, actual.fused.size)
+        for (i in expected.fused.indices) {
+            assertEquals(expected.fused[i], actual.fused[i], TOLERANCE)
+            assertEquals(expected.wifi[i], actual.wifi[i], TOLERANCE)
+        }
+
+        // without the option the replay takes the mirrored map as a right-handed one, which is not the run. Its
+        // size depends on the source: with ranges the fused error hardly changes (2.08 m against 2.27 m RMS when this
+        // was added, the ranges hold the position), with fixes it grows (28.4 m against 16.3 m)
+        val unflagged = mirrored(recording, emptyList())
+        assertTrue(replay(unflagged, BASELINE, mirroredTruth, useRanges = true).finite)
+        val expectedFixes = replay(recording, BASELINE, truth)
+        val unflaggedFixes = replay(unflagged, BASELINE, mirroredTruth)
+        assertTrue(
+            "fixes: ${unflaggedFixes.fusedRms} against ${expectedFixes.fusedRms}",
+            unflaggedFixes.fusedRms > UNFLAGGED_Y_DOWN_RATIO * expectedFixes.fusedRms
+        )
+    }
+
+    @Test
     fun recordedOptions_areReadAndUsedByTheReplay() {
         val scenario = WalkingWifiScenario.standard(RATE_HZ)
         val start = SensorStreamSimulator.START_TIMESTAMP_NS
@@ -505,6 +542,31 @@ class WifiDeviceRecordingReplayTest {
     }
 
     /**
+     * Copy of a recording as made on a plan whose y axis points down: the y of the access points and of
+     * the fixes changes sign, with the covariance terms that have one y index.
+     *
+     * @param recording recording on a right-handed map.
+     * @param options options of the copy.
+     * @return the mirrored recording.
+     */
+    private fun mirrored(recording: Recording, options: List<RecordedOption>): Recording {
+        val accessPoints = recording.accessPoints.map {
+            val p = it.positionMap
+            RecordedAccessPoint(it.id, doubleArrayOf(p[0], -p[1], p[2]), it.positionStdMeters)
+        }
+        val fixes = recording.fixes.map {
+            val p = it.positionMap
+            val c = it.covariance.copyOf()
+            for (i in intArrayOf(1, 3, 5, 7)) c[i] = -c[i]
+            RecordedPositionFix(it.timestampNs, it.deliveryTimestampNs, it.floor, doubleArrayOf(p[0], -p[1], p[2]), c)
+        }
+        return Recording(
+            recording.formatVersion, recording.deviceModel, recording.rateHz, recording.events,
+            recording.ranges, fixes, accessPoints, recording.checkpoints, options
+        )
+    }
+
+    /**
      * Writes a synthetic recording without options and reads it back.
      *
      * @param scenario simulated walk.
@@ -548,6 +610,8 @@ class WifiDeviceRecordingReplayTest {
         )
         // the app starts the alignment at the height of the device when it is not known
         processor.mapAlignment = MapAlignment().also { it.height = experiment.deviceHeightMeters }
+        // the access points, fixes and truth of a recording are in the map frame of its plan
+        processor.mapFrame = MapFrame(yDown = recordedYDown(recording))
         val kalman = KalmanAbsoluteAttitudeProcessor(
             useMagnetometer = experiment.magnetometer,
             computeExternalAcceleration = false,
@@ -638,6 +702,16 @@ class WifiDeviceRecordingReplayTest {
         }
         return result
     }
+
+    /**
+     * Reads whether the y axis of the map of a recording points down (option `yDown`, the first value).
+     *
+     * @param recording recording.
+     * @return `true` when the plan of the run had `yDown=true`; `false` for recordings without the option
+     * (made before the app wrote it), which were all made with `yDown=false` plans.
+     */
+    private fun recordedYDown(recording: Recording): Boolean =
+        recording.options.firstOrNull { it.name == Y_DOWN_OPTION }?.value.toBoolean()
 
     /**
      * Reads the settings of the run from the options of a recording.
@@ -879,6 +953,12 @@ class WifiDeviceRecordingReplayTest {
         const val TRUTH_SUFFIX = ".truth"
         const val GZIP_SUFFIX = ".csv.gz"
         const val RECORDED = "recorded"
+
+        /** Least ratio of the fused RMS with fixes of a mirrored map replayed without its flag (1.73 measured). */
+        const val UNFLAGGED_Y_DOWN_RATIO = 1.2
+
+        /** Option with the `yDown` flag of the map frame of the plan of a recording. */
+        const val Y_DOWN_OPTION = "yDown"
 
         /** Largest fused RMS accepted for the home walk with pedestrian dead reckoning, in meters. */
         const val MAX_PEDESTRIAN_RMS_METERS = 10.0

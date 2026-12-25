@@ -33,6 +33,9 @@ A recording of a named experiment fails the test when its `OPTION` lines contrad
 `pdr_on`/`off`), or when it was made with a calibration, which the replay does not apply. Every recorded value is
 checked, so a switch changed while recording fails too.
 
+The `yDown` flag of the plan is recorded as an option and every replay uses it; a recording without it is taken
+as `yDown=false`, so a run made with a `yDown=true` plan before the app recorded the flag cannot be replayed.
+
 How to record, copy and replay the runs: "Running the experiments" in
 `docs/modules/ROOT/pages/wifi-fusion.adoc`.
 
