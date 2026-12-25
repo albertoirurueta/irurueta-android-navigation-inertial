@@ -250,7 +250,9 @@ stored) off.
   change restarts the estimator, and the replay fails for a recording whose `OPTION` lines contradict the switch of
   `magnetometer_on`/`off`, `floor_on`/`off` or `pdr_on`/`off`, or that was made with a calibration.
 . *Start the run.* Press *Reset* to clear the previous one, press *Start*, stand still until the Wi-Fi only position
-  appears, then press *Record*. The status shows the path of the file.
+  appears, then press *Record*. The status shows the path of the file. A recording exists only inside a run, because
+  ranges arrive only while it is started: *Record* with the run stopped starts the run first, and *Stop* also stops the
+  recording.
 . *Align the map.* Walk several meters until the *Heading* line of *Fusion health* says `aligned`, before the first
   checkpoint. The replay aligns from the recording alone, so this walk has to be inside it.
 . *Walk the experiment.* At each checkpoint stand still on the mark and press *Mark checkpoint* with the id shown. Carry
