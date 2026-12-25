@@ -184,6 +184,23 @@ class FusedFloorPlanParserTest {
         assertEquals(0.1, plan.findAccessPoint("ap1")!!.sigmaMeters!!, 0.0)
     }
 
+    @Test
+    fun documentationTemplate_parsesWithSurveyUncertaintyAndLoopCheckpoint() {
+        // unit tests run with the module directory as working directory
+        val file = File("../docs/modules/ROOT/examples/wifi-plan-template.txt")
+
+        val plan = FusedFloorPlanParser.parse(file.readText())
+
+        assertEquals(4, plan.accessPoints.size)
+        assertTrue(plan.accessPoints.all { it.sigmaMeters != null })
+        assertTrue(plan.checkpoints.size >= 4)
+        val first = plan.checkpoints.first()
+        val last = plan.checkpoints.last()
+        assertEquals("${first.id}-end", last.id)
+        assertEquals(first.x, last.x, 0.0)
+        assertEquals(first.y, last.y, 0.0)
+    }
+
     private fun assertLine(text: String, line: Int) {
         val e = assertThrows(IllegalArgumentException::class.java) {
             FusedFloorPlanParser.parse(text)

@@ -7,7 +7,11 @@ assumption) when the file does not exist. Format: see `RecordingReader` in
 ## Wi-Fi and inertial fusion (`WifiDeviceRecordingReplayTest`)
 
 Recorded with the `Fused location` screen of the sample app (inertial events, `ACCESS_POINT`,
-`RANGE`, `POSITION_FIX` and `CHECKPOINT` lines). One file per experiment, named after it:
+`RANGE`, `POSITION_FIX`, `CHECKPOINT` and `OPTION` lines). An experiment takes every file named after it:
+`<name>.csv`, `<name>.csv.gz` and, for device variants, `<name>-<device>.csv` or `<name>-<device>.csv.gz`
+(for example `corridor-wifi7.csv.gz`; `-` separates the device, the experiment names only use `_`), sorted by file
+name. Keep only one of `<base>.csv` and `<base>.csv.gz`: with both, the second result replaces the first. Each
+recording is logged under its base name (the file name without `.csv` and `.gz`).
 
 | Experiment | File | Meaning |
 |---|---|---|
@@ -19,12 +23,27 @@ Recorded with the `Fused location` screen of the sample app (inertial events, `A
 | `floor_on`, `floor_off` | `floor_on.csv`, `floor_off.csv` | floor (constant height) constraint on or off |
 | `pdr_on`, `pdr_off` | `pdr_on.csv`, `pdr_off.csv` | pedestrian dead reckoning on or off |
 
-Optional surveyed truth next to a recording: `<name>.truth.csv`, one `id,x,y` line per checkpoint
-id (map frame, meters; `#` starts a comment). Without it the positions are logged but not scored.
+Optional surveyed truth next to a recording: `<base>.truth.csv` (for example `corridor-wifi7.truth.csv`), one
+`id,x,y` line per checkpoint id (map frame, meters; `#` starts a comment). Without it the positions are logged but
+not scored. In a loop the return to the start is a second id at the same coordinates.
 
-A file can also be given as the system property or environment variable `WIFI_FUSION_<NAME>`
+The named experiments are replayed with the defaults of the screen (pedestrian dead reckoning on, except `pdr_off`).
+A recording of a named experiment fails the test when its `OPTION` lines contradict its name (the magnetometer of
+`magnetometer_on`/`off`, the floor constraint of `floor_on`/`off`, the pedestrian dead reckoning of
+`pdr_on`/`off`), or when it was made with a calibration, which the replay does not apply. Every recorded value is
+checked, so a switch changed while recording fails too.
+
+The `yDown` flag of the plan is recorded as an option and every replay uses it; a recording without it is taken
+as `yDown=false`, so a run made with a `yDown=true` plan before the app recorded the flag cannot be replayed.
+
+How to record, copy and replay the runs: "Running the experiments" in
+`docs/modules/ROOT/pages/wifi-fusion.adoc`.
+
+A single file can also be given as the system property or environment variable `WIFI_FUSION_<NAME>`
 (name in capitals, for example `WIFI_FUSION_FEW_APS`), or any recording with
-`WIFI_FUSION_RECORDING`. ## Home walks (`home/`)
+`WIFI_FUSION_RECORDING` (replayed with pedestrian dead reckoning on).
+
+## Home walks (`home/`)
 
 Walks recorded on a Pixel 7a with the fused location screen on 17 December 2026, compressed with gzip
 (`.csv.gz`), and replayed by `homeRecordings_areReplayedAndTheCheckpointWalkIsScored`:
@@ -34,12 +53,16 @@ Walks recorded on a Pixel 7a with the fused location screen on 17 December 2026,
 | `walk-no-sigma-20261217.csv.gz` | 4 min, plan without position uncertainty |
 | `walk-sigma-1m-20261217.csv.gz` | 3.5 min, plan with 1 m of uncertainty per access point |
 | `checkpoints-20261217.csv.gz` | 3 min, five checkpoints marked (`.truth.csv`), map never aligned |
-| `checkpoints-attic-first-20261217.csv.gz` | 2.5 min, aligned in the attic, then the five checkpoints (fused 36 m RMS with the defaults, 6.3 m replayed with pedestrian dead reckoning) |
-| `checkpoints-pdr-options-20261217.csv.gz` | 2 min, with its options (pedestrian dead reckoning on), aligned in the attic: fused 5.5 m RMS (8.1 m maximum) on the phone, 5.9 m replayed with the recorded options and 12.2 m without pedestrian dead reckoning |
-| `checkpoints-pdr-20261217.csv.gz` | 2.5 min, pedestrian dead reckoning switched on, aligned only at 126 s: one checkpoint scored per source (Wi-Fi 3.2 m, fused 15.9 m on the phone, 1.2 m replayed with pedestrian dead reckoning) |
+| `checkpoints-attic-first-20261217.csv.gz` | 2.5 min, aligned in the attic, then the five checkpoints (fused 28.0 m RMS replayed without pedestrian dead reckoning, 8.2 m with it) |
+| `checkpoints-pdr-options-20261217.csv.gz` | 2 min, with its options (pedestrian dead reckoning on), aligned in the attic: fused 5.5 m RMS (8.1 m maximum) on the phone, 5.7 m replayed with the recorded options and 15.1 m (three checkpoints) without pedestrian dead reckoning |
+| `checkpoints-pdr-20261217.csv.gz` | 2.5 min, pedestrian dead reckoning switched on, aligned only at 126 s: one checkpoint scored per source (Wi-Fi 3.2 m, fused 15.9 m on the phone, 17.2 m replayed with pedestrian dead reckoning) |
 
 The walks other than `checkpoints-pdr-options` were recorded before the app wrote the options of the screen (`OPTION` lines), so the replay cannot tell how
 they were made. Newer recordings are also replayed with their own options (`<name>/recorded`).
+
+The replay feeds the filter what the screen did: the recorded rotation vector of Android as attitude, the uncertainty
+of each access point with its ranges, and horizontal fixes ("Ground-truth protocol" in `wifi-fusion.adoc`). The figures above are
+the ones of that replay.
 
 `plan.txt` is the plan they were made with (each recording also carries its `ACCESS_POINT` lines). Three of the six
 access points answer Wi-Fi RTT; the map aligned only near the attic access point. They were recorded while the app was
