@@ -16,6 +16,7 @@ robolectric = "4.18.1"
 kotlinReflect = "2.4.21"
 iruruetaGlUtils = "1.2.0"
 iruruetaGlCube = "1.2.0"
+iruruetaAlgebra = "1.8.0-SNAPSHOT"
 iruruetaNavigation = "1.8.3"
 iruruetaNavigationInertial = "1.12.1"
 iruruetaNavigationInertialExtra = "1.9.1"
@@ -39,6 +40,7 @@ material = { group = "com.google.android.material", name = "material", version.r
 mockk-android = { group = "io.mockk", name = "mockk-android", version.ref = "mockk" }
 robolectric = { group = "org.robolectric", name = "robolectric", version.ref = "robolectric" }
 kotlin-reflect = { group = "org.jetbrains.kotlin", name = "kotlin-reflect", version.ref = "kotlinReflect" }
+irurueta-algebra = { group = "com.irurueta", name = "irurueta-algebra", version.ref = "iruruetaAlgebra" }
 irurueta-navigation = { group = "com.irurueta", name = "irurueta-navigation", version.ref = "iruruetaNavigation" }
 irurueta-navigation-inertial = { group = "com.irurueta", name = "irurueta-navigation-inertial", version.ref = "iruruetaNavigationInertial" }
 irurueta-navigation-inertial-extra = { group = "com.irurueta", name = "irurueta-navigation-inertial-extra", version.ref = "iruruetaNavigationInertialExtra" }

@@ -128,8 +128,8 @@ class LocalPoseProcessorHeadingAidingRobustnessTest {
 
     @Test
     fun fixWhoseCovarianceIsNotValidOnceRotated_isNotAppliedAndDoesNotThrow() {
-        // accepted as a fix (its determinant is inside the tolerance), but rotated by 45 degrees
-        // its diagonal is (1 + rho, 1 - rho), with a negative element
+        // accepted as a fix (its correlation exceeds 1 by less than the threshold), but rotated by
+        // 45 degrees its diagonal is (1 + rho, 1 - rho), with a negative element
         val rho = 1.0 + 4e-10
         val covariance = covarianceMatrix(1.0, rho, 0.0, rho, 1.0, 0.0, 0.0, 0.0, 1e-4)
         val processor = knownAlignmentProcessor(Math.PI / 4.0)
@@ -146,6 +146,30 @@ class LocalPoseProcessorHeadingAidingRobustnessTest {
         walk(processor, emptyMap(), from = seconds(1.1), until = seconds(1.3))
 
         assertEquals(listOf(false), results)
+        assertEquals(0, processor.filterFaultCount)
+        assertEquals(HeadingAidingState.ALIGNED, processor.headingAidingState)
+    }
+
+    @Test
+    fun fixWhoseCovarianceIsSingularOnceRotated_isNotDroppedForItsRoundingResidue() {
+        // fully correlated at 45 degrees: rotated by that yaw one horizontal variance is zero up
+        // to a rounding residue, which must not make a valid fix invalid
+        val covariance = covarianceMatrix(1.0, 1.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1e-4)
+        val processor = knownAlignmentProcessor(Math.PI / 4.0)
+        val results = ArrayList<Boolean>()
+        processor.externalMeasurementListener = OnExternalMeasurementProcessedListener {
+            results.add(it.updateApplied)
+        }
+        val fix = PositionFixMeasurement()
+        fix.set(timestamp(seconds(1.0)), FIX_SOURCE, 0.0, 0.0, Double.NaN, covariance)
+        assertTrue(fix.isValid())
+
+        walk(processor, emptyMap(), until = seconds(1.1))
+        assertTrue(processor.enqueue(fix))
+        walk(processor, emptyMap(), from = seconds(1.1), until = seconds(1.3))
+
+        assertEquals(listOf(true), results)
+        assertEquals(0, processor.rejectedFixCount)
         assertEquals(0, processor.filterFaultCount)
         assertEquals(HeadingAidingState.ALIGNED, processor.headingAidingState)
     }

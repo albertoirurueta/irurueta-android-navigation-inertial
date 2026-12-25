@@ -258,7 +258,8 @@ P \leftarrow (I - K H)\,P\,(I - K H)^T + K R K^T
 ++++
 
 * stem:[R] is *full*: a fix whose error ellipse is not aligned with north and east keeps its correlation, and the Joseph
-  term stem:[K R K^T] is computed with the whole matrix. Its block must be finite, symmetric and positive semi-definite
+  term stem:[K R K^T] is computed with the whole matrix. Its block must be finite, symmetric and positive semi-definite,
+  as checked by the xref:external-measurements.adoc[validity check of a covariance]
   (`IllegalArgumentException` otherwise); a singular stem:[S] throws `IllegalStateException` and nothing is modified.
 * A 2-component update changes the down position only through its correlations with the measured states.
 * `applyHeadingGain = false` zeroes the heading row of stem:[K] before stem:[\hat x] and stem:[P] are computed, exactly

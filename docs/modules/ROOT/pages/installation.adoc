@@ -41,9 +41,33 @@ dependencies {
 }
 ----
 
-The library exposes `com.irurueta:irurueta-navigation`, `com.irurueta:irurueta-navigation-inertial` and
-`com.irurueta:irurueta-navigation-inertial-extra` as `api` dependencies, so their types (for example `Quaternion`,
-`ECEFFrame`, `NEDVelocity`, `AccelerationTriad`) are available to your code transitively.
+The library exposes `com.irurueta:irurueta-algebra`, `com.irurueta:irurueta-navigation`,
+`com.irurueta:irurueta-navigation-inertial` and `com.irurueta:irurueta-navigation-inertial-extra` as `api` dependencies,
+so their types (for example `Matrix`, `Quaternion`, `ECEFFrame`, `NEDVelocity`, `AccelerationTriad`) are available to your
+code transitively.
+
+[NOTE]
+====
+The development version depends on `irurueta-algebra` 1.8.0-SNAPSHOT until that version is released. A project that
+uses a development version of this library must also resolve snapshots of `com.irurueta` from the snapshot repository of
+Maven Central:
+
+[source,kotlin]
+----
+dependencyResolutionManagement {
+    repositories {
+        google()
+        mavenCentral()
+        maven(url = "https://central.sonatype.com/repository/maven-snapshots/") {
+            mavenContent { snapshotsOnly() }
+            content { includeGroup("com.irurueta") }
+        }
+    }
+}
+----
+
+A released version of this library depends only on released versions, so it needs no snapshot repository.
+====
 
 == Permissions
 
@@ -95,7 +119,7 @@ xref:pose-estimators.adoc[Pose estimators] for the other options.
 == Building from source
 
 Run Gradle with JDK 21. The pure-Java irurueta dependencies (`irurueta-navigation`, `irurueta-navigation-inertial`,
-`irurueta-navigation-inertial-extra` and their transitive `irurueta-algebra` and `irurueta-numerical`) are published
+`irurueta-navigation-inertial-extra`, `irurueta-algebra` and the transitive `irurueta-numerical`) are published
 as Java 21 class files, so the compiler and the unit tests, which run on the host JVM, cannot load them on an older
 JDK. The library itself still targets JVM 17 bytecode.
 

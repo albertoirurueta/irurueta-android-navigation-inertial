@@ -206,7 +206,9 @@ class RangeMeasurement : ExternalMeasurement {
      * Checks that the range can be used: [rangeMeters] is finite and not negative,
      * [rangeStandardDeviation] is finite and positive, [x] and [y] are finite, [height] is finite
      * or `NaN`, and the relevant block of [pointCovariance] is finite, symmetric and positive
-     * semi-definite (zeros are valid).
+     * semi-definite (zeros are valid), relative to the variances as
+     * `com.irurueta.algebra.Utils.isValidCovariance` does. It only reads the range, so it can be
+     * called from any thread.
      *
      * @return true if the range is valid.
      */

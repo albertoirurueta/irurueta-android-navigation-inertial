@@ -104,7 +104,9 @@ class PositionFixMeasurement : ExternalMeasurement {
     /**
      * Checks that the fix can be used: [x] and [y] are finite, [height] is finite or `NaN`, and
      * the relevant block of [covariance] (2x2 for a 2D fix, 3x3 otherwise) is finite, symmetric,
-     * positive semi-definite and has a strictly positive diagonal.
+     * positive semi-definite and has a strictly positive diagonal. Symmetry and definiteness are
+     * checked relative to the variances, as `com.irurueta.algebra.Utils.isValidCovariance` does.
+     * It only reads the fix, so it can be called from any thread.
      *
      * @return true if the fix is valid.
      */

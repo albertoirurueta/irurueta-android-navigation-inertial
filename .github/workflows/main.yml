@@ -21,6 +21,15 @@ jobs:
         with:
           fetch-depth: 0
 
+      # A release must not depend on a version that can change after it is published. Fails before
+      # anything is built when the version catalog has a snapshot (for example irurueta-algebra).
+      - name: Check that no dependency is a snapshot
+        run: |
+          if grep -n -- '-SNAPSHOT"' gradle/libs.versions.toml; then
+            echo "::error file=gradle/libs.versions.toml::A release cannot depend on a -SNAPSHOT version; replace the versions listed above with released ones."
+            exit 1
+          fi
+
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules

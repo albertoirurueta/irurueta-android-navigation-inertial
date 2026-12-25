@@ -124,6 +124,7 @@ sonar {
 
 dependencies {
     implementation(libs.material)
+    api(libs.irurueta.algebra)
     api(libs.irurueta.navigation)
     api(libs.irurueta.navigation.inertial)
     api(libs.irurueta.navigation.inertial.extra)

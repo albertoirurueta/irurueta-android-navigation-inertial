@@ -4750,9 +4750,13 @@ class LocalPoseProcessor(
             }
         }
         mapFrame.rotateCovarianceMapToNed(fix.covariance, mapAlignment, aiding.fixCovariance)
+        // the rounding of the rotation must not turn a valid fix into an invalid one: a singular
+        // covariance whose null direction the map yaw aligns with north or east
+        CovarianceChecks.removeRotationResidue(aiding.fixCovariance, size)
         if (!CovarianceChecks.isValid(aiding.fixCovariance, size, false)) {
-            // a covariance at the limit of what a fix accepts can leave it once rotated: the
-            // filter would reject it with an exception on the thread that delivers the samples
+            // a covariance at the limit of what a fix accepts (a correlation above one by less
+            // than the threshold) can leave it once rotated: the filter would reject it with an
+            // exception on the thread that delivers the samples
             return false
         }
 
