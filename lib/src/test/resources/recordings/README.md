@@ -7,7 +7,11 @@ assumption) when the file does not exist. Format: see `RecordingReader` in
 ## Wi-Fi and inertial fusion (`WifiDeviceRecordingReplayTest`)
 
 Recorded with the `Fused location` screen of the sample app (inertial events, `ACCESS_POINT`,
-`RANGE`, `POSITION_FIX` and `CHECKPOINT` lines). One file per experiment, named after it:
+`RANGE`, `POSITION_FIX`, `CHECKPOINT` and `OPTION` lines). An experiment takes every file named after it:
+`<name>.csv`, `<name>.csv.gz` and, for device variants, `<name>-<device>.csv` or `<name>-<device>.csv.gz`
+(for example `corridor-wifi7.csv.gz`; `-` separates the device, the experiment names only use `_`), sorted by file
+name. Keep only one of `<base>.csv` and `<base>.csv.gz`: with both, the second result replaces the first. Each
+recording is logged under its base name (the file name without `.csv` and `.gz`).
 
 | Experiment | File | Meaning |
 |---|---|---|
@@ -19,12 +23,24 @@ Recorded with the `Fused location` screen of the sample app (inertial events, `A
 | `floor_on`, `floor_off` | `floor_on.csv`, `floor_off.csv` | floor (constant height) constraint on or off |
 | `pdr_on`, `pdr_off` | `pdr_on.csv`, `pdr_off.csv` | pedestrian dead reckoning on or off |
 
-Optional surveyed truth next to a recording: `<name>.truth.csv`, one `id,x,y` line per checkpoint
-id (map frame, meters; `#` starts a comment). Without it the positions are logged but not scored.
+Optional surveyed truth next to a recording: `<base>.truth.csv` (for example `corridor-wifi7.truth.csv`), one
+`id,x,y` line per checkpoint id (map frame, meters; `#` starts a comment). Without it the positions are logged but
+not scored. In a loop the return to the start is a second id at the same coordinates.
 
-A file can also be given as the system property or environment variable `WIFI_FUSION_<NAME>`
+The named experiments are replayed with the defaults of the screen (pedestrian dead reckoning on, except `pdr_off`).
+A recording of a named experiment fails the test when its `OPTION` lines contradict its name (the magnetometer of
+`magnetometer_on`/`off`, the floor constraint of `floor_on`/`off`, the pedestrian dead reckoning of
+`pdr_on`/`off`), or when it was made with a calibration, which the replay does not apply. Every recorded value is
+checked, so a switch changed while recording fails too.
+
+How to record, copy and replay the runs: "Running the experiments" in
+`docs/modules/ROOT/pages/wifi-fusion.adoc`.
+
+A single file can also be given as the system property or environment variable `WIFI_FUSION_<NAME>`
 (name in capitals, for example `WIFI_FUSION_FEW_APS`), or any recording with
-`WIFI_FUSION_RECORDING`. ## Home walks (`home/`)
+`WIFI_FUSION_RECORDING` (replayed with pedestrian dead reckoning on).
+
+## Home walks (`home/`)
 
 Walks recorded on a Pixel 7a with the fused location screen on 17 December 2026, compressed with gzip
 (`.csv.gz`), and replayed by `homeRecordings_areReplayedAndTheCheckpointWalkIsScored`:

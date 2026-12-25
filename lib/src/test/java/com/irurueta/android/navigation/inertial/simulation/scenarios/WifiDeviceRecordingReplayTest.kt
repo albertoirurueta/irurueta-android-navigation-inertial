@@ -49,13 +49,17 @@ import java.util.zip.GZIPInputStream
 import java.io.StringReader
 import java.io.StringWriter
 import java.util.logging.Logger
+import java.util.zip.GZIPOutputStream
 import kotlin.math.hypot
 import kotlin.math.sqrt
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
@@ -90,19 +94,38 @@ import org.robolectric.RobolectricTestRunner
  * ([HeadingAidingSettings]), as the screen does. Each device recording is replayed twice, with
  * the filter corrected with the ranges (the default of the screen) and with the fixes; the fixes
  * align the map in both. The experiment names of [EXPERIMENTS] select the other settings (see
- * [Experiment]).
+ * [Experiment]): they are the ones of the screen, with pedestrian dead reckoning on, except where
+ * the name of the experiment says otherwise. The home walks and the synthetic recordings are
+ * replayed with [BASELINE] (pedestrian dead reckoning off), so that their figures do not depend on
+ * the defaults of the screen. A recording with `OPTION` lines is replayed a third time with its own
+ * options.
  *
  * ## Recordings
  *
- * Each experiment is looked up as the classpath resource `recordings/<name>.csv`
- * (`lib/src/test/resources/recordings`, see its `README.md`), or the file named by the system
- * property or environment variable `WIFI_FUSION_<NAME>` (name in capitals); the test is skipped
- * when no recording exists, so the regular suite does not depend on them. A synthetic recording
+ * An experiment takes every file of the classpath folder `recordings`
+ * (`lib/src/test/resources/recordings`, see its `README.md`) named `<name>.csv`, `<name>.csv.gz`
+ * or, for other devices, `<name>-<device>.csv[.gz]` (experiment names only use `_`, so `-`
+ * separates the device), in the order of their file names. The system property or environment
+ * variable `WIFI_FUSION_<NAME>` (name in capitals) replaces them with the one file it names. Each
+ * recording is logged under its file name without extensions (its base name, for example
+ * `corridor-wifi7/ranges`), and its truth is `<base>.truth.csv`. The test is skipped
+ * when no recording exists, so the regular suite does not depend on them.
+ *
+ * A recording of a named experiment whose `OPTION` lines contradict its name (the magnetometer,
+ * floor constraint or pedestrian dead reckoning switch of `*_on` and `*_off`), or that was made with
+ * a calibration (which the replay does not apply), fails the test; every value of the recording is
+ * checked, so a switch changed while recording fails too.
+ *
+ * A synthetic recording
  * of [WalkingWifiScenario.standard] is written with [RecordingWriter], including checkpoints, and
  * replayed on every run, so the harness is always exercised.
  */
 @RunWith(RobolectricTestRunner::class)
 class WifiDeviceRecordingReplayTest {
+
+    /** Folder of the recordings written by the tests of the lookup and of the named experiments. */
+    @get:Rule
+    val temporaryFolder = TemporaryFolder()
 
     @Test
     fun experiments_tableNamesTheExperimentsOfTheIssue() {
@@ -113,17 +136,20 @@ class WifiDeviceRecordingReplayTest {
             ),
             EXPERIMENTS.map { it.name }
         )
-        assertEquals("recordings/loop.csv", resourceOf("loop"))
+        // experiment names leave `-` to the device suffix of the file names
+        assertTrue(EXPERIMENTS.none { '-' in it.name })
+        // the screen has pedestrian dead reckoning on
+        assertEquals(listOf("pdr_off"), EXPERIMENTS.filterNot { it.pedestrian }.map { it.name })
+        assertFalse(BASELINE.pedestrian)
         assertEquals("WIFI_FUSION_FEW_APS", propertyOf("few_aps"))
     }
 
     @Test
     fun experiments_everyExperiment_resolvesItsRecordingAndIsSkippedWithoutFile() {
         var replayed = 0
+        val folder = recordingsFolder()
         for (experiment in EXPERIMENTS) {
-            val file = findRecording(experiment.name) ?: continue
-            replayAll(experiment.name, read(file), experiment, truthOf(file))
-            replayed++
+            replayed += replayExperiment(experiment, findRecordings(experiment.name, folder)).size
         }
         assumeTrue("no Wi-Fi fusion recording of any experiment", replayed > 0)
     }
@@ -153,7 +179,7 @@ class WifiDeviceRecordingReplayTest {
             val truth = truthOf(file)
             assertEquals("Pixel 7a", recording.deviceModel)
             for (useRanges in listOf(true, false)) {
-                val result = replay(recording, EXPERIMENTS.first(), truth, useRanges)
+                val result = replay(recording, BASELINE, truth, useRanges)
                 assertTrue("${file.name}: non finite position", result.finite)
                 log("home/${file.name.removeSuffix(GZIP_SUFFIX)}/${sourceName(useRanges)}", recording, result)
                 if (file.name == "checkpoints-20261217.csv.gz") {
@@ -250,7 +276,7 @@ class WifiDeviceRecordingReplayTest {
         assertEquals(direct.accessPoints.size, parsed.accessPoints.size)
         assertEquals(checkpoints.size, parsed.checkpoints.size)
 
-        val experiment = EXPERIMENTS.first()
+        val experiment = BASELINE
         val expected = replay(direct, experiment, truth)
         val actual = replay(parsed, experiment, truth)
         log("synthetic", parsed, actual)
@@ -283,7 +309,7 @@ class WifiDeviceRecordingReplayTest {
         val recording = syntheticRecording(scenario, listOf(RecordedCheckpoint(
             SensorStreamSimulator.START_TIMESTAMP_NS + 30L * NS_PER_S, "p1"
         )))
-        val result = replay(recording, EXPERIMENTS.first(), null)
+        val result = replay(recording, BASELINE, null)
         assertTrue(result.fused.isEmpty())
         assertFalse(result.wifiRms.isFinite())
         assertEquals(1, result.fusedPositions.size)
@@ -298,7 +324,7 @@ class WifiDeviceRecordingReplayTest {
             RecordedCheckpoint(SensorStreamSimulator.START_TIMESTAMP_NS + it.toLong() * NS_PER_S, it)
         }
         val recording = syntheticRecording(scenario, checkpoints)
-        val ranges = replay(recording, EXPERIMENTS.first(), truth, useRanges = true)
+        val ranges = replay(recording, BASELINE, truth, useRanges = true)
         log("synthetic/ranges", recording, ranges)
         assertTrue(ranges.finite)
         assertEquals(checkpoints.size, ranges.fused.size)
@@ -309,7 +335,7 @@ class WifiDeviceRecordingReplayTest {
             recording.formatVersion, recording.deviceModel, recording.rateHz, recording.events,
             recording.ranges, emptyList(), recording.accessPoints, recording.checkpoints
         )
-        assertEquals(0, replay(noFixes, EXPERIMENTS.first(), truth, useRanges = true).appliedRanges)
+        assertEquals(0, replay(noFixes, BASELINE, truth, useRanges = true).appliedRanges)
     }
 
     @Test
@@ -338,7 +364,7 @@ class WifiDeviceRecordingReplayTest {
         assertFalse(settings.experiment.magnetometer)
         assertFalse(settings.useRanges)
         assertEquals(1.4, settings.experiment.deviceHeightMeters, 0.0)
-        assertEquals(listOf("ranges", "fixes", RECORDED), replayAll("options", recording, EXPERIMENTS.first(), null).keys.toList())
+        assertEquals(listOf("ranges", "fixes", RECORDED), replayAll("options", recording, BASELINE, null).keys.toList())
         assertEquals(null, recordedSettings(syntheticRecording(scenario, emptyList())))
     }
 
@@ -356,20 +382,142 @@ class WifiDeviceRecordingReplayTest {
         }
     }
 
-    private fun syntheticRecording(
+    @Test
+    fun findRecordings_compressedAndDeviceVariants_areReturnedSortedByFileName() {
+        val folder = temporaryFolder.root
+        for (name in listOf(
+            "corridor.csv", "corridor.csv.gz", "corridor-wifi7.csv.gz", "corridor-pixel.csv",
+            "corridor.truth.csv", "corridor-wifi7.truth.csv", "corridor_2.csv", "corridors.csv",
+            "corridor.txt", "corridor.csv.bak", "corridor-.csv", "loop.csv", "floor_on-a.csv", "floor_off.csv"
+        )) {
+            temporaryFolder.newFile(name)
+        }
+        temporaryFolder.newFolder("corridor-folder.csv")
+
+        assertEquals(
+            listOf("corridor-pixel.csv", "corridor-wifi7.csv.gz", "corridor.csv", "corridor.csv.gz"),
+            findRecordings("corridor", folder, override = null).map { it.name }
+        )
+        assertEquals(listOf("floor_on-a.csv"), findRecordings("floor_on", folder, override = null).map { it.name })
+        assertTrue(findRecordings("stops", folder, override = null).isEmpty())
+        assertTrue(findRecordings("corridor", null, override = null).isEmpty())
+    }
+
+    @Test
+    fun findRecordings_override_replacesTheFolder() {
+        temporaryFolder.newFile("corridor.csv")
+        val other = temporaryFolder.newFile("walk.csv")
+
+        assertEquals(listOf(other), findRecordings("corridor", temporaryFolder.root, other.path))
+        val missing = File(temporaryFolder.root, "missing.csv").path
+        assertTrue(findRecordings("corridor", temporaryFolder.root, missing).isEmpty())
+    }
+
+    @Test
+    fun replayExperiment_deviceVariants_areScoredAgainstTheirOwnTruth() {
+        val scenario = WalkingWifiScenario.standard(RATE_HZ)
+        val checkpoint = RecordedCheckpoint(SensorStreamSimulator.START_TIMESTAMP_NS + 30L * NS_PER_S, "p1")
+        val text = syntheticText(scenario, listOf(checkpoint), listOf("pedestrian" to "true"))
+        temporaryFolder.newFile("pdr_on.csv").writeText(text)
+        GZIPOutputStream(temporaryFolder.newFile("pdr_on-wifi7.csv.gz").outputStream())
+            .writer(Charsets.UTF_8).use { it.write(text) }
+        temporaryFolder.newFile("pdr_on-wifi7.truth.csv").writeText("p1,0.0,0.0\n")
+
+        val results = replayExperiment(
+            experimentOf("pdr_on"), findRecordings("pdr_on", temporaryFolder.root, override = null)
+        )
+
+        assertEquals(listOf("pdr_on-wifi7", "pdr_on"), results.keys.toList())
+        assertEquals(listOf("ranges", "fixes", RECORDED), results.getValue("pdr_on").keys.toList())
+        assertEquals(1, results.getValue("pdr_on-wifi7").getValue("ranges").wifi.size)
+        assertTrue(results.getValue("pdr_on").getValue("ranges").wifi.isEmpty())
+    }
+
+    @Test
+    fun replayExperiment_optionsContradictingTheName_failNamingTheFile() {
+        val scenario = WalkingWifiScenario.standard(RATE_HZ)
+        val cases = listOf(
+            "magnetometer_on" to ("magnetometer" to "false"),
+            "magnetometer_off" to ("magnetometer" to "true"),
+            "floor_on" to ("floorConstraint" to "false"),
+            "floor_off" to ("floorConstraint" to "true"),
+            "pdr_on" to ("pedestrian" to "false"),
+            "pdr_off" to ("pedestrian" to "true"),
+            "corridor" to ("calibration" to "true")
+        )
+        for ((name, option) in cases) {
+            val file = temporaryFolder.newFile("$name-phone.csv")
+            file.writeText(syntheticText(scenario, emptyList(), listOf(option)))
+
+            val error = assertThrows(AssertionError::class.java) {
+                replayExperiment(experimentOf(name), listOf(file))
+            }
+
+            val message = error.message.orEmpty()
+            assertTrue(message, file.name in message && option.first in message)
+        }
+    }
+
+    @Test
+    fun requireMatchingOptions_checksOnlyTheSwitchOfTheExperimentAndEveryValueOfIt() {
+        val scenario = WalkingWifiScenario.standard(RATE_HZ)
+        val file = File("walk.csv")
+        fun recording(vararg options: Pair<String, String>) =
+            RecordingReader.read(StringReader(syntheticText(scenario, emptyList(), options.toList())))
+
+        // matching switches, and switches the experiment is not about
+        requireMatchingOptions("floor_on", recording("floorConstraint" to "true", "pedestrian" to "false"), file)
+        requireMatchingOptions("corridor", recording("magnetometer" to "false", "calibration" to "false"), file)
+        // old recordings have no options
+        requireMatchingOptions("pdr_off", recording(), file)
+        // a switch changed while recording
+        assertThrows(AssertionError::class.java) {
+            requireMatchingOptions("pdr_on", recording("pedestrian" to "true", "pedestrian" to "false"), file)
+        }
+    }
+
+    /**
+     * Writes a synthetic recording as text.
+     *
+     * @param scenario simulated walk.
+     * @param checkpoints checkpoint taps.
+     * @param options options of the run, written in order, one second apart from the start.
+     * @return the recording.
+     */
+    private fun syntheticText(
         scenario: WalkingWifiScenario.Data,
-        checkpoints: List<RecordedCheckpoint>
-    ): Recording {
+        checkpoints: List<RecordedCheckpoint>,
+        options: List<Pair<String, String>> = emptyList()
+    ): String {
         val text = StringWriter()
         RecordingWriter(text, "simulated", RATE_HZ).use { writer ->
+            for ((i, option) in options.withIndex()) {
+                val timestampNs = SensorStreamSimulator.START_TIMESTAMP_NS + i * NS_PER_S
+                writer.write(RecordedOption(timestampNs, option.first, option.second))
+            }
             writer.writeFloorPlan(scenario.floorPlan)
             writer.writeSamples(scenario.samples)
             writer.writeRanges(scenario.ranges)
             writer.writeFixes(scenario.rangeFixes)
             for (checkpoint in checkpoints) writer.write(checkpoint)
         }
-        return RecordingReader.read(StringReader(text.toString()))
+        return text.toString()
     }
+
+    /**
+     * Writes a synthetic recording without options and reads it back.
+     *
+     * @param scenario simulated walk.
+     * @param checkpoints checkpoint taps.
+     * @return the parsed recording.
+     */
+    private fun syntheticRecording(
+        scenario: WalkingWifiScenario.Data,
+        checkpoints: List<RecordedCheckpoint>
+    ): Recording = RecordingReader.read(StringReader(syntheticText(scenario, checkpoints)))
+
+    /** Experiment of [EXPERIMENTS] with the given name. */
+    private fun experimentOf(name: String) = EXPERIMENTS.first { it.name == name }
 
     /** Surveyed positions: the true map position of the walker every 10 s, keyed by second. */
     private fun checkpointTruth(scenario: WalkingWifiScenario.Data): Map<String, DoubleArray> {
@@ -541,6 +689,48 @@ class WifiDeviceRecordingReplayTest {
         return results
     }
 
+    /**
+     * Replays the recordings of a named experiment, after checking that their options agree with it.
+     *
+     * @param experiment experiment.
+     * @param files its recordings.
+     * @return results of [replayAll] by base name of the recording.
+     * @throws AssertionError if the options of a recording contradict the experiment.
+     */
+    private fun replayExperiment(experiment: Experiment, files: List<File>): Map<String, Map<String, Result>> {
+        val results = LinkedHashMap<String, Map<String, Result>>()
+        for (file in files) {
+            val recording = read(file)
+            requireMatchingOptions(experiment.name, recording, file)
+            val base = baseNameOf(file)
+            results[base] = replayAll(base, recording, experiment, truthOf(file))
+        }
+        return results
+    }
+
+    /**
+     * Fails when a recorded option contradicts the experiment: the switch named by a `*_on` or `*_off`
+     * experiment, or a calibration, which the replay does not apply. Recordings without options pass.
+     *
+     * @param experiment name of the experiment.
+     * @param recording recording.
+     * @param file file of the recording, named in the message.
+     * @throws AssertionError if an option contradicts the experiment.
+     */
+    private fun requireMatchingOptions(experiment: String, recording: Recording, file: File) {
+        val expected = LinkedHashMap<String, Boolean>()
+        expected["calibration"] = false
+        val option = SWITCH_OPTIONS[experiment.substringBeforeLast('_')]
+        if (option != null) expected[option] = experiment.endsWith("_on")
+        for (recorded in recording.options) {
+            val value = expected[recorded.name] ?: continue
+            assertEquals(
+                "${file.name}: option ${recorded.name} contradicts experiment $experiment",
+                value.toString(), recorded.value
+            )
+        }
+    }
+
     private fun attitudeOf(kalman: KalmanAbsoluteAttitudeProcessor, frame: SensorFrame): Quaternion? =
         if (kalman.process(frame.toAccelerometerGyroscopeMagnetometer())) {
             Quaternion(kalman.bodyAttitude)
@@ -559,15 +749,34 @@ class WifiDeviceRecordingReplayTest {
         )
     }
 
-    private fun findRecording(name: String): File? {
-        val path = System.getProperty(propertyOf(name)) ?: System.getenv(propertyOf(name))
-        if (path != null) {
-            val file = File(path)
-            return if (file.isFile) file else null
-        }
-        val url = WifiDeviceRecordingReplayTest::class.java.classLoader?.getResource(resourceOf(name))
-        return url?.let { File(it.toURI()) }
+    /** Folder `recordings` of the test resources, or `null` if absent. */
+    private fun recordingsFolder(): File? =
+        WifiDeviceRecordingReplayTest::class.java.classLoader?.getResource(RECORDINGS_FOLDER)
+            ?.let { File(it.toURI()) }
+
+    /**
+     * Recordings of an experiment: `<name>[-<device>].csv[.gz]` in a folder, or the file of the override.
+     *
+     * @param name name of the experiment.
+     * @param folder folder of the recordings, or `null` if there is none.
+     * @param override path that replaces the folder, by default the system property or environment
+     * variable `WIFI_FUSION_<NAME>`.
+     * @return the existing files, sorted by file name.
+     */
+    private fun findRecordings(
+        name: String,
+        folder: File?,
+        override: String? = System.getProperty(propertyOf(name)) ?: System.getenv(propertyOf(name))
+    ): List<File> {
+        if (override != null) return listOf(File(override)).filter { it.isFile }
+        val pattern = Regex("${Regex.escape(name)}(-.+)?\\.csv(\\.gz)?")
+        return folder?.listFiles { f ->
+            f.isFile && pattern.matches(f.name) && !baseNameOf(f).endsWith(TRUTH_SUFFIX)
+        }.orEmpty().sortedBy { it.name }
     }
+
+    /** File name of a recording without the `.csv` and `.gz` extensions. */
+    private fun baseNameOf(recording: File) = recording.name.removeSuffix(".gz").removeSuffix(".csv")
 
     /**
      * Reads a recording, compressed with gzip when its name ends with `.gz` (device recordings are large).
@@ -584,8 +793,7 @@ class WifiDeviceRecordingReplayTest {
 
     /** Surveyed positions of `<recording>.truth.csv` (`id,x,y` per line), or `null` if absent. */
     private fun truthOf(recording: File): Map<String, DoubleArray>? {
-        val base = recording.name.removeSuffix(".gz").removeSuffix(".csv")
-        val file = File(recording.parentFile, "$base.truth.csv")
+        val file = File(recording.parentFile, "${baseNameOf(recording)}$TRUTH_SUFFIX.csv")
         if (!file.isFile) return null
         val truth = LinkedHashMap<String, DoubleArray>()
         for (line in file.readLines()) {
@@ -597,8 +805,6 @@ class WifiDeviceRecordingReplayTest {
     }
 
     private fun sourceName(useRanges: Boolean) = if (useRanges) "ranges" else "fixes"
-
-    private fun resourceOf(name: String) = "recordings/$name.csv"
 
     private fun propertyOf(name: String) = "WIFI_FUSION_${name.uppercase()}"
 
@@ -640,10 +846,10 @@ class WifiDeviceRecordingReplayTest {
     /**
      * Configuration of one experiment.
      *
-     * @property name name of the experiment, also the name of its recording.
+     * @property name name of the experiment, also the start of the names of its recordings.
      * @property magnetometer `true` to use the magnetometer for the attitude and the heading.
      * @property floor `true` to apply the floor constraint.
-     * @property pedestrian `true` to enable pedestrian dead reckoning.
+     * @property pedestrian `true` to enable pedestrian dead reckoning, on by default as in the screen.
      * @property deviceHeightMeters height of the device above the floor at the start, in meters: the height of the
      * map alignment, as the app sets it when the alignment is not known.
      */
@@ -651,7 +857,7 @@ class WifiDeviceRecordingReplayTest {
         val name: String,
         val magnetometer: Boolean = true,
         val floor: Boolean = false,
-        val pedestrian: Boolean = false,
+        val pedestrian: Boolean = true,
         val deviceHeightMeters: Double = DEFAULT_DEVICE_HEIGHT_METERS
     )
 
@@ -668,7 +874,9 @@ class WifiDeviceRecordingReplayTest {
         val LOGGER: Logger = Logger.getLogger(WifiDeviceRecordingReplayTest::class.java.name)
 
         const val PROPERTY = "WIFI_FUSION_RECORDING"
+        const val RECORDINGS_FOLDER = "recordings"
         const val HOME_FOLDER = "recordings/home"
+        const val TRUTH_SUFFIX = ".truth"
         const val GZIP_SUFFIX = ".csv.gz"
         const val RECORDED = "recorded"
 
@@ -684,6 +892,14 @@ class WifiDeviceRecordingReplayTest {
         const val MAX_RMS_METERS = 15.0
         const val TOLERANCE = 1e-6
         val CHECKPOINT_SECONDS = intArrayOf(10, 20, 30, 40, 50)
+
+        /** Option of the run that the experiments named `<key>_on` and `<key>_off` are about. */
+        val SWITCH_OPTIONS = mapOf(
+            "magnetometer" to "magnetometer", "floor" to "floorConstraint", "pdr" to "pedestrian"
+        )
+
+        /** Settings of the home walks and synthetic recordings: pedestrian dead reckoning off. */
+        val BASELINE = Experiment("baseline", pedestrian = false)
 
         val EXPERIMENTS = listOf(
             Experiment("corridor"),

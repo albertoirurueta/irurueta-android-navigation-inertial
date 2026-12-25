@@ -76,6 +76,16 @@ of the access points in range that announce Wi-Fi RTT (IEEE 802.11mc or 802.11az
 the address as the `id` of the `AP` line and measure its position. Different radios of one device have different addresses;
 they are at the same point, so they do not count as different positions.
 
+=== Plan template
+
+The template below has four access points and five checkpoints, the last one at the place of the first for a loop. *Every id
+and coordinate in it is a placeholder*: replace them with the BSSIDs and the positions surveyed at your site.
+
+[source,text]
+----
+include::example$wifi-plan-template.txt[]
+----
+
 === When no position appears
 
 The status text of the screen says what is missing. It compares the plan with the last Wi-Fi scan (in range, with Wi-Fi RTT) and,
@@ -115,8 +125,9 @@ starts and again, all of them, when an option changes
 |===
 
 Timestamps are strictly increasing per range access point and per fix, and non-decreasing for checkpoints and options.
-The replay uses the first value of each option (`recorded` in its output, besides `ranges` and `fixes`); recordings made
-before 18 December 2026 have no options. The app writer
+The replay of the recorded settings (`recorded` in its output, besides `ranges` and `fixes`) uses the first value of each
+option; recordings made before 18 December 2026 have no options. For a recording of a named experiment every value is also
+checked against the experiment (see <<running-the-experiments>>). The app writer
 (`SensorRecordingWriter`) and the fixture writer (`RecordingWriter`) produce the same bytes for the same events, which is
 tested. Files go to `getExternalFilesDir(null)/recordings/<name>.csv`; copy them to `lib/src/test/resources/recordings`.
 
@@ -129,7 +140,7 @@ distance meter from the same origin and axes as the access points.
 . Start the screen, wait until the Wi-Fi only position is available, and start recording.
 . Walk to a checkpoint, stand on the mark, hold still and press *Mark checkpoint*. The tap scores the Wi-Fi only and the
   fused positions at that moment and writes a `CHECKPOINT` line. A Wi-Fi only position older than 10 s is not scored, and the
-  fused one is not shown nor scored until the map is aligned. Changing an option starts the checkpoints again.
+  fused one is not shown nor scored until the map is aligned. Changing an option, or *Reset*, starts the checkpoints again.
 . Repeat for every checkpoint in the order of the screen, then stop recording.
 
 For a checkpoint with surveyed position latexmath:[p_c] and an estimate latexmath:[\hat{p}], the horizontal error is
@@ -148,13 +159,15 @@ and for latexmath:[n] checkpoints of one source
 
 with linear interpolation between the two nearest order statistics for the percentile. They are the definitions of `Metrics` in
 the test fixture, implemented in the app by `CheckpointErrors` (sources `WIFI` and `FUSED`) and shown on the screen. A replay
-scores a recording offline the same way (`WifiDeviceRecordingReplayTest`, surveyed truth in an optional `<name>.truth.csv`
+scores a recording offline the same way (`WifiDeviceRecordingReplayTest`, surveyed truth in an optional `<base>.truth.csv`
 with `id,x,y` lines).
 
 == Experiments and procedure
 
-Each experiment is run on each phone, recorded, and replayed. File names are resolved by `WifiDeviceRecordingReplayTest` (see
-`lib/src/test/resources/recordings/README.md`); a test is skipped when its file is missing.
+Each experiment is run on each phone, recorded, and replayed. `WifiDeviceRecordingReplayTest` takes, for an experiment
+`<name>`, every file `<name>.csv`, `<name>.csv.gz` and, for device variants, `<name>-<device>.csv` or
+`<name>-<device>.csv.gz` (for example `corridor-wifi6.csv.gz` and `corridor-wifi7.csv.gz`; `-` separates the device, the
+experiment names only use `_`). See `lib/src/test/resources/recordings/README.md`. A test is skipped when no file exists.
 
 [cols="2,1,4",options="header"]
 |===
@@ -195,11 +208,102 @@ one or two.
 Run each on a Wi-Fi 6 phone and on a Wi-Fi 7 phone, with the phone held as when walking, the same route and checkpoints for
 paired experiments, and the screen of the app in the foreground (Android throttles background ranging).
 
+[#running-the-experiments]
+== Running the experiments
+
+The switches of the screen are under *Options*. Set them as in this table before recording. The other switches keep their
+default: *Submit ranges (off: Wi-Fi position fixes)* on, and *Use stored calibration* (shown only when a calibration is
+stored) off.
+
+[cols="2,3,1,1,1",options="header"]
+|===
+|Experiment
+|File, `<device>` as `wifi6` or `wifi7`
+|*Magnetometer*
+|*Floor constraint*
+|*Pedestrian dead reckoning*
+
+|`corridor` |`corridor-<device>.csv.gz` |on |off |on
+|`loop` |`loop-<device>.csv.gz` |on |off |on
+|`stops` |`stops-<device>.csv.gz` |on |off |on
+|`few_aps` |`few_aps-<device>.csv.gz` |on |off |on
+|`magnetometer_on` |`magnetometer_on-<device>.csv.gz` |on |off |on
+|`magnetometer_off` |`magnetometer_off-<device>.csv.gz` |*off* |off |on
+|`floor_on` |`floor_on-<device>.csv.gz` |on |*on* |on
+|`floor_off` |`floor_off-<device>.csv.gz` |on |off |on
+|`pdr_on` |`pdr_on-<device>.csv.gz` |on |off |on
+|`pdr_off` |`pdr_off-<device>.csv.gz` |on |off |*off*
+|===
+
+. *Survey the site.* Choose an origin and axes, and measure from them the position and height of every access point and the
+  position of every floor mark (checkpoint). Note the uncertainty of the access point survey. Read the BSSIDs in *Nearby
+  access points* of the *Fused location* screen, on the site (the list needs the permissions, which
+  the first press of *Start* asks for).
+. *Write the plan file.* Copy the <<_plan_template,template>> (`docs/modules/ROOT/examples/wifi-plan-template.txt`), replace
+  every id and coordinate, and list the checkpoints in the order in which you walk to them. The screen marks each checkpoint
+  once, so in a loop the return to the start is a *second id* (`c1-end`) with the coordinates of the first one. Use one
+  plan per route.
+. *Load it.* Copy it to the phone (for example `adb push plan.txt /sdcard/Download/`) and press *Open plan file*. The plan
+  is not kept when the screen is closed, so check that the status shows its name and number of access points.
+. *Set the switches* of the experiment as in the table above, *before* recording. Do not touch them while recording: the
+  change restarts the estimator, and the replay fails for a recording whose `OPTION` lines contradict the switch of
+  `magnetometer_on`/`off`, `floor_on`/`off` or `pdr_on`/`off`, or that was made with a calibration.
+. *Start the run.* Press *Reset* to clear the previous one, press *Start*, stand still until the Wi-Fi only position
+  appears, then press *Record*. The status shows the path of the file.
+. *Align the map.* Walk several meters until the *Heading* line of *Fusion health* says `aligned`, before the first
+  checkpoint. The replay aligns from the recording alone, so this walk has to be inside it.
+. *Walk the experiment.* At each checkpoint stand still on the mark and press *Mark checkpoint* with the id shown. Carry
+  the phone as when walking, about 1.2 m above the floor (the height the app assumes). Keep the screen in the foreground: a
+  pause stops the run and the recording.
+. *Finish.* Press *Stop rec*, then *Stop*. Note which experiment, phone and file it was: the app names the file by date and
+  time (`yyyyMMdd-HHmmss_fused.csv`).
+. *Copy the files* from the phone:
++
+[source,bash]
+----
+adb pull /sdcard/Android/data/com.irurueta.android.navigation.inertial.app/files/recordings
+----
+. *Name and compress.* Rename each file to the name of its experiment and device and compress it with gzip, which keeps a
+  single copy:
++
+[source,bash]
+----
+mv recordings/<date>_fused.csv lib/src/test/resources/recordings/corridor-wifi7.csv
+gzip lib/src/test/resources/recordings/corridor-wifi7.csv
+----
++
+Keep only one of `<base>.csv` and `<base>.csv.gz`: with both, both are replayed under the same name and the second result
+replaces the first.
+. *Write the truth* next to it, as `<base>.truth.csv` (`corridor-wifi7.truth.csv`), one `id,x,y` line per checkpoint of the
+  plan, in the map frame. The checkpoint lines of the plan give it:
++
+[source,bash]
+----
+grep '^CHECKPOINT,' plan.txt | cut -d, -f2-4 > lib/src/test/resources/recordings/corridor-wifi7.truth.csv
+----
++
+Without it the positions are logged and not scored.
+. *Replay.* Gradle does not print the output of the tests, so read the lines from the XML report:
++
+[source,bash]
+----
+./gradlew :lib:testDebugUnitTest --tests '*.WifiDeviceRecordingReplayTest' --rerun
+grep -h 'WIFI_FUSION|' lib/build/test-results/testDebugUnitTest/TEST-*WifiDeviceRecordingReplayTest.xml
+----
++
+Gradle needs JDK 21. The output also has the lines of the synthetic and home recordings.
+
 == Results
 
 Horizontal error at the checkpoints of the Wi-Fi only position against the fused one, per experiment and device. Output rate is
 the rate at which the fused position is produced, one per synchronised sample; latency is the mean time from the measurement of
-a range to its delivery to the app. The replay prints all of them.
+a range to its delivery to the app.
+
+Each cell of an experiment and device is taken from its line `WIFI_FUSION|<base>/recorded|...`, the replay with the options
+the phone ran with (for example `WIFI_FUSION|corridor-wifi7/recorded|`); the `ranges` and `fixes` lines of the same
+recording are for analysis. `wifi ... rms`, `p95` and `max` fill the Wi-Fi columns, `fused ... rms`, `p95` and `max` the
+fused ones, `output` the output rate, `range latency` the latency, `checkpoints` the checkpoints (when `wifi n` or
+`fused n` is smaller, for example because the map was not yet aligned, write them too), and the file name the recording.
 
 [cols="2,2,1,1,1,1,1,1,1,1,1,1",options="header"]
 |===
@@ -291,9 +395,7 @@ Whatever the figures show, they are to be recorded here, including the cases in 
 
 == Follow-up (manual)
 
-. Run each experiment of the table on a Wi-Fi 6 phone and on a Wi-Fi 7 phone.
-. Commit the recordings under `lib/src/test/resources/recordings` (one per experiment, named as in the table, with their
-  `.truth.csv`).
-. Fill the results table above with the figures printed by `WifiDeviceRecordingReplayTest` (lines starting with
-  `WIFI_FUSION|`).
+. Run every experiment on a Wi-Fi 6 phone and on a Wi-Fi 7 phone as in <<running-the-experiments>>.
+. Commit the recordings and their `.truth.csv` under `lib/src/test/resources/recordings`.
+. Fill the results table above with the figures of the `<base>/recorded` lines.
 . Update the Known state of `CLAUDE.md` with the measured figures.
