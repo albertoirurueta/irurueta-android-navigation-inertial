@@ -59,7 +59,9 @@ import java.util.concurrent.TimeUnit
  * [RttPermissions]; a device without Wi-Fi RTT still runs, with the inertial sensors alone and an
  * explanation on screen. While running, the screen can record the sensors, ranges, fixes and
  * checkpoints to `getExternalFilesDir(null)/recordings/<name>_fused.csv`, a file the library tests
- * replay.
+ * replay. A recording exists only inside a run, because ranges arrive only while running: recording
+ * with the run stopped starts the run first, and stopping the run stops the recording (see
+ * [recordAction]).
  *
  * The run stops when the screen is paused, as the pose screen does. The state is read and written on
  * the main thread only; the session publishes on the main thread at a coalesced rate.
@@ -112,6 +114,12 @@ class FusedLocationActivity : AppCompatActivity(), SensorEventListener {
     private var recordingWriter: SensorRecordingWriter? = null
 
     /**
+     * `true` while a recording waits for the run to start, which can need the answer to a permission
+     * request.
+     */
+    private var recordWhenStarted = false
+
+    /**
      * Requests the permissions that ranging needs and starts the run once they are answered.
      */
     private val permissionRequest =
@@ -119,6 +127,8 @@ class FusedLocationActivity : AppCompatActivity(), SensorEventListener {
             refreshPermissions()
             if (RttPermissions.hasAll(this)) {
                 startSession()
+            } else {
+                recordWhenStarted = false
             }
         }
 
@@ -219,7 +229,7 @@ class FusedLocationActivity : AppCompatActivity(), SensorEventListener {
     private fun actions() = FusedLocationScreenActions(
         onStartStop = { startStop() },
         onReset = { reset() },
-        onRecordToggle = { if (recordingWriter == null) startRecording() else stopRecording() },
+        onRecordToggle = { toggleRecording() },
         onMarkCheckpoint = { markCheckpoint() },
         onOptionsChange = { changeOptions(it) },
         onCalibrationChange = {
@@ -230,11 +240,13 @@ class FusedLocationActivity : AppCompatActivity(), SensorEventListener {
     )
 
     /**
-     * Starts the run, asking for the missing permissions first, or stops it.
+     * Starts the run, asking for the missing permissions first, or stops it together with the
+     * recording: a recording that went on without the run would have no ranges.
      */
     private fun startStop() {
         val current = session ?: return
         if (current.running) {
+            stopRecording()
             current.stop()
             return
         }
@@ -247,13 +259,34 @@ class FusedLocationActivity : AppCompatActivity(), SensorEventListener {
     }
 
     /**
-     * Starts the session and reports an estimator that cannot start.
+     * Starts the session and reports an estimator that cannot start. Once started, it starts the
+     * recording that was waiting for the run, if any.
      */
     private fun startSession() {
         val current = session ?: return
+        val record = recordWhenStarted
+        recordWhenStarted = false
         screenState = screenState.copy(message = null)
         if (!current.start()) {
             screenState = screenState.copy(message = "The estimator could not start: sensors are missing")
+        } else if (record) {
+            startRecording()
+        }
+    }
+
+    /**
+     * Handles the record button as [recordAction] tells: with the run stopped it starts the run and
+     * records once it is running, so that no recording is left without ranges.
+     */
+    private fun toggleRecording() {
+        val current = session ?: return
+        when (recordAction(current.running, recordingWriter != null)) {
+            RecordAction.STOP_RECORDING -> stopRecording()
+            RecordAction.RECORD -> startRecording()
+            RecordAction.START_RUN_AND_RECORD -> {
+                recordWhenStarted = true
+                startStop()
+            }
         }
     }
 

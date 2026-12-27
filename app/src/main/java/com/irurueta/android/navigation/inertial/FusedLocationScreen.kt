@@ -189,6 +189,35 @@ fun FusedLocationScreen(state: FusedLocationScreenState, actions: FusedLocationS
 fun keepsScreenOn(state: FusedLocationScreenState): Boolean = state.ui.running || state.recording
 
 /**
+ * What a press of the record button does. Ranges and Wi-Fi positions arrive only while the run is
+ * started, so a recording made with the run stopped would hold the inertial sensors alone and could
+ * not be replayed as a fused run.
+ */
+enum class RecordAction {
+    /** Starts the run and, once it is running, the recording. */
+    START_RUN_AND_RECORD,
+
+    /** Starts the recording of the run in progress. */
+    RECORD,
+
+    /** Stops the recording in progress. */
+    STOP_RECORDING
+}
+
+/**
+ * Decides what a press of the record button does.
+ *
+ * @param running `true` while the run is started.
+ * @param recording `true` while a recording is in progress.
+ * @return the action to take.
+ */
+fun recordAction(running: Boolean, recording: Boolean): RecordAction = when {
+    recording -> RecordAction.STOP_RECORDING
+    running -> RecordAction.RECORD
+    else -> RecordAction.START_RUN_AND_RECORD
+}
+
+/**
  * Builds the status text.
  *
  * @param state state of the screen.

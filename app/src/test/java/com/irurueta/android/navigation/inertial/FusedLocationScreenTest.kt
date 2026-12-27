@@ -267,6 +267,14 @@ class FusedLocationScreenTest {
     }
 
     @Test
+    fun recordAction_startsTheRunBeforeRecordingWhenStopped() {
+        assertEquals(RecordAction.START_RUN_AND_RECORD, recordAction(running = false, recording = false))
+        assertEquals(RecordAction.RECORD, recordAction(running = true, recording = false))
+        assertEquals(RecordAction.STOP_RECORDING, recordAction(running = true, recording = true))
+        assertEquals(RecordAction.STOP_RECORDING, recordAction(running = false, recording = true))
+    }
+
+    @Test
     fun statusMessage_prefersTheMessageThenDescribesPlanHardwareAndPermissions() {
         val base = FusedLocationFixtures.screen(plan, FusedLocationUiState())
 

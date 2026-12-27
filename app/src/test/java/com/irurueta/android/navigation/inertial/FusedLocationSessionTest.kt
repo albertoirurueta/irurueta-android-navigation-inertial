@@ -389,8 +389,11 @@ class FusedLocationSessionTest {
         now += 1_000L
         s.options = FusedLocationOptions(pedestrian = false)
         val lines = out.toString(Charsets.UTF_8.name()).lines().filter { it.startsWith("OPTION,") }
-        assertEquals(18, lines.size)
+        assertEquals(20, lines.size)
         assertTrue(lines.contains("OPTION,5000000000,pedestrian,true"))
+        // the map frame of the plan, which a replay needs
+        assertTrue(lines.contains("OPTION,5000000000,yDown,false"))
+        assertTrue(lines.contains("OPTION,5000001000,yDown,false"))
         assertTrue(lines.contains("OPTION,5000000000,deviceHeightMeters,0.0"))
         assertTrue(lines.contains("OPTION,5000001000,pedestrian,false"))
         assertTrue(lines.contains("OPTION,5000001000,source,RANGES"))

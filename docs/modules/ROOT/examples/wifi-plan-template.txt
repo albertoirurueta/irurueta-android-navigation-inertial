@@ -1,0 +1,35 @@
+# Floor plan template for the Wi-Fi fusion device runs.
+#
+# Copy this file, then REPLACE EVERY ID AND COORDINATE BELOW with those of your site. All the
+# numbers are placeholders: they are not surveyed, not measured and not a result of any run.
+#
+# Origin: one fixed point of the site that you can find again (for example a corner of the room
+# on the floor). Measure every access point and checkpoint from it.
+#
+# Axes: x and y are horizontal. With yDown=false, y is 90 degrees counter-clockwise from x seen
+# from above. Use yDown=true when y is 90 degrees clockwise from x, as in image coordinates.
+# z is the height above the floor, up positive.
+#
+# Units: meters, with a dot as decimal separator. floorHeight is the height of the floor above
+# the geo-reference; keep 0.0 when the map is not geo-referenced.
+yDown=false
+floorHeight=0.0
+
+# AP,id,x,y,z[,sigma]
+# id: the BSSID of the access point (see "Nearby access points" on the screen).
+# sigma: standard deviation of your surveyed position of the access point, in meters; write the
+# uncertainty of your own survey.
+AP,02:00:00:00:00:01,0.0,0.0,2.0,0.1
+AP,02:00:00:00:00:02,10.0,0.0,2.0,0.1
+AP,02:00:00:00:00:03,10.0,5.0,2.0,0.1
+AP,02:00:00:00:00:04,0.0,5.0,2.0,0.1
+
+# CHECKPOINT,id,x,y
+# Floor marks, listed in the order in which you walk to them: the screen marks each of them
+# once, in this order. c1-end has the coordinates of c1, so that the walk closes the loop; if
+# you move c1, move c1-end with it. For a walk that is not a loop, remove c1-end.
+CHECKPOINT,c1,1.0,1.0
+CHECKPOINT,c2,9.0,1.0
+CHECKPOINT,c3,9.0,4.0
+CHECKPOINT,c4,1.0,4.0
+CHECKPOINT,c1-end,1.0,1.0

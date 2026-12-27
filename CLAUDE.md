@@ -400,7 +400,17 @@ before changing an area.
   to measure or remove them. #70 stays open until the device runs are recorded.
 - **Device.** None of the above has been validated on a device; the evidence is simulation, except for a
   few trial walks with Wi-Fi ranges on one phone (#63, "Limits" of `docs/modules/ROOT/pages/wifi-fusion.adoc`) that are
-  not an accuracy figure. The sample app has five screens (3DoF attitude, 6DoF pose, fused location, sensor recorder,
+  not an accuracy figure, and for six walks of #105 on a Pixel 7a at home on 27 December 2026 ("Results" of the same page;
+  recordings `*-wifi6.csv.gz`), with access point and checkpoint positions good to about 1 m and one walk per experiment:
+  horizontal RMS at six checkpoints of Wi-Fi alone against fused on the phone 2.67 / 5.35 m (loop, default switches),
+  5.73 / 2.44 m (stops of 5 s), 2.99 (four checkpoints) / 17.24 m (about 75 s without any access point, not recovered 40 s
+  later), 2.70 / 3.57 m (magnetometer off), 4.24 / 4.88 m (floor constraint on) and 3.28 / 6.99 m (pedestrian dead reckoning
+  off). Fusion was better than Wi-Fi alone only with stops; the differences between switches are within the difference between
+  two walks. The corridor experiment and a Wi-Fi 7 phone are not measured, so #105 stays open. The replay
+  (`WifiDeviceRecordingReplayTest`) reproduces the phone only when it feeds the filter what the screen does (rotation vector of
+  Android, covariance of the access points, horizontal fixes): within about 0.3 m in four of these walks, 1.2 to 1.3 m above in the
+  loop and without the magnetometer (the game rotation vector is not recorded). The access points stopped answering ranging
+  some time after 17 December and answered again after a restart. The sample app has five screens (3DoF attitude, 6DoF pose, fused location, sensor recorder,
   calibration experiment) and shows on screen what is
   needed to judge a device run: sample rate, velocity and speed, stationarity, position standard deviation and time
   since reset on the pose screen, and the angle to the Android rotation vector on the attitude screen (a distance to

@@ -228,7 +228,9 @@ class FusedLocationSession(
     }
 
     /**
-     * Writes the current options to a recorder. Called with [recorderLock] held.
+     * Writes the current options to a recorder, followed by the `yDown` flag of the map frame of the
+     * plan: the access points, fixes and checkpoints of a recording are in that frame, and a replay
+     * cannot tell a mirrored map from the coordinates alone. Called with [recorderLock] held.
      *
      * @param writer recorder.
      */
@@ -237,6 +239,7 @@ class FusedLocationSession(
         for ((name, value) in options.recordedValues()) {
             record { writer.writeOption(now, name, value) }
         }
+        record { writer.writeOption(now, Y_DOWN_OPTION, plan.mapFrame.yDown.toString()) }
     }
 
     /**
@@ -613,6 +616,9 @@ class FusedLocationSession(
     }
 
     private companion object {
+        /** Name of the option that records the `yDown` flag of the map frame of the plan. */
+        const val Y_DOWN_OPTION = "yDown"
+
         /** Size of a horizontal position fix: x and y. */
         const val FIX_SIZE = 2
 
