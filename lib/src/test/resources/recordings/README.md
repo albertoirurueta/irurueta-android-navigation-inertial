@@ -39,6 +39,23 @@ as `yDown=false`, so a run made with a `yDown=true` plan before the app recorded
 How to record, copy and replay the runs: "Running the experiments" in
 `docs/modules/ROOT/pages/wifi-fusion.adoc`.
 
+### Runs of 27 December 2026 (`*-wifi6.csv.gz`)
+
+Six walks on a Pixel 7a at home, with `wifi6-plan.txt` (the home plan with the first checkpoint repeated at the end, as
+`bano-end`) and a `.truth.csv` each. Positions in the plan are good to about 1 m.
+
+| File | Walk |
+|---|---|
+| `loop-wifi6.csv.gz` | the loop with the default switches |
+| `magnetometer_on-wifi6.csv.gz`, `floor_off-wifi6.csv.gz`, `pdr_on-wifi6.csv.gz` | copies of `loop-wifi6.csv.gz`: the same route and switches |
+| `stops-wifi6.csv.gz` | stops of 5 s or more at the checkpoints |
+| `few_aps-wifi6.csv.gz` | after the alignment, about 10 s with one access point and 75 s with none, then the checkpoints |
+| `magnetometer_off-wifi6.csv.gz` | *Magnetometer* off |
+| `floor_on-wifi6.csv.gz` | *Floor constraint* on |
+| `pdr_off-wifi6.csv.gz` | *Pedestrian dead reckoning* off |
+
+Their figures, and what the screen showed, are in "Results" of `docs/modules/ROOT/pages/wifi-fusion.adoc`.
+
 A single file can also be given as the system property or environment variable `WIFI_FUSION_<NAME>`
 (name in capitals, for example `WIFI_FUSION_FEW_APS`), or any recording with
 `WIFI_FUSION_RECORDING` (replayed with pedestrian dead reckoning on).

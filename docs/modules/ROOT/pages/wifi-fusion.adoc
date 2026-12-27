@@ -3,9 +3,10 @@
 
 NOTE: This documentation was generated with the assistance of AI. Please report any inaccuracies.
 
-IMPORTANT: *No accuracy on this page has been measured on a device.* The sample app screen, the recorder, the replay harness and
-the procedure exist so that a person with phones can measure; every cell of the results table is `not measured` until
-then. All figures of the fusion elsewhere in the documentation come from simulation
+IMPORTANT: *The accuracy on this page was measured once, roughly.* The <<_results,results>> have six walks on one Wi-Fi 6 phone in
+one house (27 December 2026), with access point and checkpoint positions good to about 1 m: in five of them the fused position
+was no better than Wi-Fi alone. The corridor experiment and a Wi-Fi 7 phone are `not measured`. All figures of the fusion
+elsewhere in the documentation come from simulation
 (xref:external-measurements.adoc[External measurements], xref:pose-error-state-filter.adoc[Pose error-state filter]).
 
 The *Fused location* screen of the sample app (xref:ui/screens/FusedLocationScreen.adoc[Fused location screen]) runs
@@ -344,27 +345,81 @@ fused ones, `output` the output rate, `range latency` the latency, `checkpoints`
 
 |Corridor |Wi-Fi 6 phone |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_
 |Corridor |Wi-Fi 7 phone |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_
-|Loop |Wi-Fi 6 phone |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_
+|Loop |Wi-Fi 6 phone |2.67 m |6.62 m |3.76 m |10.29 m |3.96 m |10.65 m |234 Hz |6 ms |6 |`loop-wifi6.csv.gz`
 |Loop |Wi-Fi 7 phone |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_
-|Stops |Wi-Fi 6 phone |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_
+|Stops |Wi-Fi 6 phone |5.73 m |2.49 m |9.13 m |4.18 m |9.55 m |4.79 m |234 Hz |6 ms |6 |`stops-wifi6.csv.gz`
 |Stops |Wi-Fi 7 phone |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_
-|Few access points |Wi-Fi 6 phone |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_
+|Few access points |Wi-Fi 6 phone |2.99 m |17.00 m |3.97 m |29.80 m |4.15 m |30.90 m |234 Hz |6 ms |6 (Wi-Fi 4) |`few_aps-wifi6.csv.gz`
 |Few access points |Wi-Fi 7 phone |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_
-|Magnetometer on |Wi-Fi 6 phone |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_
+|Magnetometer on |Wi-Fi 6 phone |2.67 m |6.62 m |3.76 m |10.29 m |3.96 m |10.65 m |234 Hz |6 ms |6 |`magnetometer_on-wifi6.csv.gz` (the loop walk)
 |Magnetometer on |Wi-Fi 7 phone |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_
-|Magnetometer off |Wi-Fi 6 phone |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_
+|Magnetometer off |Wi-Fi 6 phone |2.70 m |4.81 m |3.58 m |7.44 m |3.61 m |8.26 m |234 Hz |5 ms |6 |`magnetometer_off-wifi6.csv.gz`
 |Magnetometer off |Wi-Fi 7 phone |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_
-|Floor constraint on |Wi-Fi 6 phone |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_
+|Floor constraint on |Wi-Fi 6 phone |4.24 m |4.99 m |7.09 m |8.21 m |7.97 m |8.64 m |234 Hz |5 ms |6 |`floor_on-wifi6.csv.gz`
 |Floor constraint on |Wi-Fi 7 phone |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_
-|Floor constraint off |Wi-Fi 6 phone |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_
+|Floor constraint off |Wi-Fi 6 phone |2.67 m |6.62 m |3.76 m |10.29 m |3.96 m |10.65 m |234 Hz |6 ms |6 |`floor_off-wifi6.csv.gz` (the loop walk)
 |Floor constraint off |Wi-Fi 7 phone |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_
-|Pedestrian on |Wi-Fi 6 phone |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_
+|Pedestrian on |Wi-Fi 6 phone |2.67 m |6.62 m |3.76 m |10.29 m |3.96 m |10.65 m |234 Hz |6 ms |6 |`pdr_on-wifi6.csv.gz` (the loop walk)
 |Pedestrian on |Wi-Fi 7 phone |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_
-|Pedestrian off |Wi-Fi 6 phone |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_
+|Pedestrian off |Wi-Fi 6 phone |3.28 m |7.31 m |5.19 m |13.16 m |5.64 m |14.21 m |234 Hz |6 ms |6 |`pdr_off-wifi6.csv.gz`
 |Pedestrian off |Wi-Fi 7 phone |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_ |_not measured_
 |===
 
 Whatever the figures show, they are to be recorded here, including the cases in which fusion is no better than Wi-Fi alone.
+
+=== Runs of 27 December 2026 (Wi-Fi 6 phone)
+
+Six walks on a Pixel 7a (Android 17) in a house with six access points of a mesh network, with the plan
+`lib/src/test/resources/recordings/wifi6-plan.txt`: a loop over five floor marks next to access points, closed at the first one,
+85 to 96 s each (184 s for `few_aps`). The table above has their replays; this one has what the screen showed at the end of each
+walk, which is the fused position the phone really computed.
+
+[cols="3,2,2,2,2,2,2,2",options="header"]
+|===
+|Experiment
+|Wi-Fi RMS
+|Fused RMS on the phone
+|Fused 95 %
+|Fused max
+|Fused RMS replayed
+|Ranges accepted
+|Ranges rejected
+
+|Loop (also Magnetometer on, Floor constraint off, Pedestrian on) |2.67 m |5.35 m |9.10 m |9.59 m |6.62 m |222 |7
+|Stops |5.73 m |2.44 m |4.05 m |4.62 m |2.49 m |337 |3
+|Few access points |2.99 m (4 of 6) |17.24 m |30.46 m |31.85 m |17.00 m |209 |6
+|Magnetometer off |2.70 m |3.57 m |4.67 m |4.93 m |4.81 m |228 |1
+|Floor constraint on |4.24 m |4.88 m |8.15 m |8.59 m |4.99 m |237 |2
+|Pedestrian off |3.28 m |6.99 m |12.94 m |15.02 m |7.31 m |192 |4
+|===
+
+What they show:
+
+* *Fusion was better than Wi-Fi alone in one walk of six*, the one with stops of 5 s or more at the checkpoints (2.44 m against
+  5.73 m). In the other five the fused error was 1.2 to 2.1 times the Wi-Fi one, and 5.8 times after an outage.
+* *An outage of the ranges is not survived.* In `few_aps` one access point answered for about 10 s and then none for about 75 s
+  (the experiment asks for one or two; the house did not give that). The fused position was 17 m off at the checkpoints and had not
+  recovered 40 s after three or more access points answered again. Wi-Fi alone has no position at the two checkpoints inside the
+  outage, so its 2.99 m covers four checkpoints and is not comparable with the fused figure over six.
+* *Pedestrian dead reckoning*: 6.99 m without it against 5.35 m with it, one walk each.
+* *Magnetometer and floor constraint*: 3.57 m without the magnetometer against 5.35 m with it, and 4.88 m with the floor
+  constraint against 5.35 m without it. The Wi-Fi only error of the same route went from 2.67 m to 5.73 m between walks, so these
+  differences are not an effect of the switches.
+
+How far they can be trusted:
+
+* the positions of the access points and of the checkpoints were estimated, not measured with a tape, and the plan gives them
+  1 m of uncertainty; errors of that size mean little;
+* one walk per experiment, one phone, one house. The loop walk stands for four experiments (`loop`, `magnetometer_on`,
+  `floor_off`, `pdr_on`: the same route with the default switches), so their four recordings are copies of one file;
+* the replay is within 0.3 m of the phone in `stops`, `few_aps` and `floor_on`, and 0.3 m above it in `pdr_off`. It is 1.3 m
+  above it in the loop walk, which is not explained, and 1.2 m in `magnetometer_off`, which is expected: without the magnetometer the
+  phone uses the game rotation vector, which is not recorded. For that experiment the figure of the phone is the one to read;
+* the access points had stopped answering ranging requests some time after 17 December 2026 (120 of 120 results empty at 1 m of
+  one of them) and answered again after being restarted. A day without ranges is first a reason to restart them.
+
+Not measured: the corridor experiment (no straight 20 m with surveyed marks in the house) and every experiment on a Wi-Fi 7
+phone.
 
 == Limits
 
@@ -418,7 +473,10 @@ Whatever the figures show, they are to be recorded here, including the cases in 
 
 == Follow-up (manual)
 
-. Run every experiment on a Wi-Fi 6 phone and on a Wi-Fi 7 phone as in <<running-the-experiments>>.
+. Run the corridor experiment, and every experiment on a Wi-Fi 7 phone, as in <<running-the-experiments>>. The other nine
+  were run on a Wi-Fi 6 phone on 27 December 2026.
+. Repeat them on a site whose access points and marks are measured with a tape, with more than one walk per experiment: the
+  runs so far cannot tell an effect of a switch from the difference between two walks.
 . Commit the recordings and their `.truth.csv` under `lib/src/test/resources/recordings`.
-. Fill the results table above with the figures of the `<base>/recorded` lines.
+. Fill the results table above with the figures of the `<base>/recorded` lines, and note what the screen showed.
 . Update the Known state of `CLAUDE.md` with the measured figures.
