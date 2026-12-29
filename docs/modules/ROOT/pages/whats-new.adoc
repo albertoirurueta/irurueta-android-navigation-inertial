@@ -4,6 +4,13 @@ NOTE: This documentation was generated with the assistance of AI. Please report 
 
 == Unreleased
 
+* ✨ Geodetic, ECEF and map coordinates (#111): the new `GeodeticMapConverter` converts positions, velocities and 3x3
+covariances between geodetic coordinates, ECEF, true-north NED at the map origin and a geo-referenced `MapFrame`, without
+allocating, and `MapGeoReference.eastNorth` builds a geo-reference from one global position. The map is the plane tangent
+to the ellipsoid at its origin: at 1 km a floor point is 7.8 to 7.9 cm above the surface and north is turned by up to
+0.05° at a latitude of 80° (7.8 to 7.9 m and 0.5° at 10 km). `LocalPoseProcessor.getEcefFrame` uses it, with unchanged
+results. Requires `irurueta-navigation` 1.9.0 (`1.9.0-SNAPSHOT` until it is released). Computed figures, not measured on a device. See
+xref:external-measurements.adoc#geodetic-conversions[Geodetic, ECEF and map coordinates].
 * ✨ Calibration use completed and made measurable (#70): the sample app calibrates the accelerometer, gyroscope and
 magnetometer and stores a noise profile measured at rest, and its calibration experiment adds rotate 90° and half turn
 runs, a complementary or Kalman filter selector and a variant without the noise profile. Nothing has been measured on a

@@ -31,6 +31,7 @@ import com.irurueta.android.navigation.inertial.processors.external.ExternalMeas
 import com.irurueta.android.navigation.inertial.processors.external.ExternalHistoricState
 import com.irurueta.android.navigation.inertial.processors.external.ExternalMeasurement
 import com.irurueta.android.navigation.inertial.processors.external.ExternalMeasurementUpdater
+import com.irurueta.android.navigation.inertial.processors.external.GeodeticMapConverter
 import com.irurueta.android.navigation.inertial.processors.external.HeadingAidingSettings
 import com.irurueta.android.navigation.inertial.processors.external.HeadingAidingState
 import com.irurueta.android.navigation.inertial.processors.external.HistoricMapPosition
@@ -1504,8 +1505,9 @@ class LocalPoseProcessor(
     }
 
     /**
-     * What [getEcefFrame] needs of the geo-reference of [mapFrame], created the first time a
-     * geo-referenced frame is requested and evaluated again only when [mapFrame] changes.
+     * What [getEcefFrame] needs of the geo-reference of [mapFrame] (a [GeodeticMapConverter] and
+     * scratch values), created the first time a geo-referenced frame is requested and again only
+     * when [mapFrame] changes.
      */
     private var geoReferencedOrigin: GeoReferencedOrigin? = null
 
@@ -2257,6 +2259,11 @@ class LocalPoseProcessor(
      * p_ecef = p_origin_ecef + C_t^e d_t ,  v_ecef = C_t^e v_t ,  C_b^e = C_t^e C_b^t
      * ```
      *
+     * The steps from the map to ECEF (the true-north alignment, `p_origin_ecef` and `C_t^e`) are
+     * those of [GeodeticMapConverter] (`mapToEcef`, `mapToEcefVelocity`), which the processor
+     * creates once per [mapFrame], so a position converted by the caller with a converter of
+     * the same map frame agrees with this frame. Once it exists this method does not allocate.
+     *
      * `α` is [MapAlignment.yawRad] of [mapAlignment], `α_T` is
      * [MapGeoReference.trueNorthYawRad] and `C_t^e` is `C_n^e` at the map origin. `R_z(θ)` is a
      * rotation about the down axis, positive clockwise seen from above: the local north of the
@@ -2279,7 +2286,7 @@ class LocalPoseProcessor(
     fun getEcefFrame(result: ECEFFrame): Boolean {
         val geoReference = mapFrame.geoReference
         if (geoReference != null && headingAidingState != HeadingAidingState.UNALIGNED) {
-            getGeoReferencedEcefFrame(geoReference, result)
+            getGeoReferencedEcefFrame(result)
             return true
         }
         if (initialLocation == null) {
@@ -4955,50 +4962,38 @@ class LocalPoseProcessor(
 
     /**
      * Implementation of [getEcefFrame] from the geo-reference of the map (see there for the
-     * equations). Does not allocate once the origin has been evaluated for [mapFrame].
+     * equations). The conversions from the map to ECEF are those of [GeodeticMapConverter]. Does
+     * not allocate once the converter has been created for [mapFrame].
      *
-     * @param geoReference geo-reference of [mapFrame].
      * @param result instance where the frame is stored.
      */
-    private fun getGeoReferencedEcefFrame(geoReference: MapGeoReference, result: ECEFFrame) {
+    private fun getGeoReferencedEcefFrame(result: ECEFFrame) {
         val frame = mapFrame
-        val origin = geoReferencedOrigin ?: GeoReferencedOrigin().also { geoReferencedOrigin = it }
-        if (origin.mapFrame !== frame) {
-            origin.evaluate(frame, geoReference)
-        }
-        val trueNorth = origin.alignment
+        val origin = geoReferencedOrigin?.takeIf { it.converter.mapFrame === frame }
+            ?: GeoReferencedOrigin(frame).also { geoReferencedOrigin = it }
+        val converter = origin.converter
         val alignment = mapAlignment
         val point = origin.point
 
-        // position: local NED of the filter -> map -> true-north NED at the map origin
+        // position: local NED of the filter -> map -> true-north NED at the map origin -> ECEF
         frame.localNedToMap(dn, de, dd, alignment, point)
-        frame.mapToLocalNed(point[0], point[1], point[2], trueNorth, point)
-        val m = origin.nedToEcef
-        val ecef = origin.ecefPosition
-        result.setCoordinates(
-            ecef.x + m[0] * point[0] + m[1] * point[1] + m[2] * point[2],
-            ecef.y + m[3] * point[0] + m[4] * point[1] + m[5] * point[2],
-            ecef.z + m[6] * point[0] + m[7] * point[1] + m[8] * point[2]
-        )
+        converter.mapToEcef(point[0], point[1], point[2], point)
+        result.setCoordinates(point[0], point[1], point[2])
 
         // velocity: the same rotation, without the offsets
         frame.localNedToMapVector(vn, ve, vd, alignment, point)
-        frame.mapToLocalNedVector(point[0], point[1], point[2], trueNorth, point)
-        result.setVelocityCoordinates(
-            m[0] * point[0] + m[1] * point[1] + m[2] * point[2],
-            m[3] * point[0] + m[4] * point[1] + m[5] * point[2],
-            m[6] * point[0] + m[7] * point[1] + m[8] * point[2]
-        )
+        converter.mapToEcefVelocity(point[0], point[1], point[2], point)
+        result.setVelocityCoordinates(point[0], point[1], point[2])
 
         // attitude: twist about down by θ = α_T − α, then C_t^e
-        val halfAngle = 0.5 * (trueNorth.yawRad - alignment.yawRad)
+        val halfAngle = 0.5 * (converter.trueNorthAlignment.yawRad - alignment.yawRad)
         val twist = origin.twist
         twist.a = cos(halfAngle)
         twist.b = 0.0
         twist.c = 0.0
         twist.d = sin(halfAngle)
         Quaternion.product(twist, nedAttitude, origin.attitude)
-        Quaternion.product(origin.nedToEcefRotation, origin.attitude, bodyToEcefRotation)
+        Quaternion.product(converter.nedToEcefRotation, origin.attitude, bodyToEcefRotation)
         bodyToEcefRotation.normalize()
         result.setCoordinateTransformationRotation(bodyToEcefRotation)
     }
@@ -5254,40 +5249,23 @@ class LocalPoseProcessor(
     }
 
     /**
-     * What [getEcefFrame] needs of a geo-referenced [MapFrame], allocated once and evaluated
-     * for one map frame at a time: the true-north NED frame whose origin is the map origin at
-     * floor level.
+     * What [getEcefFrame] needs of one geo-referenced [MapFrame]: the converter between the map,
+     * the true-north NED frame at the map origin and ECEF, and the scratch values of the
+     * conversion of a frame. A new instance is created when the map frame changes.
+     *
+     * @param mapFrame geo-referenced map frame the converter is created for.
+     * @throws IllegalArgumentException if [mapFrame] has no geo-reference.
      */
-    private class GeoReferencedOrigin {
+    private class GeoReferencedOrigin(mapFrame: MapFrame) {
         /**
-         * Map frame the values below were evaluated for, or `null` before the first evaluation.
+         * Converter of [mapFrame]: it holds the ECEF position of the map origin at floor level,
+         * `C_n^e` there and the true-north alignment, evaluated once at construction.
          */
-        var mapFrame: MapFrame? = null
-            private set
+        val converter = GeodeticMapConverter(mapFrame)
 
         /**
-         * Alignment of the true-north NED frame at the map origin
-         * ([MapGeoReference.trueNorthAlignment]).
-         */
-        val alignment = MapAlignment()
-
-        /**
-         * ECEF position of the map origin at floor level.
-         */
-        val ecefPosition = ECEFPosition()
-
-        /**
-         * `C_n^e` at the map origin, in row-major order.
-         */
-        val nedToEcef = DoubleArray(COMPONENTS * COMPONENTS)
-
-        /**
-         * `C_n^e` at the map origin as a quaternion.
-         */
-        val nedToEcefRotation = Quaternion()
-
-        /**
-         * Scratch vector for the conversions of a position and a velocity.
+         * Scratch vector for the map coordinates and then the ECEF components of a position and
+         * of a velocity.
          */
         val point = DoubleArray(COMPONENTS)
 
@@ -5301,47 +5279,6 @@ class LocalPoseProcessor(
          * Scratch attitude from the body to the true-north NED frame.
          */
         val attitude = Quaternion()
-
-        /**
-         * Scratch matrix that receives `C_n^e`.
-         */
-        private val matrix = Matrix(COMPONENTS, COMPONENTS)
-
-        /**
-         * Scratch ECEF velocity required by the position converter.
-         */
-        private val ecefVelocity = ECEFVelocity()
-
-        /**
-         * Evaluates the origin for a map frame. Does not allocate.
-         *
-         * @param frame map frame the origin belongs to.
-         * @param geoReference geo-reference of [frame].
-         */
-        fun evaluate(frame: MapFrame, geoReference: MapGeoReference) {
-            val latitude = geoReference.latitudeRadians
-            val longitude = geoReference.longitudeRadians
-            NEDtoECEFPositionVelocityConverter.convertNEDtoECEF(
-                latitude,
-                longitude,
-                geoReference.heightMeters + frame.floorHeightMeters,
-                0.0,
-                0.0,
-                0.0,
-                ecefPosition,
-                ecefVelocity
-            )
-            CoordinateTransformation.nedToEcefMatrix(latitude, longitude, matrix)
-            for (row in 0 until COMPONENTS) {
-                for (column in 0 until COMPONENTS) {
-                    nedToEcef[row * COMPONENTS + column] = matrix.getElementAt(row, column)
-                }
-            }
-            nedToEcefRotation.fromMatrix(matrix)
-            nedToEcefRotation.normalize()
-            geoReference.trueNorthAlignment(alignment)
-            mapFrame = frame
-        }
     }
 
     /**

@@ -25,6 +25,7 @@ import com.irurueta.android.navigation.inertial.processors.external.ExternalMeas
 import com.irurueta.android.navigation.inertial.processors.external.ExternalMeasurementResult
 import com.irurueta.android.navigation.inertial.processors.external.ExternalMeasurementSettings
 import com.irurueta.android.navigation.inertial.processors.external.ExternalMeasurementUpdater
+import com.irurueta.android.navigation.inertial.processors.external.GeodeticMapConverter
 import com.irurueta.android.navigation.inertial.processors.external.HeadingAidingSettings
 import com.irurueta.android.navigation.inertial.processors.external.HeadingAidingState
 import com.irurueta.android.navigation.inertial.processors.external.HistoricMapPosition
@@ -37,6 +38,7 @@ import com.irurueta.android.navigation.inertial.processors.external.OnExternalMe
 import com.irurueta.android.navigation.inertial.processors.external.PositionFixMeasurement
 import com.irurueta.android.navigation.inertial.processors.external.RangeMeasurement
 import com.irurueta.android.navigation.inertial.processors.external.covarianceMatrix
+import com.irurueta.android.navigation.inertial.processors.external.minAllocatedBytes
 import com.irurueta.android.navigation.inertial.processors.uncertainty.AttitudeCovariance
 import com.irurueta.android.navigation.inertial.processors.uncertainty.PositionCovariance
 import com.irurueta.android.navigation.inertial.processors.uncertainty.PositionFrame
@@ -1131,6 +1133,66 @@ class LocalPoseProcessorHeadingAidingTest {
         assertEquals(SPEED, ned.vn, GEODETIC_VELOCITY_TOLERANCE)
         assertEquals(0.0, ned.ve, GEODETIC_VELOCITY_TOLERANCE)
         assertEquals(0.0, heading(ned), GEODETIC_HEADING_TOLERANCE)
+    }
+
+    @Test
+    fun geoReferencedFrame_isExactlyTheMapPositionAndVelocityConvertedByAGeodeticMapConverter() {
+        for (yDown in booleanArrayOf(false, true)) {
+            val geoReference = MapGeoReference.fromDegrees(41.4, 2.2, 30.0, NORTH_ANGLE_DEGREES)
+            val mapFrame = MapFrame(yDown, FLOOR_HEIGHT, geoReference)
+            val alignment = MapAlignment().set(TRUE_X, TRUE_Y, DEVICE_HEIGHT, Math.toRadians(30.0))
+            val processor = knownAlignmentProcessor(alignment)
+            processor.mapFrame = mapFrame
+            val ecef = ECEFFrame()
+
+            assertTrue(processor.getEcefFrame(ecef))
+
+            // the processor has not moved: it is at the origin of its local frame with the
+            // initial velocity
+            val converter = GeodeticMapConverter(mapFrame)
+            val point = DoubleArray(3)
+            val expectedPosition = ECEFPosition()
+            val expectedVelocity = ECEFVelocity()
+            mapFrame.localNedToMap(0.0, 0.0, 0.0, alignment, point)
+            converter.mapToEcef(point[0], point[1], point[2], expectedPosition)
+            mapFrame.localNedToMapVector(SPEED, 0.0, 0.0, alignment, point)
+            converter.mapToEcefVelocity(point[0], point[1], point[2], expectedVelocity)
+            assertEquals(expectedPosition.x, ecef.x, 0.0)
+            assertEquals(expectedPosition.y, ecef.y, 0.0)
+            assertEquals(expectedPosition.z, ecef.z, 0.0)
+            assertEquals(expectedVelocity.vx, ecef.vx, 0.0)
+            assertEquals(expectedVelocity.vy, ecef.vy, 0.0)
+            assertEquals(expectedVelocity.vz, ecef.vz, 0.0)
+        }
+    }
+
+    @Test
+    fun getEcefFrame_onceTheConverterOfTheMapFrameExists_doesNotAllocate() {
+        // the coverage agent instruments the code and allocates on its own
+        Assume.assumeTrue(
+            "coverage agent present",
+            System.getProperty("jacoco-agent.destfile") == null &&
+                    ManagementFactory.getRuntimeMXBean().inputArguments
+                        .none { it.contains("jacoco") }
+        )
+        val geoReference = MapGeoReference.fromDegrees(41.4, 2.2, 30.0, NORTH_ANGLE_DEGREES)
+        val alignment = MapAlignment().set(TRUE_X, TRUE_Y, DEVICE_HEIGHT, Math.toRadians(30.0))
+        val processor = knownAlignmentProcessor(alignment)
+        processor.mapFrame = MapFrame(false, FLOOR_HEIGHT, geoReference)
+        val ecef = ECEFFrame()
+        var available = true
+        val run = {
+            repeat(1000) {
+                available = processor.getEcefFrame(ecef) && available
+            }
+        }
+        // the first call creates the converter; warm up, so that the measured windows run
+        // compiled code
+        repeat(5) { run() }
+
+        assertEquals(0L, minAllocatedBytes { run() })
+        assertTrue(available)
+        assertTrue(ecef.x.isFinite() && ecef.vx.isFinite())
     }
 
     /**

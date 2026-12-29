@@ -16,6 +16,7 @@
 
 package com.irurueta.android.navigation.inertial.processors.external
 
+import com.irurueta.navigation.frames.NEDPosition
 import kotlin.math.abs
 
 /**
@@ -124,6 +125,44 @@ class MapGeoReference(
             heightMeters,
             Math.toRadians(northAngleDegrees)
         )
+
+        /**
+         * Creates the geo-reference of a map whose origin is one global position and whose x axis
+         * points east: [northAngleRad] is `π/2`.
+         *
+         * With a [MapFrame] that has `yDown = false` the y axis then points north, so the map
+         * coordinates are the east and north offsets from the position, in meters, on the plane
+         * tangent to the ellipsoid there (see [GeodeticMapConverter] for the size of the difference
+         * with the curved surface). With `yDown = true` the y axis points south. Use it when there is
+         * no floor plan and any position, for example the first one known, can be the origin.
+         * `fromDegrees(latitude, longitude, height, 90.0)` is the same with angles in degrees.
+         *
+         * @param latitudeRadians geodetic latitude of the map origin, in radians, within
+         * `[-π/2, π/2]`.
+         * @param longitudeRadians geodetic longitude of the map origin, in radians.
+         * @param heightMeters height of the map origin above the ellipsoid, in meters.
+         * @return a new geo-reference.
+         * @throws IllegalArgumentException if a value is not finite or the latitude is out of range.
+         */
+        @JvmStatic
+        fun eastNorth(
+            latitudeRadians: Double,
+            longitudeRadians: Double,
+            heightMeters: Double = 0.0
+        ) = MapGeoReference(latitudeRadians, longitudeRadians, heightMeters, HALF_PI)
+
+        /**
+         * Creates the geo-reference of a map whose origin is one global position and whose x axis
+         * points east (see the overload with primitive values).
+         *
+         * @param position geodetic position of the map origin: latitude and longitude in radians,
+         * height above the ellipsoid in meters. It is read, not kept.
+         * @return a new geo-reference.
+         * @throws IllegalArgumentException if a value is not finite or the latitude is out of range.
+         */
+        @JvmStatic
+        fun eastNorth(position: NEDPosition) =
+            eastNorth(position.latitude, position.longitude, position.height)
 
         /**
          * Largest absolute latitude, in radians.

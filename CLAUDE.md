@@ -377,6 +377,24 @@ before changing an area.
     or with fixes (0.497 to 0.854); 24 bytes are allocated once at the first stationary sample, also without `externalSettings`
     (origin not identified); the allocation tests are skipped under the JaCoCo agent, so CI does not run them; not smoothed; using
     the positions to estimate an access point that already corrects the filter counts information twice. Not measured on a device.
+  - geodetic, ECEF and map coordinates (#111, `processors.external.GeodeticMapConverter`, `MapGeoReference.eastNorth`): a
+    pure class that converts positions, velocities and 3x3 covariances between geodetic coordinates, ECEF, true-north NED at
+    the map origin and a geo-referenced `MapFrame`, into caller objects and without allocating (0 bytes over every method;
+    the constructor allocates; not thread safe). The geodetic formulas are those of `irurueta-navigation` 1.9.0
+    (`NEDtoECEFPositionConverter`, `ECEFtoNEDPositionConverter`; `1.9.0-SNAPSHOT` until it is released; its frame converters
+    still allocate), none is written here. `LocalPoseProcessor.getEcefFrame` uses it with unchanged results; inputs of the
+    processor and estimator in geodetic or ECEF coordinates are #114. Round trips are within 1 mm for points within 1 km at
+    latitudes 0 / 45 / 80. The map is the plane tangent to the ellipsoid at its origin: computed with the converter (WGS84)
+    at 10 m / 100 m / 500 m / 1 km / 5 km / 10 km, a floor point to the north is 0.0079 mm / 0.789 mm / 1.97 cm / 7.89 cm /
+    1.97 m / 7.89 m above the surface with the origin at latitude 0 (7.85 cm and 7.82 cm at 1 km at 45 and 80; a point to the
+    east is up to 0.7 % lower), and north at a point to the east is turned from the map north by 0.0000897 / 0.000897 /
+    0.00448 / 0.00897 / 0.0448 / 0.0897 degrees at 45 and 0.000508 / 0.00508 / 0.0254 / 0.0508 / 0.254 / 0.508 degrees at 80
+    (0 at the equator and for a point to the north); both within 1 % of `d² / 2R` and `d tan φ / R`, asserted by
+    `GeodeticMapConverterTest`. Known limits: one map is for a building or a campus; NED vectors and covariances are along
+    the axes at the origin and a covariance is rotated, not propagated through the curvature; the map north is not defined at
+    a pole, within about 1 m of the polar axis the horizontal error can reach about 15 cm and within about 43 km of the centre
+    of the Earth the result can be NaN; heights are above the WGS84 ellipsoid; the allocation tests are skipped under the
+    JaCoCo agent. Computed figures, not measured on a device.
   The filter is to be replaced by the upstream one (#35). The device figures of #17 are still
   to be measured (slot in `docs/modules/ROOT/pages/stationarity-zero-updates.adoc`).
 - **Calibration.** Calibrators were fixed (#18): atomic `start()`, `calibrate()` valid when ready, the solve runs on

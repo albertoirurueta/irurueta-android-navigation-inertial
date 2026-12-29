@@ -75,6 +75,11 @@ xref:complementary-attitude.adoc[Complementary attitude filter], xref:kalman-att
 |`LocalPoseProcessor`, `PoseErrorStateKalmanFilter` and `PoseFilterSettings`.
 |xref:pose-mechanisation.adoc[Pose mechanisation], xref:pose-error-state-filter.adoc[Pose error-state Kalman filter]
 
+|`processors.external`
+|`MapFrame`, `MapAlignment`, `MapGeoReference`, `GeodeticMapConverter` and the external measurement types.
+|xref:external-measurements.adoc[External measurements],
+xref:external-measurements.adoc#geodetic-conversions[Geodetic, ECEF and map coordinates]
+
 |`processors.pose.zupt`
 |`StationarityDetector` and `StationarityDetectorSettings`.
 |xref:stationarity-zero-updates.adoc[Stationarity detection and zero updates]
