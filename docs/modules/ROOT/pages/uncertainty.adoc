@@ -192,10 +192,13 @@ standard normal variable follows stem:[\chi^2_1].
 
 Using the 1D factor 1.960 for a region is a common mistake: it contains the true error only with probability
 stem:[1 - e^{-1.96^2/2} \approx 85\%] in 2D and about 72% in 3D, not 95%. The upstream `Accuracy2D` / `Accuracy3D`
-of irurueta-navigation convert `setConfidence` with the 1D normal distribution, which gives exactly that smaller region
-(irurueta-geometry#88). The library therefore never calls `setConfidence`: it sets the chi-square factor with
-`setStandardDeviationFactor`. Issue #66 removes this workaround once the upstream fix is released; nothing in the library
-asserts the upstream 1D behaviour. The estimators expose the three factors (`errorMarginFactor`, `errorMarginFactor2d`,
+of irurueta-navigation up to 1.8.3 converted `setConfidence` with the 1D normal distribution, which gives exactly that
+smaller region (irurueta-geometry#88). Since irurueta-navigation 1.9.0 (irurueta-geometry 1.7.0), the version this
+library uses, `setConfidence` converts with the chi-square distribution of the dimension of the region (0.95 gives 2.448
+in 2D and 2.795 in 3D) and `getConfidence` of the default factor 2 is 86.47% in 2D and 73.85% in 3D instead of 95.45%.
+The library still never calls `setConfidence`: it sets the chi-square factor with `setStandardDeviationFactor`, which
+gives the same region with both versions. Issue #66 removes this workaround; nothing in the library asserts the upstream
+1D behaviour. The estimators expose the three factors (`errorMarginFactor`, `errorMarginFactor2d`,
 `errorMarginFactor3d`), cached when the confidence is set.
 
 == Using it

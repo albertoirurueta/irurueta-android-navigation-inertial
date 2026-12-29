@@ -60,9 +60,10 @@ enum class PositionFrame {
  * The covariance is stored row-major in m² (rad² for latitude and longitude, and m² for height,
  * in [PositionFrame.GEODETIC]). Per-axis margins are `k·σ` with `k` from
  * [ConfidenceFactor.perAxis]; error regions (ellipse, ellipsoid) use the joint chi-square factor
- * [ConfidenceFactor.joint], passed as `standardDeviationFactor` to the upstream accuracy classes
- * (never through their `setConfidence`, which converts with a 1D normal and yields a smaller
- * region, see irurueta-geometry#88).
+ * [ConfidenceFactor.joint], passed as `standardDeviationFactor` to the upstream accuracy classes.
+ * Since irurueta-navigation 1.9.0 (irurueta-geometry 1.7.0) their `setConfidence` converts with
+ * the same chi-square distribution and gives the same region; up to 1.8.3 it converted with a 1D
+ * normal and gave a smaller one (irurueta-geometry#88), so the factor is still set directly.
  *
  * Instances are mutable and meant to be reused; setters and getters do not allocate, while
  * [toAccuracy3D] and [toHorizontalAccuracy2D] do. Instances are not thread safe.

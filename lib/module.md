@@ -138,6 +138,9 @@ keeps no covariance), and `HistoricPositionStatus` tells whether that query was 
 covariances and headings between the local NED frame of the filter and a map whose x and y axes are
 horizontal in meters, with the y axis either counter-clockwise or clockwise from x; the start pose of
 the filter in the map is a `MapAlignment`, and `MapGeoReference` optionally places the map on Earth.
+`GeodeticMapConverter` converts positions, velocities and 3x3 covariances between geodetic coordinates,
+ECEF, the true-north NED frame at the map origin and the map, without allocating; the map is the plane
+tangent to the ellipsoid at its origin, so it is meant for a building or a campus.
 `ExternalFrameTransform` holds the rigid NED-to-map transform handed to an `ExternalMeasurementUpdater`,
 which decides how the filter is corrected. `ExternalMeasurementResult` reports the outcome of each
 measurement (`MeasurementStatus`, `ExternalMeasurementKind`) to an `OnExternalMeasurementProcessedListener`.

@@ -61,7 +61,8 @@ The adapter is code of the caller: the library does not depend on any Wi-Fi libr
   and the bearing `northAngleRad` of the map x axis from true north (clockwise seen from above; `π/2` when x points
   east). It is data only: nothing in the conversions of `MapFrame` depends on it. With the heading aiding,
   `LocalPoseProcessor` produces the geodetic NED and ECEF frames from it once the alignment is known (see
-  xref:pose-estimators.adoc#geo-referenced[Geo-referenced NED and ECEF frames]). It provides `trueNorthYawRad`, the
+  xref:pose-estimators.adoc#geo-referenced[Geo-referenced NED and ECEF frames]), and `GeodeticMapConverter` converts
+  between geodetic, ECEF and map coordinates with it (see <<geodetic-conversions>>). It provides `trueNorthYawRad`, the
   yaw that an alignment has when the start frame is aligned with true north (`+northAngleRad`: a point on the map x
   axis is at `n = cos α`, `e = sin α`), and `trueNorthAlignment(result)`, the alignment of the true-north NED frame at
   the map origin. The getter returned `-northAngleRad` in #57; that sign was wrong and is fixed.
@@ -111,6 +112,179 @@ residue is removed: every pair stem:[a_{ij}], stem:[a_{ji}] is replaced by its m
 of at most stem:[10^{-12}] times the largest one are set to zero. A valid fix is therefore not dropped because of the
 rotation. This does not repair an invalid covariance: one at the limit of the first check (a correlation above one by
 less than stem:[t]) can still fail the second, and that fix is then not applied, without an exception.
+
+[#geodetic-conversions]
+== Geodetic, ECEF and map coordinates (#111)
+
+`GeodeticMapConverter(mapFrame)` converts positions, velocities and 3x3 position covariances between four frames of a
+geo-referenced map, in both directions. It is a pure class (no Android type, no sensor, no filter) that the caller
+creates and uses directly; `LocalPoseProcessor` uses one for `getEcefFrame`
+(xref:pose-estimators.adoc#geo-referenced[Geo-referenced NED and ECEF frames]), with unchanged results. The measurements
+submitted to the processor and to the estimator are still in map coordinates: accepting them in geodetic or ECEF
+coordinates is #114. The constructor throws `IllegalArgumentException` when the map frame has no `MapGeoReference`.
+
+.Frames and units
+* *Geodetic*: latitude stem:[\varphi] and longitude stem:[\lambda] in radians (the `geodeticDegrees...` methods take
+  degrees) and height above the WGS84 ellipsoid in meters; `NEDPosition` of `irurueta-navigation` holds the three values.
+* *ECEF*: cartesian Earth-centred Earth-fixed stem:[(x, y, z)] in meters; velocities along its axes in m/s.
+* *Map*: `(x, y, height)` of the `MapFrame`, in meters, the height above the floor.
+* *True-north NED at the origin*: cartesian, with its origin at the map origin at floor level (geodetic height
+  `MapGeoReference.heightMeters + MapFrame.floorHeightMeters`) and axes north, east and down *at that origin*. It is not
+  the local NED frame of the filter, whose origin and yaw are given by the alignment.
+
+=== Data flow
+
+[mermaid]
+....
+flowchart LR
+    G["Geodetic\nlatitude, longitude, height"] -- "NEDtoECEFPositionConverter" --> E["ECEF\nx, y, z"]
+    E -- "ECEFtoNEDPositionConverter" --> G
+    E -- "C_n^e transposed, minus r0" --> N["True-north NED\nat the map origin"]
+    N -- "r0 plus C_n^e" --> E
+    N -- "MapFrame.localNedToMap\n(true-north alignment)" --> M["Map\nx, y, height"]
+    M -- "MapFrame.mapToLocalNed\n(true-north alignment)" --> N
+....
+
+A conversion between geodetic and map coordinates goes through ECEF. The geodetic formulas are those of
+`irurueta-navigation` (`NEDtoECEFPositionConverter` and `ECEFtoNEDPositionConverter`, which create no object since
+version 1.9.0; the library depends on `1.9.0-SNAPSHOT` until that version is released); this library holds none. The ECEF position stem:[r_0] of the origin and the rotation stem:[C_n^e] are
+evaluated once, in the constructor.
+
+=== Equations
+
+With stem:[\varphi], stem:[\lambda] the latitude and longitude of the map origin (the transpose of Groves 2.150):
+
+[stem]
+++++
+C_n^e = \begin{pmatrix}
+-\sin\varphi\cos\lambda & -\sin\lambda & -\cos\varphi\cos\lambda \\
+-\sin\varphi\sin\lambda & \cos\lambda & -\cos\varphi\sin\lambda \\
+\cos\varphi & 0 & -\sin\varphi
+\end{pmatrix}
+++++
+
+With stem:[\beta] the bearing of the map x axis (`northAngleRad`) and stem:[s = -1] for a map with `yDown`, stem:[+1]
+otherwise (`MapFrame` with the alignment `MapGeoReference.trueNorthAlignment`):
+
+[stem]
+++++
+n = x\cos\beta + s\,y\sin\beta, \qquad e = x\sin\beta - s\,y\cos\beta, \qquad d = -\text{height}
+++++
+
+[stem]
+++++
+r^e = r_0 + C_n^e\,(n, e, d)^T, \qquad (n, e, d)^T = {C_n^e}^T\,(r^e - r_0)
+++++
+
+Geodetic coordinates and stem:[r^e] are related by Groves (2.112) and, for the inverse, (2.113) with (C.29) to (C.38).
+A velocity uses the same rotations without stem:[r_0], and a covariance stem:[\Sigma] becomes stem:[R\,\Sigma\,R^T]
+with stem:[R] the rotation applied to the vectors; the result is made exactly symmetric, and the input and the result may
+be the same matrix.
+
+.Methods
+[cols="2,3",options="header"]
+|===
+|Kind
+|Methods
+
+|Positions
+|`geodeticToEcef`, `geodeticDegreesToEcef`, `ecefToGeodetic`, `geodeticToMap`, `geodeticDegreesToMap`, `mapToGeodetic`,
+`ecefToMap`, `mapToEcef`
+
+|Velocities (rotation only)
+|`mapToNedVelocity`, `nedToMapVelocity`, `mapToEcefVelocity`, `ecefToMapVelocity`, `nedToEcefVelocity`,
+`ecefToNedVelocity`
+
+|3x3 covariances
+|`rotateCovarianceMapToNed`, `rotateCovarianceNedToMap`, `rotateCovarianceMapToEcef`, `rotateCovarianceEcefToMap`,
+`rotateCovarianceNedToEcef`, `rotateCovarianceEcefToNed`
+|===
+
+Inputs are primitives or the `NEDPosition`, `ECEFPosition`, `NEDVelocity` and `ECEFVelocity` of `irurueta-navigation`;
+every result is written into an object of the caller (a `DoubleArray` of 3 components, one of those types or a `Matrix`).
+
+[#tangent-plane-error]
+=== The map is a plane: error against distance
+
+The map and the true-north NED frame are the plane tangent to the ellipsoid at the origin, moved to floor level. The
+conversions are exact for that plane (round trips within 1 mm for points within 1 km, tested at latitudes 0°, 45° and
+80°), but the plane is not the curved surface. At a horizontal distance stem:[d] from the origin, with stem:[R] the
+radius of the Earth (about 6371 km):
+
+* a point on the floor of the map is about stem:[d^2 / (2R)] above the surface that has the geodetic height of the
+  floor, so `mapToGeodetic` of a floor point gives a height larger than that of the floor by that amount;
+* north at the point (the direction an NED frame placed there would use for a velocity, an attitude or a covariance) is
+  turned about the vertical from the map north by about stem:[d \tan\varphi / R] for a point to the east or west
+  (towards the pole: to the west for a point to the east in the northern hemisphere), and by nothing for a point to the
+  north or south; the vertical is tilted by about stem:[d / R].
+
+.Tangent-plane error measured with `GeodeticMapConverter` (WGS84)
+[cols="1,1,1,1,1,1,1",options="header"]
+|===
+|Distance
+|Height, origin at 0°
+|Height, origin at 45°
+|Height, origin at 80°
+|North, origin at 0°
+|North, origin at 45°
+|North, origin at 80°
+
+|10 m |0.0079 mm |0.0079 mm |0.0078 mm |0° |0.0000897° |0.000508°
+|100 m |0.789 mm |0.785 mm |0.782 mm |0° |0.000897° |0.00508°
+|500 m |1.97 cm |1.96 cm |1.95 cm |0° |0.00448° |0.0254°
+|1 km |7.89 cm |7.85 cm |7.82 cm |0° |0.00897° |0.0508°
+|5 km |1.97 m |1.96 m |1.95 m |0° |0.0448° |0.254°
+|10 km |7.89 m |7.85 m |7.82 m |0° |0.0897° |0.508°
+|===
+
+The height is that of a floor point to the north of the origin; a point to the east is up to 0.7 % lower. The angle is
+that of a point to the east. Both are within 1 % of the two formulas. The values are computed, not measured on a device:
+`GeodeticMapConverterTest` (`mapToGeodetic_floorPointsFarFromTheOrigin_areAboveTheEllipsoidAsDocumented` and
+`geodeticToMap_northFarFromTheOrigin_isTurnedFromMapNorthAsDocumented`) asserts each one within one unit of its last
+digit.
+
+=== Assumptions and limits
+
+* One map is one tangent plane: it is meant for a building or a campus. At 1 km the floor is 8 cm off the surface and
+  north is turned by up to 0.05° at a latitude of 80°; at 10 km, 7.9 m and 0.5°. The map north is not defined at a pole.
+* Every NED vector and covariance is resolved along the axes at the origin, wherever the point is. A covariance is
+  rotated, not propagated through the curvature.
+* The ellipsoid is WGS84 and heights are above the ellipsoid, not above mean sea level: a height of Android
+  (`Location.altitude`) is ellipsoidal, one read from a map or a survey usually is not.
+* From `ECEFtoNEDPositionConverter`: on the polar axis the latitude is ±π/2 and the longitude is finite but arbitrary;
+  within about 1 m of that axis the horizontal error can reach about 15 cm; within about 43 km of the centre of the
+  Earth the result can be NaN.
+* No conversion allocates (a test measures 0 bytes over every method), so an instance can be used at the rate of the
+  samples. The constructor allocates. An instance has scratch values and is *not thread safe*: use one per thread.
+* The map frame and its geo-reference are immutable; a new map needs a new converter.
+* The accuracy of a converted position is that of the geo-reference: an error of the origin moves every point, and an
+  error stem:[\delta\beta] of the bearing of the x axis moves a point at a distance stem:[d] by stem:[d\,\delta\beta]
+  (17 cm at 10 m per degree).
+
+=== Example
+
+[source,kotlin]
+----
+// a map without floor plan: origin at a known position, x east, y north
+val mapFrame = MapFrame(
+    geoReference = MapGeoReference.eastNorth(Math.toRadians(41.3800), Math.toRadians(2.1700), 55.0)
+)
+val converter = GeodeticMapConverter(mapFrame)   // once: it allocates here only
+
+// a global position to the map, for example to submit it as a position fix
+val map = DoubleArray(3)                         // [x, y, height]
+converter.geodeticDegreesToMap(41.3801, 2.1702, 56.2, map)
+
+// its covariance, given along north, east and down, to the map
+val mapCovariance = Matrix(3, 3)
+converter.rotateCovarianceNedToMap(nedCovariance, mapCovariance)
+
+// a map position back to geodetic and to ECEF
+val geodetic = NEDPosition()                     // latitude and longitude in radians, height in meters
+converter.mapToGeodetic(map[0], map[1], map[2], geodetic)
+val ecef = ECEFPosition()
+converter.mapToEcef(map[0], map[1], map[2], ecef)
+----
 
 [#alignment]
 == The alignment
@@ -1229,7 +1403,8 @@ example from Android RTT) that the filter does not use yet.
 
 * P. D. Groves, _Principles of GNSS, Inertial, and Multisensor Integrated Navigation Systems_, 2nd ed.: section 3.3.4
   (Kalman filter measurement update), section 14.1.2 (error-state integration architecture) and section 17.3
-  (measurement latency and time synchronisation).
+  (measurement latency and time synchronisation); equations (2.112), (2.113), (2.150) and (C.29) to (C.38)
+  (geodetic, ECEF and local navigation frames).
 * xref:pose-estimators.adoc[Pose estimators], xref:pose-error-state-filter.adoc[Pose error-state Kalman filter],
   xref:uncertainty.adoc[Uncertainty of attitude and position], xref:conventions.adoc#map-frame[Conventions],
   xref:simulation-tests.adoc#external-latency[Simulation tests].

@@ -16,6 +16,7 @@
 
 package com.irurueta.android.navigation.inertial.processors.external
 
+import com.irurueta.navigation.frames.NEDPosition
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
@@ -49,6 +50,53 @@ class MapGeoReferenceTest {
         assertEquals(-Math.PI / 2.0, geo.longitudeRadians, 1e-12)
         assertEquals(5.0, geo.heightMeters, 0.0)
         assertEquals(Math.PI / 2.0, geo.northAngleRad, 1e-12)
+    }
+
+    @Test
+    fun eastNorth_primitives_xAxisPointsEast() {
+        val geo = MapGeoReference.eastNorth(0.7, -0.1, 12.0)
+        assertEquals(0.7, geo.latitudeRadians, 0.0)
+        assertEquals(-0.1, geo.longitudeRadians, 0.0)
+        assertEquals(12.0, geo.heightMeters, 0.0)
+        assertEquals(Math.PI / 2.0, geo.northAngleRad, 0.0)
+        assertEquals(Math.PI / 2.0, geo.trueNorthYawRad, 0.0)
+    }
+
+    @Test
+    fun eastNorth_defaultHeight_isZero() {
+        val geo = MapGeoReference.eastNorth(0.7, -0.1)
+        assertEquals(0.0, geo.heightMeters, 0.0)
+        assertEquals(Math.PI / 2.0, geo.northAngleRad, 0.0)
+    }
+
+    @Test
+    fun eastNorth_position_xAxisPointsEast() {
+        val geo = MapGeoReference.eastNorth(NEDPosition(0.7, -0.1, 12.0))
+        assertEquals(0.7, geo.latitudeRadians, 0.0)
+        assertEquals(-0.1, geo.longitudeRadians, 0.0)
+        assertEquals(12.0, geo.heightMeters, 0.0)
+        assertEquals(Math.PI / 2.0, geo.northAngleRad, 0.0)
+    }
+
+    @Test
+    fun eastNorth_matchesFromDegreesWithBearing90() {
+        val geo = MapGeoReference.eastNorth(Math.toRadians(45.0), Math.toRadians(-90.0), 5.0)
+        val degrees = MapGeoReference.fromDegrees(45.0, -90.0, 5.0, 90.0)
+        assertEquals(degrees.latitudeRadians, geo.latitudeRadians, 0.0)
+        assertEquals(degrees.longitudeRadians, geo.longitudeRadians, 0.0)
+        assertEquals(degrees.heightMeters, geo.heightMeters, 0.0)
+        assertEquals(degrees.northAngleRad, geo.northAngleRad, 1e-15)
+    }
+
+    @Test
+    fun eastNorth_invalid_throws() {
+        assertThrows(IllegalArgumentException::class.java) { MapGeoReference.eastNorth(2.0, 0.0) }
+        assertThrows(IllegalArgumentException::class.java) {
+            MapGeoReference.eastNorth(0.0, Double.NaN)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            MapGeoReference.eastNorth(NEDPosition(0.0, 0.0, Double.NaN))
+        }
     }
 
     @Test
