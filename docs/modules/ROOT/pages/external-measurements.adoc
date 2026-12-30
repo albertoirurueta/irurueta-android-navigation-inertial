@@ -120,8 +120,8 @@ less than stem:[t]) can still fail the second, and that fix is then not applied,
 geo-referenced map, in both directions. It is a pure class (no Android type, no sensor, no filter) that the caller
 creates and uses directly; `LocalPoseProcessor` uses one for `getEcefFrame`
 (xref:pose-estimators.adoc#geo-referenced[Geo-referenced NED and ECEF frames]), with unchanged results. The measurements
-submitted to the processor and to the estimator are still in map coordinates: accepting them in geodetic or ECEF
-coordinates is #114. The constructor throws `IllegalArgumentException` when the map frame has no `MapGeoReference`.
+submitted to the processor and to the estimator can also be in geodetic or ECEF coordinates, and they are converted
+with this class (see <<global-coordinates>>). The constructor throws `IllegalArgumentException` when the map frame has no `MapGeoReference`.
 
 .Frames and units
 * *Geodetic*: latitude stem:[\varphi] and longitude stem:[\lambda] in radians (the `geodeticDegrees...` methods take
@@ -284,6 +284,268 @@ val geodetic = NEDPosition()                     // latitude and longitude in ra
 converter.mapToGeodetic(map[0], map[1], map[2], geodetic)
 val ecef = ECEFPosition()
 converter.mapToEcef(map[0], map[1], map[2], ecef)
+----
+
+[#global-coordinates]
+== Global inputs and outputs (#114)
+
+`LocalPoseProcessor` and `LocalPoseEstimator` accept position fixes in geodetic (latitude, longitude, height above the
+WGS84 ellipsoid) or ECEF coordinates, and report the current and a past position, with its covariance, in both. The
+filter still works in its local frame and the measurement pipeline in the map frame: a global fix is converted into a map
+fix, and a global output is a map position converted back, with <<geodetic-conversions>>.
+
+=== The three cases
+
+What happens to a global fix depends on the map (`mapFrame`):
+
+[cols="1,2,2",options="header"]
+|===
+|Case
+|Global fixes
+|Global outputs
+
+|1. The map has a `MapGeoReference`
+|Converted with it
+|Available (with heading aiding, once aligned)
+
+|2. No geo-reference and `ExternalMeasurementSettings.createGeoReferenceFromFirstFix`
+|The first valid fix creates the geo-reference; it and the later ones are converted with it
+|`NO_GEO_REFERENCE` before that fix, then as case 1
+
+|3. No geo-reference and the option off (default)
+|`REJECTED_NO_GEO_REFERENCE`; the state does not change
+|`NO_GEO_REFERENCE`
+|===
+
+In case 2 the option needs `headingAidingSettings` (`IllegalArgumentException` at construction otherwise), because the
+created map still has to be aligned with the start frame. The created map is
+`MapFrame(yDown = false, floorHeightMeters = 0.0, geoReference = MapGeoReference.eastNorth(fix))`: its origin is the
+fix, x points east, y north and the floor is at the height of the origin. The alignment is then found as for any map
+(<<alignment>>):
+
+* with `HeadingAidingSettings.useMagneticHeading` and an attitude with absolute heading (for example
+  `AttitudeSource.ROTATION_VECTOR` with the magnetometer), the first fix aligns the map, so the outputs are available
+  from that fix;
+* otherwise the coarse initialisation fits the alignment to the fixes received while the device walks, and the outputs
+  answer `NOT_ALIGNED` until it is accepted.
+
+The estimator returns the created frame from `mapFrame` and keeps it over `start` and a change of `calibration`
+(the processor keeps it over `reset`). To use the same map in another instance, store the four values of
+`mapFrame.geoReference`, with `yDown` and `floorHeightMeters`, and set the property with them.
+
+=== Data flow
+
+[mermaid]
+....
+flowchart LR
+    C["Caller\ngeodetic or ECEF fix"] -- "submitGeodeticPositionFix\nsubmitEcefPositionFix\n(any thread)" --> Q["MeasurementQueue\nkept as submitted"]
+    Q -- "sample thread,\nafter the history check" --> D{"mapFrame has a\ngeo-reference?"}
+    D -- "yes" --> T["Map position fix\n(GeodeticMapConverter)"]
+    D -- "no, option on" --> N["Create the map\norigin at the fix"] --> T
+    D -- "no, option off" --> R["REJECTED_NO_GEO_REFERENCE"]
+    T --> U["As any map fix:\ninnovation, gate, updaters,\nlistener"]
+    U --> S["Filter state and history"]
+    S -- "getGlobalPosition\ngetGlobalPositionAt" --> O["GlobalPosition\ngeodetic, ECEF,\ncovariance NED and ECEF"]
+....
+
+The conversion runs on the thread that processes the samples, not on the submitting one, so the geo-reference is read and
+created by one thread and needs no lock. A stale fix is rejected before it is converted and never creates a map. The
+innovation, the rate limit, the gate, the updater of the caller and the listener see an ordinary map fix.
+
+=== Inputs
+
+`GlobalPositionFixMeasurement` is mutable and reusable. `setGeodetic` and `setEcef` take primitives, or a `NEDPosition` /
+`ECEFPosition`; `LocalPoseEstimator` also has `submitGeodeticPositionFix`, `submitEcefPositionFix` and
+`submitPositionFix(GlobalPositionFixMeasurement)`, and `LocalPoseProcessor` has `enqueue`. Angles are radians.
+
+* The covariance is in m², along `GlobalCovarianceAxes.NED` (the default of a geodetic fix) or
+  `GlobalCovarianceAxes.ECEF` (the default of an ECEF fix). *The NED axes are those at the map origin*, not at the
+  position of the fix.
+* A fix is *horizontal-only* when its height carries no information: a geodetic fix with a `NaN` height, or an ECEF fix
+  flagged with `horizontalOnly` (its three coordinates are still required). It may then give a 2x2 (north, east)
+  covariance with NED axes. It becomes a 2D map fix.
+* The timestamp is on the clock of the inertial samples, as for every external measurement.
+
+=== Equations
+
+With stem:[r_0] the ECEF position of the map origin, stem:[C_n^e] the rotation of <<geodetic-conversions>>,
+stem:[M] the orthogonal matrix from true-north NED at the origin to the map axes `(x, y, height)` and stem:[r^e] the ECEF
+position of the fix, the map fix is
+
+[stem]
+++++
+p_{map} = f\left({C_n^e}^T (r^e - r_0)\right), \qquad
+\Sigma_{map} = M\,\Sigma_{ned}\,M^T \quad\text{or}\quad
+\Sigma_{map} = M\,{C_n^e}^T \Sigma_{ecef}\,C_n^e\,M^T
+++++
+
+where stem:[f] is the position conversion of `MapFrame`, which includes the height of the floor. For a horizontal-only fix
+the height is first replaced by that of the map floor, stem:[h_0 + h_{floor}] (an ECEF one goes to geodetic coordinates
+for that), and the vertical row and column of the covariance are dropped. The rounding of the rotation is removed as
+described in <<map-frame>>.
+
+An output is the reverse. The position is `localNedToMap` of the current or past filter position (with `mapAlignment`),
+then `mapToGeodetic` and `mapToEcef`. The covariance is the current position block stem:[P] of the filter:
+
+[stem]
+++++
+\Sigma_{map} = R_a\,P\,R_a^T, \qquad \Sigma_{ned} = M^T \Sigma_{map}\,M, \qquad
+\Sigma_{ecef} = C_n^e\,\Sigma_{ned}\,{C_n^e}^T
+++++
+
+with stem:[R_a] the rotation from the local NED frame of the filter to the map given by the alignment. As for
+`PositionFrame.MAP`, the uncertainty of the alignment is not added to it.
+
+=== Outputs and statuses
+
+`getGlobalPosition(result)` and `getGlobalPositionAt(timestampNs, result)` write a reusable `GlobalPosition`: time,
+latitude, longitude, height, ECEF `x`, `y`, `z`, `covarianceNed` (NED axes at the map origin), `covarianceEcef` and
+`hasCovariance` (false without a filter). They follow the rule of `getMapPositionAt` for availability, and the past
+position is the same snapshot of the current estimate with the current covariance (<<locating-readings>>). The result is
+written only when the `GlobalPositionStatus` is `AVAILABLE`:
+
+[cols="1,3",options="header"]
+|===
+|Status
+|Meaning
+
+|`AVAILABLE`
+|The position was written.
+
+|`NOT_AVAILABLE`
+|No sample has been processed; for a past position, also without `externalSettings`.
+
+|`NO_GEO_REFERENCE`
+|`mapFrame` has no geo-reference.
+
+|`NOT_ALIGNED`
+|Heading aiding is configured and its state is `UNALIGNED`.
+
+|`TOO_OLD`, `IN_FUTURE`
+|Past position only: outside the history, as `getMapPositionAt`.
+|===
+
+`getNedFrame` and `getEcefFrame` do not change.
+
+=== Settings
+
+`ExternalMeasurementSettings.createGeoReferenceFromFirstFix` (default `false`) is the only new one. It needs
+`headingAidingSettings`. It is off by default because it replaces the map of the caller, and any map-frame data referred
+to it.
+
+=== Measured in simulation
+
+`GlobalPositionFixScenariosTest`: `WalkingWifiScenario.standard`, seeds 1 to 10, 50 / 200 / 500 Hz,
+`TYPICAL_PHONE` inertial errors, true attitude, a map at latitude 45°. Computed, not measured on a device.
+
+A run fed with map fixes against runs fed with the same fixes as global ones, covariance in NED and in ECEF axes (the two
+give the same figures); largest 3D distance over all samples, rates and seeds:
+
+[cols="2,1,1",options="header"]
+|===
+|Fixes
+|Geodetic input
+|ECEF input
+
+|3D
+|7.7e-9 m
+|2.7e-9 m
+
+|Horizontal-only
+|8.6e-9 m
+|3.7e-5 m
+|===
+
+The last figure is a difference of the input, not an error of the conversion: those ECEF fixes are given at another
+height, which is replaced by that of the floor along the vertical of the point and not along that of the map origin.
+
+The current position and the one 1 s old, converted back to the map, differ by less than 6.9e-9 m, and the largest
+relative difference of the covariance is 0. The expected covariance is rotated with the same `GeodeticMapConverter`
+methods, so this checks the data path and is not an independent check of the rotation (that one is in
+`GeodeticMapConverterTest`).
+
+A map created from the first fix (the columns cover different intervals, so their errors cannot be compared with each
+other):
+
+[cols="2,1,1,1",options="header"]
+|===
+|Heading
+|First fix accepted
+|Position available from
+|Horizontal RMS against the truth (50 to 500 Hz)
+
+|`useMagneticHeading`
+|0.5 s
+|0.5 s
+|5.68 to 5.69 m
+
+|No absolute heading (yaw wrong by 2.0 rad)
+|0.5 s
+|9.5 s
+|5.25 to 5.28 m
+|===
+
+The created origin equals the first fix exactly. On a map without geo-reference every global fix is rejected and
+the state differs by exactly 0 from the run without them. A processed geodetic or ECEF fix and a global query allocate 0
+bytes after the first call.
+
+=== Limits
+
+* *Creating the map discards the fixes stored for the coarse alignment*, because they were in the replaced frame.
+* *The map is only created while the heading aiding is `UNALIGNED`.* Once fixes in map coordinates have aligned the map
+  without geo-reference, or with `HeadingAidingSettings.alignmentKnown` (aligned from the start), the alignment refers to
+  the map in use, so a global fix does not replace it: it is rejected with `REJECTED_NO_GEO_REFERENCE` and the state does
+  not change. Map fixes received before the alignment are only discarded (previous point).
+* *A horizontal-only first fix gives an origin height of 0*, so the heights of the outputs have no meaning, and a later 3D
+  fix lies its whole ellipsoidal height away from that floor (not tested). Wait for a fix with height, or give the
+  geo-reference, when heights matter.
+* *The created frame stays* after `start` and `reset`; set `mapFrame` to one without geo-reference to create another.
+* The NED axes of a covariance, input or output, are those at the map origin, and the map is a tangent plane
+  (<<tangent-plane-error>>).
+* A horizontal-only fix is converted at the height of the floor of the map.
+* With ECEF covariance axes, a covariance with a zero variance can pass `isValid()` and then be rejected as
+  `REJECTED_INVALID` once rotated to the map.
+* The conversion, and the creation of the map (which allocates), happen on the thread that processes the samples.
+* The allocation tests are at processor level, not through the estimator submit methods, and are skipped under the JaCoCo
+  agent, so CI does not run them.
+* Simulation only: nothing is measured on a device.
+
+=== Example
+
+[source,kotlin]
+----
+// no floor plan: the first GNSS fix creates the map (x east, y north)
+val estimator = LocalPoseEstimator(
+    context,
+    externalSettings = ExternalMeasurementSettings(createGeoReferenceFromFirstFix = true),
+    headingAidingSettings = HeadingAidingSettings(useMagneticHeading = true)
+)
+estimator.start()
+
+// android.location.Location, on any thread
+val variance = (location.accuracy * location.accuracy).toDouble()   // per axis, a conservative choice
+val covariance = Matrix(3, 3)
+covariance.setElementAt(0, 0, variance)                             // north
+covariance.setElementAt(1, 1, variance)                             // east
+val vertical = location.verticalAccuracyMeters.toDouble()
+covariance.setElementAt(2, 2, vertical * vertical)                  // down
+if (location.hasAltitude() && location.hasVerticalAccuracy()) {
+    estimator.submitGeodeticPositionFix(
+        location.elapsedRealtimeNanos,
+        Math.toRadians(location.latitude),
+        Math.toRadians(location.longitude),
+        covariance,
+        heightMeters = location.altitude
+    )
+}
+
+// on any thread, with a reused result
+val position = GlobalPosition()
+if (estimator.getGlobalPosition(position) == GlobalPositionStatus.AVAILABLE) {
+    position.latitudeDegrees
+    position.longitudeDegrees
+    position.heightMeters
+}
 ----
 
 [#alignment]
@@ -681,6 +943,10 @@ sample is *held* in the queue until a sample reaches its time. Rejections:
 
 |Degenerate geometry (a range to a point closer than 5 cm) or non-finite innovation
 |`REJECTED_INVALID`
+|`externalInvalidCount`
+
+|A global fix without a geo-referenced map that cannot create one (<<global-coordinates>>)
+|`REJECTED_NO_GEO_REFERENCE`
 |`externalInvalidCount`
 
 |Accepted
@@ -1208,7 +1474,7 @@ One realisation at each rate, timed on a development machine with the coverage a
   settings.
 * `externalMeasurementListener` (`OnExternalMeasurementProcessedListener`) is notified for every processed measurement,
   accepted or rejected, with a reused `ExternalMeasurementResult`: `kind`, `sourceId`, `profile` (of a range), `timestampNs`, `status`
-  (`ACCEPTED`, `REJECTED_STALE`, `REJECTED_INVALID`, `REJECTED_NOT_READY`), `latencySeconds`, the `innovation` (NED, only
+  (`ACCEPTED`, `REJECTED_STALE`, `REJECTED_INVALID`, `REJECTED_NOT_READY`, `REJECTED_NO_GEO_REFERENCE`), `latencySeconds`, the `innovation` (NED, only
   the first `innovationSize` entries are valid), `normalisedInnovationSquared` and `updateApplied`. Copy it with
   `copyFrom` to keep it.
 * `externalMeasurementUpdater` (`ExternalMeasurementUpdater`, a `fun interface`) is called for every accepted measurement
@@ -1260,9 +1526,13 @@ also how far back `getMapPositionAt` reaches, and it sets the memory of the hist
 |`maxFutureSeconds`
 |1.0 s
 |The clocks of the sources are not perfectly aligned; a measurement farther ahead is considered invalid.
+
+|`createGeoReferenceFromFirstFix`
+|`false`
+|It replaces the map of the caller; needs heading aiding (<<global-coordinates>>).
 |===
 
-All values must be finite and positive. They are unvalidated orders of magnitude.
+All numeric values must be finite and positive. They are unvalidated orders of magnitude.
 
 [#page-limits]
 == Limits

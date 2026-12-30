@@ -50,8 +50,28 @@ internal fun interface NominalStateSource {
 }
 
 /**
+ * Converts a position fix given in global coordinates into one in the map frame. Implemented by the
+ * processor that owns the map frame, and called by [ExternalMeasurementPipeline.process] on the
+ * thread that processes the samples.
+ */
+internal fun interface GlobalFixResolver {
+    /**
+     * Converts a global fix into a map fix.
+     *
+     * @param fix fix in global coordinates.
+     * @param result receives the fix in the map frame, with the timestamp and source of [fix]. When
+     * it cannot be computed it must be left not valid.
+     * @return the map frame [result] is expressed in, which can be one the call has just created,
+     * or `null` when there is no geo-referenced map and none can be created (then [result] is not
+     * read).
+     */
+    fun resolve(fix: GlobalPositionFixMeasurement, result: PositionFixMeasurement): MapFrame?
+}
+
+/**
  * Hand-off and time alignment of the measurements that do not come from the sensors of the
- * device (position fixes and ranges to a located point, expressed in a map frame).
+ * device (position fixes and ranges to a located point, expressed in a map frame, and position
+ * fixes in global coordinates).
  *
  * **Data flow.**
  * ```
@@ -68,6 +88,12 @@ internal fun interface NominalStateSource {
  * the correlation time of the errors that make the position drift (about a second); the history
  * window bounds it (Groves 3.3.4 and 17.3).
  *
+ * **Global position fix.** A [GlobalPositionFixMeasurement] is queued as it was given. When it is
+ * processed, after the history check, the [GlobalFixResolver] of [process] converts it into a
+ * [PositionFixMeasurement], and from then on it is treated as any map fix: the innovation, the
+ * updater and the listener see the converted one. The map frame the resolver returns for a valid
+ * converted fix is used for that fix and for every later measurement of the same call.
+ *
  * **Position fix.** `δz = R p_map + t - p̂(t_m)` in NED, with 3 components or only north and east
  * for a 2D fix; `H = I` (or its horizontal rows); `R` is the fix covariance rotated to NED.
  *
@@ -83,7 +109,9 @@ internal fun interface NominalStateSource {
  * [process] rejects as [MeasurementStatus.REJECTED_STALE] (older than the history window, counted
  * in [staleCount]), [MeasurementStatus.REJECTED_INVALID] (degenerate geometry or non finite
  * innovation, counted in [invalidCount]) or [MeasurementStatus.REJECTED_NOT_READY] (empty
- * history, counted in [invalidCount]), and accepts the rest ([processedCount]).
+ * history, counted in [invalidCount]) and [MeasurementStatus.REJECTED_NO_GEO_REFERENCE] (a
+ * global fix without a geo-referenced map, counted in [invalidCount]; a converted fix that is not
+ * valid is [MeasurementStatus.REJECTED_INVALID]), and accepts the rest ([processedCount]).
  *
  * **Stale measurements.** A measurement is stale when it is older than `historyWindowSeconds`
  * with respect to the last sample, whatever the number of states the history still holds (the
@@ -270,7 +298,7 @@ internal class ExternalMeasurementPipeline(val settings: ExternalMeasurementSett
     /**
      * Copies a measurement into the queue. Can be called from any thread.
      *
-     * @param measurement position fix or range.
+     * @param measurement position fix (map or global) or range.
      * @return `true` if it was queued, `false` if it was rejected (see the class documentation).
      */
     fun enqueue(measurement: ExternalMeasurement): Boolean {
@@ -350,7 +378,8 @@ internal class ExternalMeasurementPipeline(val settings: ExternalMeasurementSett
 
     /**
      * Processes every queued measurement whose timestamp is not after [timestampNs]. Sensor
-     * thread only.
+     * thread only. A global position fix is converted with [resolver] after the history check, so
+     * a stale fix is never converted (and never creates a geo-reference).
      *
      * @param timestampNs time of the last sample in nanoseconds.
      * @param mapFrame map frame of the measurements.
@@ -361,6 +390,8 @@ internal class ExternalMeasurementPipeline(val settings: ExternalMeasurementSett
      * @param listener optional listener notified for every processed measurement.
      * @param stateSource provider of the current nominal state, used to shift the history by what
      * an updater changed, or `null` to not do it.
+     * @param resolver converts the global position fixes, or `null` to reject them with
+     * [MeasurementStatus.REJECTED_NO_GEO_REFERENCE].
      */
     fun process(
         timestampNs: Long,
@@ -369,8 +400,10 @@ internal class ExternalMeasurementPipeline(val settings: ExternalMeasurementSett
         covariance: PositionCovarianceSource?,
         updater: ExternalMeasurementUpdater?,
         listener: OnExternalMeasurementProcessedListener?,
-        stateSource: NominalStateSource? = null
+        stateSource: NominalStateSource? = null,
+        resolver: GlobalFixResolver? = null
     ) {
+        var frame = mapFrame
         var haveCovariance = false
         var covarianceRead = false
         while (queue.pollUpTo(timestampNs, slot)) {
@@ -387,10 +420,24 @@ internal class ExternalMeasurementPipeline(val settings: ExternalMeasurementSett
                 // sample. Kept as a guard: use the newest stored state
                 historic = history.interpolate(history.newestTimestampNs, state)
             }
-            val status = when (historic) {
+            var status = when (historic) {
                 StateHistory.Status.OK -> MeasurementStatus.ACCEPTED
                 StateHistory.Status.TOO_OLD -> MeasurementStatus.REJECTED_STALE
                 else -> MeasurementStatus.REJECTED_NOT_READY
+            }
+            if (status == MeasurementStatus.ACCEPTED && slot.isGlobal) {
+                val resolved = resolver?.resolve(slot.globalFix, slot.positionFix)
+                if (resolved == null) {
+                    status = MeasurementStatus.REJECTED_NO_GEO_REFERENCE
+                } else {
+                    // from here on it is an ordinary map fix
+                    slot.isGlobal = false
+                    if (slot.positionFix.isValid()) {
+                        frame = resolved
+                    } else {
+                        status = MeasurementStatus.REJECTED_INVALID
+                    }
+                }
             }
             if (status != MeasurementStatus.ACCEPTED) {
                 reject(measurement, status, latency)
@@ -400,8 +447,8 @@ internal class ExternalMeasurementPipeline(val settings: ExternalMeasurementSett
                     covarianceRead = true
                 }
                 applyMeasurement(
-                    measurement,
-                    mapFrame,
+                    slot.measurement,
+                    frame,
                     alignment,
                     haveCovariance,
                     latency,

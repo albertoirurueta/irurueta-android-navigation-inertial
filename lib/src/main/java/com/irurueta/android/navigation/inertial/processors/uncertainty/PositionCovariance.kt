@@ -27,7 +27,9 @@ import kotlin.math.sqrt
  */
 enum class PositionFrame {
     /**
-     * Local NED axes (north, east, down) of the start position, in m².
+     * Local NED axes (north, east, down) of the start position, in m². In a
+     * [com.irurueta.android.navigation.inertial.processors.external.GlobalPosition] they are the
+     * true-north NED axes at the map origin.
      */
     LOCAL_NED,
 

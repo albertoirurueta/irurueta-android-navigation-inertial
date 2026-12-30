@@ -32,6 +32,11 @@ import com.irurueta.android.navigation.inertial.processors.external.ExternalHist
 import com.irurueta.android.navigation.inertial.processors.external.ExternalMeasurement
 import com.irurueta.android.navigation.inertial.processors.external.ExternalMeasurementUpdater
 import com.irurueta.android.navigation.inertial.processors.external.GeodeticMapConverter
+import com.irurueta.android.navigation.inertial.processors.external.GeoReferenceSupport
+import com.irurueta.android.navigation.inertial.processors.external.GlobalPosition
+import com.irurueta.android.navigation.inertial.processors.external.GlobalFixResolver
+import com.irurueta.android.navigation.inertial.processors.external.GlobalPositionFixMeasurement
+import com.irurueta.android.navigation.inertial.processors.external.GlobalPositionStatus
 import com.irurueta.android.navigation.inertial.processors.external.HeadingAidingSettings
 import com.irurueta.android.navigation.inertial.processors.external.HeadingAidingState
 import com.irurueta.android.navigation.inertial.processors.external.HistoricMapPosition
@@ -41,6 +46,7 @@ import com.irurueta.android.navigation.inertial.processors.external.MapFrame
 import com.irurueta.android.navigation.inertial.processors.external.MapGeoReference
 import com.irurueta.android.navigation.inertial.processors.external.MapYawFit
 import com.irurueta.android.navigation.inertial.processors.external.MapYawInitializer
+import com.irurueta.android.navigation.inertial.processors.external.MeasurementStatus
 import com.irurueta.android.navigation.inertial.processors.external.NominalStateSource
 import com.irurueta.android.navigation.inertial.processors.external.OnExternalMeasurementProcessedListener
 import com.irurueta.android.navigation.inertial.processors.external.PositionCovarianceSource
@@ -71,6 +77,7 @@ import com.irurueta.navigation.frames.ECEFFrame
 import com.irurueta.navigation.frames.ECEFPosition
 import com.irurueta.navigation.frames.ECEFVelocity
 import com.irurueta.navigation.frames.NEDFrame
+import com.irurueta.navigation.frames.NEDPosition
 import com.irurueta.navigation.frames.NEDVelocity
 import com.irurueta.navigation.frames.converters.ECEFtoNEDFrameConverter
 import com.irurueta.navigation.frames.converters.NEDtoECEFPositionVelocityConverter
@@ -574,6 +581,22 @@ import kotlin.math.sqrt
  * [HistoricPositionStatus.IN_FUTURE] outside the window, with the rule of the measurements (a
  * time older than the window is too old whatever the ring still holds).
  *
+ * ## Global coordinates
+ *
+ * Position fixes can also be given in geodetic or ECEF coordinates
+ * ([enqueue] of a [GlobalPositionFixMeasurement]), and the current and past position can be read
+ * in them ([getGlobalPosition], [getGlobalPositionAt]), with its covariance in the NED axes at
+ * the map origin and in ECEF axes. A global fix is converted on the thread that processes the
+ * samples into a map fix, with the geo-reference of [mapFrame], and then handled as any map fix.
+ * Without a geo-reference it is rejected with [MeasurementStatus.REJECTED_NO_GEO_REFERENCE],
+ * unless [ExternalMeasurementSettings.createGeoReferenceFromFirstFix] (which needs
+ * [headingAidingSettings]) lets the first one create a map with its origin at the fix, x east
+ * and y north. Outputs need a geo-reference and, with heading aiding, a state other than
+ * [HeadingAidingState.UNALIGNED]; [GlobalPositionStatus] tells why there is no answer. In
+ * simulation the positions equal those of the same fixes given in map coordinates to under
+ * 0.1 mm. A horizontal-only first fix gives an origin of height 0, and nothing is measured on a
+ * device. See *Global inputs and outputs* of external-measurements.adoc.
+ *
  * @param initialLocation location of the device at the first sample, or `null` when unknown. It
  * is only used to evaluate gravity and to derive absolute frames. The instance is copied: it is
  * never modified, and later changes made to it by the caller have no effect on this processor.
@@ -609,7 +632,9 @@ import kotlin.math.sqrt
  * reckoning* in the class documentation), or `null` (the default) for none, which leaves every
  * result bit-identical. It needs [filterSettings].
  * @throws IllegalArgumentException if [headingAidingSettings] is given and [externalSettings] or
- * [filterSettings] is `null`, or if [pedestrianSettings] is given and [filterSettings] is `null`.
+ * [filterSettings] is `null`, or if [pedestrianSettings] is given and [filterSettings] is `null`,
+ * or if [ExternalMeasurementSettings.createGeoReferenceFromFirstFix] is set without
+ * [headingAidingSettings].
  * @see "Pose mechanisation" page (pose-mechanisation.adoc) of the documentation site.
  * @see "Pose error-state Kalman filter" page (pose-error-state-filter.adoc) of the documentation
  * site.
@@ -1042,6 +1067,15 @@ class LocalPoseProcessor(
                 headingAidingState != HeadingAidingState.UNALIGNED
 
     /**
+     * Notified when a global position fix creates the geo-reference of the map
+     * ([ExternalMeasurementSettings.createGeoReferenceFromFirstFix]), with the new [mapFrame],
+     * after it has been assigned. Called on the thread that processes the samples, at most once
+     * while that frame stays. Used by the estimator to keep the frame when it rebuilds its
+     * processor.
+     */
+    internal var onMapFrameCreated: ((MapFrame) -> Unit)? = null
+
+    /**
      * Rotation instance held by [poseTransformation].
      */
     private val poseRotation = Quaternion()
@@ -1180,6 +1214,37 @@ class LocalPoseProcessor(
      * Provides the position covariance block to the external measurements pipeline.
      */
     private val externalCovarianceSource = PositionCovarianceSource { readPositionBlock(it) }
+
+    /**
+     * Conversion of the global position fixes into map fixes and creation of the geo-reference.
+     */
+    private val geoReferenceSupport = GeoReferenceSupport()
+
+    /**
+     * Scratch map position `(x, y, height)` converted by [getGlobalPosition] and
+     * [getGlobalPositionAt].
+     */
+    private val globalMapPosition = DoubleArray(COMPONENTS)
+
+    /**
+     * Scratch geodetic position of [globalMapPosition].
+     */
+    private val globalGeodetic = NEDPosition()
+
+    /**
+     * Scratch ECEF position of [globalMapPosition].
+     */
+    private val globalEcef = DoubleArray(COMPONENTS)
+
+    /**
+     * Scratch covariance of a global position, in NED or ECEF axes.
+     */
+    private val globalCovariance = Matrix(COMPONENTS, COMPONENTS)
+
+    /**
+     * Converts the global position fixes of the external measurements pipeline.
+     */
+    private val globalFixResolver = GlobalFixResolver { fix, result -> resolveGlobalFix(fix, result) }
 
     /**
      * Filter, detector and their settings, or `null` in the pure mechanisation.
@@ -1735,6 +1800,13 @@ class LocalPoseProcessor(
     private var floorQuietDisplacementSeconds = 0.0
 
     init {
+        require(
+            externalSettings?.createGeoReferenceFromFirstFix != true ||
+                    headingAidingSettings != null
+        ) {
+            "createGeoReferenceFromFirstFix needs headingAidingSettings"
+        }
+
         poseTransformation.rotation = poseRotation
 
         this.initialLocation?.let {
@@ -1923,6 +1995,46 @@ class LocalPoseProcessor(
     }
 
     /**
+     * Gets the current position of the device in global coordinates, both geodetic (WGS84) and
+     * ECEF: the position of [getMapPosition] converted with the geo-reference of [mapFrame] (see
+     * [GeodeticMapConverter]). It does not need [externalSettings].
+     *
+     * With a filter, the result also has the covariance of the position: the position block of
+     * the filter is rotated to the map axes with [mapAlignment], as [getPositionCovariance] with
+     * [PositionFrame.MAP], and from there to the true-north NED axes at the map origin
+     * ([GlobalPosition.covarianceNed]) and to ECEF axes ([GlobalPosition.covarianceEcef]).
+     * Without a filter [GlobalPosition.hasCovariance] is false and both covariances are zero.
+     *
+     * Nothing is allocated after the first call for a map frame. Thread that processes the
+     * samples only.
+     *
+     * @param result instance where the time of the last processed sample, the position and the
+     * covariance are stored when the returned status is [GlobalPositionStatus.AVAILABLE]. It is
+     * left untouched otherwise.
+     * @return [GlobalPositionStatus.NOT_AVAILABLE] when no sample has been processed since
+     * construction, [reset] or the replacement of another processor;
+     * [GlobalPositionStatus.NO_GEO_REFERENCE] when [mapFrame] has no geo-reference;
+     * [GlobalPositionStatus.NOT_ALIGNED] when there is heading aiding and its state is
+     * [HeadingAidingState.UNALIGNED]; [GlobalPositionStatus.AVAILABLE] otherwise.
+     * @see getGlobalPositionAt
+     */
+    fun getGlobalPosition(result: GlobalPosition): GlobalPositionStatus {
+        if (!initialized) {
+            return GlobalPositionStatus.NOT_AVAILABLE
+        }
+        val frame = mapFrame
+        if (frame.geoReference == null) {
+            return GlobalPositionStatus.NO_GEO_REFERENCE
+        }
+        if (headingAiding != null && headingAidingState == HeadingAidingState.UNALIGNED) {
+            return GlobalPositionStatus.NOT_ALIGNED
+        }
+        frame.localNedToMap(dn, de, dd, mapAlignment, globalMapPosition)
+        writeGlobalPosition(frame, previousTimestamp, result)
+        return GlobalPositionStatus.AVAILABLE
+    }
+
+    /**
      * Gets the position the device had in the map frame at a past time: `(x, y, height above the
      * floor)` of the state stored in the history of the external measurements, interpolated
      * linearly at [timestampNs] and converted with [mapFrame] and the **current** [mapAlignment].
@@ -1992,6 +2104,58 @@ class LocalPoseProcessor(
     }
 
     /**
+     * Gets the position the device had at a past time in global coordinates, both geodetic
+     * (WGS84) and ECEF: the position of [getMapPositionAt] converted with the geo-reference of
+     * [mapFrame]. At the time of the last processed sample it equals [getGlobalPosition].
+     *
+     * The position is a snapshot of the current best estimate of the past one, as
+     * [getMapPositionAt] explains, and the covariance is that of the **current** position, as in
+     * [getGlobalPosition].
+     *
+     * Nothing is allocated after the first call for a map frame. Thread that processes the
+     * samples only: the history is not thread safe.
+     *
+     * @param timestampNs time of the requested position, in nanoseconds, on the clock of the
+     * samples given to [process].
+     * @param result instance where the time, the position and the covariance are stored when the
+     * returned status is [GlobalPositionStatus.AVAILABLE]. It is left untouched otherwise.
+     * @return [GlobalPositionStatus.NOT_AVAILABLE] without [externalSettings] or when no sample
+     * has been processed since construction, [reset] or the replacement of another processor;
+     * [GlobalPositionStatus.NO_GEO_REFERENCE] when [mapFrame] has no geo-reference;
+     * [GlobalPositionStatus.NOT_ALIGNED] when there is heading aiding and its state is
+     * [HeadingAidingState.UNALIGNED]; [GlobalPositionStatus.TOO_OLD] and
+     * [GlobalPositionStatus.IN_FUTURE] outside the history, as [getMapPositionAt];
+     * [GlobalPositionStatus.AVAILABLE] otherwise.
+     * @see getGlobalPosition
+     */
+    fun getGlobalPositionAt(timestampNs: Long, result: GlobalPosition): GlobalPositionStatus {
+        val pipeline = externalPipeline ?: return GlobalPositionStatus.NOT_AVAILABLE
+        val state = historicState
+        val status = pipeline.stateAt(timestampNs, state)
+        if (status == StateHistory.Status.EMPTY) {
+            return GlobalPositionStatus.NOT_AVAILABLE
+        }
+        val frame = mapFrame
+        if (frame.geoReference == null) {
+            return GlobalPositionStatus.NO_GEO_REFERENCE
+        }
+        if (headingAiding != null && headingAidingState == HeadingAidingState.UNALIGNED) {
+            return GlobalPositionStatus.NOT_ALIGNED
+        }
+        if (status == StateHistory.Status.TOO_OLD) {
+            return GlobalPositionStatus.TOO_OLD
+        }
+        if (status == StateHistory.Status.IN_FUTURE) {
+            return GlobalPositionStatus.IN_FUTURE
+        }
+        frame.localNedToMap(
+            state.position[0], state.position[1], state.position[2], mapAlignment, globalMapPosition
+        )
+        writeGlobalPosition(frame, timestampNs, result)
+        return GlobalPositionStatus.AVAILABLE
+    }
+
+    /**
      * Gets the current velocity of the device in the map frame `(vx, vy, vheight)`, in m/s.
      *
      * @param result array of length 3 where the components will be stored.
@@ -2033,7 +2197,7 @@ class LocalPoseProcessor(
      * the thread that processes the samples, right after the first sample that is not older than
      * its timestamp, compared with the state the device had at that time.
      *
-     * This and the other [enqueue] overload are the only members that can be called from another
+     * This and the other [enqueue] overloads are the only members that can be called from another
      * thread. They return `false` (and count the measurement in [externalInvalidCount]) when
      * no sample has been processed, the measurement is not valid or its timestamp is more than
      * `maxFutureSeconds` after the last sample. They return `false` without counting when there
@@ -2052,6 +2216,36 @@ class LocalPoseProcessor(
      * @return `true` if it was queued.
      */
     fun enqueue(measurement: RangeMeasurement): Boolean =
+        externalPipeline?.enqueue(measurement) ?: false
+
+    /**
+     * Queues a position fix given in global coordinates (geodetic or ECEF). The measurement is
+     * copied, so the caller can reuse it, and it is compared with the state the device had at its
+     * timestamp.
+     *
+     * It is converted into a map fix on the thread that processes the samples, when it is
+     * processed, and from then on it is an ordinary position fix: the gate, the updaters and the
+     * listener see the map fix.
+     *
+     * - With a geo-referenced [mapFrame] the fix is converted with that geo-reference. A
+     *   horizontal-only fix becomes a 2D map fix, converted at the height of the map floor.
+     * - Without it, and with [ExternalMeasurementSettings.createGeoReferenceFromFirstFix], the
+     *   first fix that is valid creates the geo-reference: [mapFrame] is replaced by a map whose
+     *   origin is the fix (height 0 for a horizontal-only one), with the x axis pointing east and
+     *   the y axis north. The new frame stays after [reset]. Fixes stored for the coarse
+     *   initialisation of the alignment are discarded. The map is only created while
+     *   [headingAidingState] is [HeadingAidingState.UNALIGNED]: once fixes in map coordinates
+     *   have aligned the map, or with [HeadingAidingSettings.alignmentKnown], the alignment refers
+     *   to the map in use and the fix is rejected as below.
+     * - Otherwise the fix is rejected with [MeasurementStatus.REJECTED_NO_GEO_REFERENCE], counted
+     *   in [externalInvalidCount], and the state does not change.
+     *
+     * As the map fix overloads, it can be called from any thread.
+     *
+     * @param measurement position fix; its timestamp must use the clock of the samples.
+     * @return `true` if it was queued, `false` if it was rejected (see the map fix overload).
+     */
+    fun enqueue(measurement: GlobalPositionFixMeasurement): Boolean =
         externalPipeline?.enqueue(measurement) ?: false
 
     /**
@@ -2109,7 +2303,8 @@ class LocalPoseProcessor(
             // with heading aiding the built-in updater runs after the one of the caller
             headingUpdater ?: externalMeasurementUpdater,
             externalMeasurementListener,
-            externalStateSource
+            externalStateSource,
+            globalFixResolver
         )
     }
 
@@ -4637,6 +4832,53 @@ class LocalPoseProcessor(
     }
 
     /**
+     * Converts a global position fix into a fix of the map, creating the geo-reference of the map
+     * from it when there is none and the settings ask for it (see [enqueue]). The frame is only
+     * replaced when the converted fix is valid and while [headingAidingState] is
+     * [HeadingAidingState.UNALIGNED]: once aligned (by fixes in map coordinates, or from the start
+     * with [HeadingAidingSettings.alignmentKnown]) the alignment refers to the map in use, so the
+     * fix is refused instead.
+     *
+     * @param fix valid fix in global coordinates.
+     * @param result receives the map fix; not valid when the fix cannot be converted.
+     * @return the frame [result] is expressed in, or `null` when there is no geo-reference and
+     * none can be created.
+     */
+    private fun resolveGlobalFix(
+        fix: GlobalPositionFixMeasurement,
+        result: PositionFixMeasurement
+    ): MapFrame? {
+        val current = mapFrame
+        if (current.geoReference != null) {
+            geoReferenceSupport.toMapFix(fix, geoReferenceSupport.converter(current), result)
+            return current
+        }
+        if (externalSettings?.createGeoReferenceFromFirstFix != true) {
+            return null
+        }
+        if (headingAidingState != HeadingAidingState.UNALIGNED) {
+            // the alignment in use refers to the map without geo-reference: replacing that map
+            // would leave the state aligned with a map that no longer exists
+            return null
+        }
+        val created = geoReferenceSupport.createMapFrame(fix)
+        if (created == null) {
+            result.set(
+                fix.timestampNs, fix.sourceId, Double.NaN, Double.NaN, Double.NaN, fix.covariance
+            )
+            return current
+        }
+        geoReferenceSupport.toMapFix(fix, geoReferenceSupport.converter(created), result)
+        if (result.isValid()) {
+            mapFrame = created
+            // fixes stored so far were in the coordinates of the replaced frame
+            headingAiding?.initializer?.clear()
+            onMapFrameCreated?.invoke(created)
+        }
+        return created
+    }
+
+    /**
      * Uses a position fix received while [HeadingAidingState.UNALIGNED] to find the alignment.
      *
      * With [HeadingAidingSettings.useMagneticHeading] and a geo-referenced [mapFrame] the yaw is
@@ -5015,6 +5257,45 @@ class LocalPoseProcessor(
             }
         }
         return true
+    }
+
+    /**
+     * Writes the global position of [globalMapPosition], with the current position covariance
+     * when there is a filter.
+     *
+     * @param frame geo-referenced map frame of [globalMapPosition].
+     * @param timestampNs time of the position, in nanoseconds.
+     * @param result receives the global position.
+     */
+    private fun writeGlobalPosition(frame: MapFrame, timestampNs: Long, result: GlobalPosition) {
+        val converter = geoReferenceSupport.converter(frame)
+        val x = globalMapPosition[0]
+        val y = globalMapPosition[1]
+        val height = globalMapPosition[2]
+        converter.mapToGeodetic(x, y, height, globalGeodetic)
+        converter.mapToEcef(x, y, height, globalEcef)
+
+        result.timestampNs = timestampNs
+        result.latitudeRadians = globalGeodetic.latitude
+        result.longitudeRadians = globalGeodetic.longitude
+        result.heightMeters = globalGeodetic.height
+        result.x = globalEcef[0]
+        result.y = globalEcef[1]
+        result.z = globalEcef[2]
+
+        result.hasCovariance = readPositionBlock(mapCovariance)
+        if (!result.hasCovariance) {
+            result.covarianceNed.covariance.fill(0.0)
+            result.covarianceNed.frame = PositionFrame.LOCAL_NED
+            result.covarianceEcef.covariance.fill(0.0)
+            result.covarianceEcef.frame = PositionFrame.ECEF
+            return
+        }
+        frame.rotateCovarianceNedToMap(mapCovariance, mapAlignment, mapCovariance)
+        converter.rotateCovarianceMapToNed(mapCovariance, globalCovariance)
+        result.covarianceNed.set(globalCovariance, PositionFrame.LOCAL_NED)
+        converter.rotateCovarianceMapToEcef(mapCovariance, globalCovariance)
+        result.covarianceEcef.set(globalCovariance, PositionFrame.ECEF)
     }
 
     /**

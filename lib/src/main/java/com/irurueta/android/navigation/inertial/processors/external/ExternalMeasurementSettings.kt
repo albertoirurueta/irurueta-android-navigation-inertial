@@ -36,6 +36,10 @@ package com.irurueta.android.navigation.inertial.processors.external
  * @property maxFutureSeconds how far a measurement time may be after the latest inertial sample
  * and still be accepted, in seconds. Must be finite and positive. Default
  * [DEFAULT_MAX_FUTURE_SECONDS]: clocks of the sources are not perfectly aligned.
+ * @property createGeoReferenceFromFirstFix whether, without a geo-referenced map, the first
+ * accepted position fix in global (geodetic or ECEF) coordinates creates the geo-reference of
+ * the map at that fix. It is meant to be used with heading aiding, which aligns the created map.
+ * Default `false`: such a fix is rejected as [MeasurementStatus.REJECTED_NO_GEO_REFERENCE].
  * @throws IllegalArgumentException if [queueCapacity] is not positive or any other value is not
  * finite and strictly positive.
  */
@@ -43,7 +47,8 @@ data class ExternalMeasurementSettings(
     val queueCapacity: Int = DEFAULT_QUEUE_CAPACITY,
     val historyWindowSeconds: Double = DEFAULT_HISTORY_WINDOW_SECONDS,
     val historyMinIntervalSeconds: Double = DEFAULT_HISTORY_MIN_INTERVAL_SECONDS,
-    val maxFutureSeconds: Double = DEFAULT_MAX_FUTURE_SECONDS
+    val maxFutureSeconds: Double = DEFAULT_MAX_FUTURE_SECONDS,
+    val createGeoReferenceFromFirstFix: Boolean = false
 ) {
 
     init {

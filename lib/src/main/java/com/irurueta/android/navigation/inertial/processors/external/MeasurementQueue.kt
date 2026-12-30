@@ -21,8 +21,10 @@ package com.irurueta.android.navigation.inertial.processors.external
  * the threads that produce them to the thread that consumes them, ordered by timestamp.
  *
  * **Storage.** At construction the queue allocates [capacity] slots, each holding one
- * [PositionFixMeasurement], one [RangeMeasurement] and the kind of the stored measurement (an
- * object pool). [submit] and [pollUpTo] only copy values into or out of those preallocated
+ * [PositionFixMeasurement], one [GlobalPositionFixMeasurement], one [RangeMeasurement] and the
+ * kind of the stored measurement (an object pool). A global fix is a
+ * [ExternalMeasurementKind.POSITION_FIX] too: it is kept as given and converted to the map by the
+ * consumer. [submit] and [pollUpTo] only copy values into or out of those preallocated
  * objects, so nothing is allocated per measurement.
  *
  * **Ordering.** Stored measurements are kept sorted by `timestampNs`; measurements with the same
@@ -105,14 +107,17 @@ class MeasurementQueue(val capacity: Int) {
      * and counted in [droppedCount]. Can be called from any thread; the lock is held only for the
      * copy.
      *
-     * @param measurement measurement to copy; must be a [PositionFixMeasurement] or a
-     * [RangeMeasurement].
+     * @param measurement measurement to copy; must be a [PositionFixMeasurement], a
+     * [GlobalPositionFixMeasurement] or a [RangeMeasurement].
      * @return true if the measurement was stored; false if the queue is full and the measurement
      * is older than everything stored (it is counted in [droppedCount]), or if its type is not
      * supported (nothing is stored or counted).
      */
     fun submit(measurement: ExternalMeasurement): Boolean {
-        if (measurement !is PositionFixMeasurement && measurement !is RangeMeasurement) {
+        if (measurement !is PositionFixMeasurement &&
+            measurement !is GlobalPositionFixMeasurement &&
+            measurement !is RangeMeasurement
+        ) {
             return false
         }
         synchronized(lock) {
@@ -126,9 +131,13 @@ class MeasurementQueue(val capacity: Int) {
             }
             val idx = order[count]
             val slot = slots[idx]
+            slot.isGlobal = measurement is GlobalPositionFixMeasurement
             if (measurement is PositionFixMeasurement) {
                 slot.kind = ExternalMeasurementKind.POSITION_FIX
                 slot.positionFix.copyFrom(measurement)
+            } else if (measurement is GlobalPositionFixMeasurement) {
+                slot.kind = ExternalMeasurementKind.POSITION_FIX
+                slot.globalFix.copyFrom(measurement)
             } else if (measurement is RangeMeasurement) {
                 slot.kind = ExternalMeasurementKind.RANGE
                 slot.range.copyFrom(measurement)
@@ -192,12 +201,15 @@ class MeasurementQueue(val capacity: Int) {
     /**
      * Reusable, caller-owned holder of one external measurement taken from the queue.
      *
-     * Preallocates one [PositionFixMeasurement] and one [RangeMeasurement]; [kind] says which one
-     * holds the current values.
+     * Preallocates one [PositionFixMeasurement], one [GlobalPositionFixMeasurement] and one
+     * [RangeMeasurement]; [kind] says which one holds the current values, and [measurement] gives
+     * it (a position fix is either the map one or the global one).
      *
      * @property kind kind of the measurement currently held.
      * @property positionFix holds the values when [kind] is
-     * [ExternalMeasurementKind.POSITION_FIX].
+     * [ExternalMeasurementKind.POSITION_FIX] and the fix was given in the map frame.
+     * @property globalFix holds the values when [kind] is
+     * [ExternalMeasurementKind.POSITION_FIX] and the fix was given in global coordinates.
      * @property range holds the values when [kind] is [ExternalMeasurementKind.RANGE].
      */
     class Slot {
@@ -205,7 +217,15 @@ class MeasurementQueue(val capacity: Int) {
         var kind: ExternalMeasurementKind = ExternalMeasurementKind.POSITION_FIX
             internal set
 
+        /**
+         * True when the held position fix is [globalFix] instead of [positionFix]. It is cleared by
+         * the consumer once it has converted the global fix into [positionFix].
+         */
+        internal var isGlobal: Boolean = false
+
         val positionFix: PositionFixMeasurement = PositionFixMeasurement()
+
+        val globalFix: GlobalPositionFixMeasurement = GlobalPositionFixMeasurement()
 
         val range: RangeMeasurement = RangeMeasurement()
 
@@ -213,7 +233,11 @@ class MeasurementQueue(val capacity: Int) {
          * Measurement currently held, according to [kind].
          */
         val measurement: ExternalMeasurement
-            get() = if (kind == ExternalMeasurementKind.POSITION_FIX) positionFix else range
+            get() = when {
+                kind != ExternalMeasurementKind.POSITION_FIX -> range
+                isGlobal -> globalFix
+                else -> positionFix
+            }
 
         /**
          * Copies the kind and the held measurement of another slot into this one.
@@ -222,10 +246,11 @@ class MeasurementQueue(val capacity: Int) {
          */
         internal fun copyFrom(other: Slot) {
             kind = other.kind
-            if (kind == ExternalMeasurementKind.POSITION_FIX) {
-                positionFix.copyFrom(other.positionFix)
-            } else {
-                range.copyFrom(other.range)
+            isGlobal = other.isGlobal
+            when {
+                kind != ExternalMeasurementKind.POSITION_FIX -> range.copyFrom(other.range)
+                isGlobal -> globalFix.copyFrom(other.globalFix)
+                else -> positionFix.copyFrom(other.positionFix)
             }
         }
     }

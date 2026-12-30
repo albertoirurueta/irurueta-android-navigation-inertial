@@ -39,5 +39,11 @@ enum class MeasurementStatus {
     /**
      * The processor is not ready (not initialised or no map alignment yet) to use measurements.
      */
-    REJECTED_NOT_READY
+    REJECTED_NOT_READY,
+
+    /**
+     * The measurement is given in global (geodetic or ECEF) coordinates and there is no map with
+     * a geo-reference to convert it, nor can one be created from it. The filter is not updated.
+     */
+    REJECTED_NO_GEO_REFERENCE
 }

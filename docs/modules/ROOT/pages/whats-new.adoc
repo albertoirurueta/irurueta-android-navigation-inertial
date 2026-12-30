@@ -4,6 +4,12 @@ NOTE: This documentation was generated with the assistance of AI. Please report 
 
 == Unreleased
 
+* ✨ Position fixes and positions in global coordinates (#114): `LocalPoseProcessor` and `LocalPoseEstimator` accept
+fixes in geodetic and ECEF coordinates and report the current and a past position, with covariance, in both
+(`getGlobalPosition`, `getGlobalPositionAt`). Without a geo-referenced map they are rejected with the new status
+`REJECTED_NO_GEO_REFERENCE`, unless the opt-in `ExternalMeasurementSettings.createGeoReferenceFromFirstFix` creates the
+map from the first fix. Checked in simulation, not measured on a device. See
+xref:external-measurements.adoc#global-coordinates[Global inputs and outputs].
 * ✨ Geodetic, ECEF and map coordinates (#111): the new `GeodeticMapConverter` converts positions, velocities and 3x3
 covariances between geodetic coordinates, ECEF, true-north NED at the map origin and a geo-referenced `MapFrame`, without
 allocating, and `MapGeoReference.eastNorth` builds a geo-reference from one global position. The map is the plane tangent

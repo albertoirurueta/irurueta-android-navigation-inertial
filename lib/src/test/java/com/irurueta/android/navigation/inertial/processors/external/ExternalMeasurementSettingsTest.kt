@@ -17,7 +17,9 @@
 package com.irurueta.android.navigation.inertial.processors.external
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ExternalMeasurementSettingsTest {
@@ -29,6 +31,14 @@ class ExternalMeasurementSettingsTest {
         assertEquals(2.0, s.historyWindowSeconds, 0.0)
         assertEquals(0.002, s.historyMinIntervalSeconds, 0.0)
         assertEquals(1.0, s.maxFutureSeconds, 0.0)
+        assertFalse(s.createGeoReferenceFromFirstFix)
+    }
+
+    @Test
+    fun createGeoReferenceFromFirstFix_canBeEnabled() {
+        val s = ExternalMeasurementSettings(createGeoReferenceFromFirstFix = true)
+        assertTrue(s.createGeoReferenceFromFirstFix)
+        assertEquals(32, s.queueCapacity)
     }
 
     @Test
