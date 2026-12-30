@@ -44,6 +44,10 @@ import com.irurueta.android.navigation.inertial.processors.distance.DistanceEsti
 import com.irurueta.android.navigation.inertial.processors.distance.DistanceSettings
 import com.irurueta.android.navigation.inertial.processors.external.ExternalMeasurementSettings
 import com.irurueta.android.navigation.inertial.processors.external.ExternalMeasurementUpdater
+import com.irurueta.android.navigation.inertial.processors.external.GlobalCovarianceAxes
+import com.irurueta.android.navigation.inertial.processors.external.GlobalPosition
+import com.irurueta.android.navigation.inertial.processors.external.GlobalPositionFixMeasurement
+import com.irurueta.android.navigation.inertial.processors.external.GlobalPositionStatus
 import com.irurueta.android.navigation.inertial.processors.external.HeadingAidingSettings
 import com.irurueta.android.navigation.inertial.processors.external.HeadingAidingState
 import com.irurueta.android.navigation.inertial.processors.external.HistoricMapPosition
@@ -358,6 +362,17 @@ private val DEFAULT_STATIONARITY_DETECTOR_SETTINGS = StationarityDetectorSetting
  * covariance is the current one of the position, not the one the filter had at that time, and
  * it is not smoothed; without the drift filter there is none. Without [externalSettings] nothing
  * of this runs and there is no cost per sample. See [LocalPoseProcessor.getMapPositionAt].
+ *
+ * ## Global coordinates
+ *
+ * With [externalSettings], position fixes can be submitted in geodetic
+ * ([submitGeodeticPositionFix]) or ECEF ([submitEcefPositionFix]) coordinates, or as a
+ * [GlobalPositionFixMeasurement]; and [getGlobalPosition] and [getGlobalPositionAt] give the
+ * current and a past position in both, with its covariance. They need a [mapFrame] with a
+ * geo-reference. Without one a global fix is rejected, unless
+ * [ExternalMeasurementSettings.createGeoReferenceFromFirstFix] (which needs
+ * [headingAidingSettings]) lets the first one create it; [mapFrame] then returns the created
+ * map, which [start] keeps. See *Global coordinates* of [LocalPoseProcessor].
  *
  * ## Threading
  *
@@ -788,16 +803,31 @@ class LocalPoseEstimator(
     private val configuredDetectorSettings: StationarityDetectorSettings =
         stationarityDetectorSettings
 
+    /** Value of [mapFrame], also written when the pose processor creates a geo-reference. */
+    @Volatile
+    private var currentMapFrame: MapFrame = MapFrame()
+
     /**
      * Map frame of the external measurements and of the map outputs ([getMapPosition],
-     * [getMapVelocity], [getMapHeading], [PositionFrame.MAP]). It is applied under the lock that
-     * guards the samples, so a change never interleaves with one.
+     * [getMapVelocity], [getMapHeading], [PositionFrame.MAP]) and of the global outputs
+     * ([getGlobalPosition]). It is applied under the lock that guards the samples, so a change
+     * never interleaves with one.
+     *
+     * With [ExternalMeasurementSettings.createGeoReferenceFromFirstFix] and a frame without
+     * geo-reference, the first global position fix that can be used replaces it with a
+     * geo-referenced frame, on the sensor thread. Reading the property then returns the created
+     * frame, already from [externalMeasurementListener] when it is notified of that fix. The frame
+     * is kept by [start] and by a change of [calibration], so the following runs use the same
+     * map. To keep the map across instances of the estimator, store the four values of its
+     * [MapFrame.geoReference] ([com.irurueta.android.navigation.inertial.processors.external.MapGeoReference]),
+     * together with [MapFrame.yDown] and [MapFrame.floorHeightMeters], and set the property with
+     * them. Setting a frame without geo-reference lets the next global fix create another one.
      */
-    @Volatile
-    var mapFrame: MapFrame = MapFrame()
+    var mapFrame: MapFrame
+        get() = currentMapFrame
         set(value) {
             synchronized(lock) {
-                field = value
+                currentMapFrame = value
                 poseProcessor.mapFrame = value
             }
         }
@@ -1053,6 +1083,12 @@ class LocalPoseEstimator(
 
     /** Measurement reused by [submitPositionFix] on each submitting thread. */
     private val fixScratch = ThreadLocal.withInitial { PositionFixMeasurement() }
+
+    /**
+     * Measurement reused by [submitGeodeticPositionFix] and [submitEcefPositionFix] on each
+     * submitting thread.
+     */
+    private val globalFixScratch = ThreadLocal.withInitial { GlobalPositionFixMeasurement() }
 
     /** Measurement reused by [submitRange] on each submitting thread. */
     private val rangeScratch = ThreadLocal.withInitial { RangeMeasurement() }
@@ -1403,6 +1439,108 @@ class LocalPoseEstimator(
         poseProcessor.enqueue(measurement)
 
     /**
+     * Submits a position fix object in global coordinates, geodetic or ECEF, as given by a GNSS
+     * receiver for example. It is converted to a fix of [mapFrame] on the sensor thread, so the
+     * map needs a geo-reference, or [ExternalMeasurementSettings.createGeoReferenceFromFirstFix]
+     * (see [LocalPoseProcessor.enqueue]). Thread safety, clock and handling are those of the map
+     * fix overload.
+     *
+     * @param measurement fix to copy.
+     * @return `true` if queued, `false` when there is no [externalSettings], no sample has been
+     * processed, the fix is not valid or its timestamp is too far in the future.
+     */
+    fun submitPositionFix(measurement: GlobalPositionFixMeasurement): Boolean =
+        poseProcessor.enqueue(measurement)
+
+    /**
+     * Submits a position fix in geodetic coordinates. See the object overload of
+     * [submitPositionFix] for global fixes.
+     *
+     * @param timestampNs time of the fix in nanoseconds, on the clock of the samples.
+     * @param latitudeRadians latitude, in radians.
+     * @param longitudeRadians longitude, in radians.
+     * @param covariance covariance along [covarianceAxes] in m², as a 3x3 matrix, or as the 2x2
+     * (north, east) matrix of a fix without height with NED axes. It is copied.
+     * @param heightMeters height above the WGS84 ellipsoid in meters, or `NaN` (default) for a
+     * horizontal-only fix.
+     * @param sourceId caller defined identifier of the source of the fix.
+     * @param covarianceAxes axes of [covariance], NED (at the map origin) by default.
+     * @return `true` if queued.
+     * @throws IllegalArgumentException if [covariance] has a size that is not accepted.
+     */
+    @JvmOverloads
+    @Throws(IllegalArgumentException::class)
+    fun submitGeodeticPositionFix(
+        timestampNs: Long,
+        latitudeRadians: Double,
+        longitudeRadians: Double,
+        covariance: Matrix,
+        heightMeters: Double = Double.NaN,
+        sourceId: Int = 0,
+        covarianceAxes: GlobalCovarianceAxes = GlobalCovarianceAxes.NED
+    ): Boolean {
+        if (externalSettings == null) {
+            return false
+        }
+        val fix = globalFixScratch.get() ?: return false
+        fix.setGeodetic(
+            timestampNs,
+            sourceId,
+            latitudeRadians,
+            longitudeRadians,
+            covariance,
+            heightMeters,
+            covarianceAxes
+        )
+        return poseProcessor.enqueue(fix)
+    }
+
+    /**
+     * Submits a position fix in ECEF coordinates. See the object overload of [submitPositionFix]
+     * for global fixes.
+     *
+     * @param timestampNs time of the fix in nanoseconds, on the clock of the samples.
+     * @param x ECEF x coordinate, in meters.
+     * @param y ECEF y coordinate, in meters.
+     * @param z ECEF z coordinate, in meters.
+     * @param covariance covariance along [covarianceAxes] in m², as a 3x3 matrix, or as the 2x2
+     * (north, east) matrix of a horizontal-only fix with NED axes. It is copied.
+     * @param sourceId caller defined identifier of the source of the fix.
+     * @param horizontalOnly `true` when the height of the position carries no information.
+     * @param covarianceAxes axes of [covariance], ECEF by default.
+     * @return `true` if queued.
+     * @throws IllegalArgumentException if [covariance] has a size that is not accepted.
+     */
+    @JvmOverloads
+    @Throws(IllegalArgumentException::class)
+    fun submitEcefPositionFix(
+        timestampNs: Long,
+        x: Double,
+        y: Double,
+        z: Double,
+        covariance: Matrix,
+        sourceId: Int = 0,
+        horizontalOnly: Boolean = false,
+        covarianceAxes: GlobalCovarianceAxes = GlobalCovarianceAxes.ECEF
+    ): Boolean {
+        if (externalSettings == null) {
+            return false
+        }
+        val fix = globalFixScratch.get() ?: return false
+        fix.setEcef(
+            timestampNs,
+            sourceId,
+            x,
+            y,
+            z,
+            covariance,
+            covarianceAxes,
+            horizontalOnly
+        )
+        return poseProcessor.enqueue(fix)
+    }
+
+    /**
      * Submits a range to a located point expressed in the map frame. Thread safety, clock and
      * handling are those of [submitPositionFix].
      *
@@ -1554,6 +1692,47 @@ class LocalPoseEstimator(
      */
     fun getMapPositionAt(timestampNs: Long, result: HistoricMapPosition): HistoricPositionStatus =
         synchronized(lock) { poseProcessor.getMapPositionAt(timestampNs, result) }
+
+    /**
+     * Gets the current position of the device in global coordinates, geodetic (WGS84) and ECEF,
+     * with its covariance in NED and ECEF axes (see [LocalPoseProcessor.getGlobalPosition]). It
+     * needs a [mapFrame] with a geo-reference.
+     *
+     * Can be called from any thread: the query runs under the lock that protects the processing
+     * of the samples. Nothing is allocated after the first call for a map frame.
+     *
+     * @param result instance where the position is stored when the returned status is
+     * [GlobalPositionStatus.AVAILABLE]. It is left untouched otherwise.
+     * @return [GlobalPositionStatus.NOT_AVAILABLE] when no sample has been processed since
+     * construction, since the last [start] or since a change of settings that rebuilds the
+     * processor (for example [calibration]); [GlobalPositionStatus.NO_GEO_REFERENCE] when
+     * [mapFrame] has no geo-reference; [GlobalPositionStatus.NOT_ALIGNED] when there is heading
+     * aiding and its state is [HeadingAidingState.UNALIGNED];
+     * [GlobalPositionStatus.AVAILABLE] otherwise.
+     * @see getGlobalPositionAt
+     */
+    fun getGlobalPosition(result: GlobalPosition): GlobalPositionStatus =
+        synchronized(lock) { poseProcessor.getGlobalPosition(result) }
+
+    /**
+     * Gets the position the device had at a past time in global coordinates (see
+     * [LocalPoseProcessor.getGlobalPositionAt]). The timestamp, the history window and the
+     * meaning of the answer are those of [getMapPositionAt].
+     *
+     * Can be called from any thread: the query runs under the lock that protects the processing
+     * of the samples. Nothing is allocated after the first call for a map frame.
+     *
+     * @param timestampNs time of the requested position, in nanoseconds, on the clock of the
+     * inertial samples.
+     * @param result instance where the time, the position and the covariance are stored when the
+     * returned status is [GlobalPositionStatus.AVAILABLE]. It is left untouched otherwise.
+     * @return the statuses of [getGlobalPosition], plus [GlobalPositionStatus.TOO_OLD] and
+     * [GlobalPositionStatus.IN_FUTURE] outside the history; [GlobalPositionStatus.NOT_AVAILABLE]
+     * also without [externalSettings].
+     * @see getGlobalPosition
+     */
+    fun getGlobalPositionAt(timestampNs: Long, result: GlobalPosition): GlobalPositionStatus =
+        synchronized(lock) { poseProcessor.getGlobalPositionAt(timestampNs, result) }
 
     /**
      * Gets the current velocity of the device in the map frame, in m/s.
@@ -1910,6 +2089,8 @@ class LocalPoseEstimator(
             it.mapAlignment = alignment
             it.externalMeasurementListener = externalListenerForwarder
             it.externalMeasurementUpdater = externalUpdaterForwarder
+            // called on the sensor thread, under the lock: keeps the frame for a new processor
+            it.onMapFrameCreated = { frame -> currentMapFrame = frame }
         }
     }
 

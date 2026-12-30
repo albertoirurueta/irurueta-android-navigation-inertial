@@ -682,6 +682,9 @@ The position and velocity of the last line are computed by a `GeodeticMapConvert
 geodetic, ECEF and map coordinates; the size of the tangent-plane error is in
 xref:external-measurements.adoc#tangent-plane-error[The map is a plane: error against distance].
 
+Position fixes can also be given, and the current and a past position read, directly in geodetic and ECEF coordinates;
+see xref:external-measurements.adoc#global-coordinates[Global inputs and outputs].
+
 *Measured.* In the scenario with a geo-referenced map (true attitude, start yaw 90°, one seed per rate) the NED frame is
 not available before the alignment and valid from 12.5 s on, and its heading error equals the map yaw error in
 magnitude with the opposite rotation sense (the sum stays below 3.7·10^-6^ rad): 14.4° to 15.0° at 30 s and 7.5° to

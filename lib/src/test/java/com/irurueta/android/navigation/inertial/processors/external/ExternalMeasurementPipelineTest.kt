@@ -390,6 +390,173 @@ class ExternalMeasurementPipelineTest {
         assertEquals(timestamp(offset - 1), state.timestampNs)
     }
 
+    @Test
+    fun process_globalFix_isResolvedAndTreatedAsAMapFix() {
+        val pipeline = ExternalMeasurementPipeline(ExternalMeasurementSettings())
+        val current = nominalWithNorthError()
+        recordConstant(pipeline, current, 11)
+        val order = ArrayList<Int>()
+        val updated = ArrayList<Long>()
+        val updater = ExternalMeasurementUpdater { _, measurement, _, _ ->
+            // the instance is reused: keep the values
+            assertTrue(measurement is PositionFixMeasurement)
+            updated.add(measurement.timestampNs)
+            order.add(measurement.sourceId)
+            false
+        }
+        val statuses = ArrayList<MeasurementStatus>()
+        val listener = OnExternalMeasurementProcessedListener {
+            statuses.add(it.status)
+            assertEquals(ExternalMeasurementKind.POSITION_FIX, it.kind)
+        }
+        val map = MapFrame()
+
+        assertTrue(pipeline.enqueue(globalFix(timestamp(6), 2)))
+        assertTrue(pipeline.enqueue(fix(timestamp(5))))
+        assertTrue(pipeline.enqueue(fix(timestamp(7))))
+        pipeline.process(
+            timestamp(10), map, MapAlignment(), null, updater, listener, null,
+            resolverAtOrigin(map)
+        )
+
+        assertEquals(listOf(1, 2, 1), order)
+        assertEquals(listOf(timestamp(5), timestamp(6), timestamp(7)), updated)
+        assertEquals(List(3) { MeasurementStatus.ACCEPTED }, statuses)
+        assertEquals(3L, pipeline.processedCount)
+        assertEquals(0L, pipeline.invalidCount)
+    }
+
+    @Test
+    fun process_globalFixWithoutGeoReference_isRejected() {
+        val pipeline = ExternalMeasurementPipeline(ExternalMeasurementSettings())
+        recordConstant(pipeline, nominalWithNorthError(), 11)
+        val statuses = ArrayList<MeasurementStatus>()
+        val sources = ArrayList<Int>()
+        val listener = OnExternalMeasurementProcessedListener {
+            statuses.add(it.status)
+            sources.add(it.sourceId)
+            assertEquals(false, it.updateApplied)
+        }
+        val updater = ExternalMeasurementUpdater { _, _, _, _ -> throw AssertionError("no update") }
+
+        // a resolver that cannot resolve, and no resolver at all
+        assertTrue(pipeline.enqueue(globalFix(timestamp(5), 2)))
+        pipeline.process(
+            timestamp(10), MapFrame(), MapAlignment(), null, updater, listener, null,
+            { _, _ -> null }
+        )
+        assertTrue(pipeline.enqueue(globalFix(timestamp(5), 3)))
+        pipeline.process(timestamp(10), MapFrame(), MapAlignment(), null, updater, listener)
+
+        assertEquals(List(2) { MeasurementStatus.REJECTED_NO_GEO_REFERENCE }, statuses)
+        assertEquals(listOf(2, 3), sources)
+        assertEquals(2L, pipeline.invalidCount)
+        assertEquals(0L, pipeline.processedCount)
+    }
+
+    @Test
+    fun process_globalFixConvertedIntoAnInvalidFix_isRejectedAsInvalidAndKeepsTheFrame() {
+        val pipeline = ExternalMeasurementPipeline(ExternalMeasurementSettings())
+        recordConstant(pipeline, nominalWithNorthError(), 11)
+        val statuses = ArrayList<MeasurementStatus>()
+        val innovations = ArrayList<Double>()
+        val listener = OnExternalMeasurementProcessedListener {
+            statuses.add(it.status)
+            innovations.add(it.innovation[0])
+        }
+        val resolver = GlobalFixResolver { fix, result ->
+            result.set(
+                fix.timestampNs, fix.sourceId, Double.NaN, 0.0, Double.NaN,
+                covarianceMatrix(0.01, 0.0, 0.0, 0.0, 0.01, 0.0, 0.0, 0.0, 0.01)
+            )
+            MapFrame(yDown = true, floorHeightMeters = 5.0)
+        }
+
+        assertTrue(pipeline.enqueue(globalFix(timestamp(5), 2)))
+        assertTrue(pipeline.enqueue(fix(timestamp(6))))
+        pipeline.process(
+            timestamp(10), MapFrame(), MapAlignment(), null, null, listener, null, resolver
+        )
+
+        assertEquals(
+            listOf(MeasurementStatus.REJECTED_INVALID, MeasurementStatus.ACCEPTED),
+            statuses
+        )
+        assertEquals(1L, pipeline.invalidCount)
+        assertEquals(1L, pipeline.processedCount)
+        assertEquals(-NORTH_ERROR, innovations[1], TOLERANCE)
+    }
+
+    @Test
+    fun process_whenTheResolverChangesTheFrame_usesItForTheFollowingMeasurements() {
+        val pipeline = ExternalMeasurementPipeline(ExternalMeasurementSettings())
+        recordConstant(pipeline, DoubleArray(6), 11)
+        val eastInnovations = ArrayList<Double>()
+        val listener = OnExternalMeasurementProcessedListener {
+            eastInnovations.add(it.innovation[1])
+        }
+        // one meter along the map y axis: west with y up, east with y down
+        val before = PositionFixMeasurement()
+        before.set(
+            timestamp(4), 1, 0.0, 1.0, 0.0,
+            covarianceMatrix(0.01, 0.0, 0.0, 0.0, 0.01, 0.0, 0.0, 0.0, 0.01)
+        )
+        val after = PositionFixMeasurement()
+        after.copyFrom(before)
+        after.set(timestamp(6), 1, 0.0, 1.0, 0.0, before.covariance)
+
+        assertTrue(pipeline.enqueue(before))
+        assertTrue(pipeline.enqueue(globalFix(timestamp(5), 2)))
+        assertTrue(pipeline.enqueue(after))
+        pipeline.process(
+            timestamp(10), MapFrame(), MapAlignment(), null, null, listener, null,
+            resolverAtOrigin(MapFrame(yDown = true), y = 1.0)
+        )
+
+        assertEquals(-1.0, eastInnovations[0], TOLERANCE)
+        assertEquals(1.0, eastInnovations[1], TOLERANCE)
+        assertEquals(1.0, eastInnovations[2], TOLERANCE)
+    }
+
+    @Test
+    fun process_staleGlobalFix_isNotResolved() {
+        val settings = ExternalMeasurementSettings(
+            historyWindowSeconds = 0.2,
+            historyMinIntervalSeconds = 0.002
+        )
+        val pipeline = ExternalMeasurementPipeline(settings)
+        recordConstant(pipeline, nominalWithNorthError(), 100)
+        val statuses = ArrayList<MeasurementStatus>()
+
+        assertTrue(pipeline.enqueue(globalFix(timestamp(10), 2)))
+        pipeline.process(
+            timestamp(99), MapFrame(), MapAlignment(), null, null,
+            { statuses.add(it.status) }, null,
+            { _, _ -> throw AssertionError("stale fixes are not resolved") }
+        )
+
+        assertEquals(listOf(MeasurementStatus.REJECTED_STALE), statuses)
+        assertEquals(1L, pipeline.staleCount)
+    }
+
+    private fun globalFix(timestampNs: Long, sourceId: Int): GlobalPositionFixMeasurement {
+        val measurement = GlobalPositionFixMeasurement()
+        measurement.setGeodetic(
+            timestampNs, sourceId, 0.7, 0.1,
+            covarianceMatrix(0.01, 0.0, 0.0, 0.0, 0.01, 0.0, 0.0, 0.0, 0.01), 10.0
+        )
+        return measurement
+    }
+
+    /** Resolver that places every global fix at (0, [y], 0) of [map]. */
+    private fun resolverAtOrigin(map: MapFrame, y: Double = 0.0) = GlobalFixResolver { fix, result ->
+        result.set(
+            fix.timestampNs, fix.sourceId, 0.0, y, 0.0,
+            covarianceMatrix(0.01, 0.0, 0.0, 0.0, 0.01, 0.0, 0.0, 0.0, 0.01)
+        )
+        map
+    }
+
     private fun nominalWithNorthError() = doubleArrayOf(NORTH_ERROR, 0.0, 0.0, 0.0, 0.0, 0.0)
 
     private fun recordConstant(

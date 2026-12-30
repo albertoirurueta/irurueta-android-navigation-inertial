@@ -383,7 +383,7 @@ before changing an area.
     the constructor allocates; not thread safe). The geodetic formulas are those of `irurueta-navigation` 1.9.0
     (`NEDtoECEFPositionConverter`, `ECEFtoNEDPositionConverter`; `1.9.0-SNAPSHOT` until it is released; its frame converters
     still allocate), none is written here. `LocalPoseProcessor.getEcefFrame` uses it with unchanged results; inputs of the
-    processor and estimator in geodetic or ECEF coordinates are #114. Round trips are within 1 mm for points within 1 km at
+    processor and estimator in geodetic or ECEF coordinates are those of #114, below. Round trips are within 1 mm for points within 1 km at
     latitudes 0 / 45 / 80. The map is the plane tangent to the ellipsoid at its origin: computed with the converter (WGS84)
     at 10 m / 100 m / 500 m / 1 km / 5 km / 10 km, a floor point to the north is 0.0079 mm / 0.789 mm / 1.97 cm / 7.89 cm /
     1.97 m / 7.89 m above the surface with the origin at latitude 0 (7.85 cm and 7.82 cm at 1 km at 45 and 80; a point to the
@@ -408,6 +408,23 @@ before changing an area.
     than at 200 Hz (not investigated). The figures are the reference for #115 and #117; reproducing them on x86 is
     unverified, so the diverging figures are asserted only as not below half of the recorded ones. The tests add about 70 s (136 s with 4 processors, measured on arm64) plus about 29 s of the scenario test.
     Computed figures, not measured on a device.
+  - global position fixes and outputs (#114, `processors.external.GlobalPositionFixMeasurement`, `GlobalPosition`,
+    `GlobalPositionStatus`; `enqueue` / `submitGeodeticPositionFix` / `submitEcefPositionFix`, `getGlobalPosition`,
+    `getGlobalPositionAt`): a geodetic or ECEF fix is queued as submitted and converted on the sample thread into a map fix
+    with the geo-reference of `mapFrame`, then handled as any map fix; without geo-reference it is
+    `REJECTED_NO_GEO_REFERENCE`, unless `ExternalMeasurementSettings.createGeoReferenceFromFirstFix` (off by default, needs
+    `headingAidingSettings`) creates an east-north map with its origin at the first fix (kept over `start` / `reset`).
+    Outputs carry the current covariance in NED axes at the map origin and ECEF, and follow the availability rule of
+    `getMapPositionAt`. In simulation (`GlobalPositionFixScenariosTest`, `WalkingWifiScenario.standard`, seeds 1 to 10, 50 /
+    200 / 500 Hz, true attitude) the positions differ from the same fixes in map coordinates by at most 8.6e-9 m (3.7e-5 m
+    for horizontal-only ECEF fixes given at another height); read back, under 6.9e-9 m and covariance difference 0 (same
+    converter, not an independent check of the rotation); a map created from the first fix (0.5 s) is available at 0.5 s with
+    `useMagneticHeading` (RMS 5.68 to 5.69 m) and at 9.5 s without absolute heading (5.25 to 5.28 m, other interval).
+    Processed fixes and queries allocate 0 bytes (processor level only; skipped under the JaCoCo agent). Known limits:
+    creating the map discards the fixes stored for the coarse alignment; the create option must not be combined with
+    map-frame measurements before the first global fix or with `alignmentKnown` (not enforced); a horizontal-only first fix
+    gives origin height 0; with ECEF axes a zero variance can pass `isValid` and then be `REJECTED_INVALID`. Not measured
+    on a device.
   The filter is to be replaced by the upstream one (#35). The device figures of #17 are still
   to be measured (slot in `docs/modules/ROOT/pages/stationarity-zero-updates.adoc`).
 - **Calibration.** Calibrators were fixed (#18): atomic `start()`, `calibrate()` valid when ready, the solve runs on

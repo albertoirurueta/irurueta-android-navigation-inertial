@@ -141,6 +141,12 @@ the filter in the map is a `MapAlignment`, and `MapGeoReference` optionally plac
 `GeodeticMapConverter` converts positions, velocities and 3x3 covariances between geodetic coordinates,
 ECEF, the true-north NED frame at the map origin and the map, without allocating; the map is the plane
 tangent to the ellipsoid at its origin, so it is meant for a building or a campus.
+`GlobalPositionFixMeasurement` is a reusable position fix in geodetic (`GlobalCoordinateSystem.GEODETIC`) or ECEF
+coordinates, with its 3x3 covariance along the NED axes at the map origin or along the ECEF axes
+(`GlobalCovarianceAxes`); `GlobalPosition` is the reusable result of a query of the position in those coordinates,
+current or past, and `GlobalPositionStatus` tells whether it was written or why not. Converting a fix to the map
+needs a geo-referenced map (`MapGeoReference`), which `ExternalMeasurementSettings.createGeoReferenceFromFirstFix`
+can create from the first accepted fix when heading aiding is used.
 `ExternalFrameTransform` holds the rigid NED-to-map transform handed to an `ExternalMeasurementUpdater`,
 which decides how the filter is corrected. `ExternalMeasurementResult` reports the outcome of each
 measurement (`MeasurementStatus`, `ExternalMeasurementKind`) to an `OnExternalMeasurementProcessedListener`.
@@ -216,6 +222,10 @@ instants and a path length state), which give the covariance of the distance and
 marked points without altering the 15 states (`FilterAugmentation`, internal).
 
 See the "Pose mechanisation" page (`pose-mechanisation.adoc`) and "Pose error-state Kalman filter" page (`pose-error-state-filter.adoc`) of the documentation site.
+
+`LocalPoseProcessor` also accepts position fixes in geodetic or ECEF coordinates and reports the current and a past
+position in them with its covariance (`getGlobalPosition`, `getGlobalPositionAt`), through a geo-referenced map that
+the first fix can create when heading aiding is used.
 
 # Package com.irurueta.android.navigation.inertial.processors.pose.pdr
 

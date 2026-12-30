@@ -18,6 +18,7 @@ package com.irurueta.android.navigation.inertial.processors.external
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -169,6 +170,48 @@ class MeasurementQueueTest {
         assertFalse(queue.submit(other))
         assertEquals(0, queue.size)
         assertEquals(0L, queue.droppedCount)
+    }
+
+    @Test
+    fun submit_globalFix_isQueuedAsPositionFixAndCopied() {
+        val queue = MeasurementQueue(3)
+        val global = GlobalPositionFixMeasurement()
+        global.setGeodetic(20L, 7, 0.5, -0.1, COVARIANCE, 30.0)
+        assertTrue(queue.submit(fix(30, 3)))
+        assertTrue(queue.submit(global))
+        assertTrue(queue.submit(range(10, 1)))
+        // the queue keeps its own copy
+        global.setGeodetic(99L, 9, 0.0, 0.0, COVARIANCE, 0.0)
+
+        val slot = MeasurementQueue.Slot()
+        assertTrue(queue.pollUpTo(100, slot))
+        assertFalse(slot.isGlobal)
+        assertTrue(queue.pollUpTo(100, slot))
+        assertEquals(ExternalMeasurementKind.POSITION_FIX, slot.kind)
+        assertTrue(slot.isGlobal)
+        assertSame(slot.globalFix, slot.measurement)
+        assertEquals(20L, slot.globalFix.timestampNs)
+        assertEquals(7, slot.globalFix.sourceId)
+        assertEquals(0.5, slot.globalFix.latitudeRadians, 0.0)
+        assertEquals(30.0, slot.globalFix.heightMeters, 0.0)
+        assertTrue(queue.pollUpTo(100, slot))
+        assertFalse(slot.isGlobal)
+        assertSame(slot.positionFix, slot.measurement)
+        assertEquals(30L, slot.measurement.timestampNs)
+    }
+
+    @Test
+    fun submit_overASlotOfAGlobalFix_clearsTheFlag() {
+        val queue = MeasurementQueue(1)
+        val global = GlobalPositionFixMeasurement()
+        global.setEcef(10L, 1, 1.0, 2.0, 3.0, COVARIANCE)
+        queue.submit(global)
+        queue.submit(range(20, 2))
+
+        val slot = MeasurementQueue.Slot()
+        assertTrue(queue.pollUpTo(100, slot))
+        assertFalse(slot.isGlobal)
+        assertSame(slot.range, slot.measurement)
     }
 
     @Test
