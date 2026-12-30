@@ -16,6 +16,7 @@
 
 package com.irurueta.android.navigation.inertial.simulation.scenarios
 
+import com.irurueta.android.navigation.inertial.processors.pose.RangeUpdateMode
 import com.irurueta.android.navigation.inertial.simulation.MapOffset
 import com.irurueta.android.navigation.inertial.simulation.scenarios.HandoverRunFixture.Kind
 import com.irurueta.android.navigation.inertial.simulation.scenarios.HandoverRunFixture.Phase
@@ -32,7 +33,11 @@ import kotlin.math.min
 
 /**
  * Baseline of the current library on the walks of [IndoorOutdoorScenario] (issue #112), with the
- * processor of [HandoverRunFixture] and its default settings. **These figures are the reference
+ * processor of [HandoverRunFixture]: `rangeUpdateMode` `BOTH` on the indoor and outdoor walk,
+ * which has ranges, and the default `FIXES` on the outdoor walk, which has none; every other
+ * setting at its default. With `BOTH` the processor adds `rangeAccelerationNoisePsd` while the
+ * device moves, also outdoors and in the gap, so the outdoor figures of the indoor and outdoor
+ * walk are those of that configuration, not of a processor that only takes fixes. **These figures are the reference
  * for #115 and #117**: they describe what the library does today, not what it should do, so a
  * change that improves them has to record the new ones.
  *
@@ -55,14 +60,14 @@ import kotlin.math.min
  *
  * - **Everywhere outdoors**: outdoors, after each transition and on the outdoor walk. With the
  *   default walk at 200 Hz and the true attitude: outdoors 37.5 m against 7.9 m, after exit
- *   14.5 m against 12.4 m; the outdoor walk 5.2 m against 4.5 m.
+ *   14.5 m against 12.4 m; the outdoor walk 5.3 m against 4.5 m.
  * - **Indoors**: 2.3 m against 1.7 m, and 5.3 m against 1.3 m in the 10 s after entry.
  * - **Gap**: no source has a measurement, and the position drifts with the inertial sensors alone
  *   (127 m RMS). The 10 s after it have an RMS of 89 m although the fixes are applied again,
  *   because they include the drifted position of the time until the first fix is delivered
  *   (period and latency of the fixes).
  * - **Kalman attitude at 50 Hz**: 19.0 m indoors, 1991 m outdoors, 4839 m after the gap, and
- *   17.8 m against 4.5 m on the outdoor walk (the tilt error of that filter at 50 Hz, #99). It
+ *   26.8 m against 4.5 m on the outdoor walk (the tilt error of that filter at 50 Hz, #99). It
  *   also has many more rejected fixes and ranges. At 500 Hz its gap error (343 m) is larger than
  *   at 200 Hz (128 m); the cause was not investigated.
  *
@@ -103,21 +108,21 @@ class IndoorOutdoorBaselineScenariosTest {
 
     @Test
     fun outdoorWalk_at50Hz_givesTheBaseline() {
-        check(listOf(Case("outdoor 50 Hz", OUT50))) { seed, _ ->
+        check(listOf(Case("outdoor 50 Hz", OUT50)), RangeUpdateMode.FIXES) { seed, _ ->
             IndoorOutdoorScenario.outdoor(50, seed)
         }
     }
 
     @Test
     fun outdoorWalk_at200Hz_givesTheBaseline() {
-        check(listOf(Case("outdoor 200 Hz", OUT200))) { seed, _ ->
+        check(listOf(Case("outdoor 200 Hz", OUT200)), RangeUpdateMode.FIXES) { seed, _ ->
             IndoorOutdoorScenario.outdoor(200, seed)
         }
     }
 
     @Test
     fun outdoorWalk_at500Hz_givesTheBaseline() {
-        check(listOf(Case("outdoor 500 Hz", OUT500))) { seed, _ ->
+        check(listOf(Case("outdoor 500 Hz", OUT500)), RangeUpdateMode.FIXES) { seed, _ ->
             IndoorOutdoorScenario.outdoor(500, seed)
         }
     }
@@ -145,10 +150,12 @@ class IndoorOutdoorBaselineScenariosTest {
      * expected ones. The cases share the inertial samples, and so the attitudes, of each seed.
      *
      * @param cases cases of one walk and rate.
+     * @param rangeUpdateMode measurements that the built-in updater applies.
      * @param scenario run of a seed with some options.
      */
     private fun check(
         cases: List<Case>,
+        rangeUpdateMode: RangeUpdateMode = RangeUpdateMode.BOTH,
         scenario: (Long, IndoorOutdoorScenario.Options) -> IndoorOutdoorScenario.Data
     ) {
         val pooled = cases.map { case -> case.expected.map { HandoverRunFixture.Result() } }
@@ -163,7 +170,7 @@ class IndoorOutdoorBaselineScenariosTest {
                     val attitudes = sources.map {
                         HandoverRunFixture.attitudes(runs.first().samples, it)
                     }
-                    runs.map { data -> attitudes.map { HandoverRunFixture.run(data, it) } }
+                    runs.map { data -> attitudes.map { HandoverRunFixture.run(data, it, rangeUpdateMode) } }
                 })
             }
             for (future in futures) {
@@ -359,13 +366,13 @@ class IndoorOutdoorBaselineScenariosTest {
                 Source.TRUE,
                 indoor = row(N, N, N, N, N, N),
                 outdoor = row(N, 4.510, N, N, N, N),
-                fused = row(N, 5.179, N, N, N, N)
+                fused = row(N, 5.328, N, N, N, N)
             ),
             Expected(
                 Source.KALMAN,
                 indoor = row(N, N, N, N, N, N),
                 outdoor = row(N, 4.510, N, N, N, N),
-                fused = row(N, 17.796, N, N, N, N)
+                fused = row(N, 26.818, N, N, N, N)
             )
         )
 
@@ -375,13 +382,13 @@ class IndoorOutdoorBaselineScenariosTest {
                 Source.TRUE,
                 indoor = row(N, N, N, N, N, N),
                 outdoor = row(N, 4.510, N, N, N, N),
-                fused = row(N, 5.184, N, N, N, N)
+                fused = row(N, 5.334, N, N, N, N)
             ),
             Expected(
                 Source.KALMAN,
                 indoor = row(N, N, N, N, N, N),
                 outdoor = row(N, 4.510, N, N, N, N),
-                fused = row(N, 5.470, N, N, N, N)
+                fused = row(N, 5.726, N, N, N, N)
             )
         )
 
@@ -391,13 +398,13 @@ class IndoorOutdoorBaselineScenariosTest {
                 Source.TRUE,
                 indoor = row(N, N, N, N, N, N),
                 outdoor = row(N, 4.510, N, N, N, N),
-                fused = row(N, 5.186, N, N, N, N)
+                fused = row(N, 5.335, N, N, N, N)
             ),
             Expected(
                 Source.KALMAN,
                 indoor = row(N, N, N, N, N, N),
                 outdoor = row(N, 4.510, N, N, N, N),
-                fused = row(N, 5.345, N, N, N, N)
+                fused = row(N, 5.835, N, N, N, N)
             )
         )
 

@@ -398,10 +398,11 @@ before changing an area.
   - indoor and outdoor baseline (#112, test code and docs only; `IndoorOutdoorScenario`,
     `IndoorOutdoorBaselineScenariosTest`): ranges only indoors, fixes only outdoors (every 1 s, correlated 3 m over 30 s
     plus 1 m white, degraded within 10 m of the door), a 60 s gap without any measurement and offsets of 0 to 5 m; every
-    default is a guess of #112. The runs use `rangeUpdateMode` `BOTH`, not the `RANGES` of the issue, because `RANGES`
-    also ignores the fixes outdoors. Horizontal RMS, seeds 1 to 10, 200 Hz, true / Kalman attitude: indoors 2.33 / 2.72 m
+    default is a guess of #112. The runs with ranges use `rangeUpdateMode` `BOTH`, not the `RANGES` of the issue, because `RANGES`
+    also ignores the fixes outdoors (`BOTH` adds `rangeAccelerationNoisePsd` while moving, also outdoors and in the gap);
+    the outdoor walk has no ranges and uses the default `FIXES`. Horizontal RMS, seeds 1 to 10, 200 Hz, true / Kalman attitude: indoors 2.33 / 2.72 m
     (source alone 1.71), outdoors 37.5 / 38.1 m (7.95), after exit 14.5 / 14.7 m (12.4), after entry 5.3 / 6.3 m (1.3), gap
-    127 / 128 m, after gap 89 / 90 m (5.1); without gap outdoors 7.2 / 7.3 m (6.5); outdoor walk 5.18 / 5.47 m (4.51). Known
+    127 / 128 m, after gap 89 / 90 m (5.1); without gap outdoors 7.2 / 7.3 m (6.5); outdoor walk 5.33 / 5.73 m (4.51; 5.18 / 5.47 with `BOTH`). Known
     limits: the fused position is worse than the source alone in every comparable figure (the sources alone pay no
     latency); the Kalman attitude diverges at 50 Hz (1991 m outdoors, #99) and its gap error is larger at 500 Hz (343 m)
     than at 200 Hz (not investigated). The figures are the reference for #115 and #117; reproducing them on x86 is

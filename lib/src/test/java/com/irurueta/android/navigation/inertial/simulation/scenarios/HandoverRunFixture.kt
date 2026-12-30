@@ -42,12 +42,18 @@ import kotlin.math.sqrt
  *
  * ## Processor
  *
- * [PoseFilterSettings] with `rangeUpdateMode` [RangeUpdateMode.BOTH] and everything else at its
- * default, [ExternalMeasurementSettings] and [HeadingAidingSettings] at their defaults with a
- * known alignment, and a map alignment with the true start position and the true north of the
- * scenario. `BOTH` and not `RANGES`: with `RANGES` the built-in updater ignores every position
- * fix, also outdoors, and the setting cannot change while the processor runs. Ranges are only
- * measured indoors, so `BOTH` behaves as `RANGES` there.
+ * [PoseFilterSettings] with the given `rangeUpdateMode` and everything else at its default,
+ * [ExternalMeasurementSettings] and [HeadingAidingSettings] at their defaults with a known
+ * alignment, and a map alignment with the true start position and the true north of the
+ * scenario.
+ *
+ * A walk with ranges runs with [RangeUpdateMode.BOTH] and not `RANGES`: with `RANGES` the
+ * built-in updater ignores every position fix, also outdoors, and the setting cannot change
+ * while the processor runs. Ranges are only measured indoors, so `BOTH` behaves as `RANGES`
+ * there. Outdoors it is not the default configuration: while the mode is not `FIXES` and the
+ * device moves, the processor adds `rangeAccelerationNoisePsd` to the process noise, also where
+ * there is no range. A walk without ranges therefore runs with the default
+ * [RangeUpdateMode.FIXES].
  *
  * Every range and every outdoor fix is enqueued at its delivery time, before the first sample not
  * older than it. The range fixes are never enqueued.
@@ -258,9 +264,15 @@ internal object HandoverRunFixture {
      *
      * @param data run of the scenario; its samples, ranges and fixes are simulated if not yet read.
      * @param attitudes body-to-NED attitude given to the processor at each sample of [data].
+     * @param rangeUpdateMode measurements that the built-in updater applies; a walk without
+     * ranges has to use [RangeUpdateMode.FIXES], the default of the library.
      * @return the errors and counters of the run.
      */
-    fun run(data: IndoorOutdoorScenario.Data, attitudes: List<Quaternion?>): Result {
+    fun run(
+        data: IndoorOutdoorScenario.Data,
+        attitudes: List<Quaternion?>,
+        rangeUpdateMode: RangeUpdateMode = RangeUpdateMode.BOTH
+    ): Result {
         val result = Result()
         addSource(result.errors, Kind.INDOOR_SOURCE, data, data.rangeFixes)
         addSource(result.errors, Kind.OUTDOOR_SOURCE, data, data.outdoorFixes)
@@ -288,7 +300,7 @@ internal object HandoverRunFixture {
         val velocity = start.velocityEnu
         val processor = LocalPoseProcessor(
             initialVelocity = NEDVelocity(velocity[1], velocity[0], -velocity[2]),
-            filterSettings = PoseFilterSettings(rangeUpdateMode = RangeUpdateMode.BOTH),
+            filterSettings = PoseFilterSettings(rangeUpdateMode = rangeUpdateMode),
             externalSettings = ExternalMeasurementSettings(),
             headingAidingSettings = HeadingAidingSettings(alignmentKnown = true)
         )

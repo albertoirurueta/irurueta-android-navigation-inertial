@@ -1177,10 +1177,14 @@ default `WalkingParameters`.
 |===
 
 *Run.* `HandoverRunFixture` feeds a `LocalPoseProcessor` with the default `PoseFilterSettings` except
-`rangeUpdateMode = BOTH`, the default `ExternalMeasurementSettings` and heading aiding with a known alignment. Ranges and
+`rangeUpdateMode = BOTH` on the indoor and outdoor walk (the outdoor walk keeps the default `FIXES`), the default `ExternalMeasurementSettings` and heading aiding with a known alignment. Ranges and
 outdoor fixes are enqueued at their delivery time. `BOTH` is used instead of `RANGES`, which issue #112 asked for,
 because with `RANGES` the built-in updater ignores every position fix, also outdoors, and the setting cannot change while
-the processor runs. Ranges are only measured indoors, so `BOTH` behaves as `RANGES` there.
+the processor runs. Ranges are only measured indoors, so `BOTH` behaves as `RANGES` there. Outdoors it is not the
+default configuration: while the mode is not `FIXES` and the device moves, the processor adds `rangeAccelerationNoisePsd`
+(0.4 m²/s³) to the process noise, also where there is no range, so the outdoor, gap and transition figures of the indoor
+and outdoor walk are those of `BOTH`. The outdoor walk has no ranges and runs with `FIXES`; with `BOTH` its fused figures
+were 5.179 / 5.184 / 5.186 m (true attitude) and 17.796 / 5.470 / 5.345 m (Kalman) at 50 / 200 / 500 Hz.
 
 *Baseline.* Horizontal RMS error in meters, pooled over the seeds 1 to 10. *Outdoors* leaves the gap out but contains the
 10 s after it; *after exit*, *after entry* and *after gap* are the first 10 s. The sources on their own are the errors of
@@ -1202,14 +1206,14 @@ at every sample. A dash means that there is nothing to compare.
 |Fused, Kalman attitude, 500 Hz |2.435 |106.702 |14.742 |5.514 |343.301 |258.646
 |===
 
-.Outdoor walk (horizontal RMS, m)
+.Outdoor walk, `rangeUpdateMode = FIXES` (horizontal RMS, m)
 [cols="3,1,1,1",options="header"]
 |===
 |Position |50 Hz |200 Hz |500 Hz
 
 |Outdoor source alone |4.510 |4.510 |4.510
-|Fused, true attitude |5.179 |5.184 |5.186
-|Fused, Kalman attitude |17.796 |5.470 |5.345
+|Fused, true attitude |5.328 |5.334 |5.335
+|Fused, Kalman attitude |26.818 |5.726 |5.835
 |===
 
 .Indoor and outdoor walk at 200 Hz, offsets along map x and no gap (horizontal RMS, m)
@@ -1246,7 +1250,7 @@ What the baseline shows, as measured (improving it belongs to #115 and #117):
   investigated.
 
 *Limits.* The walls only decide where each source is available: they do not attenuate or bend any signal, and there is
-no multipath model. The correlated error of the fixes is one Gauss-Markov process per axis. The runs use `BOTH` instead
+no multipath model. The correlated error of the fixes is one Gauss-Markov process per axis. The runs with ranges use `BOTH` instead
 of `RANGES`. The defaults are guesses. The figures were measured on arm64 and their reproduction on x86 is unverified.
 
 *Cost.* The baseline runs its seeds in parallel and adds about 70 s on 10 arm64 cores (136 s with 4 processors);
