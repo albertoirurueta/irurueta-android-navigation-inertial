@@ -506,27 +506,49 @@ a first-order approximation that degrades when the noise is not small compared w
 
 === Synthetic fixes
 
-`synthetic(trajectory, floorPlan, settings, seed)` does not use ranges: one fix every `periodSeconds` from
-stem:[t = 0], equal to the true position plus an error per axis of the map frame, with the constant covariance
-stem:[\mathrm{diag}(\sigma_h^2, \sigma_h^2, \sigma_v^2)], delivered `latencySeconds` later. The error of each axis is an
-independent first-order Gauss-Markov process (the update of <<rtt-ranges>>) with the standard deviation of the axis and
-the correlation time `correlationSeconds`; 0 makes it white.
+`synthetic(trajectory, floorPlan, settings, seed, availability, offset)` does not use ranges: one fix every
+`periodSeconds` from stem:[t = 0], delivered `latencySeconds` later. With stem:[c] the correlated error, stem:[w] the
+white one, stem:[e] and stem:[a] the error and reported accuracy factors of the condition of the fix and stem:[f] the
+`reportedStdFactor`, the position and the variance of an axis are
 
-[cols="2,1,4",options="header"]
+[stem]
+++++
+p = \mathrm{offset}(p_{true}) + e\,(c + w), \qquad \sigma^2_{reported} = (\sigma_c^2 + \sigma_w^2)\,(f\,a)^2
+++++
+
+with a diagonal covariance. The correlated error of each axis is an independent first-order Gauss-Markov process (the
+update of <<rtt-ranges>>) with the standard deviation of the axis and the correlation time `correlationSeconds`; 0 makes
+it white. The white error is independent from one fix to the next.
+
+[cols="2,1,1,4",options="header"]
 |===
-|`SyntheticFixSettings` |Default |Meaning
+|`SyntheticFixSettings` |Default |`outdoor()` |Meaning
 
-|`periodSeconds` |3.0 |Time between fixes.
-|`horizontalStdMeters` |4.0 |Standard deviation of the error of *each* horizontal axis, so the horizontal error has an
-RMS of stem:[\sqrt{2}\,\sigma_h] (5.66 m).
-|`verticalStdMeters` |2.0 |Standard deviation of the error of the height.
-|`correlationSeconds` |0 |Correlation time of the error; 0 makes it white.
-|`latencySeconds` |0.5 |Time from the instant the fix refers to until the application receives it.
+|`periodSeconds` |3.0 |1.0 |Time between fixes.
+|`horizontalStdMeters` |4.0 |3.0 |Standard deviation of the correlated error of *each* horizontal axis. With the default
+and no white error the horizontal error has an RMS of stem:[\sqrt{2}\,\sigma_h] (5.66 m).
+|`verticalStdMeters` |2.0 |4.5 |Standard deviation of the correlated error of the height.
+|`correlationSeconds` |0 |30 |Correlation time of the correlated error; 0 makes it white.
+|`latencySeconds` |0.5 |0.5 |Time from the instant the fix refers to until the application receives it.
+|`horizontalWhiteStdMeters` |0 |1.0 |Standard deviation of the white error added to each horizontal axis.
+|`verticalWhiteStdMeters` |0 |1.5 |Standard deviation of the white error added to the height.
+|`reportedStdFactor` |1.0 |1.0 |Ratio between the reported and the true standard deviation.
 |===
 
-The reported covariance is the true one of each fix. With a correlation time the errors of consecutive fixes are
-correlated, which a covariance per fix cannot express. These are the "sigma = 4 m every 3 s" fixes of the acceptance
-criteria of #55. The generator is one `java.util.Random` seeded with `seed`.
+The defaults are the "sigma = 4 m every 3 s" fixes of the acceptance criteria of #55, and with them the output is the
+same as before the settings of #112. `SyntheticFixSettings.outdoor()` stands for a satellite receiver in the open; every
+one of its figures is a guess of #112, neither measured on a device nor taken from a verified reference.
+
+`FixAvailability` (a `fun interface`, default `ALWAYS`) gives for each instant and true position a `FixCondition`:
+whether there is a fix (`available`), `errorFactor` and `reportedAccuracyFactor`. `MapOffset(xMeters, yMeters,
+rotationRad)` (default `NONE`) is an error of the origin and bearing of the geo-reference of the map,
+stem:[p' = R_z(rotation)\,p + (x, y)] about the map origin, height unchanged. The truth of a fix stays the true position
+and the offset is not in its covariance.
+
+With the default condition, factor and offset the reported covariance is the true one of each fix. With a correlation
+time the errors of consecutive fixes are correlated, which a covariance per fix cannot express. The correlated error uses
+one `java.util.Random` seeded with `seed` and the white one another seeded with a mix of `seed`; both draw for every
+instant, also where there is no fix, so neither the white part nor the availability changes the other values.
 
 == Metrics
 
@@ -736,6 +758,22 @@ xref:complementary-attitude.adoc#device-validation[Device validation procedure].
 and print the drift figures; they assert only sanity (finite positions, time advances), because no device figure has
 been measured yet. Every device test is skipped when its recording is not present, which is the case today. See
 <<Recordings>> and xref:stationarity-zero-updates.adoc#device[Device figures].
+
+|`IndoorOutdoorWalkTest`
+|The geometry of the two walks of #112, the walls, the door and the geo-reference of the map; see <<indoor-outdoor>>.
+|Checks the fixture (7 tests): end points, lengths and durations, the building left and entered once and only through
+the door, the outdoor walk never indoors, and 10 m along map x being 10 m east.
+
+|`IndoorOutdoorScenarioTest`
+|The measurement streams of those walks.
+|Checks the fixture (9 tests): no outdoor fix indoors and no range outdoors, nothing inside the gap, the degraded ratio,
+the offset and the low correlation of the errors of the sources.
+
+|`IndoorOutdoorBaselineScenariosTest`
+|Both walks through `LocalPoseProcessor`, seeds 1 to 10, with the true and the Kalman attitude (8 tests).
+|Baseline of the current library, not a target: every RMS figure is asserted within 5 % or 0.05 m (a diverging one only as
+not below half of the recorded figure), with no filter fault
+and no measurement refused, dropped, stale or invalid. See <<indoor-outdoor>>.
 |===
 
 Each run prints a `SCENARIO` line (RMSE, maximum, noise at rest and convergence time: the first time the error stays below
@@ -1087,6 +1125,140 @@ off true north (`MapGeoReference.trueNorthYawRad` other than zero) is covered by
 Limits of these scenarios: one walk and one fix quality; white fix errors; a drift of the source only as a constant yaw
 rate added to the true attitude; the bank evaluated for the start yaws 0° and −135° over 40 seeds and for 90° and 179°
 over 10.
+
+[#indoor-outdoor]
+=== Indoor and outdoor walks (#112)
+
+`IndoorOutdoorScenario` (package `simulation.scenarios`) is the common input of the other issues of epic #88 (positioning
+that changes between indoors and outdoors). `standard(rateHz, seed, options)` is a walk that leaves a building and enters
+it again, and `outdoor(rateHz, seed)` one that is always outdoors. Every figure here is computed in simulation; nothing
+was measured on a device.
+
+*Geometry* (`IndoorOutdoorWalk`). The building is the 20 m x 15 m rectangle of `FloorPlans.office()` (map frame equal to
+ENU) with a door at (20, 6) on the east wall. Every turn has a radius of 2 m, there is no stop and the gait is that of the
+default `WalkingParameters`.
+
+* Indoor and outdoor walk, from (10, 2) heading east and back: 42.57 m indoors to the door, an outdoor loop of 166.85 m
+  between 20 and 78 m east and -8 and 20 m north, and 42.57 m indoors. About 251.98 m and 181 s; the building is left at
+  about 30.9 s and entered at about 150.1 s.
+* Outdoor walk, from (35, -5): two laps of a 40 m x 20 m rounded rectangle, about 233.13 m and 168 s, always at least
+  13 m from the door.
+
+*Measurements.*
+
+* Samples: `SensorStreamSimulator.simulate` with `ImuErrorModel.TYPICAL_PHONE`.
+* Ranges: `RttRangeSimulator.simulate` with the default `RttErrorModel`, keeping those measured indoors.
+* Range fixes: `PositionFixSimulator.fromRanges` of those ranges. They are the indoor source on its own and are never
+  submitted to the filter.
+* Outdoor fixes: `synthetic` with `SyntheticFixSettings.outdoor()` (see <<position-fixes>>): none indoors, and degraded
+  within 10 m of the door (real error x 3, reported standard deviation x 1.5, so it claims to be twice better than it
+  is).
+* Gap: 60 s without any measurement of any source (the inertial samples go on), centred in the time spent outdoors. The
+  outdoor walk has none.
+* Offset: a `MapOffset` of the outdoor fixes from the map frame, none by default.
+
+*Seeds.* The samples and the ranges mix the seed of the run as their simulators do; the outdoor fixes take
+`RttRangeSimulator.streamSeed(seed, "outdoor", 1)`, never `seed + k`.
+
+*Geo-reference.* `MapGeoReference.eastNorth` at latitude 41.5°, longitude 2° (both arbitrary), map x pointing east.
+
+.Defaults of the walks
+[cols="3,2,3",options="header"]
+|===
+|Setting |Default |Source
+
+|Correlated error of the outdoor fixes, horizontal / vertical |3 m / 4.5 m |guess of #112
+|Correlation time |30 s |guess of #112
+|White error, horizontal / vertical |1 m / 1.5 m |guess of #112
+|Period and latency of the outdoor fixes |1 s, 0.5 s |guess of #112
+|`degradedRadiusMeters` |10 m |guess of #112
+|`degradedErrorFactor` / `degradedReportedAccuracyFactor` |3 / 1.5 |guess of #112
+|`gapSeconds` |60 s |guess of #112
+|`offset` |none (1, 3 and 5 m are tried) |guess of #112
+|===
+
+*Run.* `HandoverRunFixture` feeds a `LocalPoseProcessor` with the default `PoseFilterSettings` except
+`rangeUpdateMode = BOTH` on the indoor and outdoor walk (the outdoor walk keeps the default `FIXES`), the default `ExternalMeasurementSettings` and heading aiding with a known alignment. Ranges and
+outdoor fixes are enqueued at their delivery time. `BOTH` is used instead of `RANGES`, which issue #112 asked for,
+because with `RANGES` the built-in updater ignores every position fix, also outdoors, and the setting cannot change while
+the processor runs. Ranges are only measured indoors, so `BOTH` behaves as `RANGES` there. Outdoors it is not the
+default configuration: while the mode is not `FIXES` and the device moves, the processor adds `rangeAccelerationNoisePsd`
+(0.4 m²/s³) to the process noise, also where there is no range, so the outdoor, gap and transition figures of the indoor
+and outdoor walk are those of `BOTH`. The outdoor walk has no ranges and runs with `FIXES`; with `BOTH` its fused figures
+were 5.179 / 5.184 / 5.186 m (true attitude) and 17.796 / 5.470 / 5.345 m (Kalman) at 50 / 200 / 500 Hz.
+
+*Baseline.* Horizontal RMS error in meters, pooled over the seeds 1 to 10. *Outdoors* leaves the gap out but contains the
+10 s after it; *after exit*, *after entry* and *after gap* are the first 10 s. The sources on their own are the errors of
+their fixes at their own timestamps: they pay no latency and have no error between fixes, while *fused* is the processor
+at every sample. A dash means that there is nothing to compare.
+
+.Indoor and outdoor walk, default options (horizontal RMS, m)
+[cols="3,1,1,1,1,1,1",options="header"]
+|===
+|Position |Indoors |Outdoors |After exit |After entry |Gap |After gap
+
+|Indoor source alone |1.709 |- |- |1.315 |- |-
+|Outdoor source alone |- |7.948 |12.376 |- |- |5.065
+|Fused, true attitude, 50 Hz |2.331 |37.631 |14.459 |5.277 |127.740 |89.282
+|Fused, true attitude, 200 Hz |2.333 |37.539 |14.466 |5.280 |127.110 |89.054
+|Fused, true attitude, 500 Hz |2.335 |37.598 |14.468 |5.283 |127.298 |89.200
+|Fused, Kalman attitude, 50 Hz |19.043 |1991.132 |20.041 |34.950 |2672.681 |4839.198
+|Fused, Kalman attitude, 200 Hz |2.723 |38.078 |14.713 |6.293 |128.085 |90.362
+|Fused, Kalman attitude, 500 Hz |2.435 |106.702 |14.742 |5.514 |343.301 |258.646
+|===
+
+.Outdoor walk, `rangeUpdateMode = FIXES` (horizontal RMS, m)
+[cols="3,1,1,1",options="header"]
+|===
+|Position |50 Hz |200 Hz |500 Hz
+
+|Outdoor source alone |4.510 |4.510 |4.510
+|Fused, true attitude |5.328 |5.334 |5.335
+|Fused, Kalman attitude |26.818 |5.726 |5.835
+|===
+
+.Indoor and outdoor walk at 200 Hz, offsets along map x and no gap (horizontal RMS, m)
+[cols="3,1,1,1,1,1,1",options="header"]
+|===
+|Position |Indoors |Outdoors |After exit |After entry |Gap |After gap
+
+|Outdoor source, offset 1 m |- |8.109 |12.440 |- |- |5.225
+|Fused, offset 1 m, true |2.346 |38.614 |14.164 |5.315 |131.344 |91.753
+|Fused, offset 1 m, Kalman |2.710 |34.960 |14.353 |6.266 |122.237 |82.600
+|Outdoor source, offset 3 m |- |8.771 |12.804 |- |- |6.047
+|Fused, offset 3 m, true |2.373 |40.785 |14.450 |5.388 |137.985 |96.870
+|Fused, offset 3 m, Kalman |2.270 |34.079 |14.557 |5.112 |120.955 |80.046
+|Outdoor source, offset 5 m |- |9.803 |13.458 |- |- |7.338
+|Fused, offset 5 m, true |2.451 |42.985 |14.304 |5.603 |145.005 |102.004
+|Fused, offset 5 m, Kalman |2.335 |34.077 |14.339 |5.285 |121.710 |79.587
+|Outdoor source, no gap |- |6.469 |12.376 |- |- |-
+|Fused, no gap, true |2.326 |7.179 |14.466 |5.261 |- |-
+|Fused, no gap, Kalman |2.526 |7.312 |14.713 |5.794 |- |-
+|===
+
+The indoor source is the same in every case (1.709 m indoors, 1.315 m after entry).
+
+What the baseline shows, as measured (improving it belongs to #115 and #117):
+
+* The fused position is worse than the source alone in every comparable figure: indoors, outdoors, after each transition,
+  after the gap and on the outdoor walk. The source alone pays no latency.
+* No source has a measurement in the gap and the position drifts with the inertial sensors alone (about 127 m RMS with
+  the true attitude). The 10 s after it are still about 89 m, because they include the drifted position until the first
+  fix is delivered. With the default gap the heading aiding becomes `LOST` during it and returns with the next fix.
+* With the Kalman attitude at 50 Hz the position diverges (1991 m outdoors, 4839 m after the gap), with many more
+  rejected fixes and ranges (the tilt error of that filter at 50 Hz, #99).
+* With the Kalman attitude the gap error at 500 Hz (343 m) is larger than at 200 Hz (128 m). The cause was not
+  investigated.
+
+*Limits.* The walls only decide where each source is available: they do not attenuate or bend any signal, and there is
+no multipath model. The correlated error of the fixes is one Gauss-Markov process per axis. The runs with ranges use `BOTH` instead
+of `RANGES`. The defaults are guesses. The figures were measured on arm64 and their reproduction on x86 is unverified.
+The fused figures of the runs that diverge (Kalman attitude at 50 Hz, and outdoors and around the gap at 500 Hz) are
+therefore asserted only as not below half of the recorded figure: a diverging filter amplifies a last-bit difference
+between processors, and the bound still fails when the divergence is fixed.
+
+*Cost.* The baseline runs its seeds in parallel and adds about 70 s on 10 arm64 cores (136 s with 4 processors);
+`IndoorOutdoorScenarioTest` adds about 29 s.
 
 === Fixed known bugs of issue #14
 

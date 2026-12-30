@@ -22,6 +22,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.roundToInt
@@ -29,7 +30,8 @@ import kotlin.math.roundToLong
 import kotlin.math.sqrt
 
 /**
- * Tests of [SyntheticFixSettings] and [PositionFixSimulator].
+ * Tests of [SyntheticFixSettings], [FixCondition], [MapOffset], [FixAvailability] and
+ * [PositionFixSimulator].
  *
  * The fixes solved from ranges are compared with the analytic truth (noise-free ranges), with the
  * covariance they report (NEES, with and without an access point offset) and with a covariance
@@ -45,6 +47,23 @@ class PositionFixSimulatorTest {
         assertEquals(4.0, settings.horizontalStdMeters, 0.0)
         assertEquals(2.0, settings.verticalStdMeters, 0.0)
         assertEquals(0.0, settings.correlationSeconds, 0.0)
+        assertEquals(0.5, settings.latencySeconds, 0.0)
+        assertEquals(0.0, settings.horizontalWhiteStdMeters, 0.0)
+        assertEquals(0.0, settings.verticalWhiteStdMeters, 0.0)
+        assertEquals(1.0, settings.reportedStdFactor, 0.0)
+    }
+
+    @Test
+    fun syntheticFixSettings_outdoor_hasTheDocumentedValues() {
+        val settings = SyntheticFixSettings.outdoor()
+
+        assertEquals(1.0, settings.periodSeconds, 0.0)
+        assertEquals(3.0, settings.horizontalStdMeters, 0.0)
+        assertEquals(4.5, settings.verticalStdMeters, 0.0)
+        assertEquals(30.0, settings.correlationSeconds, 0.0)
+        assertEquals(1.0, settings.horizontalWhiteStdMeters, 0.0)
+        assertEquals(1.5, settings.verticalWhiteStdMeters, 0.0)
+        assertEquals(1.0, settings.reportedStdFactor, 0.0)
         assertEquals(0.5, settings.latencySeconds, 0.0)
     }
 
@@ -62,7 +81,14 @@ class PositionFixSimulatorTest {
             { SyntheticFixSettings(correlationSeconds = -1.0) },
             { SyntheticFixSettings(correlationSeconds = Double.NaN) },
             { SyntheticFixSettings(latencySeconds = -0.1) },
-            { SyntheticFixSettings(latencySeconds = Double.NaN) }
+            { SyntheticFixSettings(latencySeconds = Double.NaN) },
+            { SyntheticFixSettings(horizontalWhiteStdMeters = -0.1) },
+            { SyntheticFixSettings(horizontalWhiteStdMeters = Double.NaN) },
+            { SyntheticFixSettings(verticalWhiteStdMeters = -0.1) },
+            { SyntheticFixSettings(verticalWhiteStdMeters = Double.POSITIVE_INFINITY) },
+            { SyntheticFixSettings(reportedStdFactor = 0.0) },
+            { SyntheticFixSettings(reportedStdFactor = -1.0) },
+            { SyntheticFixSettings(reportedStdFactor = Double.NaN) }
         )
 
         for (create in invalid) {
@@ -523,6 +549,312 @@ class PositionFixSimulatorTest {
         assertFalse(first[0].positionMap.contentEquals(other[0].positionMap))
     }
 
+    @Test
+    fun fixCondition_defaultsAndInvalidArguments() {
+        val condition = FixCondition(available = true)
+
+        assertEquals(1.0, condition.errorFactor, 0.0)
+        assertEquals(1.0, condition.reportedAccuracyFactor, 0.0)
+        val always = FixAvailability.ALWAYS.conditionAt(5.0, doubleArrayOf(1.0, 2.0, 3.0))
+        assertTrue(always.available)
+        assertEquals(1.0, always.errorFactor, 0.0)
+        assertEquals(1.0, always.reportedAccuracyFactor, 0.0)
+        for (factor in listOf(0.0, -1.0, Double.NaN, Double.POSITIVE_INFINITY)) {
+            assertThrows(IllegalArgumentException::class.java) {
+                FixCondition(available = true, errorFactor = factor)
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                FixCondition(available = true, reportedAccuracyFactor = factor)
+            }
+        }
+    }
+
+    @Test
+    fun mapOffset_apply_rotatesAboutTheOriginAndTranslates() {
+        val position = doubleArrayOf(2.0, 1.0, 1.5)
+
+        val shifted = MapOffset(10.0, -20.0, PI / 2.0).apply(position)
+
+        assertArrayEquals(doubleArrayOf(9.0, -18.0, 1.5), shifted, 1e-12)
+        assertArrayEquals(doubleArrayOf(2.0, 1.0, 1.5), position, 0.0)
+        assertArrayEquals(position, MapOffset.NONE.apply(position), 0.0)
+        assertThrows(IllegalArgumentException::class.java) {
+            MapOffset.NONE.apply(doubleArrayOf(1.0, 2.0))
+        }
+    }
+
+    @Test
+    fun mapOffset_nonFiniteValues_throw() {
+        for (value in listOf(Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY)) {
+            assertThrows(IllegalArgumentException::class.java) { MapOffset(value, 0.0, 0.0) }
+            assertThrows(IllegalArgumentException::class.java) { MapOffset(0.0, value, 0.0) }
+            assertThrows(IllegalArgumentException::class.java) { MapOffset(0.0, 0.0, value) }
+        }
+    }
+
+    @Test
+    fun synthetic_noWhiteErrorNorFactor_givesTheRecordedFixes() {
+        // figures recorded from the simulator before the white error, the reported factor, the
+        // availability and the offset existed. The white run only uses the generator and sums
+        // and products, which are the same on every platform, so it is compared bit by bit. The
+        // correlated run goes through Math.exp, which may differ in the last bit between
+        // processors, so it is compared with a tolerance
+        val white = PositionFixSimulator.synthetic(
+            Trajectories.staticFlat(9.0), room(), SyntheticFixSettings(), SEED
+        )
+        val correlated = PositionFixSimulator.synthetic(
+            Trajectories.staticFlat(4.0),
+            room(),
+            SyntheticFixSettings(periodSeconds = 1.0, correlationSeconds = 10.0),
+            SEED
+        )
+
+        assertRecorded(RECORDED_WHITE, white, 0.0)
+        assertRecorded(RECORDED_CORRELATED, correlated, RECORDED_CORRELATED_TOLERANCE)
+    }
+
+    @Test
+    fun synthetic_correlatedAndWhiteError_hasTheSumOfBothVariances() {
+        val settings = SyntheticFixSettings.outdoor()
+        val trajectory = Trajectories.staticFlat(300.0)
+        val plan = room()
+        val sums = DoubleArray(3)
+        var count = 0
+
+        for (seed in 1L..STATISTICS_SEEDS) {
+            val fixes = PositionFixSimulator.synthetic(trajectory, plan, settings, seed)
+            for (axis in 0 until 3) {
+                sums[axis] += errorsOf(fixes, axis).sumOf { it * it }
+            }
+            count += fixes.size
+        }
+
+        val horizontal = sqrt(3.0 * 3.0 + 1.0 * 1.0)
+        val std = doubleArrayOf(horizontal, horizontal, sqrt(4.5 * 4.5 + 1.5 * 1.5))
+        for (axis in 0 until 3) {
+            assertEquals(std[axis], sqrt(sums[axis] / count), 0.05 * std[axis])
+        }
+    }
+
+    @Test
+    fun synthetic_correlatedError_autocorrelationOverSeedsIsInverseE() {
+        val settings = SyntheticFixSettings(
+            periodSeconds = 10.0,
+            horizontalStdMeters = 3.0,
+            verticalStdMeters = 4.5,
+            correlationSeconds = 30.0
+        )
+
+        val autocorrelation = autocorrelationAtOneCorrelationTime(settings)
+
+        for (axis in 0 until 3) {
+            assertEquals(exp(-1.0), autocorrelation[axis], 0.1 * exp(-1.0))
+        }
+    }
+
+    @Test
+    fun synthetic_whiteError_reducesTheAutocorrelationByTheShareOfTheCorrelatedVariance() {
+        val settings = SyntheticFixSettings(
+            periodSeconds = 10.0,
+            horizontalStdMeters = 3.0,
+            verticalStdMeters = 4.5,
+            correlationSeconds = 30.0,
+            horizontalWhiteStdMeters = 2.0,
+            verticalWhiteStdMeters = 3.0
+        )
+
+        val autocorrelation = autocorrelationAtOneCorrelationTime(settings)
+
+        // σ_c² / (σ_c² + σ_w²) = 9 / 13 for the three axes
+        val expected = 9.0 / 13.0 * exp(-1.0)
+        for (axis in 0 until 3) {
+            assertEquals(expected, autocorrelation[axis], 0.1 * expected)
+        }
+    }
+
+    @Test
+    fun synthetic_reportedFactors_scaleTheReportedCovarianceOnly() {
+        val trajectory = Trajectories.staticFlat(9.0)
+        val plan = room()
+        val nominal = SyntheticFixSettings(
+            horizontalStdMeters = 3.0,
+            verticalStdMeters = 4.0,
+            horizontalWhiteStdMeters = 1.0,
+            verticalWhiteStdMeters = 2.0
+        )
+        val scaled = SyntheticFixSettings(
+            horizontalStdMeters = 3.0,
+            verticalStdMeters = 4.0,
+            horizontalWhiteStdMeters = 1.0,
+            verticalWhiteStdMeters = 2.0,
+            reportedStdFactor = 0.5
+        )
+
+        val expected = PositionFixSimulator.synthetic(trajectory, plan, nominal, SEED)
+        val actual = PositionFixSimulator.synthetic(
+            trajectory, plan, scaled, SEED,
+            { _, _ -> FixCondition(available = true, reportedAccuracyFactor = 3.0) }
+        )
+
+        // (σ_c² + σ_w²) (0.5 · 3)²
+        val covariance = doubleArrayOf(22.5, 0.0, 0.0, 0.0, 22.5, 0.0, 0.0, 0.0, 45.0)
+        assertEquals(expected.size, actual.size)
+        for (i in expected.indices) {
+            assertArrayEquals(covariance, actual[i].covariance, 0.0)
+            assertArrayEquals(expected[i].positionMap, actual[i].positionMap, 0.0)
+        }
+    }
+
+    @Test
+    fun synthetic_unavailable_emitsNoFixAndLeavesTheOthersUnchanged() {
+        val trajectory = Trajectories.moveAndStop(4.0, 4.0, 0.0, 60.0)
+        val plan = room()
+        val settings = SyntheticFixSettings.outdoor()
+        val times = ArrayList<Double>()
+
+        val all = PositionFixSimulator.synthetic(trajectory, plan, settings, SEED)
+        val partial = PositionFixSimulator.synthetic(
+            trajectory, plan, settings, SEED,
+            { time, truth ->
+                times.add(time)
+                assertArrayEquals(
+                    plan.frame.enuToMap(trajectory.truthAt(time).positionEnu), truth, 0.0
+                )
+                FixCondition(available = time < 20.0 || time > 40.0)
+            }
+        )
+        val none = PositionFixSimulator.synthetic(
+            trajectory, plan, settings, SEED, { _, _ -> FixCondition(available = false) }
+        )
+
+        assertEquals(List(61) { it.toDouble() }, times)
+        assertTrue(none.isEmpty())
+        val expected = all.filterIndexed { k, _ -> k < 20 || k > 40 }
+        assertEquals(40, expected.size)
+        assertEqualFixes(expected, partial)
+    }
+
+    @Test
+    fun synthetic_degradedCondition_errorOverReportedStdIsTheRatioOfTheFactors() {
+        val trajectory = Trajectories.staticFlat(300.0)
+        val plan = room()
+        val settings = SyntheticFixSettings(
+            periodSeconds = 1.0,
+            horizontalStdMeters = 3.0,
+            verticalStdMeters = 4.5,
+            correlationSeconds = 30.0,
+            horizontalWhiteStdMeters = 1.0,
+            verticalWhiteStdMeters = 1.5,
+            reportedStdFactor = 0.8
+        )
+        val degraded = FixAvailability { _, _ ->
+            FixCondition(available = true, errorFactor = 3.0, reportedAccuracyFactor = 1.5)
+        }
+        val sums = DoubleArray(3)
+        var count = 0
+
+        for (seed in 1L..STATISTICS_SEEDS) {
+            val fixes =
+                PositionFixSimulator.synthetic(trajectory, plan, settings, seed, degraded)
+            for (fix in fixes) {
+                for (axis in 0 until 3) {
+                    val error = fix.positionMap[axis] - fix.truePositionMap[axis]
+                    sums[axis] += error * error / fix.covariance[axis * 3 + axis]
+                }
+            }
+            count += fixes.size
+        }
+
+        val expected = 3.0 / (0.8 * 1.5)
+        for (axis in 0 until 3) {
+            assertEquals(expected, sqrt(sums[axis] / count), 0.05 * expected)
+        }
+    }
+
+    @Test
+    fun synthetic_offsetWithoutError_isTheOffsetTruePosition() {
+        val trajectory = Trajectories.moveAndStop(4.0, 4.0, 0.0, 30.0)
+        val plan = room()
+        val settings = SyntheticFixSettings(horizontalStdMeters = 0.0, verticalStdMeters = 0.0)
+        val offset = MapOffset(3.0, -2.0, Math.toRadians(2.0))
+
+        val fixes = PositionFixSimulator.synthetic(
+            trajectory, plan, settings, SEED, offset = offset
+        )
+
+        assertEquals(11, fixes.size)
+        for (fix in fixes) {
+            assertArrayEquals(offset.apply(fix.truePositionMap), fix.positionMap, 0.0)
+            assertArrayEquals(
+                plan.frame.enuToMap(
+                    trajectory.truthAt(
+                        (fix.timestampNs - SensorStreamSimulator.START_TIMESTAMP_NS) / 1e9
+                    ).positionEnu
+                ),
+                fix.truePositionMap,
+                0.0
+            )
+        }
+    }
+
+    /**
+     * Autocorrelation per axis, at a lag of one correlation time, of the errors of fixes with a
+     * period of a third of that time, pooled over [STATISTICS_SEEDS] seeds and, in each, over
+     * [PAIRS_PER_SEED] pairs of fixes separated by five correlation times (so nearly independent).
+     */
+    private fun autocorrelationAtOneCorrelationTime(settings: SyntheticFixSettings): DoubleArray {
+        val lag = (settings.correlationSeconds / settings.periodSeconds).roundToInt()
+        val spacing = 5 * lag
+        val trajectory = Trajectories.staticFlat(
+            PAIRS_PER_SEED * spacing * settings.periodSeconds
+        )
+        val plan = room()
+        val products = DoubleArray(3)
+        val squares = DoubleArray(3)
+        for (seed in 1L..STATISTICS_SEEDS) {
+            val fixes = PositionFixSimulator.synthetic(trajectory, plan, settings, seed)
+            for (axis in 0 until 3) {
+                val errors = errorsOf(fixes, axis)
+                for (pair in 0 until PAIRS_PER_SEED) {
+                    val first = errors[pair * spacing]
+                    val second = errors[pair * spacing + lag]
+                    products[axis] += first * second
+                    squares[axis] += (first * first + second * second) / 2.0
+                }
+            }
+        }
+        return DoubleArray(3) { products[it] / squares[it] }
+    }
+
+    /**
+     * Asserts that the positions of the fixes are the recorded ones and that their covariance is
+     * the one of the default standard deviations.
+     *
+     * @param expected bits of the recorded positions.
+     * @param fixes fixes to check.
+     * @param tolerance largest difference of a coordinate, in meters; 0 requires the same bits.
+     */
+    private fun assertRecorded(
+        expected: List<LongArray>,
+        fixes: List<SimulatedPositionFix>,
+        tolerance: Double
+    ) {
+        assertEquals(expected.size, fixes.size)
+        val covariance = doubleArrayOf(16.0, 0.0, 0.0, 0.0, 16.0, 0.0, 0.0, 0.0, 4.0)
+        for (i in expected.indices) {
+            if (tolerance == 0.0) {
+                assertArrayEquals(expected[i], LongArray(3) { fixes[i].positionMap[it].toBits() })
+            } else {
+                assertArrayEquals(
+                    DoubleArray(3) { Double.fromBits(expected[i][it]) },
+                    fixes[i].positionMap,
+                    tolerance
+                )
+            }
+            assertArrayEquals(covariance, fixes[i].covariance, 0.0)
+        }
+    }
+
     /**
      * Map frame in which the origin of the trajectories (ENU zero) is at `(8, 6)` and at the
      * default height of the device above the floor.
@@ -689,5 +1021,61 @@ class PositionFixSimulatorTest {
 
         /** Correlation time of the correlated synthetic run, in seconds. */
         const val CORRELATION_SECONDS = 5.0
+
+        /** Seeds of the statistics taken over runs. */
+        const val STATISTICS_SEEDS = 1000L
+
+        /** Pairs of fixes per seed of the autocorrelation over runs. */
+        const val PAIRS_PER_SEED = 20
+
+        /**
+         * Tolerance of the positions of the correlated recorded run, in meters: far above a
+         * difference in the last bit of an exponential and far below any change of the model.
+         */
+        const val RECORDED_CORRELATED_TOLERANCE = 1e-12
+
+        /** Bits of the positions of the white recorded run. */
+        val RECORDED_WHITE = listOf(
+            longArrayOf(
+                4622596452543409022L, 4621622932184520970L,
+                4603812309689946332L
+            ),
+            longArrayOf(
+                4622386254609869890L, 4622574537132591595L,
+                -4618892157263689708L
+            ),
+            longArrayOf(
+                4622042158117723115L, 4622279769950956095L,
+                4618626086619094109L
+            ),
+            longArrayOf(
+                4617297728265863806L, 4600357828852897040L,
+                -4628977680392606296L
+            )
+        )
+
+        /** Bits of the positions of the correlated recorded run. */
+        val RECORDED_CORRELATED = listOf(
+            longArrayOf(
+                4622596452543409022L, 4621622932184520970L,
+                4603812309689946332L
+            ),
+            longArrayOf(
+                4623136158568288984L, 4622707660092356951L,
+                -4629576483325934656L
+            ),
+            longArrayOf(
+                4623478003193665910L, 4623563663223305496L,
+                4611936970199602162L
+            ),
+            longArrayOf(
+                4622490168674114750L, 4621834239922084150L,
+                4609218228076038003L
+            ),
+            longArrayOf(
+                4622985150245094689L, 4620929513154033848L,
+                4607573195766396862L
+            )
+        )
     }
 }

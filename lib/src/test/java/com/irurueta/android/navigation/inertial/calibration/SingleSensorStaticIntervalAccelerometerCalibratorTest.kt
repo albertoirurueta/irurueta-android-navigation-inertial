@@ -2566,7 +2566,7 @@ class SingleSensorStaticIntervalAccelerometerCalibratorTest {
                 FrameType.LOCAL_NAVIGATION_FRAME
             )
 
-            val nedFrame = NEDFrame(nedPosition, nedC)
+            val nedFrame = NEDFrame.builder().position(nedPosition).coordinateTransformation(nedC).build()
             val ecefFrame = NEDtoECEFFrameConverter.convertNEDtoECEFAndReturnNew(nedFrame)
 
             val trueKinematics = ECEFKinematicsEstimator.estimateKinematicsAndReturnNew(
@@ -2721,7 +2721,7 @@ class SingleSensorStaticIntervalAccelerometerCalibratorTest {
                     FrameType.LOCAL_NAVIGATION_FRAME
                 )
 
-                val nedFrame = NEDFrame(nedPosition, nedC)
+                val nedFrame = NEDFrame.builder().position(nedPosition).coordinateTransformation(nedC).build()
                 val ecefFrame = NEDtoECEFFrameConverter.convertNEDtoECEFAndReturnNew(nedFrame)
 
                 val trueKinematics = ECEFKinematicsEstimator.estimateKinematicsAndReturnNew(
