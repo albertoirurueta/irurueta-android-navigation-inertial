@@ -287,7 +287,6 @@ converter.mapToEcef(map[0], map[1], map[2], ecef)
 ----
 
 [#global-coordinates]
-[#global-coordinates]
 == Global inputs and outputs (#114)
 
 `LocalPoseProcessor` and `LocalPoseEstimator` accept position fixes in geodetic (latitude, longitude, height above the
