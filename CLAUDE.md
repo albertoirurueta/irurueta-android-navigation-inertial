@@ -395,6 +395,18 @@ before changing an area.
     a pole, within about 1 m of the polar axis the horizontal error can reach about 15 cm and within about 43 km of the centre
     of the Earth the result can be NaN; heights are above the WGS84 ellipsoid; the allocation tests are skipped under the
     JaCoCo agent. Computed figures, not measured on a device.
+  - indoor and outdoor baseline (#112, test code and docs only; `IndoorOutdoorScenario`,
+    `IndoorOutdoorBaselineScenariosTest`): ranges only indoors, fixes only outdoors (every 1 s, correlated 3 m over 30 s
+    plus 1 m white, degraded within 10 m of the door), a 60 s gap without any measurement and offsets of 0 to 5 m; every
+    default is a guess of #112. The runs use `rangeUpdateMode` `BOTH`, not the `RANGES` of the issue, because `RANGES`
+    also ignores the fixes outdoors. Horizontal RMS, seeds 1 to 10, 200 Hz, true / Kalman attitude: indoors 2.33 / 2.72 m
+    (source alone 1.71), outdoors 37.5 / 38.1 m (7.95), after exit 14.5 / 14.7 m (12.4), after entry 5.3 / 6.3 m (1.3), gap
+    127 / 128 m, after gap 89 / 90 m (5.1); without gap outdoors 7.2 / 7.3 m (6.5); outdoor walk 5.18 / 5.47 m (4.51). Known
+    limits: the fused position is worse than the source alone in every comparable figure (the sources alone pay no
+    latency); the Kalman attitude diverges at 50 Hz (1991 m outdoors, #99) and its gap error is larger at 500 Hz (343 m)
+    than at 200 Hz (not investigated). The figures are the reference for #115 and #117; reproducing them on x86 is
+    unverified. The tests add about 70 s (136 s with 4 processors, measured on arm64) plus about 29 s of the scenario test.
+    Computed figures, not measured on a device.
   The filter is to be replaced by the upstream one (#35). The device figures of #17 are still
   to be measured (slot in `docs/modules/ROOT/pages/stationarity-zero-updates.adoc`).
 - **Calibration.** Calibrators were fixed (#18): atomic `start()`, `calibrate()` valid when ready, the solve runs on
@@ -448,7 +460,10 @@ simulate a known trajectory and compare against ground truth.
 scenarios at 50/200/500 Hz under `simulation/scenarios` (record a known bug as an `@Ignore`d
 test that asserts the correct behaviour). For Wi-Fi fusion it also has a walking trajectory
 (`WalkingTrajectory`) and Wi-Fi RTT range and position-fix simulators (`RttRangeSimulator`,
-`PositionFixSimulator`), combined in `WalkingWifiScenario.standard`. Use it for new algorithm tests; see
+`PositionFixSimulator`), combined in `WalkingWifiScenario.standard`. For positioning that changes between indoors and
+outdoors (#112) the synthetic fixes also have a white part, a wrong reported accuracy, availability (`FixAvailability`)
+and an offset from the map (`MapOffset`), and `IndoorOutdoorScenario` gives a walk that leaves a building and enters it
+again and an outdoor-only one. Use it for new algorithm tests; see
 `docs/modules/ROOT/pages/simulation-tests.adoc`.
 
 **Mocks.** A test class that creates a MockK mock or spy, directly or through a helper, must release them once, in an

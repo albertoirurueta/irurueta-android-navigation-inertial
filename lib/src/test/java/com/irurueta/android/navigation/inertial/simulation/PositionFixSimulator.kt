@@ -34,7 +34,14 @@ import kotlin.math.sqrt
  * of the axis and the correlation time [correlationSeconds], independent of the other axes; a
  * correlation time of 0 makes it white (independent from one fix to the next). Every parameter is
  * a time or a length, never a per-sample factor. The defaults are orders of magnitude of a Wi-Fi
- * position fix, not values validated on a device.
+ * position fix, not values validated on a device; [outdoor] gives those of a satellite receiver in
+ * the open.
+ *
+ * On top of the correlated error a white one, independent from one fix to the next, of standard
+ * deviation [horizontalWhiteStdMeters] or [verticalWhiteStdMeters] can be added. With `σ_c` the
+ * correlated standard deviation and `σ_w` the white one, the error of an axis has the variance
+ * `σ_c² + σ_w²`, and the variance reported with each fix is `(σ_c² + σ_w²) · f²`, with `f` the
+ * [reportedStdFactor] (reported = real x factor, as in [RttErrorModel]).
  *
  * @property periodSeconds time between fixes, in seconds. Positive.
  * @property horizontalStdMeters standard deviation of the error of each horizontal axis (x and y
@@ -45,6 +52,12 @@ import kotlin.math.sqrt
  * the error white.
  * @property latencySeconds time from the instant the fix refers to until the application receives
  * it, in seconds. Not negative.
+ * @property horizontalWhiteStdMeters standard deviation of the white error of each horizontal
+ * axis, added to the correlated one, in meters. Not negative.
+ * @property verticalWhiteStdMeters standard deviation of the white error of the height, added to
+ * the correlated one, in meters. Not negative.
+ * @property reportedStdFactor ratio between the reported and the true standard deviation of the
+ * error. Positive; 1 reports the true one.
  * @throws IllegalArgumentException if any value is not finite or is out of the stated range.
  */
 class SyntheticFixSettings(
@@ -52,7 +65,10 @@ class SyntheticFixSettings(
     val horizontalStdMeters: Double = 4.0,
     val verticalStdMeters: Double = 2.0,
     val correlationSeconds: Double = 0.0,
-    val latencySeconds: Double = 0.5
+    val latencySeconds: Double = 0.5,
+    val horizontalWhiteStdMeters: Double = 0.0,
+    val verticalWhiteStdMeters: Double = 0.0,
+    val reportedStdFactor: Double = 1.0
 ) {
     init {
         require(periodSeconds.isFinite() && periodSeconds > 0.0) {
@@ -70,6 +86,39 @@ class SyntheticFixSettings(
         require(latencySeconds.isFinite() && latencySeconds >= 0.0) {
             "latencySeconds must be finite and not negative"
         }
+        require(horizontalWhiteStdMeters.isFinite() && horizontalWhiteStdMeters >= 0.0) {
+            "horizontalWhiteStdMeters must be finite and not negative"
+        }
+        require(verticalWhiteStdMeters.isFinite() && verticalWhiteStdMeters >= 0.0) {
+            "verticalWhiteStdMeters must be finite and not negative"
+        }
+        require(reportedStdFactor.isFinite() && reportedStdFactor > 0.0) {
+            "reportedStdFactor must be finite and positive"
+        }
+    }
+
+    companion object {
+        /**
+         * Settings of the fixes of a satellite receiver in the open. Every figure is a guess: none
+         * was measured on a device nor taken from a verified reference.
+         *
+         * - period 1 s (guess);
+         * - correlated error of 3 m per horizontal axis and 4.5 m in height (guess), with a
+         *   correlation time of 30 s (guess);
+         * - white error of 1 m per horizontal axis and 1.5 m in height (guess);
+         * - latency 0.5 s (guess).
+         *
+         * @return new settings.
+         */
+        fun outdoor(): SyntheticFixSettings = SyntheticFixSettings(
+            periodSeconds = 1.0,
+            horizontalStdMeters = 3.0,
+            verticalStdMeters = 4.5,
+            correlationSeconds = 30.0,
+            latencySeconds = 0.5,
+            horizontalWhiteStdMeters = 1.0,
+            verticalWhiteStdMeters = 1.5
+        )
     }
 }
 
@@ -151,15 +200,29 @@ class SyntheticFixSettings(
  *
  * [synthetic] does not use ranges: a fix every [SyntheticFixSettings.periodSeconds], from `t = 0`
  * while the time is not past the duration of the trajectory, equal to the true position at that
- * instant plus the error described in [SyntheticFixSettings], with the constant covariance
- * `diag(σ_h², σ_h², σ_v²)` and delivered [SyntheticFixSettings.latencySeconds] later. The reported
- * covariance is the true one of each fix; with a correlation time the errors of consecutive fixes
- * are correlated, which a covariance per fix cannot express.
+ * instant plus the error described in [SyntheticFixSettings], delivered
+ * [SyntheticFixSettings.latencySeconds] later. With a [FixAvailability] and a [MapOffset] the fix
+ * of an instant is
  *
- * **Randomness.** Synthetic fixes use one `java.util.Random` of their own, seeded with `seed`: the
- * initial error of the three axes and then one innovation per axis and fix, in the order x, y,
- * height and whatever the settings are. [fromRanges] draws nothing: it is a deterministic function
- * of the ranges.
+ * ```
+ * p = offset(p_true) + e · (c + w)
+ * R = diag(σ_c² + σ_w²) · (f · a)²
+ * ```
+ *
+ * with `c` the correlated error, `w` the white one, `e` the [FixCondition.errorFactor], `a` the
+ * [FixCondition.reportedAccuracyFactor] and `f` the [SyntheticFixSettings.reportedStdFactor]. No
+ * fix is produced where the condition is not available. The offset is a bias that the covariance
+ * does not include, and the truth of a fix stays the true position. With the default condition,
+ * factor and offset the reported covariance is the true one of each fix; with a correlation time
+ * the errors of consecutive fixes are correlated, which a covariance per fix cannot express.
+ *
+ * **Randomness.** Synthetic fixes use two `java.util.Random` of their own. The correlated error
+ * uses one seeded with `seed`: the initial error of the three axes and then one innovation per axis
+ * and fix, in the order x, y, height. The white error uses one seeded with a mix of `seed`
+ * ([RttRangeSimulator.streamSeed]), in the same order, so it does not alter the sequence of the
+ * first. Both draw for every instant, whatever the settings are and also where no fix is produced,
+ * so the availability does not change the other fixes. [fromRanges] draws nothing: it is a
+ * deterministic function of the ranges.
  */
 object PositionFixSimulator {
 
@@ -194,6 +257,12 @@ object PositionFixSimulator {
 
     /** Tolerance, in fixes, so that a duration that is a multiple of the period includes it. */
     private const val COUNT_EPSILON = 1e-9
+
+    /** Name of the stream of the white error, mixed with the seed of the synthetic fixes. */
+    private const val WHITE_STREAM_NAME = "white"
+
+    /** Index of the stream of the white error. */
+    private const val WHITE_STREAM = 1L
 
     /** Number of components of a position. */
     private const val COMPONENTS = 3
@@ -290,15 +359,20 @@ object PositionFixSimulator {
      * @param trajectory ground truth trajectory (ENU).
      * @param floorPlan plan whose map frame the fixes are expressed in. Its access points are not
      * used.
-     * @param settings period, standard deviations, correlation time and latency of the fixes.
-     * @param seed seed of the random generator.
+     * @param settings period, standard deviations, correlation time, reported factor and latency
+     * of the fixes.
+     * @param seed seed of the random generators.
+     * @param availability where and how well fixes are obtained.
+     * @param offset offset of the coordinates of the fixes from the map frame.
      * @return fixes ordered by time, with no access point identifiers.
      */
     fun synthetic(
         trajectory: Trajectory,
         floorPlan: FloorPlan,
         settings: SyntheticFixSettings = SyntheticFixSettings(),
-        seed: Long = 1
+        seed: Long = 1,
+        availability: FixAvailability = FixAvailability.ALWAYS,
+        offset: MapOffset = MapOffset.NONE
     ): List<SimulatedPositionFix> {
         val period = settings.periodSeconds
         val count = (trajectory.durationSeconds / period + COUNT_EPSILON).toInt() + 1
@@ -308,36 +382,55 @@ object PositionFixSimulator {
             settings.horizontalStdMeters,
             settings.verticalStdMeters
         )
-        val covariance = DoubleArray(COMPONENTS * COMPONENTS)
-        for (i in 0 until COMPONENTS) {
-            covariance[i * COMPONENTS + i] = std[i] * std[i]
-        }
+        val whiteStd = doubleArrayOf(
+            settings.horizontalWhiteStdMeters,
+            settings.horizontalWhiteStdMeters,
+            settings.verticalWhiteStdMeters
+        )
         val random = Random(seed)
-        val error = DoubleArray(COMPONENTS)
+        val whiteRandom =
+            Random(RttRangeSimulator.streamSeed(seed, WHITE_STREAM_NAME, WHITE_STREAM))
+        val correlated = DoubleArray(COMPONENTS)
+        val white = DoubleArray(COMPONENTS)
 
         val result = ArrayList<SimulatedPositionFix>(count)
         for (k in 0 until count) {
             val t = min(k * period, trajectory.durationSeconds)
             for (i in 0 until COMPONENTS) {
                 val w = random.nextGaussian()
-                error[i] = if (k == 0) {
+                correlated[i] = if (k == 0) {
                     // stationary start: the error already has its standard deviation
                     std[i] * w
                 } else {
                     RttRangeSimulator.gaussMarkovStep(
-                        error[i], period, std[i], settings.correlationSeconds, w
+                        correlated[i], period, std[i], settings.correlationSeconds, w
                     )
                 }
+                white[i] = whiteStd[i] * whiteRandom.nextGaussian()
             }
             val truth = floorPlan.frame.enuToMap(trajectory.truthAt(t).positionEnu)
+            val condition = availability.conditionAt(t, truth.copyOf())
+            if (!condition.available) {
+                continue
+            }
+            val reportedFactor = settings.reportedStdFactor * condition.reportedAccuracyFactor
+            val covariance = DoubleArray(COMPONENTS * COMPONENTS)
+            for (i in 0 until COMPONENTS) {
+                covariance[i * COMPONENTS + i] =
+                    (std[i] * std[i] + whiteStd[i] * whiteStd[i]) *
+                            (reportedFactor * reportedFactor)
+            }
+            val shifted = offset.apply(truth)
             val timestampNs =
                 SensorStreamSimulator.START_TIMESTAMP_NS + (t * NANOS_PER_SECOND).roundToLong()
             result.add(
                 SimulatedPositionFix(
                     timestampNs,
                     timestampNs + latencyNs,
-                    DoubleArray(COMPONENTS) { truth[it] + error[it] },
-                    covariance.copyOf(),
+                    DoubleArray(COMPONENTS) {
+                        shifted[it] + condition.errorFactor * (correlated[it] + white[it])
+                    },
+                    covariance,
                     floorPlan.frame.floor,
                     truth,
                     emptyList()
