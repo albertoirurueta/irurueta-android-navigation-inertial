@@ -492,8 +492,10 @@ bytes after the first call.
 === Limits
 
 * *Creating the map discards the fixes stored for the coarse alignment*, because they were in the replaced frame.
-* *Do not combine the option with map-frame measurements before the first global fix, or with
-  `HeadingAidingSettings.alignmentKnown`*: both refer to a map that the fix replaces. This is documented, not enforced.
+* *The map is only created while the heading aiding is `UNALIGNED`.* Once fixes in map coordinates have aligned the map
+  without geo-reference, or with `HeadingAidingSettings.alignmentKnown` (aligned from the start), the alignment refers to
+  the map in use, so a global fix does not replace it: it is rejected with `REJECTED_NO_GEO_REFERENCE` and the state does
+  not change. Map fixes received before the alignment are only discarded (previous point).
 * *A horizontal-only first fix gives an origin height of 0*, so the heights of the outputs have no meaning, and a later 3D
   fix lies its whole ellipsoidal height away from that floor (not tested). Wait for a fix with height, or give the
   geo-reference, when heights matter.

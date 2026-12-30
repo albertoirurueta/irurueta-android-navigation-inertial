@@ -421,8 +421,9 @@ before changing an area.
     converter, not an independent check of the rotation); a map created from the first fix (0.5 s) is available at 0.5 s with
     `useMagneticHeading` (RMS 5.68 to 5.69 m) and at 9.5 s without absolute heading (5.25 to 5.28 m, other interval).
     Processed fixes and queries allocate 0 bytes (processor level only; skipped under the JaCoCo agent). Known limits:
-    creating the map discards the fixes stored for the coarse alignment; the create option must not be combined with
-    map-frame measurements before the first global fix or with `alignmentKnown` (not enforced); a horizontal-only first fix
+    creating the map discards the fixes stored for the coarse alignment; the map is only created while the heading aiding is
+    `UNALIGNED` (once aligned by map-frame fixes, or with `alignmentKnown`, a global fix is rejected with
+    `REJECTED_NO_GEO_REFERENCE`); a horizontal-only first fix
     gives origin height 0; with ECEF axes a zero variance can pass `isValid` and then be `REJECTED_INVALID`. Not measured
     on a device.
   The filter is to be replaced by the upstream one (#35). The device figures of #17 are still

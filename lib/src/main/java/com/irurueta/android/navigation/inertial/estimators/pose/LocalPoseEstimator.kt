@@ -821,7 +821,10 @@ class LocalPoseEstimator(
      * map. To keep the map across instances of the estimator, store the four values of its
      * [MapFrame.geoReference] ([com.irurueta.android.navigation.inertial.processors.external.MapGeoReference]),
      * together with [MapFrame.yDown] and [MapFrame.floorHeightMeters], and set the property with
-     * them. Setting a frame without geo-reference lets the next global fix create another one.
+     * them. Setting a frame without geo-reference lets a global fix create another one, but only
+     * while [headingAidingState] is [HeadingAidingState.UNALIGNED], that is, after the next
+     * [start]: while the aiding is aligned, global fixes are rejected with
+     * `MeasurementStatus.REJECTED_NO_GEO_REFERENCE`.
      */
     var mapFrame: MapFrame
         get() = currentMapFrame

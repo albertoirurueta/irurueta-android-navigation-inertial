@@ -46,6 +46,7 @@ import com.irurueta.navigation.frames.NEDPosition
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -177,6 +178,19 @@ class LocalPoseProcessorGlobalPositionTest {
         assertSame(initial, processor.mapFrame)
         assertTrue(results.isNotEmpty())
         assertTrue(results.all { it.status == MeasurementStatus.REJECTED_INVALID })
+    }
+
+    @Test
+    fun enqueue_withTheOptionAndAKnownAlignment_rejectsAndKeepsTheMapAndTheState() {
+        assertCreationRefused(HeadingAidingSettings(alignmentKnown = true), HeadingAidingState.ALIGNED)
+    }
+
+    @Test
+    fun enqueue_withTheOptionOnceTheAidingIsLost_rejectsAndKeepsTheMapAndTheState() {
+        assertCreationRefused(
+            HeadingAidingSettings(alignmentKnown = true, aidingTimeoutSeconds = 1.0),
+            HeadingAidingState.LOST
+        )
     }
 
     @Test
@@ -536,6 +550,46 @@ class LocalPoseProcessorGlobalPositionTest {
         )
     }
 
+    /**
+     * Checks that a processor with the create option whose heading aiding is not unaligned rejects
+     * global fixes, keeps its map and its alignment, and ends as a run without those fixes.
+     *
+     * @param settings heading aiding settings that leave the unaligned state.
+     * @param expectedState state the aiding has when the fixes are processed.
+     */
+    private fun assertCreationRefused(
+        settings: HeadingAidingSettings,
+        expectedState: HeadingAidingState
+    ) {
+        val reference = creating(settings)
+        run(reference) {}
+        val processor = creating(settings)
+        val initial = processor.mapFrame
+        val results = collect(processor)
+        var created = false
+        processor.onMapFrameCreated = { created = true }
+        val fix = GlobalPositionFixMeasurement()
+
+        run(processor) {
+            assertEquals(expectedState, processor.headingAidingState)
+            fix.setGeodetic(timestamp(it), 1, LATITUDE, LONGITUDE, MAP_COVARIANCE, 500.0)
+            assertTrue(processor.enqueue(fix))
+        }
+
+        assertFalse(created)
+        assertSame(initial, processor.mapFrame)
+        assertNull(processor.mapFrame.geoReference)
+        assertTrue(results.isNotEmpty())
+        assertTrue(results.all { it.status == MeasurementStatus.REJECTED_NO_GEO_REFERENCE })
+        assertEquals(results.size.toLong(), processor.externalInvalidCount)
+        assertEquals(0.0, processor.mapAlignment.yawRad, 0.0)
+        assertArrayEquals(position(reference), position(processor), 0.0)
+        assertEquals(
+            GlobalPositionStatus.NO_GEO_REFERENCE,
+            processor.getGlobalPosition(GlobalPosition())
+        )
+    }
+
     /** Geo-referenced map frame with the y axis down and the floor 3 m above the origin. */
     private fun referencedFrame() = MapFrame(
         yDown = true,
@@ -626,10 +680,12 @@ class LocalPoseProcessorGlobalPositionTest {
     }
 
     /** Processor that creates the geo-reference of its map from the first global fix. */
-    private fun creating() = LocalPoseProcessor(
+    private fun creating(
+        settings: HeadingAidingSettings = HeadingAidingSettings(useMagneticHeading = true)
+    ) = LocalPoseProcessor(
         filterSettings = PoseFilterSettings(),
         externalSettings = ExternalMeasurementSettings(createGeoReferenceFromFirstFix = true),
-        headingAidingSettings = HeadingAidingSettings(useMagneticHeading = true)
+        headingAidingSettings = settings
     )
 
     /** Feeds a device at rest, submitting a fix every [FIX_PERIOD] samples. */

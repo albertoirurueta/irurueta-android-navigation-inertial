@@ -35,6 +35,7 @@ import com.irurueta.android.navigation.inertial.processors.external.GlobalPositi
 import com.irurueta.android.navigation.inertial.processors.external.GlobalPositionFixMeasurement
 import com.irurueta.android.navigation.inertial.processors.external.GlobalPositionStatus
 import com.irurueta.android.navigation.inertial.processors.external.HeadingAidingSettings
+import com.irurueta.android.navigation.inertial.processors.external.HeadingAidingState
 import com.irurueta.android.navigation.inertial.processors.external.MapFrame
 import com.irurueta.android.navigation.inertial.processors.external.MeasurementStatus
 import com.irurueta.android.navigation.inertial.processors.external.OnExternalMeasurementProcessedListener
@@ -309,8 +310,9 @@ class LocalPoseEstimatorGlobalPositionTest {
     }
 
     @Test
-    fun mapFrame_setAgainWithoutGeoReference_isCreatedAgain() {
+    fun mapFrame_setAgainWithoutGeoReference_isCreatedAgainOnceUnaligned() {
         val estimator = creating()
+        val results = collect(estimator)
         feed(estimator, 0, 10)
         assertTrue(estimator.submitPositionFix(geodeticFix(timestamp(5))))
         feed(estimator, 10, 11)
@@ -318,10 +320,22 @@ class LocalPoseEstimatorGlobalPositionTest {
 
         estimator.mapFrame = frame
 
-        assertSame(frame, estimator.mapFrame)
-        assertNull(estimator.mapFrame.geoReference)
+        // still aligned with the replaced map: the fix must not create another one
+        assertEquals(HeadingAidingState.ALIGNED, estimator.headingAidingState)
         assertTrue(estimator.submitPositionFix(geodeticFix(timestamp(11))))
         feed(estimator, 11, 12)
+        assertSame(frame, estimator.mapFrame)
+        assertNull(estimator.mapFrame.geoReference)
+        assertEquals(MeasurementStatus.REJECTED_NO_GEO_REFERENCE, results.last().status)
+
+        val reset = LocalPoseEstimator::class.java.getDeclaredMethod("reset")
+        reset.isAccessible = true
+        reset.invoke(estimator)
+
+        assertEquals(HeadingAidingState.UNALIGNED, estimator.headingAidingState)
+        feed(estimator, 12, 22)
+        assertTrue(estimator.submitPositionFix(geodeticFix(timestamp(17))))
+        feed(estimator, 22, 23)
         assertOrigin(estimator, HEIGHT)
     }
 

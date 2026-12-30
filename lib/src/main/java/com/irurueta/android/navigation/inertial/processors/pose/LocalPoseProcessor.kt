@@ -2233,9 +2233,10 @@ class LocalPoseProcessor(
      *   first fix that is valid creates the geo-reference: [mapFrame] is replaced by a map whose
      *   origin is the fix (height 0 for a horizontal-only one), with the x axis pointing east and
      *   the y axis north. The new frame stays after [reset]. Fixes stored for the coarse
-     *   initialisation of the alignment are discarded. Do not mix it with measurements in map
-     *   coordinates before that fix, or with [HeadingAidingSettings.alignmentKnown], as both
-     *   refer to a map that the fix replaces.
+     *   initialisation of the alignment are discarded. The map is only created while
+     *   [headingAidingState] is [HeadingAidingState.UNALIGNED]: once fixes in map coordinates
+     *   have aligned the map, or with [HeadingAidingSettings.alignmentKnown], the alignment refers
+     *   to the map in use and the fix is rejected as below.
      * - Otherwise the fix is rejected with [MeasurementStatus.REJECTED_NO_GEO_REFERENCE], counted
      *   in [externalInvalidCount], and the state does not change.
      *
@@ -4833,7 +4834,10 @@ class LocalPoseProcessor(
     /**
      * Converts a global position fix into a fix of the map, creating the geo-reference of the map
      * from it when there is none and the settings ask for it (see [enqueue]). The frame is only
-     * replaced when the converted fix is valid.
+     * replaced when the converted fix is valid and while [headingAidingState] is
+     * [HeadingAidingState.UNALIGNED]: once aligned (by fixes in map coordinates, or from the start
+     * with [HeadingAidingSettings.alignmentKnown]) the alignment refers to the map in use, so the
+     * fix is refused instead.
      *
      * @param fix valid fix in global coordinates.
      * @param result receives the map fix; not valid when the fix cannot be converted.
@@ -4850,6 +4854,11 @@ class LocalPoseProcessor(
             return current
         }
         if (externalSettings?.createGeoReferenceFromFirstFix != true) {
+            return null
+        }
+        if (headingAidingState != HeadingAidingState.UNALIGNED) {
+            // the alignment in use refers to the map without geo-reference: replacing that map
+            // would leave the state aligned with a map that no longer exists
             return null
         }
         val created = geoReferenceSupport.createMapFrame(fix)
