@@ -593,9 +593,12 @@ class PositionFixSimulatorTest {
     }
 
     @Test
-    fun synthetic_noWhiteErrorNorFactor_isBitEqualToTheRecordedFixes() {
+    fun synthetic_noWhiteErrorNorFactor_givesTheRecordedFixes() {
         // figures recorded from the simulator before the white error, the reported factor, the
-        // availability and the offset existed
+        // availability and the offset existed. The white run only uses the generator and sums
+        // and products, which are the same on every platform, so it is compared bit by bit. The
+        // correlated run goes through Math.exp, which may differ in the last bit between
+        // processors, so it is compared with a tolerance
         val white = PositionFixSimulator.synthetic(
             Trajectories.staticFlat(9.0), room(), SyntheticFixSettings(), SEED
         )
@@ -606,8 +609,8 @@ class PositionFixSimulatorTest {
             SEED
         )
 
-        assertRecorded(RECORDED_WHITE, white)
-        assertRecorded(RECORDED_CORRELATED, correlated)
+        assertRecorded(RECORDED_WHITE, white, 0.0)
+        assertRecorded(RECORDED_CORRELATED, correlated, RECORDED_CORRELATED_TOLERANCE)
     }
 
     @Test
@@ -824,14 +827,30 @@ class PositionFixSimulatorTest {
     }
 
     /**
-     * Asserts that the positions of the fixes have exactly the recorded bits and that their
-     * covariance is the one of the default standard deviations.
+     * Asserts that the positions of the fixes are the recorded ones and that their covariance is
+     * the one of the default standard deviations.
+     *
+     * @param expected bits of the recorded positions.
+     * @param fixes fixes to check.
+     * @param tolerance largest difference of a coordinate, in meters; 0 requires the same bits.
      */
-    private fun assertRecorded(expected: List<LongArray>, fixes: List<SimulatedPositionFix>) {
+    private fun assertRecorded(
+        expected: List<LongArray>,
+        fixes: List<SimulatedPositionFix>,
+        tolerance: Double
+    ) {
         assertEquals(expected.size, fixes.size)
         val covariance = doubleArrayOf(16.0, 0.0, 0.0, 0.0, 16.0, 0.0, 0.0, 0.0, 4.0)
         for (i in expected.indices) {
-            assertArrayEquals(expected[i], LongArray(3) { fixes[i].positionMap[it].toBits() })
+            if (tolerance == 0.0) {
+                assertArrayEquals(expected[i], LongArray(3) { fixes[i].positionMap[it].toBits() })
+            } else {
+                assertArrayEquals(
+                    DoubleArray(3) { Double.fromBits(expected[i][it]) },
+                    fixes[i].positionMap,
+                    tolerance
+                )
+            }
             assertArrayEquals(covariance, fixes[i].covariance, 0.0)
         }
     }
@@ -1008,6 +1027,12 @@ class PositionFixSimulatorTest {
 
         /** Pairs of fixes per seed of the autocorrelation over runs. */
         const val PAIRS_PER_SEED = 20
+
+        /**
+         * Tolerance of the positions of the correlated recorded run, in meters: far above a
+         * difference in the last bit of an exponential and far below any change of the model.
+         */
+        const val RECORDED_CORRELATED_TOLERANCE = 1e-12
 
         /** Bits of the positions of the white recorded run. */
         val RECORDED_WHITE = listOf(

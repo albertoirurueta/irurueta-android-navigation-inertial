@@ -771,7 +771,8 @@ the offset and the low correlation of the errors of the sources.
 
 |`IndoorOutdoorBaselineScenariosTest`
 |Both walks through `LocalPoseProcessor`, seeds 1 to 10, with the true and the Kalman attitude (8 tests).
-|Baseline of the current library, not a target: every RMS figure is asserted within 5 % or 0.05 m, with no filter fault
+|Baseline of the current library, not a target: every RMS figure is asserted within 5 % or 0.05 m (a diverging one only as
+not below half of the recorded figure), with no filter fault
 and no measurement refused, dropped, stale or invalid. See <<indoor-outdoor>>.
 |===
 
@@ -1252,6 +1253,9 @@ What the baseline shows, as measured (improving it belongs to #115 and #117):
 *Limits.* The walls only decide where each source is available: they do not attenuate or bend any signal, and there is
 no multipath model. The correlated error of the fixes is one Gauss-Markov process per axis. The runs with ranges use `BOTH` instead
 of `RANGES`. The defaults are guesses. The figures were measured on arm64 and their reproduction on x86 is unverified.
+The fused figures of the runs that diverge (Kalman attitude at 50 Hz, and outdoors and around the gap at 500 Hz) are
+therefore asserted only as not below half of the recorded figure: a diverging filter amplifies a last-bit difference
+between processors, and the bound still fails when the divergence is fixed.
 
 *Cost.* The baseline runs its seeds in parallel and adds about 70 s on 10 arm64 cores (136 s with 4 processors);
 `IndoorOutdoorScenarioTest` adds about 29 s.

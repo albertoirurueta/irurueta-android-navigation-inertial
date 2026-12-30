@@ -406,7 +406,7 @@ before changing an area.
     limits: the fused position is worse than the source alone in every comparable figure (the sources alone pay no
     latency); the Kalman attitude diverges at 50 Hz (1991 m outdoors, #99) and its gap error is larger at 500 Hz (343 m)
     than at 200 Hz (not investigated). The figures are the reference for #115 and #117; reproducing them on x86 is
-    unverified. The tests add about 70 s (136 s with 4 processors, measured on arm64) plus about 29 s of the scenario test.
+    unverified, so the diverging figures are asserted only as not below half of the recorded ones. The tests add about 70 s (136 s with 4 processors, measured on arm64) plus about 29 s of the scenario test.
     Computed figures, not measured on a device.
   The filter is to be replaced by the upstream one (#35). The device figures of #17 are still
   to be measured (slot in `docs/modules/ROOT/pages/stationarity-zero-updates.adoc`).

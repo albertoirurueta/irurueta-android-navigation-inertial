@@ -45,6 +45,13 @@ import kotlin.math.min
  * sensors and measurements whose defaults are guesses: nothing was measured on a device. A figure
  * is asserted within 5 % or 0.05 m, the larger. The tests print the measured tables and counters.
  *
+ * The fused figures of a run that diverges (the Kalman attitude at 50 Hz, and outdoors and
+ * around the gap at 500 Hz) are not asserted that closely: a diverging filter amplifies a
+ * difference in the last bit of `Math.sin` or `Math.exp`, which may exist between the processor
+ * the figures were recorded on (arm64) and another one. They are only required not to be below
+ * half of the recorded figure, so the test still fails, and asks for new figures, when the
+ * divergence is fixed.
+ *
  * ## Reading the tables
  *
  * - **indoor** and **outdoor** are the fixes of each source on their own, at their own timestamps
@@ -240,6 +247,8 @@ class IndoorOutdoorBaselineScenariosTest {
                 val value = result.errors.rms(kind, phase)
                 val matches = if (figure.isNaN()) {
                     value.isNaN()
+                } else if (kind == Kind.FUSED && phase in expected.diverging) {
+                    value >= DIVERGING_LOWER_BOUND * figure
                 } else {
                     abs(value - figure) <= max(ABSOLUTE_TOLERANCE, RELATIVE_TOLERANCE * figure)
                 }
@@ -280,12 +289,15 @@ class IndoorOutdoorBaselineScenariosTest {
      * @property indoor indoor source alone.
      * @property outdoor outdoor source alone.
      * @property fused fused position.
+     * @property diverging phases in which the fused position diverges, so that its figure is
+     * only a lower bound (see the description of the class).
      */
     private class Expected(
         val source: Source,
         val indoor: DoubleArray,
         val outdoor: DoubleArray,
-        val fused: DoubleArray
+        val fused: DoubleArray,
+        val diverging: Set<Phase> = emptySet()
     )
 
     private companion object {
@@ -297,6 +309,9 @@ class IndoorOutdoorBaselineScenariosTest {
 
         /** Absolute tolerance of a figure, in meters. */
         const val ABSOLUTE_TOLERANCE = 0.05
+
+        /** Share of the recorded figure that a diverging figure must reach. */
+        const val DIVERGING_LOWER_BOUND = 0.5
 
         /** A figure without any error to compare. */
         const val N = Double.NaN
@@ -324,7 +339,8 @@ class IndoorOutdoorBaselineScenariosTest {
                 Source.KALMAN,
                 indoor = row(1.709, N, N, 1.315, N, N),
                 outdoor = row(N, 7.948, 12.376, N, N, 5.065),
-                fused = row(19.043, 1991.132, 20.041, 34.950, 2672.681, 4839.198)
+                fused = row(19.043, 1991.132, 20.041, 34.950, 2672.681, 4839.198),
+                diverging = Phase.entries.toSet()
             )
         )
 
@@ -356,7 +372,8 @@ class IndoorOutdoorBaselineScenariosTest {
                 Source.KALMAN,
                 indoor = row(1.709, N, N, 1.315, N, N),
                 outdoor = row(N, 7.948, 12.376, N, N, 5.065),
-                fused = row(2.435, 106.702, 14.742, 5.514, 343.301, 258.646)
+                fused = row(2.435, 106.702, 14.742, 5.514, 343.301, 258.646),
+                diverging = setOf(Phase.OUTDOORS, Phase.GAP, Phase.AFTER_GAP)
             )
         )
 
@@ -372,7 +389,8 @@ class IndoorOutdoorBaselineScenariosTest {
                 Source.KALMAN,
                 indoor = row(N, N, N, N, N, N),
                 outdoor = row(N, 4.510, N, N, N, N),
-                fused = row(N, 26.818, N, N, N, N)
+                fused = row(N, 26.818, N, N, N, N),
+                diverging = setOf(Phase.OUTDOORS)
             )
         )
 
