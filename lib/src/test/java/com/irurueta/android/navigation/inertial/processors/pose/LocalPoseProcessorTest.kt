@@ -441,7 +441,7 @@ class LocalPoseProcessorTest {
         val processor = LocalPoseProcessor()
         run(processor, Quaternion(), doubleArrayOf(1.0, 0.0, 0.0), STEPS)
 
-        val frame = NEDFrame(1.0, 2.0, 3.0)
+        val frame = NEDFrame.builder().position(1.0, 2.0, 3.0).build()
         assertFalse(processor.getNedFrame(frame))
 
         // result is untouched
@@ -455,7 +455,7 @@ class LocalPoseProcessorTest {
         val processor = LocalPoseProcessor()
         run(processor, Quaternion(), doubleArrayOf(1.0, 0.0, 0.0), STEPS)
 
-        val frame = ECEFFrame(1.0, 2.0, 3.0)
+        val frame = ECEFFrame.builder().position(ECEFPosition(1.0, 2.0, 3.0)).build()
         assertFalse(processor.getEcefFrame(frame))
 
         // result is untouched

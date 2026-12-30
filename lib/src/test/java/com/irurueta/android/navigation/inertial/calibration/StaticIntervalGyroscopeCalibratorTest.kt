@@ -4267,7 +4267,7 @@ class StaticIntervalGyroscopeCalibratorTest {
             val beforeQ = Quaternion()
             nedC.asRotation(beforeQ)
 
-            val nedFrame = NEDFrame(nedPosition, nedC)
+            val nedFrame = NEDFrame.builder().position(nedPosition).coordinateTransformation(nedC).build()
             val ecefFrame = NEDtoECEFFrameConverter.convertNEDtoECEFAndReturnNew(nedFrame)
 
             val trueBeforeGravityKinematics =
@@ -4568,7 +4568,7 @@ class StaticIntervalGyroscopeCalibratorTest {
             val beforeQ = Quaternion()
             nedC.asRotation(beforeQ)
 
-            val nedFrame = NEDFrame(nedPosition, nedC)
+            val nedFrame = NEDFrame.builder().position(nedPosition).coordinateTransformation(nedC).build()
             val ecefFrame = NEDtoECEFFrameConverter.convertNEDtoECEFAndReturnNew(nedFrame)
 
             val trueBeforeGravityKinematics =
