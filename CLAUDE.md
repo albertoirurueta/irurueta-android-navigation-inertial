@@ -484,7 +484,9 @@ before changing an area.
   5.73 / 2.44 m (stops of 5 s), 2.99 (four checkpoints) / 17.24 m (about 75 s without any access point, not recovered 40 s
   later), 2.70 / 3.57 m (magnetometer off), 4.24 / 4.88 m (floor constraint on) and 3.28 / 6.99 m (pedestrian dead reckoning
   off). Fusion was better than Wi-Fi alone only with stops; the differences between switches are within the difference between
-  two walks. The corridor experiment and a Wi-Fi 7 phone are not measured, so #105 stays open. The replay
+  two walks. The corridor experiment and a Wi-Fi 7 phone are not measured, so #105 stays open. Also on a device: the spread of
+  the satellite and fused positions of a Pixel 7a at rest for 10 minutes on 31 December 2026 (#113, `gnss-accuracy.adoc`), under a
+  partly blocked sky and without a reference point, so it is not an accuracy figure either. The replay
   (`WifiDeviceRecordingReplayTest`) reproduces the phone only when it feeds the filter what the screen does (rotation vector of
   Android, covariance of the access points, horizontal fixes): within about 0.3 m in four of these walks, 1.2 to 1.3 m above in the
   loop and without the magnetometer (the game rotation vector is not recorded). The access points stopped answering ranging
