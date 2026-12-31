@@ -19,6 +19,7 @@
 *** xref:pedestrian-dead-reckoning.adoc[Pedestrian dead reckoning]
 *** xref:distance-estimation.adoc[Distance and path length]
 *** xref:external-measurements.adoc[External measurements (map frame, latency)]
+*** xref:gnss-accuracy.adoc[Best satellite position accuracy of a device]
 *** xref:wifi-fusion.adoc[Wi-Fi and inertial fused location]
 ** Calibration
 *** xref:calibration.adoc[Calibration]

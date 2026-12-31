@@ -1730,6 +1730,9 @@ All numeric values must be finite and positive. They are unvalidated orders of m
   not applied; `BOTH` counts the information twice when the fixes are computed from the same ranges.
 * *Time-correlated errors of position fixes are not modelled.* They are handled by the noise inflation or the minimum
   interval of their profile; an offset state per source was measured and removed (<<correlated-fixes>>).
+* *The accuracy given with a fix is taken as it is.* Nothing in the library looks at the satellite receiver; what a phone
+  reports about it, and one measurement of the spread of its position against the reported accuracy, are in
+  xref:gnss-accuracy.adoc[Best satellite position accuracy of a device].
 * *The alignment is an input* unless the heading aiding estimates it, and then it is only as good as that estimation
   (see xref:pose-estimators.adoc#heading-limits[its limits]). Three ways to start it better were measured in #80 and
   none was adopted (<<alignment-acceptance>>).
