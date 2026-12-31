@@ -32,8 +32,9 @@ package com.irurueta.android.navigation.inertial.processors.external
  * @property normalisedInnovationSquared squared normalised innovation, `NaN` when no filter is
  * available to compute it.
  * @property updateApplied true if the updater corrected the state.
- * @property profile profile of the processed range ([RangeMeasurement.profile]), which tells apart the kinds of range
- * of one `sourceId`; 0 for a position fix and for a range of the default profile.
+ * @property profile profile of the processed measurement ([RangeMeasurement.profile], [PositionFixMeasurement.profile]
+ * or [GlobalPositionFixMeasurement.profile]), a number chosen by the caller that tells apart kinds of measurement of
+ * one `sourceId`; 0 for a measurement of the default profile.
  */
 class ExternalMeasurementResult {
 
@@ -77,7 +78,7 @@ class ExternalMeasurementResult {
      * @param innovationSize number of valid entries of [innovation], 0 to 3.
      * @param normalisedInnovationSquared squared normalised innovation, `NaN` if not available.
      * @param updateApplied true if the state was corrected.
-     * @param profile profile of the range ([RangeMeasurement.profile]), 0 for a position fix.
+     * @param profile profile of the range or position fix, 0 for the default one.
      * @throws IllegalArgumentException if [innovationSize] is not between 0 and 3.
      */
     fun set(

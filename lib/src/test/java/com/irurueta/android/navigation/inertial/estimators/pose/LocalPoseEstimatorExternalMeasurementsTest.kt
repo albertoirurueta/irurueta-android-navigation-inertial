@@ -37,8 +37,11 @@ import com.irurueta.android.navigation.inertial.processors.external.PositionFixM
 import com.irurueta.android.navigation.inertial.processors.external.RangeMeasurement
 import com.irurueta.android.navigation.inertial.processors.external.RangeOffsetEstimate
 import com.irurueta.android.navigation.inertial.processors.external.RangeOffsetPrior
+import com.irurueta.android.navigation.inertial.processors.external.minAllocatedBytes
 import com.irurueta.android.navigation.inertial.processors.pose.LocalPoseProcessor
 import com.irurueta.android.navigation.inertial.processors.pose.PoseFilterSettings
+import com.irurueta.android.navigation.inertial.processors.pose.PositionFixCounts
+import com.irurueta.android.navigation.inertial.processors.pose.PositionFixProfileSettings
 import com.irurueta.android.navigation.inertial.processors.pose.RangeOffsetModel
 import com.irurueta.android.navigation.inertial.processors.uncertainty.PositionCovariance
 import com.irurueta.android.navigation.inertial.processors.uncertainty.PositionFrame
@@ -47,12 +50,15 @@ import com.irurueta.android.testutils.getPrivateProperty
 import com.irurueta.geometry.Quaternion
 import io.mockk.impl.annotations.MockK
 import io.mockk.junit4.MockKRule
+import java.lang.management.ManagementFactory
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Assume
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -133,6 +139,26 @@ class LocalPoseEstimatorExternalMeasurementsTest {
         assertEquals(0.0, estimator.getMapHeading(), 1e-12)
         assertFalse(estimator.submitPositionFix(timestamp(0), 0.0, 0.0, COVARIANCE))
         assertEquals(1L, estimator.externalInvalidCount)
+    }
+
+    @Test
+    fun submitPositionFix_forwardsItsProfile() {
+        val estimator = LocalPoseEstimator(context, externalSettings = ExternalMeasurementSettings())
+        val profiles = ArrayList<Int>()
+        estimator.externalMeasurementListener =
+            OnExternalMeasurementProcessedListener { profiles.add(it.profile) }
+        feed(estimator, 0, 10)
+
+        assertTrue(
+            estimator.submitPositionFix(timestamp(5), 0.0, 0.0, COVARIANCE, 0.0, 1, profile = 2)
+        )
+        assertTrue(estimator.submitPositionFix(timestamp(6), 0.0, 0.0, COVARIANCE))
+        feed(estimator, 10, 11)
+
+        assertEquals(listOf(2, 0), profiles)
+        assertThrows(IllegalArgumentException::class.java) {
+            estimator.submitPositionFix(timestamp(7), 0.0, 0.0, COVARIANCE, profile = -1)
+        }
     }
 
     @Test
@@ -303,6 +329,7 @@ class LocalPoseEstimatorExternalMeasurementsTest {
     fun fixGateCounters_byDefault_areZero() {
         val estimator = LocalPoseEstimator(context)
 
+        assertEquals(0, estimator.appliedFixCount)
         assertEquals(0, estimator.rejectedFixCount)
         assertEquals(0, estimator.inflatedFixCount)
         assertEquals(0, estimator.skippedFixCount)
@@ -314,11 +341,13 @@ class LocalPoseEstimatorExternalMeasurementsTest {
         val estimator = LocalPoseEstimator(context)
         val processor: LocalPoseProcessor =
             requireNotNull(estimator.getPrivateProperty("poseProcessor"))
+        setCounter(processor, "appliedFixCount", 5)
         setCounter(processor, "rejectedFixCount", 1)
         setCounter(processor, "inflatedFixCount", 2)
         setCounter(processor, "skippedFixCount", 3)
         setCounter(processor, "reinitialisationCount", 4)
 
+        assertEquals(5, estimator.appliedFixCount)
         assertEquals(1, estimator.rejectedFixCount)
         assertEquals(2, estimator.inflatedFixCount)
         assertEquals(3, estimator.skippedFixCount)
@@ -330,6 +359,7 @@ class LocalPoseEstimatorExternalMeasurementsTest {
         val estimator = LocalPoseEstimator(context)
         val processor: LocalPoseProcessor =
             requireNotNull(estimator.getPrivateProperty("poseProcessor"))
+        setCounter(processor, "appliedFixCount", 5)
         setCounter(processor, "rejectedFixCount", 1)
         setCounter(processor, "inflatedFixCount", 2)
         setCounter(processor, "skippedFixCount", 3)
@@ -339,10 +369,62 @@ class LocalPoseEstimatorExternalMeasurementsTest {
         method.isAccessible = true
         method.invoke(estimator)
 
+        assertEquals(0, estimator.appliedFixCount)
         assertEquals(0, estimator.rejectedFixCount)
         assertEquals(0, estimator.inflatedFixCount)
         assertEquals(0, estimator.skippedFixCount)
         assertEquals(0, estimator.reinitialisationCount)
+    }
+
+    @Test
+    fun getPositionFixCounts_delegatesToTheProcessor() {
+        val estimator = estimatorWithOneFixProfile()
+        val processor: LocalPoseProcessor =
+            requireNotNull(estimator.getPrivateProperty("poseProcessor"))
+        setProfileCounter(processor, "appliedFixCountsOfProfiles", 1)
+        setProfileCounter(processor, "skippedFixCountsOfProfiles", 2)
+        setProfileCounter(processor, "rejectedFixCountsOfProfiles", 3)
+        setProfileCounter(processor, "inflatedFixCountsOfProfiles", 4)
+        setProfileCounter(processor, "reinitialisationCountsOfProfiles", 5)
+        val result = PositionFixCounts()
+
+        assertTrue(estimator.getPositionFixCounts(1, result))
+
+        assertEquals(1, result.profile)
+        assertEquals(1, result.applied)
+        assertEquals(2, result.skipped)
+        assertEquals(3, result.rejected)
+        assertEquals(4, result.inflated)
+        assertEquals(5, result.reinitialisations)
+        assertFalse(estimator.getPositionFixCounts(2, result))
+        assertFalse(estimator.getPositionFixCounts(-1, result))
+        assertEquals(1, result.profile)
+    }
+
+    @Test
+    fun getPositionFixCounts_readManyTimes_doesNotAllocate() {
+        Assume.assumeTrue(
+            "coverage agent present",
+            System.getProperty("jacoco-agent.destfile") == null &&
+                    ManagementFactory.getRuntimeMXBean().inputArguments
+                        .none { it.contains("jacoco") }
+        )
+        val estimator = estimatorWithOneFixProfile()
+        val result = PositionFixCounts()
+        var read = 0
+
+        fun query() {
+            for (i in 0 until 1000) {
+                if (estimator.getPositionFixCounts(i % 2, result)) {
+                    read += 1 + estimator.appliedFixCount
+                }
+            }
+        }
+
+        query()
+
+        assertEquals(0L, minAllocatedBytes { query() })
+        assertTrue(read > 0)
     }
 
     @Test
@@ -477,6 +559,19 @@ class LocalPoseEstimatorExternalMeasurementsTest {
         val field = LocalPoseProcessor::class.java.getDeclaredField(name)
         field.isAccessible = true
         field.setInt(processor, value)
+    }
+
+    private fun estimatorWithOneFixProfile() = LocalPoseEstimator(
+        context,
+        poseFilterSettings = PoseFilterSettings(
+            positionFixProfiles = listOf(PositionFixProfileSettings())
+        )
+    )
+
+    private fun setProfileCounter(processor: LocalPoseProcessor, name: String, value: Int) {
+        val field = LocalPoseProcessor::class.java.getDeclaredField(name)
+        field.isAccessible = true
+        (field.get(processor) as IntArray)[1] = value
     }
 
     private fun fixObject(timestampNs: Long): PositionFixMeasurement {

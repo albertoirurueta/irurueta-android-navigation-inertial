@@ -62,6 +62,7 @@ import com.irurueta.android.navigation.inertial.processors.external.RangeOffsetP
 import com.irurueta.android.navigation.inertial.processors.pose.FloorConstraintState
 import com.irurueta.android.navigation.inertial.processors.pose.LocalPoseProcessor
 import com.irurueta.android.navigation.inertial.processors.pose.PoseFilterSettings
+import com.irurueta.android.navigation.inertial.processors.pose.PositionFixCounts
 import com.irurueta.android.navigation.inertial.processors.pose.PositionFixGateAction
 import com.irurueta.android.navigation.inertial.processors.pose.RangeOffsetModel
 import com.irurueta.android.navigation.inertial.processors.pose.RangeUpdateMode
@@ -894,6 +895,15 @@ class LocalPoseEstimator(
         get() = synchronized(lock) { poseProcessor.externalProcessedCount }
 
     /**
+     * Number of position fixes, since the last reset, applied to the filter by the built-in
+     * updater, those applied with an inflated noise included and re-initialisations
+     * ([reinitialisationCount]) excluded. Fixes handled by a caller-supplied updater are not
+     * counted.
+     */
+    val appliedFixCount: Int
+        get() = synchronized(lock) { poseProcessor.appliedFixCount }
+
+    /**
      * Number of position fixes, since the last reset, dropped by the gate
      * ([PositionFixGateAction.REJECT]). The gate applies only to fixes handled by the built-in
      * updater, not to a caller-supplied updater.
@@ -1411,9 +1421,12 @@ class LocalPoseEstimator(
      * the upper-left 2x2 block. It is copied.
      * @param height height above the floor in meters, or `NaN` (default) for a 2D fix.
      * @param sourceId caller defined identifier of the source of the fix.
+     * @param profile number chosen by the caller to tell apart kinds of fix, 0 (default) or
+     * positive, with no meaning about the technology (see [PositionFixMeasurement.profile]).
      * @return `true` if queued, `false` when there is no [externalSettings], no sample has been
      * processed, the fix is not valid or its timestamp is too far in the future.
-     * @throws IllegalArgumentException if [covariance] is neither 2x2 nor 3x3.
+     * @throws IllegalArgumentException if [covariance] is neither 2x2 nor 3x3, or if [profile]
+     * is negative.
      */
     @JvmOverloads
     fun submitPositionFix(
@@ -1422,13 +1435,15 @@ class LocalPoseEstimator(
         y: Double,
         covariance: Matrix,
         height: Double = Double.NaN,
-        sourceId: Int = 0
+        sourceId: Int = 0,
+        profile: Int = 0
     ): Boolean {
         if (externalSettings == null) {
             return false
         }
         val fix = fixScratch.get() ?: return false
         fix.set(timestampNs, sourceId, x, y, height, covariance)
+        fix.setProfile(profile)
         return poseProcessor.enqueue(fix)
     }
 
@@ -1468,8 +1483,11 @@ class LocalPoseEstimator(
      * horizontal-only fix.
      * @param sourceId caller defined identifier of the source of the fix.
      * @param covarianceAxes axes of [covariance], NED (at the map origin) by default.
+     * @param profile number chosen by the caller to tell apart kinds of fix, 0 (default) or
+     * positive, with no meaning about the technology.
      * @return `true` if queued.
-     * @throws IllegalArgumentException if [covariance] has a size that is not accepted.
+     * @throws IllegalArgumentException if [covariance] has a size that is not accepted,
+     * or if [profile] is negative.
      */
     @JvmOverloads
     @Throws(IllegalArgumentException::class)
@@ -1480,7 +1498,8 @@ class LocalPoseEstimator(
         covariance: Matrix,
         heightMeters: Double = Double.NaN,
         sourceId: Int = 0,
-        covarianceAxes: GlobalCovarianceAxes = GlobalCovarianceAxes.NED
+        covarianceAxes: GlobalCovarianceAxes = GlobalCovarianceAxes.NED,
+        profile: Int = 0
     ): Boolean {
         if (externalSettings == null) {
             return false
@@ -1495,6 +1514,7 @@ class LocalPoseEstimator(
             heightMeters,
             covarianceAxes
         )
+        fix.setProfile(profile)
         return poseProcessor.enqueue(fix)
     }
 
@@ -1511,8 +1531,11 @@ class LocalPoseEstimator(
      * @param sourceId caller defined identifier of the source of the fix.
      * @param horizontalOnly `true` when the height of the position carries no information.
      * @param covarianceAxes axes of [covariance], ECEF by default.
+     * @param profile number chosen by the caller to tell apart kinds of fix, 0 (default) or
+     * positive, with no meaning about the technology.
      * @return `true` if queued.
-     * @throws IllegalArgumentException if [covariance] has a size that is not accepted.
+     * @throws IllegalArgumentException if [covariance] has a size that is not accepted,
+     * or if [profile] is negative.
      */
     @JvmOverloads
     @Throws(IllegalArgumentException::class)
@@ -1524,7 +1547,8 @@ class LocalPoseEstimator(
         covariance: Matrix,
         sourceId: Int = 0,
         horizontalOnly: Boolean = false,
-        covarianceAxes: GlobalCovarianceAxes = GlobalCovarianceAxes.ECEF
+        covarianceAxes: GlobalCovarianceAxes = GlobalCovarianceAxes.ECEF,
+        profile: Int = 0
     ): Boolean {
         if (externalSettings == null) {
             return false
@@ -1540,6 +1564,7 @@ class LocalPoseEstimator(
             covarianceAxes,
             horizontalOnly
         )
+        fix.setProfile(profile)
         return poseProcessor.enqueue(fix)
     }
 
@@ -1639,6 +1664,19 @@ class LocalPoseEstimator(
      */
     fun setRangeOffsetPrior(prior: RangeOffsetPrior): Boolean =
         synchronized(lock) { poseProcessor.setRangeOffsetPrior(prior) }
+
+    /**
+     * Fills the counts of the position fixes of one profile, see
+     * [LocalPoseProcessor.getPositionFixCounts]. The counts are read at once, so they are
+     * consistent with each other. Nothing is allocated.
+     *
+     * @param profile profile whose fixes are counted, 0 for the default one.
+     * @param result receives the counts; it is not modified when `false` is returned.
+     * @return `true` if the profile has counters, `false` if it is negative or beyond
+     * [PoseFilterSettings.positionFixProfiles].
+     */
+    fun getPositionFixCounts(profile: Int, result: PositionFixCounts): Boolean =
+        synchronized(lock) { poseProcessor.getPositionFixCounts(profile, result) }
 
     /**
      * Fills the current estimate of the range offset of an access point, see

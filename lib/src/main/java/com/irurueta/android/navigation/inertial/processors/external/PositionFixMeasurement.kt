@@ -31,6 +31,8 @@ import com.irurueta.algebra.Matrix
  *
  * @property timestampNs time of the fix, in nanoseconds, on the clock of the inertial sensors.
  * @property sourceId identifier of the source that produced the fix.
+ * @property profile number chosen by the caller to tell apart kinds of fix, 0 (default) or positive. It means nothing
+ * about the technology that gave the fix. Set it with [setProfile] after [set], which resets it to 0.
  * @property x first map-axis coordinate, in meters.
  * @property y second map-axis coordinate, in meters.
  * @property height height in meters, `NaN` for a 2D fix.
@@ -43,6 +45,9 @@ class PositionFixMeasurement : ExternalMeasurement {
         private set
 
     override var sourceId: Int = 0
+        private set
+
+    var profile: Int = 0
         private set
 
     var x: Double = 0.0
@@ -88,6 +93,17 @@ class PositionFixMeasurement : ExternalMeasurement {
     }
 
     /**
+     * Sets the profile of the fix, after [set] (which resets it to 0).
+     *
+     * @param profile profile, 0 or positive.
+     * @throws IllegalArgumentException if [profile] is negative.
+     */
+    fun setProfile(profile: Int) {
+        require(profile >= 0) { "profile must not be negative" }
+        this.profile = profile
+    }
+
+    /**
      * Copies all the values of another fix into this one.
      *
      * @param other fix to copy from.
@@ -95,6 +111,7 @@ class PositionFixMeasurement : ExternalMeasurement {
     fun copyFrom(other: PositionFixMeasurement) {
         timestampNs = other.timestampNs
         sourceId = other.sourceId
+        profile = other.profile
         x = other.x
         y = other.y
         height = other.height
@@ -132,6 +149,7 @@ class PositionFixMeasurement : ExternalMeasurement {
     private fun setValues(timestampNs: Long, sourceId: Int, x: Double, y: Double, height: Double) {
         this.timestampNs = timestampNs
         this.sourceId = sourceId
+        this.profile = 0
         this.x = x
         this.y = y
         this.height = height

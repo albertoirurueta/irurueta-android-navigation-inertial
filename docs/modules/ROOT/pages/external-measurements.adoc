@@ -1473,7 +1473,7 @@ One realisation at each rate, timed on a development machine with the coverage a
 * The start-frame pose used for rendering (`poseTransformation`) is *not changed* by this feature, with or without
   settings.
 * `externalMeasurementListener` (`OnExternalMeasurementProcessedListener`) is notified for every processed measurement,
-  accepted or rejected, with a reused `ExternalMeasurementResult`: `kind`, `sourceId`, `profile` (of a range), `timestampNs`, `status`
+  accepted or rejected, with a reused `ExternalMeasurementResult`: `kind`, `sourceId`, `profile` (of the range or position fix), `timestampNs`, `status`
   (`ACCEPTED`, `REJECTED_STALE`, `REJECTED_INVALID`, `REJECTED_NOT_READY`, `REJECTED_NO_GEO_REFERENCE`), `latencySeconds`, the `innovation` (NED, only
   the first `innovationSize` entries are valid), `normalisedInnovationSquared` and `updateApplied`. Copy it with
   `copyFrom` to keep it.
@@ -1495,11 +1495,195 @@ An accepted measurement can be applied by two updaters, in this order:
   `ALIGNED` (see xref:pose-error-state-filter.adoc#range-update[Range updates to located access points]). For a fix, while
   `UNALIGNED` it stores the fix for the coarse initialisation and applies nothing (`updateApplied = false`); once
   aligned it applies `PoseErrorStateKalmanFilter.updatePosition` with the innovation and the covariance of the fix
-  rotated to NED, and feeds the errors back (`updateApplied = true`). It gates the fixes (skip, chi-square gate, inflation, re-initialisation), see xref:pose-error-state-filter.adoc#position-fix-gate[Absolute position fixes: gate, inflation and re-initialisation]; a fix applied by the updater of the caller is not gated.
+  rotated to NED, and feeds the errors back (`updateApplied = true`). It gates the fixes (skip, chi-square gate, inflation, re-initialisation), with the settings of the profile of each fix (<<position-fix-profiles>>), see xref:pose-error-state-filter.adoc#position-fix-gate[Absolute position fixes: gate, inflation and re-initialisation]; a fix applied by the updater of the caller is not gated.
 
 Without heading aiding and without a user updater no measurement changes the state: the listener still reports the
 innovation of each one. A user updater that applies position fixes while the heading aiding is on hides them from the
 coarse initialisation and from the heading correction.
+
+[#position-fix-profiles]
+== Profiles and counters of position fixes (#115)
+
+The settings of the gate of #59 (xref:pose-error-state-filter.adoc#position-fix-gate[the filter page]) were tuned for fixes
+of 4 m every 3 s. The default minimum interval of 2.5 s discards two of every three fixes of a source that gives one per
+second, and such a source usually has an error that is correlated in time, which the filter does not model. A *profile*
+lets the caller give each kind of source its own values, and count what happened to its fixes.
+
+=== Data flow
+
+A profile is a number chosen by the caller, 0 (default) or positive, with no meaning about the technology (ranges have
+had one since #93, <<received-power-profile>>). It is given to each fix (`PositionFixMeasurement.setProfile`,
+`GlobalPositionFixMeasurement.setProfile`, or the trailing `profile` argument of `submitPositionFix`,
+`submitGeodeticPositionFix` and `submitEcefPositionFix`; `set`, `setGeodetic` and `setEcef` reset it to 0), goes with the
+fix through the queue and the conversion of global coordinates, and is reported in `ExternalMeasurementResult.profile`.
+
+[source,kotlin]
+----
+// Example values for a source of one fix per second with a time-correlated error; not defaults.
+val settings = PoseFilterSettings(
+    positionFixProfiles = listOf(
+        PositionFixProfileSettings(              // profile 1
+            positionFixNoiseInflation = 3.0,
+            minPositionFixIntervalSeconds = 0.0
+        )
+    )
+)
+// ... give the settings to the estimator, then, for each fix of that source:
+estimator.submitPositionFix(timestampNs, x, y, covariance, sourceId = sourceNumber, profile = 1)
+
+val counts = PositionFixCounts()                 // created once and reused
+if (estimator.getPositionFixCounts(1, counts)) {
+    // counts.applied, counts.skipped, counts.rejected, counts.inflated, counts.reinitialisations
+}
+----
+
+[mermaid]
+....
+flowchart LR
+  F["Fix with sourceId and profile"] --> S["Settings of the profile\n(or of PoseFilterSettings)"]
+  S --> I["Minimum interval\nper sourceId"]
+  I --> R["R times the inflation,\ngate of the profile"]
+  R --> J["Run of rejections\nper sourceId"]
+  J --> C["Global counters and\ncounters of the profile"]
+....
+
+=== Parameters
+
+Element `k - 1` of `PoseFilterSettings.positionFixProfiles` is used by the fixes of profile `k >= 1`. Each property of
+`PositionFixProfileSettings` is `null` to inherit the value of `PoseFilterSettings`. Profile 0, and a profile beyond the
+list, use the values of `PoseFilterSettings`, so the default (an empty list) changes nothing. As the rest of the gate,
+profiles apply to the built-in updater only.
+
+[cols="3,3,4",options="header"]
+|===
+|Property |Range |Effect on the fixes of the profile
+
+|`positionFixGateConfidence` |strictly between 0 and 1 |Size of the chi-square region of the gate.
+|`positionFixGateAction` |`REJECT`, `INFLATE` |What to do with a fix outside the gate.
+|`positionFixReinitialisationCount` |0 or more (0 disables) |Rejections of one source before the position is replaced.
+|`positionFixNoiseInflation` |finite, at least 1 |Factor stem:[f] on the covariance, stem:[R_{eff} = f R].
+|`minPositionFixIntervalSeconds` |finite, 0 or more |Fixes closer than this to the last applied one of their source are skipped.
+|===
+
+The gate itself is the same: stem:[d^2 = \delta z^T (P_{bb} + f R)^{-1} \delta z \le k^2]. The thresholds stem:[k^2] of each
+profile are computed once, when the processor is configured, so nothing is allocated per fix. The settings are those of the
+profile *of the fix being processed*, while the last applied time and the run of rejections are kept per `sourceId`: a
+source should keep one profile.
+
+=== The run of rejections is per source
+
+Before #115 the run of consecutive rejections that triggers the re-initialisation was one for all sources, so an applied
+fix of any source restarted it. Now each `sourceId` has its own run (up to 8 at once; a further source takes the place of
+the one rejected longest ago). An applied fix ends only the run of its source; a re-initialisation, a filter fault and
+`reset` end every run. *This is the one change of behaviour without profiles*: with one source of fixes nothing changes,
+and with several that interleave, a source whose fixes keep being rejected now reaches its count although another source
+is applied in between.
+
+Because another source can correct the position during a run, the growth of the velocity variance of a re-initialisation
+discounts those corrections:
+
+[stem]
+++++
+\sigma_v^2 = \left( \frac{\lVert \delta z_{last} + c - \delta z_{first} \rVert}{t_{last} - t_{first}} \right)^2
+++++
+
+where stem:[\delta z_{first}] and stem:[\delta z_{last}] are the innovations of the first and last fix of the run of the
+source and stem:[c] is the sum of the corrections of the position made by the fixes applied in between. With one source
+stem:[c = 0].
+
+=== Counters
+
+`appliedFixCount`, `skippedFixCount`, `rejectedFixCount`, `inflatedFixCount` and `reinitialisationCount` count all fixes,
+and `getPositionFixCounts(profile, result)` fills a reusable `PositionFixCounts` with those of one profile. It returns
+`false`, leaving the result untouched, for a negative profile or one beyond the list; a fix of a profile without element
+is counted in profile 0. To count a profile apart without changing its behaviour, give it an element with every property
+`null`.
+
+* *Applied* is an update applied by the built-in updater, those with inflated noise (`inflated`, a subset) included.
+* A *re-initialisation* is counted apart, so applied + skipped + rejected + re-initialisations is every fix the gate
+  handled (a fix whose update ended in a filter fault is in none of them). The counts of the profiles add up to the global
+  ones.
+* The estimator reads all the values of a profile under one lock, so they are consistent with each other, and reading
+  them allocates nothing.
+
+[#correlated-fixes]
+=== Fixes with a time-correlated error: three ways compared
+
+Three ways of handling a correlated error were measured in simulation: a larger *noise inflation* with every fix used, a
+longer *minimum interval* with fixes at their reported covariance, and an *offset state* per source (north and east
+first-order Gauss-Markov errors, stem:[\sigma_o] and stem:[\tau], estimated by the filter with
+stem:[\delta z = z - \hat p - \hat o]; a prototype, *not part of the library*).
+
+Scenario: `IndoorOutdoorScenario.outdoor` of #112, one fix per second with an error of 3 m correlated over 30 s plus 1 m
+white and 0.5 s of latency, known alignment, seeds 1 to 10. Figures are true / Kalman attitude, horizontal RMS in meters,
+and the share of samples inside the reported horizontal 95 % region (stem:[e^T P_h^{-1} e \le 5.991]). *The fixes alone
+have 4.510 m* (at their own timestamps, without latency).
+
+[cols="3,2,2,2",options="header"]
+|===
+|Way |50 Hz |200 Hz |500 Hz
+
+|Default (inflation 1.5, interval 2.5 s), RMS |5.328 / 26.818 |5.334 / 5.726 |5.335 / 5.835
+|Default, share |0.961 / 0.558 |0.962 / 0.957 |0.962 / 0.932
+|*Inflation 3, interval 0* (proposed), RMS |4.889 / 19.190 |4.895 / 5.155 |4.895 / 5.170
+|Inflation 3, share |0.930 / 0.535 |0.930 / 0.913 |0.930 / 0.902
+|Interval 5 s, inflation 1, RMS |6.128 / 48.673 |6.136 / 6.755 |6.138 / 6.838
+|Interval 5 s, share |0.970 / 0.538 |0.971 / 0.962 |0.971 / 0.920
+|Offset state (3 m, 10 s, inflation 1), RMS |4.542 / 12.887 |4.545 / 4.540 |4.546 / 4.518
+|Offset state, share |0.954 / 0.702 |0.954 / 0.963 |0.953 / 0.947
+|===
+
+*Cost per update*, measured on an arm64 development machine (JVM, `LocalPoseProcessor.process` at 200 Hz, one source,
+not on a device); none of the three allocates:
+
+[cols="2,3,3",options="header"]
+|===
+|Way |Per delivered fix, over a sample without fix |Per sample without fix
+
+|Inflation |about 6.3 to 6.6 µs |about 1.8 to 1.9 µs
+|Minimum interval 5 s |about 1.4 to 1.5 µs (average, most fixes are skipped) |about 1.8 to 1.9 µs
+|Offset state |about 6.3 µs |about 2.0 to 2.1 µs (about 0.2 µs of propagation)
+|===
+
+*How inflation and interval were chosen.* A sweep of inflation {1, 1.5, 3, 5, 8, 12} by minimum interval
+{0, 1, 2.5, 5, 10, 30} s at the three rates. With interval 0, inflations of 1 and 1.5 are over-confident (shares 0.61 to
+0.76); 3 is the first value with every share of a filter that does not diverge above 0.90, and larger values do not lower
+the error. With inflation 1 the shortest interval that covers is 5 s, and its error is larger than that of the default.
+No combination of the sweep has a lower error than the fixes alone (the lowest is 4.88 m).
+
+*Decision on the offset state: removed.* The rule, fixed by #115, was to keep it only if at each of 50, 200 and 500 Hz it
+lowered the fused horizontal RMS by at least 10 %, or brought the 95 % share closer to 0.95 by at least 0.05, against the
+best per-profile inflation; with the true and with the Kalman attitude, leaving out a case that diverges for every way
+(Kalman at 50 Hz, #99). It failed, but *it was close*:
+
+* With the Kalman attitude it passes at 200 and 500 Hz, about 12 % lower (4.540 and 4.518 m against 5.155 and 5.170 m).
+* With the true attitude it needed 4.400 / 4.406 / 4.406 m at 50 / 200 / 500 Hz and the best configuration reached
+  4.407 / 4.412 / 4.414 m (stem:[\sigma_o] 16 m, stem:[\tau] 15 s, inflation 20; 536 configurations swept at 200 Hz, a
+  selection confirmed at the other rates). That configuration covers 1.000 of the errors (over-confidence is traded for
+  a region that is far too large), and with the Kalman attitude it gives 26.817, 5.347 and 6.623 m. The share criterion
+  cannot be met with the true attitude: the baseline is already at 0.930.
+* The parameters that match the simulated error (3 m, 30 s, inflation 1) give 4.876 / 4.802 m at 200 Hz.
+
+The offset state added two states per source, two settings and about 0.2 µs per sample, so it was removed with its settings
+and tests. These figures are the record of it; it may be worth measuring again with real fixes.
+
+=== The proposed profile, and its limits
+
+For a source of one fix per second with a time-correlated error: *`positionFixNoiseInflation` 3 and
+`minPositionFixIntervalSeconds` 0* (the code above). These are example values chosen in simulation; no default changed,
+and the gate settings are inherited. It lowers the error of the default settings (4.89 against 5.33 m with the true
+attitude, 5.16 against 5.73 m with the Kalman one at 200 Hz). Against it:
+
+* *It is not better than the fixes alone* in any case: 4.889 / 19.190, 4.895 / 5.155 and 4.895 / 5.170 m against 4.510 m
+  at 50 / 200 / 500 Hz (true / Kalman). The fixes alone do not pay their latency and have no error between them; still,
+  the goal of #115 is not met (an `@Ignore`d test).
+* *The covariance covers less than with the default*: 0.930 against 0.961 with the true attitude, and 0.902 to 0.913
+  against 0.932 to 0.957 with the Kalman one at 200 and 500 Hz, close to the 0.90 limit.
+* *The Kalman attitude at 50 Hz diverges* with every setting (19 m and a share of 0.535; 26.8 m and 0.558 with the
+  default), because of the tilt of that filter at low rates (#99); use 200 Hz or more (an `@Ignore`d test).
+* The inflation suits the simulated correlation; another source needs its own value. Nothing was measured on a device.
+
+The figures are asserted by `CorrelatedFixScenariosTest`, the diverging ones only as bounds.
 
 == Settings
 
@@ -1544,6 +1728,8 @@ All numeric values must be finite and positive. They are unvalidated orders of m
 * *Ranges are applied only while the aiding is `ALIGNED`.* A range needs the map alignment, so while `UNALIGNED` it is ignored
   (`ignoredRangeCount`) and the fixes feed the alignment fit. In mode `RANGES` the fixes are still used for that fit and then
   not applied; `BOTH` counts the information twice when the fixes are computed from the same ranges.
+* *Time-correlated errors of position fixes are not modelled.* They are handled by the noise inflation or the minimum
+  interval of their profile; an offset state per source was measured and removed (<<correlated-fixes>>).
 * *The alignment is an input* unless the heading aiding estimates it, and then it is only as good as that estimation
   (see xref:pose-estimators.adoc#heading-limits[its limits]). Three ways to start it better were measured in #80 and
   none was adopted (<<alignment-acceptance>>).

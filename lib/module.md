@@ -147,6 +147,7 @@ coordinates, with its 3x3 covariance along the NED axes at the map origin or alo
 current or past, and `GlobalPositionStatus` tells whether it was written or why not. Converting a fix to the map
 needs a geo-referenced map (`MapGeoReference`), which `ExternalMeasurementSettings.createGeoReferenceFromFirstFix`
 can create from the first accepted fix when heading aiding is used.
+Position fixes and ranges carry a `profile` (`PositionFixMeasurement.profile`, `GlobalPositionFixMeasurement.profile`, `RangeMeasurement.profile`): a number chosen by the caller that tells apart kinds of measurement of one `sourceId`, with 0 the default and no meaning about the technology. `ExternalMeasurementResult` reports the profile of each processed measurement.
 `ExternalFrameTransform` holds the rigid NED-to-map transform handed to an `ExternalMeasurementUpdater`,
 which decides how the filter is corrected. `ExternalMeasurementResult` reports the outcome of each
 measurement (`MeasurementStatus`, `ExternalMeasurementKind`) to an `OnExternalMeasurementProcessedListener`.
@@ -226,6 +227,8 @@ See the "Pose mechanisation" page (`pose-mechanisation.adoc`) and "Pose error-st
 `LocalPoseProcessor` also accepts position fixes in geodetic or ECEF coordinates and reports the current and a past
 position in them with its covariance (`getGlobalPosition`, `getGlobalPositionAt`), through a geo-referenced map that
 the first fix can create when heading aiding is used.
+
+The gate and the counters of the position fixes can differ per profile: `PositionFixProfileSettings` overrides the gate confidence and action, the re-initialisation count, the noise inflation and the minimum interval of the fixes of one profile (element `k - 1` of `PoseFilterSettings.positionFixProfiles` for profile `k >= 1`, profile 0 keeps the values of `PoseFilterSettings`). `PositionFixCounts` is a reusable result that reports, for one profile, how many fixes were applied, skipped, rejected, inflated and how many re-initialisations they triggered. Nothing is measured on a device.
 
 # Package com.irurueta.android.navigation.inertial.processors.pose.pdr
 

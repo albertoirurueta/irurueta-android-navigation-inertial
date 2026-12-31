@@ -290,6 +290,98 @@ class LocalPoseProcessorPositionFixGatingTest {
     }
 
     @Test
+    fun fixesOfAnotherSource_thatAreApplied_doNotResetTheRunOfTheRejectedOne() {
+        val processor = processor(reinitialisationCount = 3)
+
+        runFixes(
+            processor, 156,
+            mapOf(
+                51 to Fix(OUTLIER),
+                76 to Fix(0.0, OTHER_SOURCE),
+                101 to Fix(OUTLIER),
+                126 to Fix(0.0, OTHER_SOURCE),
+                151 to Fix(OUTLIER)
+            )
+        )
+
+        assertEquals(2, processor.appliedFixCount)
+        assertEquals(2, processor.rejectedFixCount)
+        assertEquals(1, processor.reinitialisationCount)
+        assertEquals(OUTLIER, north(processor), 1e-6)
+    }
+
+    @Test
+    fun correctionOfAnotherSource_duringARun_doesNotCountAsVelocityError() {
+        val processor = processor(reinitialisationCount = 3)
+        val before = DoubleArray(3)
+        val after = DoubleArray(3)
+
+        // another source moves the position right before the last fix of the run
+        val first = mapOf(51 to Fix(OUTLIER), 101 to Fix(OUTLIER), 150 to Fix(2.0, OTHER_SOURCE))
+        runFixes(processor, 151, first)
+        val correction = north(processor)
+        assertTrue(correction > 1.0)
+        assertTrue(processor.getVelocityStandardDeviations(before))
+        runFixes(processor, 152, mapOf(151 to Fix(OUTLIER)), from = 151)
+
+        // the disagreement with the fixes only changed by the correction, which is not an error
+        // of the velocity: without accounting for it the growth would be correction / 2 s
+        assertEquals(1, processor.appliedFixCount)
+        assertEquals(1, processor.reinitialisationCount)
+        assertTrue(processor.getVelocityStandardDeviations(after))
+        assertEquals(before[0], after[0], 0.03)
+        assertEquals(before[1], after[1], 0.03)
+    }
+
+    @Test
+    fun reinitialisation_endsTheRunOfEverySource() {
+        val processor = processor(reinitialisationCount = 3)
+
+        runFixes(
+            processor, 300,
+            mapOf(
+                51 to Fix(OUTLIER, OTHER_SOURCE),
+                61 to Fix(OUTLIER, OTHER_SOURCE),
+                101 to Fix(OUTLIER),
+                111 to Fix(OUTLIER),
+                151 to Fix(OUTLIER),
+                // would be the third of its run had it survived
+                201 to Fix(-OUTLIER, OTHER_SOURCE)
+            )
+        )
+
+        assertEquals(5, processor.rejectedFixCount)
+        assertEquals(1, processor.reinitialisationCount)
+    }
+
+    @Test
+    fun runsOfRejections_withMoreSourcesThanTracked_forgetTheOneRejectedLongestAgo() {
+        val processor = processor(reinitialisationCount = 3)
+        val fixes = HashMap<Int, Fix>()
+        fixes[51] = Fix(OUTLIER, 0)
+        fixes[56] = Fix(OUTLIER, 0)
+        // the ninth source takes the place of the first one, which was rejected longest ago
+        for (source in 1..REMEMBERED_SOURCES) {
+            fixes[56 + 5 * source] = Fix(OUTLIER, source)
+        }
+        fixes[101] = Fix(OUTLIER, 0)
+
+        runFixes(processor, 110, fixes)
+
+        assertEquals(11, processor.rejectedFixCount)
+        assertEquals(0, processor.reinitialisationCount)
+
+        // the run of the ninth source was kept
+        runFixes(
+            processor, 130,
+            mapOf(111 to Fix(OUTLIER, REMEMBERED_SOURCES), 121 to Fix(OUTLIER, REMEMBERED_SOURCES)),
+            from = 110
+        )
+
+        assertEquals(1, processor.reinitialisationCount)
+    }
+
+    @Test
     fun fixWhileUnaligned_isNeverGated() {
         val processor = processor(
             minInterval = 5.0,
@@ -442,7 +534,10 @@ class LocalPoseProcessorPositionFixGatingTest {
         const val SOURCE = 7
         const val OTHER_SOURCE = 8
 
-        /** Number of sources whose last applied fix the processor remembers. */
+        /**
+         * Number of sources whose last applied fix the processor remembers, and whose run of
+         * rejections it tracks.
+         */
         const val REMEMBERED_SOURCES = 8
         const val FIX_VARIANCE = 0.25
         const val OUTLIER = 20.0

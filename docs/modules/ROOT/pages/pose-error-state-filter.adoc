@@ -277,7 +277,9 @@ A position fix of a real source (Wi-Fi, GNSS, a landmark) can be wrong, and the 
 of each other (Groves 3.4.3: errors that are correlated in time, such as a persistent non-line-of-sight bias, are not
 white noise). Since #59 the *built-in updater* of `LocalPoseProcessor` (`updatePositionWithFix`, active with
 `headingAidingSettings`, possibly with `alignmentKnown = true`) checks every fix before applying the update of
-<<position-update>>. Four settings of `PoseFilterSettings` drive it. A fix applied by the `externalMeasurementUpdater`
+<<position-update>>. Five settings of `PoseFilterSettings` drive it, each of which can be overridden for the fixes of a
+profile (`positionFixProfiles`, see xref:external-measurements.adoc#position-fix-profiles[Profiles and counters of position
+fixes]). A fix applied by the `externalMeasurementUpdater`
 of the caller is *not* gated (the caller owns that policy), and neither is a fix received while the aiding is
 `UNALIGNED` (it only feeds the alignment fit). `ExternalMeasurementPipeline` stays a pure time-alignment and
 innovation reporter: the gate lives in the processor because it has to change the filter and the nominal state.
@@ -300,13 +302,14 @@ pass any gate). The threshold is stem:[k^2] with stem:[k] =
 `ConfidenceFactor.joint(positionFixGateConfidence, n)`, the standard-deviation factor of the joint region (default
 confidence 0.99).
 
-* stem:[d^2 \le k^2]: the fix is applied and the consecutive-rejection counter is cleared.
+* stem:[d^2 \le k^2]: the fix is applied and the run of consecutive rejections of its source (`sourceId`) ends.
 * stem:[d^2 > k^2] with `REJECT` (default): the fix is dropped (`rejectedFixCount`).
 * stem:[d^2 > k^2] with `INFLATE`: stem:[R_{eff}] is multiplied by stem:[d^2 / k^2] and the fix is applied at the edge of the
   gate (covariance scaling, Groves 17.3.1). `inflatedFixCount` increases once the update has been applied, so a fix whose
-  update ends in a filter fault is not counted. An applied fix clears the consecutive-rejection counter: a source whose
+  update ends in a filter fault is not counted. An applied fix ends the run of rejections of its source: a source whose
   fixes are applied is not locked out, so with `INFLATE` only a `NaN` statistic counts toward the re-initialisation.
-* After `positionFixReinitialisationCount` consecutive rejections (default 5, 0 disables) the position is replaced by the
+* After `positionFixReinitialisationCount` consecutive rejections of one source (default 5, 0 disables; each `sourceId`
+  has its own run, up to 8 at once, since #115) the position is replaced by the
   fix: the nominal position is set, the position block of stem:[P] becomes stem:[R_{eff}], its cross covariance with every
   other state (and with the clones and the path state of the augmentation) is cleared
   (`PoseErrorStateKalmanFilter.reinitialisePosition`), and `reinitialisationCount` increases. Tilt, heading and the biases
@@ -315,11 +318,12 @@ confidence 0.99).
 +
 [stem]
 ++++
-\sigma_v^2 = \left( \frac{\lVert \delta z_{last} - \delta z_{first} \rVert}{t_{last} - t_{first}} \right)^2
+\sigma_v^2 = \left( \frac{\lVert \delta z_{last} + c - \delta z_{first} \rVert}{t_{last} - t_{first}} \right)^2
 ++++
 +
-with the innovations and times of the first and the last fix of the run of rejections. No fix corrected the position
-during the run, so that quotient is the velocity error (plus the noise of two fixes): small when the position was off by a
+with the innovations and times of the first and the last fix of the run of rejections of the source, and stem:[c] the sum of
+the corrections of the position made by the fixes of other sources applied during the run (zero with one source). Without
+those corrections the two innovations are against the same position, so that quotient is the velocity error (plus the noise of two fixes): small when the position was off by a
 constant (a wrong start, a source that jumped), where the velocity is right and stays trusted, and the error of the
 velocity when that is what carried the position away. The propagation turns that variance into a correlation between
 position and velocity, which is what lets the next fixes correct the velocity. With a count of 1 nothing is added.
@@ -339,16 +343,16 @@ flowchart TD
   D -- no --> F[R times positionFixNoiseInflation]
   F --> G[d2 = innovation S-inverse innovation]
   G --> H{d2 <= k2?}
-  H -- yes --> I[Apply update, clear the consecutive counter]
+  H -- yes --> I[Apply update, end the run of the source]
   H -- no --> L{Action}
-  L -- INFLATE --> N[R times d2 / k2, apply, clear the consecutive counter: inflatedFixCount]
-  L -- REJECT, or d2 is NaN --> J{Consecutive rejections reach the count?}
+  L -- INFLATE --> N[R times d2 / k2, apply, end the run of the source: inflatedFixCount]
+  L -- REJECT, or d2 is NaN --> J{Consecutive rejections of the source reach the count?}
   J -- yes --> K[Replace the position by the fix, P block = R, widen the velocity variance: reinitialisationCount]
   J -- no --> M[Dropped: rejectedFixCount]
 ....
 
-The counters (`rejectedFixCount`, `inflatedFixCount`, `skippedFixCount`, `reinitialisationCount`) are exposed by
-`LocalPoseProcessor` and `LocalPoseEstimator` and reset with them.
+The counters (`appliedFixCount`, `rejectedFixCount`, `inflatedFixCount`, `skippedFixCount`, `reinitialisationCount`) are
+exposed by `LocalPoseProcessor` and `LocalPoseEstimator`, also per profile (`getPositionFixCounts`), and reset with them.
 
 ==== Parameters and their effect
 
@@ -358,7 +362,7 @@ The counters (`rejectedFixCount`, `inflatedFixCount`, `skippedFixCount`, `reinit
 
 |`positionFixGateConfidence` |0.99 |Confidence of the chi-square region. Higher accepts more fixes (0.99 rejects about 1% of consistent fixes).
 |`positionFixGateAction` |`REJECT` |What to do with a fix outside the gate: drop it or apply it scaled.
-|`positionFixReinitialisationCount` |5 |Consecutive rejections before the position is replaced by the fix; 0 disables it. Fixes applied with `INFLATE` do not count.
+|`positionFixReinitialisationCount` |5 |Consecutive rejections of one source before the position is replaced by the fix; 0 disables it. Fixes applied with `INFLATE` do not count.
 |`positionFixNoiseInflation` |1.5 |Factor on stem:[R] of every fix, for errors that are correlated between fixes and not modelled.
 |`minPositionFixIntervalSeconds` |2.5 s |Fixes closer than this to the last applied one of the same source are skipped. It must be below the period of the source with margin, or the jitter skips fixes that should be applied.
 |===
@@ -424,7 +428,9 @@ attitude).
 * The rate limit remembers only the last applied fix of each source (8 sources): a late fix is compared with that one,
   not with every earlier applied fix.
 * The correlated-error policy (inflation and minimum interval) is tuned in simulation; the gate does not model the
-  correlation. Since #82 a position fix no longer changes a distance in progress between marks (see
+  correlation. For a source of one fix per second see
+  xref:external-measurements.adoc#correlated-fixes[the comparison of the three ways], which also records why no offset
+  state per source of fixes exists (unlike the offset states of ranges, <<range-update>>). Since #82 a position fix no longer changes a distance in progress between marks (see
   xref:distance-estimation.adoc#distance-fixes[Distance and position fixes]); a re-initialisation of the position still does.
 * Not measured on a device.
 * Remaining: #62 (the range update of #60 is in <<range-update>>, the floor constraint of #61 in <<floor-constraint>>).

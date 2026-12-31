@@ -198,6 +198,31 @@ class GlobalPositionFixMeasurementTest {
     }
 
     @Test
+    fun profile_isResetByTheSettersAndCopied() {
+        val fix = GlobalPositionFixMeasurement()
+        assertEquals(0, fix.profile)
+        fix.setProfile(2)
+        fix.setGeodetic(1L, 1, 0.5, -0.1, diagonal(1.0, 1.0, 1.0), 10.0)
+        assertEquals(0, fix.profile)
+
+        fix.setProfile(5)
+        val copy = GlobalPositionFixMeasurement()
+        copy.copyFrom(fix)
+        assertEquals(5, copy.profile)
+
+        fix.setEcef(2L, 1, 1.0, 2.0, 3.0, diagonal(1.0, 1.0, 1.0))
+        assertEquals(0, fix.profile)
+    }
+
+    @Test
+    fun setProfile_whenNegative_throwsIllegalArgumentException() {
+        val fix = GlobalPositionFixMeasurement()
+        fix.setProfile(2)
+        assertThrows(IllegalArgumentException::class.java) { fix.setProfile(-1) }
+        assertEquals(2, fix.profile)
+    }
+
+    @Test
     fun isValid_checksGeodeticCoordinates() {
         assertTrue(geodetic(PI / 2.0, 0.0, 0.0).isValid())
         assertTrue(geodetic(-PI / 2.0, 0.0, 0.0).isValid())

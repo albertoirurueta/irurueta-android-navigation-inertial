@@ -261,8 +261,8 @@ before changing an area.
   - robust absolute position updates (#59, `PoseFilterSettings`, applies to the built-in updater only): each fix is skipped
     if closer (before or after) than `minPositionFixIntervalSeconds` (2.5 s) to the last applied one of its `sourceId`, has `R` multiplied by
     `positionFixNoiseInflation` (1.5), and is gated with `d² = δzᵀ (P + R)⁻¹ δz` against `ConfidenceFactor.joint(0.99, n)²`
-    (`REJECT` default or `INFLATE`, Groves 17.3.1); `positionFixReinitialisationCount` (5) consecutive rejections (fixes applied with
-    `INFLATE` do not count) replace the position by the fix and widen the velocity variance by the growth of the innovation
+    (`REJECT` default or `INFLATE`, Groves 17.3.1); `positionFixReinitialisationCount` (5) consecutive rejections of one `sourceId` (each
+    source has its own run since #115; fixes applied with `INFLATE` do not count) replace the position by the fix and widen the velocity variance by the growth of the innovation
     during the run (`reinitialisePosition`; velocity estimate, tilt and biases kept). Counters on processor and estimator.
     A fix applied by the caller's updater, or while `UNALIGNED`, is not gated. In simulation (`WalkingWifiScenario.standard`,
     fixes of 4 m) the horizontal RMS of the fixes alone against the fused is 5.812 vs about 5.28 m every 1 s, 5.745 vs about
@@ -426,6 +426,21 @@ before changing an area.
     `REJECTED_NO_GEO_REFERENCE`); a horizontal-only first fix
     gives origin height 0; with ECEF axes a zero variance can pass `isValid` and then be `REJECTED_INVALID`. Not measured
     on a device.
+  - profiles and counters of position fixes and time-correlated errors (#115, `PositionFixProfileSettings`,
+    `PoseFilterSettings.positionFixProfiles`, `PositionFixCounts`; built-in updater only): a fix carries a caller-chosen
+    `profile` (default 0) that overrides the gate confidence and action, the re-initialisation count, the noise inflation and
+    the minimum interval; `appliedFixCount` and `getPositionFixCounts(profile, result)` count them without allocating (a
+    profile without element counts as 0). No default changed. **One change of behaviour**: the run of rejected fixes is per
+    `sourceId` (up to 8), not one for all sources; with one source nothing changes. In simulation
+    (`CorrelatedFixScenariosTest`, outdoor walk of #112, one fix per second, 3 m correlated over 30 s plus 1 m white, seeds 1
+    to 10, horizontal RMS true / Kalman, 200 Hz) the fixes alone have 4.51 m, the defaults 5.33 / 5.73 m (share inside 95%
+    0.96 / 0.96), the proposed example profile (inflation 3, interval 0) 4.90 / 5.16 m (0.93 / 0.91) and interval 5 s with
+    inflation 1 6.14 / 6.76 m (0.97 / 0.96); at 500 Hz 5.34 / 5.84, 4.90 / 5.17 and 6.14 / 6.84 m. An offset state per source
+    was prototyped, measured and removed: its rule (10% lower RMS or share 0.05 closer to 0.95 at every rate and both
+    attitudes) failed closely (true attitude 4.412 m against 4.406 needed; Kalman alone passes at 200 and 500 Hz, about 12%
+    lower, 4.54 and 4.52 m). Known limits (2 `@Ignore`d tests): no setting makes the fused error lower than that of the fixes
+    alone (lowest 4.88 m); the Kalman attitude at 50 Hz diverges with every setting (26.8 m defaults, 19.2 m proposed,
+    shares 0.56 and 0.54, #99). Not measured on a device.
   The filter is to be replaced by the upstream one (#35). The device figures of #17 are still
   to be measured (slot in `docs/modules/ROOT/pages/stationarity-zero-updates.adoc`).
 - **Calibration.** Calibrators were fixed (#18): atomic `start()`, `calibrate()` valid when ready, the solve runs on

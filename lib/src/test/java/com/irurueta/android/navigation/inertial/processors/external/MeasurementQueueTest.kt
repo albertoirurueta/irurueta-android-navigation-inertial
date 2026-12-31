@@ -160,6 +160,24 @@ class MeasurementQueueTest {
     }
 
     @Test
+    fun submit_positionFixes_keepTheirProfile() {
+        val queue = MeasurementQueue(2)
+        val map = fix(10, 1)
+        map.setProfile(2)
+        val global = GlobalPositionFixMeasurement()
+        global.setGeodetic(20L, 7, 0.5, -0.1, COVARIANCE, 30.0)
+        global.setProfile(3)
+        queue.submit(map)
+        queue.submit(global)
+
+        val slot = MeasurementQueue.Slot()
+        assertTrue(queue.pollUpTo(100, slot))
+        assertEquals(2, slot.positionFix.profile)
+        assertTrue(queue.pollUpTo(100, slot))
+        assertEquals(3, slot.globalFix.profile)
+    }
+
+    @Test
     fun submit_unsupportedType_returnsFalse() {
         val queue = MeasurementQueue(2)
         val other = object : ExternalMeasurement {

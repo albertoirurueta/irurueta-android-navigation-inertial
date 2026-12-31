@@ -512,10 +512,14 @@ internal class ExternalMeasurementPipeline(val settings: ExternalMeasurementSett
      * Gets the profile reported with the result of a measurement.
      *
      * @param measurement processed measurement.
-     * @return [RangeMeasurement.profile] of a range, 0 otherwise.
+     * @return profile of a range or of a position fix (map or global), 0 for any other type.
      */
-    private fun profileOf(measurement: ExternalMeasurement): Int =
-        if (measurement is RangeMeasurement) measurement.profile else 0
+    private fun profileOf(measurement: ExternalMeasurement): Int = when (measurement) {
+        is RangeMeasurement -> measurement.profile
+        is PositionFixMeasurement -> measurement.profile
+        is GlobalPositionFixMeasurement -> measurement.profile
+        else -> 0
+    }
 
     /**
      * Records the rejection of a measurement: it is counted as stale or as invalid, and [result]
