@@ -442,6 +442,19 @@ before changing an area.
     200 Hz and 4.52 against 5.17 at 500 Hz, 33 / 12 / 13 % lower), so the decision is open to revision. Known limits (2 `@Ignore`d tests): no setting makes the fused error lower than that of the fixes
     alone (lowest 4.88 m); the Kalman attitude at 50 Hz diverges with every setting (26.8 m defaults, 19.2 m proposed,
     shares 0.56 and 0.54, #99). Not measured on a device.
+  - best satellite position accuracy of a device (#113, documentation only, `docs/modules/ROOT/pages/gnss-accuracy.adoc`):
+    decision (a), nothing is added. The accuracy reported with each location is what reaches the filter; no public Android
+    interface was found that gives a better position without a correction service (`injectGnssMeasurementCorrections` is a
+    system interface, the fused provider takes no corrections), and real-time kinematic positioning with a phone antenna is
+    not reliable in the published studies and has no maintained Android library, so it belongs neither here nor, for now, in
+    the fusion library. Measured on a Pixel 7a (Android 17, Broadcom BCM4776) on 31 December 2026, at rest, in its case, sky
+    partly blocked, 600 locations per provider at 1 Hz, no reference point (spread about the mean, not an error):
+    `GPS_PROVIDER` 2.32 m horizontal RMS (68% within 2.20 m) against a reported radius of 4.15 m, 0.93 of the locations within
+    it; `FUSED_PROVIDER` of `LocationManager` 4.27 m against 3.00 m, 0.60 within, and its mean 8.54 m from the other one; the
+    error is correlated in time (0.81 to 0.87 after 30 s, 0.66 to 0.70 after 60 s), as #112 and #115 assume. Known limits: the
+    phone declares signals at 1176.45 MHz but tracked none and saw no augmentation satellite, so whether the position and its
+    accuracy use dual frequency or augmentation is not measured; carrier phase was valid in 0.4% of the raw measurements
+    (duty cycling); open sky is not measured; one phone, one place, one run.
   The filter is to be replaced by the upstream one (#35). The device figures of #17 are still
   to be measured (slot in `docs/modules/ROOT/pages/stationarity-zero-updates.adoc`).
 - **Calibration.** Calibrators were fixed (#18): atomic `start()`, `calibrate()` valid when ready, the solve runs on

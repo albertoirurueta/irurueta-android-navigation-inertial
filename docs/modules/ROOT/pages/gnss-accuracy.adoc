@@ -1,0 +1,256 @@
+= Best satellite position accuracy of a device
+
+NOTE: This documentation was generated with the assistance of AI. Please report any inaccuracies.
+
+WARNING: This page is the result of an investigation (#113), not the description of a feature. It adds no code, no
+setting and no dependency. The measured figures come from one phone, one place and one run of 10 minutes at rest
+under a partly blocked sky, without a point of known coordinates: *only the spread of the position was measured, not
+its error*.
+
+The epic of global positioning (#88) asks to use differential corrections of the satellite position when the device
+supports them. Android has no switch for them: the position of the platform already includes whatever the receiver
+uses. This page records what an application can find out about the receiver, whether anything better than the platform
+position is reachable, and what the library does about it.
+
+[#decision]
+== Decision
+
+*(a) Nothing is added to the library: the accuracy reported with each location is the only thing that reaches the
+filter, no public interface of Android gives a better position than the platform one without an external correction
+service, and real-time kinematic positioning with the antenna of a phone is neither reliable in the published studies
+nor available as a maintained library, so it belongs neither here nor, for now, in the future fusion library.*
+
+What the decision does not say: that the reported accuracy was shown to reflect dual frequency or augmentation. In the
+run below the phone declared a second frequency and tracked none of its signals, and saw no augmentation satellite, so
+that question is "not measured" (see <<platform-position>>).
+
+Consequences for the other issues of the epic:
+
+* the adapter from an Android location (#116) takes the reported accuracy as it is; no capability of the receiver
+changes a setting;
+* the measured errors are strongly correlated in time (<<measurement>>), as the simulated fixes of
+xref:simulation-tests.adoc[the simulation fixture] assume, so the profile for such fixes of
+xref:external-measurements.adoc#position-fix-profiles[Profiles and counters of position fixes] applies;
+* the fused provider reported a smaller radius than the satellite provider and was less consistent with it; the device
+runs of #120 have to say which provider they use.
+
+[#reported]
+== What the platform reports about the receiver
+
+"API" is the level at which the item was added, read from `api-versions.xml` of the Android SDK (platform 37). Pages
+were read on 31 December 2026. "Pixel 7a" is a measurement on a Pixel 7a with Android 17 (API 37), receiver reported
+as "Broadcom, BCM4776", read with `LocationManager.getGnssCapabilities` and from the run of <<measurement>>.
+
+[cols="3,1,3,3"]
+|===
+|Item |API |Source |Pixel 7a
+
+|`LocationManager.getGnssCapabilities`, `GnssCapabilities`
+|30
+|https://developer.android.com/reference/android/location/GnssCapabilities[GnssCapabilities]
+|available
+
+|`hasMeasurements`, `hasNavigationMessages`, `hasAntennaInfo`
+|31
+|same
+|true, true, false
+
+|`getGnssSignalTypes` (constellation, carrier frequency, code), `hasAccumulatedDeltaRange`, `hasSatellitePvt`,
+`hasMeasurementCorrections`
+|34
+|same
+|12 signal types at 1575.42 and 1176.45 MHz (GPS, Galileo, BeiDou, QZSS), 1561.098 MHz (BeiDou), GLONASS G1 and NavIC
+at 1176.45 MHz; carrier phase supported; true; true
+
+|A flag for dual frequency or for satellite augmentation
+|none
+|same: neither exists; the bands are those of `getGnssSignalTypes`
+|*dual frequency* by its declared signal types
+
+|`getGnssHardwareModelName`, `getGnssYearOfHardware`
+|28
+|https://developer.android.com/reference/android/location/LocationManager[LocationManager]
+|"Broadcom, BCM4776", 2020
+
+|`GnssStatus`: per satellite, constellation, identifier, signal strength, elevation, azimuth, `usedInFix`
+|24
+|https://developer.android.com/reference/android/location/GnssStatus[GnssStatus]
+|37.5 signals in view and 19.7 used per second, of GPS, GLONASS, BeiDou and Galileo
+
+|`GnssStatus.CONSTELLATION_SBAS` (augmentation satellites in view)
+|24
+|same
+|0 in view, 0 used
+
+|`GnssStatus.getCarrierFrequencyHz`
+|26
+|same
+|only 1575.42 MHz, 1561.098 MHz and GLONASS G1: *no signal at 1176.45 MHz was tracked*
+
+|`GnssMeasurement`: pseudorange rate, carrier phase as accumulated delta range with state and uncertainty, carrier
+frequency
+|24
+|https://developer.android.com/reference/android/location/GnssMeasurement[GnssMeasurement]
+|22475 measurements in 600 s; carrier phase valid in 0.4% of them
+
+|`GnssMeasurementsEvent`, `GnssClock`
+|24
+|https://developer.android.com/reference/android/location/GnssMeasurementsEvent[GnssMeasurementsEvent]
+|one event per second
+
+|`GnssMeasurementRequest.Builder.setFullTracking` (off by default; on, the receiver stops duty cycling)
+|31
+|https://developer.android.com/reference/android/location/GnssMeasurementRequest.Builder[GnssMeasurementRequest.Builder]
+|requested off; `isFullTracking` (API 34) was true in 4% of the measurements, cause not known
+
+|`GnssNavigationMessage` (raw navigation data; augmentation messages as `TYPE_SBS` since API 30)
+|24
+|https://developer.android.com/reference/android/location/GnssNavigationMessage[GnssNavigationMessage]
+|19 messages in 846 s, of GPS, GLONASS, BeiDou and Galileo; none of an augmentation system
+
+|`GnssAntennaInfo` (phase centre of the antenna)
+|30
+|https://developer.android.com/develop/sensors-and-location/sensors/gnss[Raw GNSS measurements]
+|not available
+
+|`Location.getAccuracy`: radius of 68% confidence, horizontal
+|1
+|https://developer.android.com/reference/android/location/Location[Location]
+|see <<measurement>>
+
+|`Location.getVerticalAccuracyMeters`: 68%
+|26
+|same
+|see <<measurement>>
+
+|`Location.getAltitude`: above the WGS84 ellipsoid; `getMslAltitudeMeters` above mean sea level
+|1; 34
+|same
+|both present in every location
+|===
+
+The page on raw measurements says that they are mandatory on devices with Android 10 or later, and that carrier phase,
+navigation messages and several frequencies are optional and depend on the receiver.
+
+[#platform-position]
+== Does the platform position use dual frequency and augmentation?
+
+* *Dual frequency.* No page read says whether the position of a phone uses its second frequency, or that
+`getAccuracy` reflects it. On the Pixel 7a the second frequency is declared and was not tracked in the run, so its
+effect on the position and on the reported accuracy is *not measured*. The cause is not known; the sky was partly
+blocked and the signals were weak (<<measurement>>).
+* *Augmentation.* No page read says whether the position applies corrections of a satellite augmentation system, and no
+flag tells. A satellite of such a system used for ranging would show in `GnssStatus`; corrections applied without
+ranging would not. None was in view on the Pixel 7a: *not measured*.
+* *Reported accuracy.* It is defined only as a radius of 68% confidence. No source read says how it is computed.
+
+[#better]
+== Is a better position reachable without a correction service?
+
+None was found. This is "none found", not a proof that none exists.
+
+* The fused provider of Play services takes a priority (power against accuracy) and no correction data
+(https://developers.google.com/android/reference/com/google/android/gms/location/Priority[Priority]).
+* Corrections for reflections in cities from building models are applied by Play services on its own, through the fused
+provider; an application does not configure them
+(https://android-developers.googleblog.com/2020/12/improving-urban-gps-accuracy-for-your.html[Android Developers Blog,
+7 December 2020]).
+* `LocationManager.injectGnssMeasurementCorrections` is a hidden system interface, not callable by an ordinary
+application
+(https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/location/java/android/location/LocationManager.java[source of `LocationManager`]).
+
+[#rtk]
+== Real-time kinematic positioning from raw measurements
+
+What it would need:
+
+* a base station at a known position within roughly 10 to 20 km, or a network service that plays that role, and a data
+link in real time (https://gssc.esa.int/navipedia/index.php/RTK_Fundamentals[Navipedia, RTK fundamentals]);
+* the corrections in the RTCM format, carried over the internet with NTRIP
+(https://gssc.esa.int/navipedia/index.php/RTK_Standards[Navipedia, RTK standards]);
+* on the phone, continuous carrier phase from `GnssMeasurement`, which in practice means full tracking and more power
+(with duty cycling the carrier phase was valid in 0.4% of the measurements of the run), the broadcast ephemerides, and
+a solver that resolves the integer ambiguities, in the application. None of it is in the platform.
+
+Accuracy published with the antenna of a phone:
+
+[cols="3,2,4"]
+|===
+|Study |Phone |Result
+
+|Dabove and Di Pietra, https://www.mdpi.com/1424-8220/19/19/4302[_Sensors_ 19(19):4302], 2019
+|Xiaomi Mi 8
+|integer ambiguities judged not reliable (about 15% of the epochs declared fixed were wrong); between two phones,
+without fixing, horizontal error under 1 m
+
+|Tomaštík et al., https://www.mdpi.com/1424-8220/25/14/4452[_Sensors_ 25(14):4452], 2025
+|Pixel 5, Pixel 9 Pro XL
+|at rest and *post-processed*, not in real time: open sky 4 to 5 cm with ambiguities fixed in 37.5% and 82.1% of the
+epochs; under trees 0.83 and 0.88 m; indoors no solution
+
+|Mohamadi, Nahavandchi and Khodabandeh, https://navi.ion.org/content/73/1/navi.730[_NAVIGATION_ 73], 2026
+|Pixel 5
+|at rest between buildings, duty cycling off: a single epoch 5 to 27 m per axis; many epochs aided by the fused
+location 0.16 to 0.87 m per axis
+|===
+
+No study of the Pixel 7a or of its receiver was found, and none of a phone carried by a walking person.
+
+Libraries (GitHub, 31 December 2026): https://github.com/tomojitakasu/RTKLIB[RTKLIB] (C, BSD 2-clause with two added
+clauses, last change May 2024) and its fork for low-cost receivers
+https://github.com/rtklibexplorer/RTKLIB[rtklibexplorer/RTKLIB] (BSD 2-clause, maintained, release 2.5.1 of June 2026)
+are solvers whose licence allows the use. The Android applications built on RTKLIB are archived or not maintained
+(https://github.com/illarionov/RtkGps[RtkGps], archived, last change 2022). No maintained Android library that solves
+the measurements of the phone itself was found; the search was by name and is not exhaustive. Using RTKLIB would mean
+native code and a correction service.
+
+[#measurement]
+== Measurement
+
+[cols="1,3"]
+|===
+|Phone |Pixel 7a, Android 17 (API 37), receiver "Broadcom, BCM4776"; dual frequency by its declared signals, single
+frequency in what it tracked
+|Date |31 December 2026, after sunset
+|Conditions |at rest, in its case, sky partly blocked, Wi-Fi and mobile data on
+|Recording |a temporary logger (not part of this repository), one location per second of `GPS_PROVIDER` and of
+`FUSED_PROVIDER` of `LocationManager`, with `GnssStatus` and `GnssMeasurementsEvent`
+|Window |600 s, starting 30 s after the first location; the first location came 6.1 s after the start
+|Reference |none: the spread is about the mean of each provider
+|Signal strength |median 23 to 28 dB-Hz by constellation, largest 47 dB-Hz
+|===
+
+[cols="3,1,1"]
+|===
+|Figure |`GPS_PROVIDER` |`FUSED_PROVIDER`
+
+|Locations |600 |600
+|Horizontal distance to the mean, RMS |2.32 m |4.27 m
+|Horizontal distance to the mean, 50% / 68% / 95% |1.90 / 2.20 / 4.48 m |2.41 / 3.64 / 8.40 m
+|Largest horizontal distance to the mean |5.59 m |12.14 m
+|Reported horizontal accuracy, median (smallest to largest) |4.15 m (3.77 to 4.60) |3.00 m (3.00 to 3.31)
+|Share of locations within their reported radius of the mean (68% expected) |0.93 |0.60
+|Vertical distance to the mean, RMS |3.89 m |0.30 m
+|Reported vertical accuracy, median |3.06 m |0.73 m
+|Share within the reported vertical accuracy (68% expected) |0.64 |1.00
+|===
+
+* The means of the two providers are 8.54 m apart, more than either reported radius. Without a reference, which one is
+wrong is not known.
+* The spread of `GPS_PROVIDER` is 0.75 m north and 2.19 m east (standard deviations). Its reported radius divided by
+1.51 (the radius of 68% of a circular normal error is 1.51 standard deviations per axis) is 2.75 m per axis.
+* The error is correlated in time: the correlation of the position with itself is 0.87 (north) and 0.81 (east) after
+30 s, 0.66 and 0.70 after 60 s and 0.02 and 0.49 after 120 s. Consecutive locations differ by 0.10 m RMS. A window of
+10 minutes therefore holds few independent errors, and the spread about its own mean is *smaller than the error*.
+* Over the whole recording (846 s) the horizontal RMS is 3.33 m (`GPS_PROVIDER`) and 5.68 m (`FUSED_PROVIDER`), and the
+shares within the reported radius are 0.80 and 0.43.
+
+[#limits]
+== Limits
+
+* One phone, one place, one run; no reference point, so no error figure.
+* The sky was partly blocked and the phone was in a case; the issue asked for open sky. Open sky, a second frequency
+actually tracked and an augmentation satellite in view are not measured.
+* The fused provider is that of `LocationManager`; the client of Play services that `LocationService` prefers was not
+recorded separately.
+* The raw log holds the coordinates of the place and is not part of the repository.

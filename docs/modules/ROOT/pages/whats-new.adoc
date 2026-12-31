@@ -4,6 +4,12 @@ NOTE: This documentation was generated with the assistance of AI. Please report 
 
 == Unreleased
 
+* 📝 Best satellite position accuracy of a device (#113): an investigation with a decision and no code. Nothing is added:
+the accuracy reported with each location is what reaches the filter, no public Android interface gives a better position
+without a correction service, and real-time kinematic positioning with a phone antenna is not reliable. On a Pixel 7a at
+rest for 10 minutes under a partly blocked sky the satellite provider spread 2.32 m RMS about its mean with a reported
+radius of 4.15 m, and the fused provider 4.27 m with 3.00 m; no reference point, so this is not an error figure. See
+xref:gnss-accuracy.adoc[Best satellite position accuracy of a device].
 * ✨ Profiles and counters of position fixes (#115): a fix can carry a caller-chosen `profile`
 (`PositionFixMeasurement.setProfile`, the `profile` argument of the `submit*PositionFix` methods), and
 `PoseFilterSettings.positionFixProfiles` (`PositionFixProfileSettings`) overrides the gate confidence and action, the
