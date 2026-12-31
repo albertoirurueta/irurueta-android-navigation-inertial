@@ -1570,26 +1570,21 @@ profile are computed once, when the processor is configured, so nothing is alloc
 profile *of the fix being processed*, while the last applied time and the run of rejections are kept per `sourceId`: a
 source should keep one profile.
 
-=== The run of rejections is per source
+=== The run of rejections is counted per source
 
-Before #115 the run of consecutive rejections that triggers the re-initialisation was one for all sources, so an applied
-fix of any source restarted it. Now each `sourceId` has its own run (up to 8 at once; a further source takes the place of
-the one rejected longest ago). An applied fix ends only the run of its source; a re-initialisation, a filter fault and
-`reset` end every run. *This is the one change of behaviour without profiles*: with one source of fixes nothing changes,
-and with several that interleave, a source whose fixes keep being rejected now reaches its count although another source
-is applied in between.
+Before #115 the run of consecutive rejections that triggers the re-initialisation was one count for all sources. Now each
+`sourceId` counts its own rejections (up to 8 sources at once; a further source takes the place of the one rejected longest
+ago), with the count of the profile of each fix. An applied fix of *any* source, a re-initialisation, a filter fault and
+`reset` end the runs of every source. *This is the one change of behaviour without profiles*: with one source of fixes
+nothing changes, and with several that interleave the dropped fixes of two sources no longer add up to one count.
 
-Because another source can correct the position during a run, the growth of the velocity variance of a re-initialisation
-discounts those corrections:
-
-[stem]
-++++
-\sigma_v^2 = \left( \frac{\lVert \delta z_{last} + c - \delta z_{first} \rVert}{t_{last} - t_{first}} \right)^2
-++++
-
-where stem:[\delta z_{first}] and stem:[\delta z_{last}] are the innovations of the first and last fix of the run of the
-source and stem:[c] is the sum of the corrections of the position made by the fixes applied in between. With one source
-stem:[c = 0].
+An applied fix of another source ends the run on purpose. A first version ended only the run of the source of the applied
+fix; then a source with a persistent error (say 30 m) replaced the position by its fix every time it collected its count
+of rejections, although another source was applied and tracking well all the time. While any source is applied the position
+is tracked, so a source that disagrees with it does not re-initialise it. As no fix is applied during a run, the growth of
+the velocity variance of a re-initialisation is the one of
+xref:pose-error-state-filter.adoc#position-fix-gate[the gate of position fixes], with the innovations of the first and the
+last fix of the run of the source.
 
 === Counters
 
@@ -1651,12 +1646,16 @@ not on a device); none of the three allocates:
 the error. With inflation 1 the shortest interval that covers is 5 s, and its error is larger than that of the default.
 No combination of the sweep has a lower error than the fixes alone (the lowest is 4.88 m).
 
-*Decision on the offset state: removed.* The rule, fixed by #115, was to keep it only if at each of 50, 200 and 500 Hz it
-lowered the fused horizontal RMS by at least 10 %, or brought the 95 % share closer to 0.95 by at least 0.05, against the
-best per-profile inflation; with the true and with the Kalman attitude, leaving out a case that diverges for every way
-(Kalman at 50 Hz, #99). It failed, but *it was close*:
+*Decision on the offset state: removed.* The rule of #115 is to keep it only if at each of 50, 200 and 500 Hz it lowers
+the fused horizontal RMS by at least 10 %, or brings the 95 % share closer to 0.95 by at least 0.05, against the best
+per-profile inflation. #115 does not say with which attitude. *This change required it with the true and with the Kalman
+attitude* (leaving out a case that diverges for every way, the Kalman attitude at 50 Hz, #99): a choice of this change,
+not of the issue, and the result depends on it. Read that way it failed, but *it was close*:
 
-* With the Kalman attitude it passes at 200 and 500 Hz, about 12 % lower (4.540 and 4.518 m against 5.155 and 5.170 m).
+* *With the Kalman attitude alone the rule is met at the three rates* by the configuration of the table (3 m, 10 s,
+  inflation 1): 12.887 against 19.190 m at 50 Hz (33 % lower, both diverging), 4.540 against 5.155 m at 200 Hz (12 %) and
+  4.518 against 5.170 m at 500 Hz (13 %), almost the 4.510 m of the fixes alone. With the true attitude that
+  configuration is 7 % lower (4.545 against 4.895 m at 200 Hz) and its share is 0.954 against 0.930, a gain of 0.016.
 * With the true attitude it needed 4.400 / 4.406 / 4.406 m at 50 / 200 / 500 Hz and the best configuration reached
   4.407 / 4.412 / 4.414 m (stem:[\sigma_o] 16 m, stem:[\tau] 15 s, inflation 20; 536 configurations swept at 200 Hz, a
   selection confirmed at the other rates). That configuration covers 1.000 of the errors (over-confidence is traded for
@@ -1665,7 +1664,8 @@ best per-profile inflation; with the true and with the Kalman attitude, leaving 
 * The parameters that match the simulated error (3 m, 30 s, inflation 1) give 4.876 / 4.802 m at 200 Hz.
 
 The offset state added two states per source, two settings and about 0.2 µs per sample, so it was removed with its settings
-and tests. These figures are the record of it; it may be worth measuring again with real fixes.
+and tests. These figures are the record of it. A reader who takes the Kalman attitude as the one that matters (it is the
+one a device has) reaches the opposite decision, so it is worth measuring again with real fixes before closing the question.
 
 === The proposed profile, and its limits
 

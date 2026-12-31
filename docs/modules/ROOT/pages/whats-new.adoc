@@ -13,8 +13,8 @@ one fix per second with a time-correlated error, inflation 3 and interval 0 give
 (true attitude, 200 Hz), but *not* less than the fixes alone (4.51 m); an offset state per source was measured and removed.
 Simulation only. See xref:external-measurements.adoc#position-fix-profiles[Profiles and counters of position fixes].
 * ⚠️ *Change of behaviour* (#115): the run of consecutive rejected fixes that triggers a re-initialisation is now counted
-per `sourceId`, not once for all sources. With one source of fixes nothing changes; with several, an applied fix of one no
-longer restarts the run of another. See xref:pose-error-state-filter.adoc#position-fix-gate[the gate of position fixes].
+per `sourceId`, not once for all sources. With one source of fixes nothing changes; with several, their rejected fixes no
+longer add up to one count. An applied fix of any source still ends every run. See xref:pose-error-state-filter.adoc#position-fix-gate[the gate of position fixes].
 * ✨ Position fixes and positions in global coordinates (#114): `LocalPoseProcessor` and `LocalPoseEstimator` accept
 fixes in geodetic and ECEF coordinates and report the current and a past position, with covariance, in both
 (`getGlobalPosition`, `getGlobalPositionAt`). Without a geo-referenced map they are rejected with the new status

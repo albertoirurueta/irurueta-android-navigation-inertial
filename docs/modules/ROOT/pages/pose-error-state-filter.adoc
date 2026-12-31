@@ -306,10 +306,10 @@ confidence 0.99).
 * stem:[d^2 > k^2] with `REJECT` (default): the fix is dropped (`rejectedFixCount`).
 * stem:[d^2 > k^2] with `INFLATE`: stem:[R_{eff}] is multiplied by stem:[d^2 / k^2] and the fix is applied at the edge of the
   gate (covariance scaling, Groves 17.3.1). `inflatedFixCount` increases once the update has been applied, so a fix whose
-  update ends in a filter fault is not counted. An applied fix ends the run of rejections of its source: a source whose
-  fixes are applied is not locked out, so with `INFLATE` only a `NaN` statistic counts toward the re-initialisation.
+  update ends in a filter fault is not counted. An applied fix of any source ends the run of rejections of every source:
+  while fixes are applied the position is tracked, so with `INFLATE` only a `NaN` statistic counts toward the re-initialisation.
 * After `positionFixReinitialisationCount` consecutive rejections of one source (default 5, 0 disables; each `sourceId`
-  has its own run, up to 8 at once, since #115) the position is replaced by the
+  counts its own rejections, up to 8 sources at once, since #115) the position is replaced by the
   fix: the nominal position is set, the position block of stem:[P] becomes stem:[R_{eff}], its cross covariance with every
   other state (and with the clones and the path state of the augmentation) is cleared
   (`PoseErrorStateKalmanFilter.reinitialisePosition`), and `reinitialisationCount` increases. Tilt, heading and the biases
@@ -318,12 +318,11 @@ confidence 0.99).
 +
 [stem]
 ++++
-\sigma_v^2 = \left( \frac{\lVert \delta z_{last} + c - \delta z_{first} \rVert}{t_{last} - t_{first}} \right)^2
+\sigma_v^2 = \left( \frac{\lVert \delta z_{last} - \delta z_{first} \rVert}{t_{last} - t_{first}} \right)^2
 ++++
 +
-with the innovations and times of the first and the last fix of the run of rejections of the source, and stem:[c] the sum of
-the corrections of the position made by the fixes of other sources applied during the run (zero with one source). Without
-those corrections the two innovations are against the same position, so that quotient is the velocity error (plus the noise of two fixes): small when the position was off by a
+with the innovations and times of the first and the last fix of the run of rejections of the source. No fix is applied
+during a run, so the two innovations are against a position that no fix corrected in between, and that quotient is the velocity error (plus the noise of two fixes): small when the position was off by a
 constant (a wrong start, a source that jumped), where the velocity is right and stays trusted, and the error of the
 velocity when that is what carried the position away. The propagation turns that variance into a correlation between
 position and velocity, which is what lets the next fixes correct the velocity. With a count of 1 nothing is added.

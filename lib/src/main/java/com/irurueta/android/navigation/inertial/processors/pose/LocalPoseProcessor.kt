@@ -432,19 +432,18 @@ import kotlin.math.sqrt
  *    same source ([PositionFixMeasurement.sourceId]; 0 disables it) the position is replaced by
  *    the fix and its block of `P` by `R`
  *    ([PoseErrorStateKalmanFilter.reinitialisePosition]), so a source that is right after a
- *    large drift is not locked out ([reinitialisationCount]). Each source has its own run of
- *    rejections, so fixes of another source that are applied in between do not restart it. Only
- *    dropped fixes count: a fix applied with an inflated noise ends the run of its source like
- *    one that passes the gate, because a source whose fixes are applied is not locked out. A
- *    re-initialisation and a filter fault end the runs of every source, and so does [reset].
- *    Runs are tracked for up to 8 sources at once; a further source takes the place of the one
- *    that was rejected longest ago. The velocity is not measured by a position fix, so it is
- *    kept, but the variance of its replaced axes grows by
- *    `(|δz_last + c − δz_first| / (t_last − t_first))²`, with `δz` the innovations and `t` the
- *    times of the first and the last fix of the run of the source, and `c` the sum of the
- *    corrections of the position made by the fixes applied in between (zero with a single
- *    source, whose applied fix ends its run): the velocity error that explains how the
- *    disagreement with the fixes grew during the run. An offset that stays the same (a wrong
+ *    large drift is not locked out ([reinitialisationCount]). Each source counts its own
+ *    rejections, so the dropped fixes of two sources do not add up. Only dropped fixes count,
+ *    and an applied fix of **any** source, also one applied with an inflated noise, ends the
+ *    runs of every source: while the fixes of a source are applied the position is tracked,
+ *    so a source that disagrees with it must not replace it. A re-initialisation and a filter
+ *    fault end the runs of every source too, and so does [reset]. Runs are tracked for up to 8
+ *    sources at once; a further source takes the place of the one that was rejected longest
+ *    ago. The velocity is not measured by a position fix, so it is kept, but the variance of
+ *    its replaced axes grows by `(|δz_last − δz_first| / (t_last − t_first))²`, with `δz` the
+ *    innovations and `t` the times of the first and the last fix of the run of the source:
+ *    the velocity error that explains how the disagreement with the fixes grew during the
+ *    run. An offset that stays the same (a wrong
  *    start, a source that jumps) adds little, a velocity that diverged adds its error, which
  *    lets the next fixes correct it. With a count of 1 there is no run and nothing is added.
  *    Heading, tilt and the biases are not corrected by that fix. The fix that triggers it is
@@ -1658,12 +1657,6 @@ class LocalPoseProcessor(
      * [COMPONENTS] values per slot. The down component is zero for a 2D fix.
      */
     private val rejectionRunFirstInnovations = DoubleArray(MAX_REJECTION_RUNS * COMPONENTS)
-
-    /**
-     * Sum of the corrections of the position, in NED and in m, made by the position fixes applied
-     * since the first fix of the run of rejections of each slot, [COMPONENTS] values per slot.
-     */
-    private val rejectionRunCorrections = DoubleArray(MAX_REJECTION_RUNS * COMPONENTS)
 
     /**
      * Score of the current run of ranges dropped by the gate: 1 is added by each dropped range and
@@ -5169,9 +5162,9 @@ class LocalPoseProcessor(
                 aiding.fixCovariance,
                 headingAidingState == HeadingAidingState.ALIGNED
             )
-            // only an applied fix ends the run of rejections of its source and counts as inflated
-            endRejectionRun(fix.sourceId)
-            addCorrectionToRejectionRuns(errors)
+            // only an applied fix counts as inflated; it ends the runs of rejections of every
+            // source: the position is tracked, so no source that disagrees may replace it
+            endAllRejectionRuns()
             appliedFixCount++
             appliedFixCountsOfProfiles[countedProfile]++
             if (inflated) {
@@ -5209,13 +5202,12 @@ class LocalPoseProcessor(
      * position-displacement update moves by the same amount. Heading and tilt are not corrected.
      *
      * The velocity is kept, because a position fix does not measure it, but its variance on the
-     * replaced axes grows by the square of `|δz + c − δz_first| / (t − t_first)`, where
-     * `δz_first` and `t_first` are the innovation and the time of the first fix of the run of
-     * rejections of the source of the fix, and `c` is the sum of the corrections of the position
-     * made by the fixes of other sources applied since then: without them the innovation of this
-     * fix would be `δz + c`, against the same position as the first one, so the difference over
-     * the elapsed time is the velocity error (plus the noise of two fixes). With one source no
-     * fix is applied during a run and `c = 0`. It is near zero when the position was off by a constant (a wrong start or a
+     * replaced axes grows by the square of `|δz − δz_first| / (t − t_first)`, where `δz_first`
+     * and `t_first` are the innovation and the time of the first fix of the run of rejections
+     * of the source of the fix. No fix of any source is applied during a run (an applied fix
+     * ends every run), so the two innovations are against a position that no fix corrected in
+     * between and their difference over the elapsed time is the velocity error (plus the noise
+     * of two fixes): near zero when the position was off by a constant (a wrong start or a
      * source that jumped, where the velocity is right and must stay trusted), and the error of
      * the velocity when that is what carried the position away. The correlation between position
      * and velocity that the propagation builds from that variance is what lets the next fixes
@@ -5241,7 +5233,7 @@ class LocalPoseProcessor(
         var squaredGrowth = 0.0
         for (i in 0 until size) {
             val k = run * COMPONENTS + i
-            val growth = innovation[i] - rejectionRunFirstInnovations[k] + rejectionRunCorrections[k]
+            val growth = innovation[i] - rejectionRunFirstInnovations[k]
             squaredGrowth += growth * growth
         }
         val elapsed = abs(fix.timestampNs - rejectionRunFirstNs[run]) * NANOS_TO_SECONDS
@@ -5305,7 +5297,6 @@ class LocalPoseProcessor(
             val from = slot * COMPONENTS
             rejectionRunFirstInnovations.fill(0.0, from, from + COMPONENTS)
             innovation.copyInto(rejectionRunFirstInnovations, from, 0, size)
-            rejectionRunCorrections.fill(0.0, from, from + COMPONENTS)
         } else if (fix.timestampNs > rejectionRunLastNs[slot]) {
             rejectionRunLastNs[slot] = fix.timestampNs
         }
@@ -5329,40 +5320,10 @@ class LocalPoseProcessor(
     }
 
     /**
-     * Ends the run of rejections of a source, if any.
-     *
-     * @param sourceId identifier of the source.
-     */
-    private fun endRejectionRun(sourceId: Int) {
-        val slot = rejectionRunSlot(sourceId)
-        if (slot >= 0) {
-            rejectionRunCounts[slot] = 0
-        }
-    }
-
-    /**
      * Ends the runs of rejections of every source.
      */
     private fun endAllRejectionRuns() {
         rejectionRunCounts.fill(0)
-    }
-
-    /**
-     * Adds the correction of the position made by an applied fix to every run of rejections,
-     * see [reinitialisePositionFromFix].
-     *
-     * @param errors errors estimated by the update of the applied fix, which are subtracted from
-     * the nominal state.
-     */
-    private fun addCorrectionToRejectionRuns(errors: DoubleArray) {
-        val position = PoseErrorStateKalmanFilter.POSITION_INDEX
-        for (slot in 0 until MAX_REJECTION_RUNS) {
-            if (rejectionRunCounts[slot] > 0) {
-                for (i in 0 until COMPONENTS) {
-                    rejectionRunCorrections[slot * COMPONENTS + i] -= errors[position + i]
-                }
-            }
-        }
     }
 
     /**

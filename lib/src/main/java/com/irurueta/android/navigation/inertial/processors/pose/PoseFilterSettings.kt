@@ -87,11 +87,10 @@ import kotlin.math.sqrt
  * (`ConfidenceFactor.joint`). A fix that fails the gate is dropped
  * ([PositionFixGateAction.REJECT]) or applied with `R` multiplied by `d² / k²`
  * ([PositionFixGateAction.INFLATE]). After [positionFixReinitialisationCount] consecutive dropped
- * fixes of the same source (each source has its own run, which only an applied fix of that source,
- * a reinitialisation, a filter fault or a reset ends; up to 8 sources are tracked) the position is
- * reinitialised from the fix and the variance of the velocity grows by the mean velocity error that
- * explains the position error, not counting the corrections made by the fixes of other sources in
- * between (0 disables it). Only fixes applied by the built-in
+ * fixes of the same source (each source counts its own; an applied fix of any source, a
+ * reinitialisation, a filter fault or a reset ends the runs of every source; up to 8 sources are
+ * tracked) the position is reinitialised from the fix and the variance of the velocity grows by the
+ * mean velocity error that explains the position error (0 disables it). Only fixes applied by the built-in
  * updater of `LocalPoseProcessor` are gated. The gate confidence and action, the re-initialisation count, the noise
  * inflation and the minimum interval can be overridden per profile of fix with [positionFixProfiles].
  *

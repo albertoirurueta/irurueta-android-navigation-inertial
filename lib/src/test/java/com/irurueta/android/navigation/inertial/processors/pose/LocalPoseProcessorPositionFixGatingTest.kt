@@ -290,9 +290,11 @@ class LocalPoseProcessorPositionFixGatingTest {
     }
 
     @Test
-    fun fixesOfAnotherSource_thatAreApplied_doNotResetTheRunOfTheRejectedOne() {
+    fun fixesOfAnotherSource_thatAreApplied_endTheRunOfTheRejectedOne() {
         val processor = processor(reinitialisationCount = 3)
 
+        // a source that is persistently wrong must not replace the position while another one
+        // is applied and tracks it
         runFixes(
             processor, 156,
             mapOf(
@@ -305,32 +307,33 @@ class LocalPoseProcessorPositionFixGatingTest {
         )
 
         assertEquals(2, processor.appliedFixCount)
-        assertEquals(2, processor.rejectedFixCount)
-        assertEquals(1, processor.reinitialisationCount)
-        assertEquals(OUTLIER, north(processor), 1e-6)
+        assertEquals(3, processor.rejectedFixCount)
+        assertEquals(0, processor.reinitialisationCount)
+        assertEquals(0.0, north(processor), 0.5)
     }
 
     @Test
-    fun correctionOfAnotherSource_duringARun_doesNotCountAsVelocityError() {
+    fun rejectedFixesOfTwoSources_doNotAddUpToOneRun() {
         val processor = processor(reinitialisationCount = 3)
-        val before = DoubleArray(3)
-        val after = DoubleArray(3)
 
-        // another source moves the position right before the last fix of the run
-        val first = mapOf(51 to Fix(OUTLIER), 101 to Fix(OUTLIER), 150 to Fix(2.0, OTHER_SOURCE))
-        runFixes(processor, 151, first)
-        val correction = north(processor)
-        assertTrue(correction > 1.0)
-        assertTrue(processor.getVelocityStandardDeviations(before))
-        runFixes(processor, 152, mapOf(151 to Fix(OUTLIER)), from = 151)
+        runFixes(
+            processor, 140,
+            mapOf(
+                51 to Fix(OUTLIER),
+                76 to Fix(-OUTLIER, OTHER_SOURCE),
+                101 to Fix(OUTLIER),
+                126 to Fix(-OUTLIER, OTHER_SOURCE)
+            )
+        )
 
-        // the disagreement with the fixes only changed by the correction, which is not an error
-        // of the velocity: without accounting for it the growth would be correction / 2 s
-        assertEquals(1, processor.appliedFixCount)
+        assertEquals(4, processor.rejectedFixCount)
+        assertEquals(0, processor.reinitialisationCount)
+
+        // the third rejection of the first source completes its own run
+        runFixes(processor, 156, mapOf(151 to Fix(OUTLIER)), from = 140)
+
         assertEquals(1, processor.reinitialisationCount)
-        assertTrue(processor.getVelocityStandardDeviations(after))
-        assertEquals(before[0], after[0], 0.03)
-        assertEquals(before[1], after[1], 0.03)
+        assertEquals(OUTLIER, north(processor), 1e-6)
     }
 
     @Test
