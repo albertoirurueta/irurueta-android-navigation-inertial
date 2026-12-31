@@ -82,7 +82,8 @@ internal class GeoReferenceSupport {
             ?: GeodeticMapConverter(mapFrame).also { cachedConverter = it }
 
     /**
-     * Converts a global fix into a fix of the map of a converter, with its timestamp and source.
+     * Converts a global fix into a fix of the map of a converter, with its timestamp, source
+     * and profile.
      *
      * @param fix valid fix in global coordinates.
      * @param converter converter of the map.
@@ -124,6 +125,7 @@ internal class GeoReferenceSupport {
             if (horizontalOnly) Double.NaN else point[2],
             mapCovariance
         )
+        result.setProfile(fix.profile)
     }
 
     /**

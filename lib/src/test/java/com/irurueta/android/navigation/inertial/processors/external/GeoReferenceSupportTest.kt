@@ -127,6 +127,25 @@ class GeoReferenceSupportTest {
     }
 
     @Test
+    fun toMapFix_keepsTheProfile() {
+        val support = GeoReferenceSupport()
+        val converter = support.converter(mapFrame())
+        val geodetic = NEDPosition()
+        converter.mapToGeodetic(X, Y, HEIGHT, geodetic)
+        val fix = GlobalPositionFixMeasurement()
+        fix.setGeodetic(TIME, SOURCE, geodetic, MAP_COVARIANCE)
+        fix.setProfile(2)
+        val result = PositionFixMeasurement()
+
+        support.toMapFix(fix, converter, result)
+        assertEquals(2, result.profile)
+
+        fix.setGeodetic(TIME, SOURCE, geodetic, MAP_COVARIANCE)
+        support.toMapFix(fix, converter, result)
+        assertEquals(0, result.profile)
+    }
+
+    @Test
     fun createMapFrame_hasItsOriginAtTheFixAndTheXAxisEast() {
         val support = GeoReferenceSupport()
         val fix = GlobalPositionFixMeasurement()

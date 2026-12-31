@@ -87,9 +87,12 @@ import kotlin.math.sqrt
  * (`ConfidenceFactor.joint`). A fix that fails the gate is dropped
  * ([PositionFixGateAction.REJECT]) or applied with `R` multiplied by `d² / k²`
  * ([PositionFixGateAction.INFLATE]). After [positionFixReinitialisationCount] consecutive dropped
- * fixes the position is reinitialised from the fix and the variance of the velocity grows by the
+ * fixes of the same source (each source counts its own; an applied fix of any source, a
+ * reinitialisation, a filter fault or a reset ends the runs of every source; up to 8 sources are
+ * tracked) the position is reinitialised from the fix and the variance of the velocity grows by the
  * mean velocity error that explains the position error (0 disables it). Only fixes applied by the built-in
- * updater of `LocalPoseProcessor` are gated.
+ * updater of `LocalPoseProcessor` are gated. The gate confidence and action, the re-initialisation count, the noise
+ * inflation and the minimum interval can be overridden per profile of fix with [positionFixProfiles].
  *
  * **Range updates.** Ranges to access points of known position (issue #60) are scalar
  * measurements `δz = r − ‖p̂ − a‖` with `H = (0 0 −uᵀ 0 0)` and `R = σ² + uᵀ Σ_ap u`, where `u` is the unit
@@ -190,10 +193,10 @@ import kotlin.math.sqrt
  * [DEFAULT_POSITION_FIX_GATE_CONFIDENCE].
  * @property positionFixGateAction what to do with a fix that fails the gate. Default
  * [DEFAULT_POSITION_FIX_GATE_ACTION] (drop it, the safest choice against outliers).
- * @property positionFixReinitialisationCount number of consecutive fixes dropped by the gate
- * after which the position is reinitialised from the fix that reaches the count; 0 disables it.
+ * @property positionFixReinitialisationCount number of consecutive fixes of one source dropped by
+ * the gate after which the position is reinitialised from the fix that reaches the count; 0 disables it.
  * A fix applied with an inflated noise ([PositionFixGateAction.INFLATE]) is not a dropped fix: it
- * ends the run, so with that action only fixes whose statistic cannot be computed count.
+ * ends the run of its source, so with that action only fixes whose statistic cannot be computed count.
  * Unvalidated order of magnitude. Default [DEFAULT_POSITION_FIX_REINITIALISATION_COUNT].
  * @property positionFixNoiseInflation factor, unitless and at least 1, that multiplies the noise
  * covariance of every position fix before the gate (so its standard deviation grows by the square
@@ -272,6 +275,11 @@ import kotlin.math.sqrt
  * [com.irurueta.android.navigation.inertial.processors.external.RangeMeasurement.profile] is `k >= 1`: element
  * `k - 1` of this list (see [RangeProfileSettings]). Profile 0, and any profile without element, uses the values of this
  * class, so the default (an empty list) changes nothing. Applies to the built-in updater only. Default empty.
+ * @property positionFixProfiles overrides of the position fix settings ([positionFixGateConfidence],
+ * [positionFixGateAction], [positionFixReinitialisationCount], [positionFixNoiseInflation],
+ * [minPositionFixIntervalSeconds]) for the fixes of profile `k >= 1`: element `k - 1` of this list (see
+ * [PositionFixProfileSettings]). Profile 0, and any profile without element, uses the values of this class, so the
+ * default (an empty list) changes nothing. Applies to the built-in updater only. Default empty.
  * @throws IllegalArgumentException if any PSD or initial standard deviation is negative or not
  * finite, if any measurement noise standard deviation is not strictly positive or not finite, if
  * [minZeroVelocityNoiseStandardDeviation] is greater than
@@ -342,7 +350,8 @@ data class PoseFilterSettings(
     val floorChangeHeightThresholdMeters: Double = DEFAULT_FLOOR_CHANGE_HEIGHT_THRESHOLD_METERS,
     val floorChangeWindowSeconds: Double = DEFAULT_FLOOR_CHANGE_WINDOW_SECONDS,
     val floorChangeSettleSeconds: Double = DEFAULT_FLOOR_CHANGE_SETTLE_SECONDS,
-    val rangeProfiles: List<RangeProfileSettings> = emptyList()
+    val rangeProfiles: List<RangeProfileSettings> = emptyList(),
+    val positionFixProfiles: List<PositionFixProfileSettings> = emptyList()
 ) {
     init {
         requireNonNegative(gyroscopeNoisePsd, "gyroscopeNoisePsd")
@@ -547,6 +556,51 @@ data class PoseFilterSettings(
         }
 
     /**
+     * Gate confidence of the position fixes of a profile: the override of [positionFixProfiles] or [positionFixGateConfidence].
+     *
+     * @param profile profile of the fix, 0 for the default one.
+     * @return the confidence, strictly between 0 and 1.
+     */
+    internal fun positionFixGateConfidenceOf(profile: Int): Double =
+        positionFixProfileOf(profile)?.positionFixGateConfidence ?: positionFixGateConfidence
+
+    /**
+     * Gate action of the position fixes of a profile: the override of [positionFixProfiles] or [positionFixGateAction].
+     *
+     * @param profile profile of the fix, 0 for the default one.
+     * @return the action.
+     */
+    internal fun positionFixGateActionOf(profile: Int): PositionFixGateAction =
+        positionFixProfileOf(profile)?.positionFixGateAction ?: positionFixGateAction
+
+    /**
+     * Re-initialisation count of the position fixes of a profile: the override of [positionFixProfiles] or [positionFixReinitialisationCount].
+     *
+     * @param profile profile of the fix, 0 for the default one.
+     * @return the count, 0 if disabled.
+     */
+    internal fun positionFixReinitialisationCountOf(profile: Int): Int =
+        positionFixProfileOf(profile)?.positionFixReinitialisationCount ?: positionFixReinitialisationCount
+
+    /**
+     * Noise inflation of the position fixes of a profile: the override of [positionFixProfiles] or [positionFixNoiseInflation].
+     *
+     * @param profile profile of the fix, 0 for the default one.
+     * @return the factor, unitless.
+     */
+    internal fun positionFixNoiseInflationOf(profile: Int): Double =
+        positionFixProfileOf(profile)?.positionFixNoiseInflation ?: positionFixNoiseInflation
+
+    /**
+     * Minimum interval of the position fixes of a profile: the override of [positionFixProfiles] or [minPositionFixIntervalSeconds].
+     *
+     * @param profile profile of the fix, 0 for the default one.
+     * @return the interval, in seconds.
+     */
+    internal fun minPositionFixIntervalSecondsOf(profile: Int): Double =
+        positionFixProfileOf(profile)?.minPositionFixIntervalSeconds ?: minPositionFixIntervalSeconds
+
+    /**
      * Gets the override element of a profile.
      *
      * @param profile profile of a range, 0 for the default one.
@@ -554,6 +608,15 @@ data class PoseFilterSettings(
      */
     private fun profileOf(profile: Int): RangeProfileSettings? =
         if (profile >= 1 && profile <= rangeProfiles.size) rangeProfiles[profile - 1] else null
+
+    /**
+     * Gets the position fix override element of a profile.
+     *
+     * @param profile profile of a fix, 0 for the default one.
+     * @return the element of [positionFixProfiles], or `null` for profile 0 or a profile without element.
+     */
+    private fun positionFixProfileOf(profile: Int): PositionFixProfileSettings? =
+        if (profile >= 1 && profile <= positionFixProfiles.size) positionFixProfiles[profile - 1] else null
 
     /**
      * Default values of every setting, used by the primary constructor when a value is not given,

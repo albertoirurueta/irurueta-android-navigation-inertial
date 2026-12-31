@@ -197,6 +197,54 @@ class LocalPoseEstimatorGlobalPositionTest {
     }
 
     @Test
+    fun submitGlobalPositionFixes_forwardTheirProfile() {
+        val estimator = creating()
+        val results = collect(estimator)
+        feed(estimator, 0, 10)
+        val ecef = ecef()
+
+        assertTrue(
+            estimator.submitGeodeticPositionFix(
+                timestamp(5), LATITUDE, LONGITUDE, COVARIANCE, HEIGHT, 0,
+                GlobalCovarianceAxes.NED, 2
+            )
+        )
+        assertTrue(
+            estimator.submitEcefPositionFix(
+                timestamp(6), ecef.x, ecef.y, ecef.z, COVARIANCE, 0, false,
+                GlobalCovarianceAxes.ECEF, 3
+            )
+        )
+        val fix = geodeticFix(timestamp(7))
+        fix.setProfile(4)
+        assertTrue(estimator.submitPositionFix(fix))
+        assertTrue(
+            estimator.submitGeodeticPositionFix(timestamp(8), LATITUDE, LONGITUDE, HORIZONTAL)
+        )
+        feed(estimator, 10, 11)
+
+        assertEquals(listOf(2, 3, 4, 0), results.map { it.profile })
+    }
+
+    @Test
+    fun submitGlobalPositionFixes_withANegativeProfile_throw() {
+        val estimator = creating()
+        feed(estimator, 0, 10)
+        val ecef = ecef()
+
+        assertThrows(IllegalArgumentException::class.java) {
+            estimator.submitGeodeticPositionFix(
+                timestamp(5), LATITUDE, LONGITUDE, COVARIANCE, profile = -1
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            estimator.submitEcefPositionFix(
+                timestamp(5), ecef.x, ecef.y, ecef.z, COVARIANCE, profile = -1
+            )
+        }
+    }
+
+    @Test
     fun submit_fromAnotherThreadWhileTheLockIsHeld_doesNotBlock() {
         val ecef = ecef()
         val estimator = creating()

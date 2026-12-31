@@ -125,6 +125,34 @@ class PositionFixMeasurementTest {
     }
 
     @Test
+    fun profile_isZeroByDefaultAndSetResetsIt() {
+        val m = PositionFixMeasurement()
+        assertEquals(0, m.profile)
+        m.set(1L, 1, 0.0, 0.0, covariance = covarianceMatrix(*identity(1.0)))
+        m.setProfile(4)
+        assertEquals(4, m.profile)
+        m.set(2L, 1, 0.0, 0.0, covariance = covarianceMatrix(*identity(1.0)))
+        assertEquals(0, m.profile)
+    }
+
+    @Test
+    fun setProfile_whenNegative_throwsIllegalArgumentException() {
+        val m = PositionFixMeasurement()
+        m.setProfile(2)
+        assertThrows(IllegalArgumentException::class.java) { m.setProfile(-1) }
+        assertEquals(2, m.profile)
+    }
+
+    @Test
+    fun copyFrom_copiesTheProfile() {
+        val a = fix()
+        a.setProfile(3)
+        val b = PositionFixMeasurement()
+        b.copyFrom(a)
+        assertEquals(3, b.profile)
+    }
+
+    @Test
     fun isValid_nonFiniteValues_false() {
         assertFalse(fix(x = Double.NaN).isValid())
         assertFalse(fix(y = Double.POSITIVE_INFINITY).isValid())

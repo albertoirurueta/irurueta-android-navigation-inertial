@@ -72,8 +72,10 @@ xref:complementary-attitude.adoc[Complementary attitude filter], xref:kalman-att
 |xref:calibration-application.adoc[Applying a calibration], xref:calibrators.adoc#correction[Calibrators]
 
 |`processors.pose`
-|`LocalPoseProcessor`, `PoseErrorStateKalmanFilter` and `PoseFilterSettings`.
-|xref:pose-mechanisation.adoc[Pose mechanisation], xref:pose-error-state-filter.adoc[Pose error-state Kalman filter]
+|`LocalPoseProcessor`, `PoseErrorStateKalmanFilter`, `PoseFilterSettings`, `PositionFixProfileSettings` and
+`PositionFixCounts`.
+|xref:pose-mechanisation.adoc[Pose mechanisation], xref:pose-error-state-filter.adoc[Pose error-state Kalman filter],
+xref:external-measurements.adoc#position-fix-profiles[Profiles and counters of position fixes]
 
 |`processors.external`
 |`MapFrame`, `MapAlignment`, `MapGeoReference`, `GeodeticMapConverter`, `GlobalPosition` and the external measurement

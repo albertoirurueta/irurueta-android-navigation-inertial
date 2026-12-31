@@ -539,6 +539,39 @@ class ExternalMeasurementPipelineTest {
         assertEquals(1L, pipeline.staleCount)
     }
 
+    @Test
+    fun process_positionFixes_reportTheirProfileWhenAcceptedAndRejected() {
+        val pipeline = ExternalMeasurementPipeline(ExternalMeasurementSettings())
+        recordConstant(pipeline, nominalWithNorthError(), 11)
+        val profiles = ArrayList<Int>()
+        val seen = ArrayList<Int>()
+        val updater = ExternalMeasurementUpdater { _, measurement, _, _ ->
+            seen.add((measurement as PositionFixMeasurement).profile)
+            false
+        }
+        val listener = OnExternalMeasurementProcessedListener { profiles.add(it.profile) }
+        val map = MapFrame()
+        val resolver = GlobalFixResolver { fix, result ->
+            resolverAtOrigin(map).resolve(fix, result).also { result.setProfile(fix.profile) }
+        }
+
+        val mapFix = fix(timestamp(5))
+        mapFix.setProfile(2)
+        val global = globalFix(timestamp(6), 2)
+        global.setProfile(3)
+        assertTrue(pipeline.enqueue(mapFix))
+        assertTrue(pipeline.enqueue(global))
+        pipeline.process(
+            timestamp(10), map, MapAlignment(), null, updater, listener, null, resolver
+        )
+        // a global fix that cannot be resolved is rejected, with its profile
+        assertTrue(pipeline.enqueue(global))
+        pipeline.process(timestamp(10), map, MapAlignment(), null, updater, listener)
+
+        assertEquals(listOf(2, 3), seen)
+        assertEquals(listOf(2, 3, 3), profiles)
+    }
+
     private fun globalFix(timestampNs: Long, sourceId: Int): GlobalPositionFixMeasurement {
         val measurement = GlobalPositionFixMeasurement()
         measurement.setGeodetic(

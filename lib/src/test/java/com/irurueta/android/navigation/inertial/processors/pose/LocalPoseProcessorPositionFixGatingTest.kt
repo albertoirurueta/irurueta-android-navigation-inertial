@@ -290,6 +290,101 @@ class LocalPoseProcessorPositionFixGatingTest {
     }
 
     @Test
+    fun fixesOfAnotherSource_thatAreApplied_endTheRunOfTheRejectedOne() {
+        val processor = processor(reinitialisationCount = 3)
+
+        // a source that is persistently wrong must not replace the position while another one
+        // is applied and tracks it
+        runFixes(
+            processor, 156,
+            mapOf(
+                51 to Fix(OUTLIER),
+                76 to Fix(0.0, OTHER_SOURCE),
+                101 to Fix(OUTLIER),
+                126 to Fix(0.0, OTHER_SOURCE),
+                151 to Fix(OUTLIER)
+            )
+        )
+
+        assertEquals(2, processor.appliedFixCount)
+        assertEquals(3, processor.rejectedFixCount)
+        assertEquals(0, processor.reinitialisationCount)
+        assertEquals(0.0, north(processor), 0.5)
+    }
+
+    @Test
+    fun rejectedFixesOfTwoSources_doNotAddUpToOneRun() {
+        val processor = processor(reinitialisationCount = 3)
+
+        runFixes(
+            processor, 140,
+            mapOf(
+                51 to Fix(OUTLIER),
+                76 to Fix(-OUTLIER, OTHER_SOURCE),
+                101 to Fix(OUTLIER),
+                126 to Fix(-OUTLIER, OTHER_SOURCE)
+            )
+        )
+
+        assertEquals(4, processor.rejectedFixCount)
+        assertEquals(0, processor.reinitialisationCount)
+
+        // the third rejection of the first source completes its own run
+        runFixes(processor, 156, mapOf(151 to Fix(OUTLIER)), from = 140)
+
+        assertEquals(1, processor.reinitialisationCount)
+        assertEquals(OUTLIER, north(processor), 1e-6)
+    }
+
+    @Test
+    fun reinitialisation_endsTheRunOfEverySource() {
+        val processor = processor(reinitialisationCount = 3)
+
+        runFixes(
+            processor, 300,
+            mapOf(
+                51 to Fix(OUTLIER, OTHER_SOURCE),
+                61 to Fix(OUTLIER, OTHER_SOURCE),
+                101 to Fix(OUTLIER),
+                111 to Fix(OUTLIER),
+                151 to Fix(OUTLIER),
+                // would be the third of its run had it survived
+                201 to Fix(-OUTLIER, OTHER_SOURCE)
+            )
+        )
+
+        assertEquals(5, processor.rejectedFixCount)
+        assertEquals(1, processor.reinitialisationCount)
+    }
+
+    @Test
+    fun runsOfRejections_withMoreSourcesThanTracked_forgetTheOneRejectedLongestAgo() {
+        val processor = processor(reinitialisationCount = 3)
+        val fixes = HashMap<Int, Fix>()
+        fixes[51] = Fix(OUTLIER, 0)
+        fixes[56] = Fix(OUTLIER, 0)
+        // the ninth source takes the place of the first one, which was rejected longest ago
+        for (source in 1..REMEMBERED_SOURCES) {
+            fixes[56 + 5 * source] = Fix(OUTLIER, source)
+        }
+        fixes[101] = Fix(OUTLIER, 0)
+
+        runFixes(processor, 110, fixes)
+
+        assertEquals(11, processor.rejectedFixCount)
+        assertEquals(0, processor.reinitialisationCount)
+
+        // the run of the ninth source was kept
+        runFixes(
+            processor, 130,
+            mapOf(111 to Fix(OUTLIER, REMEMBERED_SOURCES), 121 to Fix(OUTLIER, REMEMBERED_SOURCES)),
+            from = 110
+        )
+
+        assertEquals(1, processor.reinitialisationCount)
+    }
+
+    @Test
     fun fixWhileUnaligned_isNeverGated() {
         val processor = processor(
             minInterval = 5.0,
@@ -442,7 +537,10 @@ class LocalPoseProcessorPositionFixGatingTest {
         const val SOURCE = 7
         const val OTHER_SOURCE = 8
 
-        /** Number of sources whose last applied fix the processor remembers. */
+        /**
+         * Number of sources whose last applied fix the processor remembers, and whose run of
+         * rejections it tracks.
+         */
         const val REMEMBERED_SOURCES = 8
         const val FIX_VARIANCE = 0.25
         const val OUTLIER = 20.0

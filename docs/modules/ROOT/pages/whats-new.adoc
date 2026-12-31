@@ -4,6 +4,17 @@ NOTE: This documentation was generated with the assistance of AI. Please report 
 
 == Unreleased
 
+* ✨ Profiles and counters of position fixes (#115): a fix can carry a caller-chosen `profile`
+(`PositionFixMeasurement.setProfile`, the `profile` argument of the `submit*PositionFix` methods), and
+`PoseFilterSettings.positionFixProfiles` (`PositionFixProfileSettings`) overrides the gate confidence and action, the
+re-initialisation count, the noise inflation and the minimum interval for it. New `appliedFixCount` and
+`getPositionFixCounts(profile, result)` (`PositionFixCounts`, no allocation). No default changed. For a simulated source of
+one fix per second with a time-correlated error, inflation 3 and interval 0 give 4.90 m against 5.33 m with the defaults
+(true attitude, 200 Hz), but *not* less than the fixes alone (4.51 m); an offset state per source was measured and removed.
+Simulation only. See xref:external-measurements.adoc#position-fix-profiles[Profiles and counters of position fixes].
+* ⚠️ *Change of behaviour* (#115): the run of consecutive rejected fixes that triggers a re-initialisation is now counted
+per `sourceId`, not once for all sources. With one source of fixes nothing changes; with several, their rejected fixes no
+longer add up to one count. An applied fix of any source still ends every run. See xref:pose-error-state-filter.adoc#position-fix-gate[the gate of position fixes].
 * ✨ Position fixes and positions in global coordinates (#114): `LocalPoseProcessor` and `LocalPoseEstimator` accept
 fixes in geodetic and ECEF coordinates and report the current and a past position, with covariance, in both
 (`getGlobalPosition`, `getGlobalPositionAt`). Without a geo-referenced map they are rejected with the new status

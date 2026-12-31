@@ -56,6 +56,14 @@ class GlobalPositionFixMeasurement : ExternalMeasurement {
         private set
 
     /**
+     * Number chosen by the caller to tell apart kinds of fix, 0 (default) or positive. It means
+     * nothing about the technology that gave the fix. Set it with [setProfile] after
+     * [setGeodetic] or [setEcef], which reset it to 0.
+     */
+    var profile: Int = 0
+        private set
+
+    /**
      * Coordinate system of the position.
      */
     var coordinateSystem: GlobalCoordinateSystem = GlobalCoordinateSystem.GEODETIC
@@ -264,6 +272,17 @@ class GlobalPositionFixMeasurement : ExternalMeasurement {
     }
 
     /**
+     * Sets the profile of the fix, after [setGeodetic] or [setEcef] (which reset it to 0).
+     *
+     * @param profile profile, 0 or positive.
+     * @throws IllegalArgumentException if [profile] is negative.
+     */
+    fun setProfile(profile: Int) {
+        require(profile >= 0) { "profile must not be negative" }
+        this.profile = profile
+    }
+
+    /**
      * Copies all the values of another fix into this one.
      *
      * @param other fix to copy from.
@@ -271,6 +290,7 @@ class GlobalPositionFixMeasurement : ExternalMeasurement {
     fun copyFrom(other: GlobalPositionFixMeasurement) {
         timestampNs = other.timestampNs
         sourceId = other.sourceId
+        profile = other.profile
         coordinateSystem = other.coordinateSystem
         covarianceAxes = other.covarianceAxes
         horizontalOnly = other.horizontalOnly
@@ -353,6 +373,7 @@ class GlobalPositionFixMeasurement : ExternalMeasurement {
         CovarianceChecks.copy(covariance, this.covariance)
         this.timestampNs = timestampNs
         this.sourceId = sourceId
+        this.profile = 0
         this.coordinateSystem = coordinateSystem
         this.covarianceAxes = covarianceAxes
         this.horizontalOnly = horizontalOnly
