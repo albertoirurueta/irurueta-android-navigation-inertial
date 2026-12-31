@@ -250,7 +250,10 @@ shares within the reported radius are 0.80 and 0.43.
 
 * One phone, one place, one run; no reference point, so no error figure.
 * The sky was partly blocked and the phone was in a case; the issue asked for open sky. Open sky, a second frequency
-actually tracked and an augmentation satellite in view are not measured.
+actually tracked and an augmentation satellite in view are not measured. This limit is accepted: the <<decision>> rests
+on the interfaces of Android and on the published studies, not on these figures, so a run under an open sky could change
+the spread, the shares within the reported radius and the answer on the second frequency, but not the decision. The
+figures of this page must not be read as those of a phone under an open sky.
 * The fused provider is that of `LocationManager`; the client of Play services that `LocationService` prefers was not
 recorded separately.
 * The raw log holds the coordinates of the place and is not part of the repository.
