@@ -455,6 +455,21 @@ before changing an area.
     phone declares signals at 1176.45 MHz but tracked none and saw no augmentation satellite, so whether the position and its
     accuracy use dual frequency or augmentation is not measured; carrier phase was valid in 0.4% of the raw measurements
     (duty cycling); open sky is not measured; one phone, one place, one run.
+  - Android locations as position fixes (#116, `collectors.converters.LocationPositionFixConverter`, `LocationFixStatus`,
+    `submitLocationFix(location, sourceId, profile)` of `LocalPoseEstimator`; no new setting, so nothing changes unless it
+    is called): a `Location` of any provider becomes a geodetic fix without allocating, on the clock of
+    `getElapsedRealtimeNanos`. The horizontal accuracy is read as a 68% radius of a circular normal error
+    (`σh = accuracy / sqrt(-2 ln 0.32)`, about 1.5096) and the vertical accuracy as one standard deviation; the fix has a
+    height only with an altitude and a vertical accuracy above zero, and mock, incomplete or invalid locations are not
+    used. In simulation (`LocationFixScenariosTest`, outdoor walk of #112, 200 Hz, seeds 1 to 3, Kalman attitude, known
+    alignment) position, velocity and position covariance are exactly those of the same values submitted in geodetic
+    coordinates. Checked on a Pixel 7a (Android 17) on 1 January 2027: fused `LocationManager` locations and accelerometer
+    timestamps are both on the elapsed realtime clock, so no correction is needed (delays at delivery 6 to 14 ms and 21 to
+    173 ms). Known limits: the circular normal error is an assumption (#113 found 0.93 of the satellite and 0.60 of the
+    fused locations of one phone within their radius of the mean of the locations, not of a true position); the time
+    correlation of consecutive locations is not modelled (#115 profiles); the clock check is one phone, one run, one
+    provider, with a background location request (locations 30 s apart); the allocation test is skipped under the JaCoCo
+    agent. Apart from the clock check, not measured on a device.
   The filter is to be replaced by the upstream one (#35). The device figures of #17 are still
   to be measured (slot in `docs/modules/ROOT/pages/stationarity-zero-updates.adoc`).
 - **Calibration.** Calibrators were fixed (#18): atomic `start()`, `calibrate()` valid when ready, the solve runs on

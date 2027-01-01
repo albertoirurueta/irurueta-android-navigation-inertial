@@ -32,11 +32,18 @@ See the "Sensor collectors" page (`sensor-collectors.adoc`) and "Conventions" pa
 
 # Package com.irurueta.android.navigation.inertial.collectors.converters
 
-Stateless converters used by the sensor measurements. They convert measurements into
+Converters used by the sensor measurements. They convert measurements into
 `AccelerationTriad`, `AngularSpeedTriad` and `MagneticFluxDensityTriad` values from the
 irurueta navigation libraries, compute their norm, and change the coordinate system between
 ENU and NED. Each sensor has a triad converter and a norm converter, each offering a
-bias-compensated conversion and a raw conversion where applicable.
+bias-compensated conversion and a raw conversion where applicable; they are stateless, with
+the exception noted below.
+
+`LocationPositionFixConverter` turns an Android `Location` from any provider into a geodetic
+`GlobalPositionFixMeasurement` with its covariance, derived from the horizontal and vertical
+accuracy of the location, and reports why a location cannot be used with `LocationFixStatus`.
+It keeps a preallocated covariance matrix, so it is not thread safe and needs one instance per
+thread.
 
 See the "Sensor collectors" page (`sensor-collectors.adoc`) and "Conventions" page (`conventions.adoc`) of the documentation site.
 
