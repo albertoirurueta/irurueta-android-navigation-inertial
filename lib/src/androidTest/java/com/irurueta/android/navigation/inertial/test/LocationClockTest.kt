@@ -25,6 +25,7 @@ import android.hardware.SensorManager
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.SystemClock
@@ -50,7 +51,8 @@ import java.util.concurrent.TimeUnit
  * No coordinates are read or logged.
  *
  * The two clocks of the system (elapsed realtime and uptime) only differ if the device has slept
- * since boot, so the check can only tell them apart in that case; the difference is logged too.
+ * since boot, so the check can only tell them apart in that case; the difference is logged too,
+ * and the test is skipped when it is below one minute.
  */
 @RequiresDevice
 class LocationClockTest {
@@ -58,9 +60,7 @@ class LocationClockTest {
     @get:Rule
     val permissionRule: GrantPermissionRule = GrantPermissionRule.grant(
         android.Manifest.permission.ACCESS_COARSE_LOCATION,
-        android.Manifest.permission.ACCESS_FINE_LOCATION,
-        // the test has no visible activity, so it requests locations from the background
-        android.Manifest.permission.ACCESS_BACKGROUND_LOCATION
+        android.Manifest.permission.ACCESS_FINE_LOCATION
     )
 
     @SuppressLint("MissingPermission", "InlinedApi")
@@ -71,6 +71,14 @@ class LocationClockTest {
         )
 
         val context = ApplicationProvider.getApplicationContext<Context>()
+        // the test has no visible activity, so it requests locations from the background; the
+        // permission exists from API 29 and is only granted when the check really runs
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            InstrumentationRegistry.getInstrumentation().uiAutomation.grantRuntimePermission(
+                context.packageName,
+                android.Manifest.permission.ACCESS_BACKGROUND_LOCATION
+            )
+        }
         val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
         val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
         val sensor = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
@@ -138,6 +146,12 @@ class LocationClockTest {
 
         assumeTrue("no sensor events", sensorSamples.isNotEmpty())
         assumeTrue("no locations", locationSamples.isNotEmpty())
+        // a timestamp on the uptime clock is only told apart by the assertions below if the
+        // device has slept, since boot, for much longer than the largest accepted delay
+        assumeTrue(
+            "the device has not slept long enough since boot to tell the clocks apart",
+            sleptMillis > MIN_SLEPT_MILLIS
+        )
 
         for (sample in sensorSamples + locationSamples) {
             assertTrue(sample.delayNanos >= 0L)
@@ -198,5 +212,8 @@ class LocationClockTest {
         const val LOCATION_TIMEOUT_SECONDS = 120L
 
         const val MAX_DELAY_NANOS = 10_000_000_000L
+
+        /** Smallest difference between elapsed realtime and uptime that makes the check valid. */
+        const val MIN_SLEPT_MILLIS = 60_000L
     }
 }
