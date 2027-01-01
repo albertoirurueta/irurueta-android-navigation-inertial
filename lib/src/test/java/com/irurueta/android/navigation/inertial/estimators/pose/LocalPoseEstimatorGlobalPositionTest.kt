@@ -17,9 +17,11 @@
 package com.irurueta.android.navigation.inertial.estimators.pose
 
 import android.content.Context
+import android.location.Location
 import com.irurueta.algebra.Matrix
 import com.irurueta.android.navigation.inertial.calibration.CalibrationResult
 import com.irurueta.android.navigation.inertial.collectors.AttitudeAccelerometerAndGyroscopeSyncedSensorCollector
+import com.irurueta.android.navigation.inertial.collectors.converters.LocationFixStatus
 import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorType
 import com.irurueta.android.navigation.inertial.collectors.measurements.AttitudeAccelerometerAndGyroscopeSyncedSensorMeasurement
@@ -64,6 +66,7 @@ import org.robolectric.RobolectricTestRunner
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Position fixes and position queries in global coordinates of [LocalPoseEstimator].
@@ -245,6 +248,117 @@ class LocalPoseEstimatorGlobalPositionTest {
     }
 
     @Test
+    fun submitLocationFix_isQueuedAndProcessedWithItsSourceAndProfile() {
+        val estimator = creating()
+        val results = collect(estimator)
+        feed(estimator, 0, 10)
+
+        assertEquals(LocationFixStatus.USABLE, estimator.submitLocationFix(location(5), 3, 2))
+        feed(estimator, 10, 11)
+        assertEquals(LocationFixStatus.USABLE, estimator.submitLocationFix(location(11)))
+        feed(estimator, 11, 12)
+
+        assertEquals(MeasurementStatus.ACCEPTED, results[0].status)
+        assertEquals(listOf(3, 0), results.map { it.sourceId })
+        assertEquals(listOf(2, 0), results.map { it.profile })
+        assertOrigin(estimator, HEIGHT)
+    }
+
+    @Test
+    fun submitLocationFix_withoutVerticalAccuracy_isHorizontalOnly() {
+        val estimator = creating()
+        val results = collect(estimator)
+        feed(estimator, 0, 10)
+        val location = location(5)
+        location.removeVerticalAccuracy()
+
+        assertEquals(LocationFixStatus.USABLE, estimator.submitLocationFix(location))
+        feed(estimator, 10, 11)
+
+        assertEquals(MeasurementStatus.ACCEPTED, results.single().status)
+        assertOrigin(estimator, 0.0)
+    }
+
+    @Test
+    fun submitLocationFix_notUsable_queuesNothing() {
+        val estimator = creating()
+        val results = collect(estimator)
+        feed(estimator, 0, 10)
+        val location = location(5)
+        location.removeAccuracy()
+
+        assertEquals(
+            LocationFixStatus.NO_HORIZONTAL_ACCURACY,
+            estimator.submitLocationFix(location)
+        )
+        feed(estimator, 10, 11)
+
+        assertTrue(results.isEmpty())
+        assertNull(estimator.mapFrame.geoReference)
+    }
+
+    @Test
+    fun submitLocationFix_withoutExternalSettings_reportsWhyItIsNotUsed() {
+        val estimator = LocalPoseEstimator(context)
+        feed(estimator, 0, 10)
+        val unusable = location(5)
+        unusable.removeAccuracy()
+
+        assertEquals(LocationFixStatus.NOT_QUEUED, estimator.submitLocationFix(location(5)))
+        assertEquals(
+            LocationFixStatus.NO_HORIZONTAL_ACCURACY,
+            estimator.submitLocationFix(unusable)
+        )
+    }
+
+    @Test
+    fun submitLocationFix_notAcceptedByTheQueue_returnsNotQueued() {
+        val estimator = creating()
+        val results = collect(estimator)
+
+        // no sample has been processed yet
+        assertEquals(LocationFixStatus.NOT_QUEUED, estimator.submitLocationFix(location(0)))
+        feed(estimator, 0, 10)
+        // too far in the future
+        assertEquals(
+            LocationFixStatus.NOT_QUEUED,
+            estimator.submitLocationFix(location(1_000_000))
+        )
+        feed(estimator, 10, 11)
+
+        assertTrue(results.isEmpty())
+    }
+
+    @Test
+    fun submitLocationFix_withANegativeProfile_throws() {
+        val estimator = creating()
+        feed(estimator, 0, 10)
+
+        assertThrows(IllegalArgumentException::class.java) {
+            estimator.submitLocationFix(location(5), profile = -1)
+        }
+    }
+
+    @Test
+    fun submitLocationFix_fromAnotherThread_isProcessed() {
+        val estimator = creating()
+        val results = collect(estimator)
+        feed(estimator, 0, 10)
+        val status = AtomicReference<LocationFixStatus>()
+
+        val submitter = Thread {
+            status.set(estimator.submitLocationFix(location(5), 4))
+        }
+        submitter.start()
+        submitter.join(5000)
+        feed(estimator, 10, 11)
+
+        assertEquals(LocationFixStatus.USABLE, status.get())
+        assertEquals(4, results.single().sourceId)
+        assertOrigin(estimator, HEIGHT)
+    }
+
+    @Test
     fun submit_fromAnotherThreadWhileTheLockIsHeld_doesNotBlock() {
         val ecef = ecef()
         val estimator = creating()
@@ -270,7 +384,8 @@ class LocalPoseEstimatorGlobalPositionTest {
                         estimator.submitEcefPositionFix(
                             timestamp(5), ecef.x, ecef.y, ecef.z, COVARIANCE
                         ) &&
-                        estimator.submitPositionFix(geodeticFix(timestamp(5)))
+                        estimator.submitPositionFix(geodeticFix(timestamp(5))) &&
+                        estimator.submitLocationFix(location(5)) == LocationFixStatus.USABLE
             )
         }
         submitter.start()
@@ -417,6 +532,17 @@ class LocalPoseEstimatorGlobalPositionTest {
         val fix = GlobalPositionFixMeasurement()
         fix.setGeodetic(timestampNs, 1, LATITUDE, LONGITUDE, COVARIANCE, HEIGHT)
         return fix
+    }
+
+    private fun location(index: Int): Location {
+        val location = Location("test")
+        location.latitude = Math.toDegrees(LATITUDE)
+        location.longitude = Math.toDegrees(LONGITUDE)
+        location.altitude = HEIGHT
+        location.accuracy = 3.0f
+        location.verticalAccuracyMeters = 2.0f
+        location.elapsedRealtimeNanos = timestamp(index)
+        return location
     }
 
     private fun ecef(): ECEFPosition {

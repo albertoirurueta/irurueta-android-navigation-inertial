@@ -4,6 +4,12 @@ NOTE: This documentation was generated with the assistance of AI. Please report 
 
 == Unreleased
 
+* ✨ Android locations as position fixes (#116): the new `LocationPositionFixConverter` turns an
+`android.location.Location` into a geodetic position fix without allocating per location, reading the horizontal accuracy
+as a 68% radius (standard deviation per axis = accuracy / 1.5096), and `LocalPoseEstimator.submitLocationFix` converts
+and queues it, returning a `LocationFixStatus` that says why a location is not used. The location clock was checked on
+one phone (Pixel 7a, Android 17): it is the clock of the sensors. Otherwise checked in simulation only. See
+xref:external-measurements.adoc#android-locations[Android locations].
 * 📝 Best satellite position accuracy of a device (#113): an investigation with a decision and no code. Nothing is added:
 the accuracy reported with each location is what reaches the filter, no public Android interface gives a better position
 without a correction service, and real-time kinematic positioning with a phone antenna is not reliable. On a Pixel 7a at

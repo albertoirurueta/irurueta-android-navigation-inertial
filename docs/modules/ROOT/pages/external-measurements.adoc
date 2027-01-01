@@ -522,21 +522,10 @@ val estimator = LocalPoseEstimator(
 )
 estimator.start()
 
-// android.location.Location, on any thread
-val variance = (location.accuracy * location.accuracy).toDouble()   // per axis, a conservative choice
-val covariance = Matrix(3, 3)
-covariance.setElementAt(0, 0, variance)                             // north
-covariance.setElementAt(1, 1, variance)                             // east
-val vertical = location.verticalAccuracyMeters.toDouble()
-covariance.setElementAt(2, 2, vertical * vertical)                  // down
-if (location.hasAltitude() && location.hasVerticalAccuracy()) {
-    estimator.submitGeodeticPositionFix(
-        location.elapsedRealtimeNanos,
-        Math.toRadians(location.latitude),
-        Math.toRadians(location.longitude),
-        covariance,
-        heightMeters = location.altitude
-    )
+// android.location.Location, on any thread (see <<android-locations>>)
+val status = estimator.submitLocationFix(location, sourceId = 0, profile = 0)
+if (status != LocationFixStatus.USABLE) {
+    Log.d(TAG, "location not used: $status")
 }
 
 // on any thread, with a reused result
@@ -547,6 +536,138 @@ if (estimator.getGlobalPosition(position) == GlobalPositionStatus.AVAILABLE) {
     position.heightMeters
 }
 ----
+
+[#android-locations]
+== Android locations (#116)
+
+`LocationPositionFixConverter` (package `collectors.converters`, next to the other converters from Android types, so
+that nothing under `processors` sees an Android class) turns an `android.location.Location`, from any provider, into a
+<<global-coordinates,geodetic fix>>, and `LocalPoseEstimator.submitLocationFix(location, sourceId, profile)` converts
+and queues it in one call, from any thread. There is no setting: the adapter only acts when it is called.
+
+[mermaid]
+----
+flowchart LR
+    L["Location\nany provider"] --> C["LocationPositionFixConverter\nchecks, radians, covariance"]
+    C -- "not usable" --> S["LocationFixStatus\nnothing queued"]
+    C -- "GlobalPositionFixMeasurement" --> Q["MeasurementQueue\nas submitGeodeticPositionFix"]
+----
+
+=== Rules
+
+[cols="2,4",options="header"]
+|===
+|Field of the fix
+|Value
+
+|Latitude, longitude
+|Those of the location, in radians.
+
+|Time
+|`Location.getElapsedRealtimeNanos` (see <<location-clock>>), never the wall clock of `getTime`.
+
+|Horizontal variances (north, east)
+|stem:[\sigma_h^2] with stem:[\sigma_h = accuracy / \sqrt{-2 \ln 0.32}].
+
+|Height and vertical variance
+|Only if the location has an altitude *and* a vertical accuracy greater than zero: the altitude, which is above the
+WGS84 ellipsoid as a `GlobalPositionFixMeasurement` needs, and stem:[\sigma_v = verticalAccuracy]. In any other case
+the fix is horizontal-only (height `NaN`, third variance 0) and the altitude is not used.
+
+|`sourceId`, `profile`
+|The arguments of the call; `profile` must not be negative (`IllegalArgumentException`).
+|===
+
+The covariance is diagonal in the NED axes. No other field of the location (speed, bearing, their accuracies, provider
+name) is used.
+
+=== The horizontal accuracy factor
+
+`Location.getAccuracy` (API 1) says: "Returns the estimated horizontal accuracy radius in meters of this location at the
+68th percentile confidence level. This means that there is a 68% chance that the true location of the device is within a
+distance of this uncertainty of the reported location." It is the radius of a circle, not the standard deviation of an
+axis. For a circular normal error (independent north and east errors of zero mean and the same standard deviation
+stem:[\sigma_h]) the distance stem:[r] to the true position has a Rayleigh distribution:
+
+[stem]
+++++
+P(r \le R) = 1 - \exp\left(-\frac{R^2}{2 \sigma_h^2}\right)
+\;\Rightarrow\;
+\sigma_h = \frac{accuracy}{\sqrt{-2 \ln (1 - 0.68)}} \approx \frac{accuracy}{1.5096}
+++++
+
+Using the accuracy itself as stem:[\sigma_h] would overstate the variance about 2.28 times. The vertical accuracy is
+documented (API 26) as a one-dimensional 68% interval, which for a normal error is very nearly one standard deviation, so
+it is used as it is. A test draws 200 000 circular normal errors with a known stem:[\sigma_h] and finds 68 % ± 1 % of
+them within the radius that the adapter assumes; that checks the formula, not the errors of a real receiver.
+
+=== Statuses
+
+The checks run in this order and the first problem found is returned. The result of the converter is modified only for
+`USABLE`.
+
+[cols="2,4",options="header"]
+|===
+|`LocationFixStatus`
+|Meaning
+
+|`MOCK`
+|The location is marked as a mock one (`isMock` from API 31, `isFromMockProvider` below).
+
+|`NO_HORIZONTAL_ACCURACY`
+|The location has no horizontal accuracy.
+
+|`NON_FINITE_VALUE`
+|A value that would go into the fix is `NaN` or infinite.
+
+|`INVALID_ACCURACY`
+|The horizontal accuracy is zero or negative.
+
+|`INVALID_COORDINATES`
+|The latitude is outside ±90° or the longitude outside ±180°.
+
+|`NO_TIMESTAMP`
+|The elapsed realtime is zero or negative.
+
+|`NOT_QUEUED`
+|Only from the estimator: the location is usable but there are no `externalSettings`, no sample has been processed yet,
+the fix is too far in the future or it is not valid.
+
+|`USABLE`
+|The converter filled the result; from the estimator, the fix was queued.
+|===
+
+A queued fix can still be rejected when it is processed (no geo-reference, too old, gate, minimum interval); that is
+reported by `externalMeasurementListener`, as for any <<global-coordinates,global fix>>.
+
+=== Example without the estimator
+
+[source,kotlin]
+----
+// one converter and one result per thread, reused for every location
+val converter = LocationPositionFixConverter()
+val fix = GlobalPositionFixMeasurement()
+if (converter.convert(location, fix) == LocationFixStatus.USABLE) {
+    processor.enqueue(fix)
+}
+----
+
+=== Limits
+
+* *The factor assumes a circular normal error*, which neither Android nor the providers guarantee. The only measurement
+  in this repository (#113, xref:gnss-accuracy.adoc[one phone at rest, partly blocked sky, no reference point]) found
+  0.93 of the satellite locations and 0.60 of the fused ones within their reported radius of the *mean* of the locations,
+  against 0.68 by definition for the true position; it is a spread, not an error.
+* *The errors of consecutive locations are correlated in time* and nothing here models it; give such a source a
+  `profile` (<<position-fix-profiles>>).
+* *The accuracy is taken as reported*; a provider that understates it gives an over-confident fix.
+* A mock location is rejected only when the platform marks it.
+* The converter does not allocate per location (checked on the public `convert` call; that test is skipped under the
+  JaCoCo agent, so CI does not run it). It is not thread safe.
+* Simulation only, apart from <<location-clock,the clock check>>. In simulation
+  (`LocationFixScenariosTest`, outdoor walk of #112, 200 Hz, seeds 1 to 3, Kalman attitude, known alignment, one fix in
+  four horizontal-only) position, velocity and position covariance are exactly those of the same values submitted with
+  `submitGeodeticPositionFix`.
 
 [#alignment]
 == The alignment
@@ -889,6 +1010,35 @@ expected to be about stem:[v\tau = 0.6] m):
 The history leaves 0.004 to 0.021 m of the 0.62 to 0.63 m bias of the fixes. The range figures are means of absolute
 values, so they also include the noise and the offsets of the simulated ranges, and the remainder at 50 Hz is larger
 than at 200 and 500 Hz (the cause was not investigated).
+
+[#location-clock]
+=== The clock of Android locations (#116)
+
+`Location.getElapsedRealtimeNanos` is documented on the `elapsedRealtimeNanos` base, but the base of
+`SensorEvent.timestamp` is the one the inertial samples use, so both were checked together on one device: a *Pixel 7a
+with Android 17*, on 1 January 2027 (`LocationClockTest`, an instrumented test that only runs with the argument
+`clockCheck=true`). The phone had slept about 13.5 h since boot (`elapsedRealtime - uptime` = 48 683 263 ms), so the two
+system clocks could be told apart.
+
+[cols="2,1,1",options="header"]
+|===
+|Timestamp against `SystemClock.elapsedRealtimeNanos` at delivery
+|Events
+|Delay
+
+|Accelerometer `SensorEvent.timestamp`
+|5
+|21 to 173 ms
+
+|Fused `LocationManager` `Location.elapsedRealtimeNanos`
+|5
+|6 to 14 ms
+|===
+
+Both are on the elapsed realtime clock, so *no correction was needed*. Limits: one phone and one run; only the fused
+provider of `LocationManager` (not the satellite provider and not the Play services provider); the locations came 30 s
+apart although 1 s was requested (a background request), and a first run with only the foreground location permission
+gave no location. Only timestamps were recorded, no position. Other devices have not been checked.
 
 [#threading]
 == Threading

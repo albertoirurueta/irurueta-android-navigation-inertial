@@ -26,8 +26,8 @@ that question is "not measured" (see <<platform-position>>).
 
 Consequences for the other issues of the epic:
 
-* the adapter from an Android location (#116) takes the reported accuracy as it is; no capability of the receiver
-changes a setting;
+* the adapter from an Android location (#116, xref:external-measurements.adoc#android-locations[Android locations])
+takes the reported accuracy as it is; no capability of the receiver changes a setting;
 * the measured errors are strongly correlated in time (<<measurement>>), as the simulated fixes of
 xref:simulation-tests.adoc[the simulation fixture] assume, so the profile for such fixes of
 xref:external-measurements.adoc#position-fix-profiles[Profiles and counters of position fixes] applies;

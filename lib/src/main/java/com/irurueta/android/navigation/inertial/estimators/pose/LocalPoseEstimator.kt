@@ -26,6 +26,8 @@ import com.irurueta.android.navigation.inertial.collectors.AccelerometerAndGyros
 import com.irurueta.android.navigation.inertial.collectors.AccelerometerGyroscopeAndMagnetometerSyncedSensorCollector
 import com.irurueta.android.navigation.inertial.collectors.AttitudeAccelerometerAndGyroscopeSyncedSensorCollector
 import com.irurueta.android.navigation.inertial.collectors.SensorDelay
+import com.irurueta.android.navigation.inertial.collectors.converters.LocationFixStatus
+import com.irurueta.android.navigation.inertial.collectors.converters.LocationPositionFixConverter
 import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerAndGyroscopeSyncedSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerGyroscopeAndMagnetometerSyncedSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorMeasurement
@@ -367,7 +369,8 @@ private val DEFAULT_STATIONARITY_DETECTOR_SETTINGS = StationarityDetectorSetting
  * ## Global coordinates
  *
  * With [externalSettings], position fixes can be submitted in geodetic
- * ([submitGeodeticPositionFix]) or ECEF ([submitEcefPositionFix]) coordinates, or as a
+ * ([submitGeodeticPositionFix]) or ECEF ([submitEcefPositionFix]) coordinates, as an Android
+ * [Location] ([submitLocationFix]), or as a
  * [GlobalPositionFixMeasurement]; and [getGlobalPosition] and [getGlobalPositionAt] give the
  * current and a past position in both, with its covariance. They need a [mapFrame] with a
  * geo-reference. Without one a global fix is rejected, unless
@@ -1098,10 +1101,17 @@ class LocalPoseEstimator(
     private val fixScratch = ThreadLocal.withInitial { PositionFixMeasurement() }
 
     /**
-     * Measurement reused by [submitGeodeticPositionFix] and [submitEcefPositionFix] on each
-     * submitting thread.
+     * Measurement reused by [submitGeodeticPositionFix], [submitEcefPositionFix] and
+     * [submitLocationFix] on each submitting thread.
      */
     private val globalFixScratch = ThreadLocal.withInitial { GlobalPositionFixMeasurement() }
+
+    /**
+     * Converter reused by [submitLocationFix] on each submitting thread, since it is not thread
+     * safe.
+     */
+    private val locationConverterScratch =
+        ThreadLocal.withInitial { LocationPositionFixConverter() }
 
     /** Measurement reused by [submitRange] on each submitting thread. */
     private val rangeScratch = ThreadLocal.withInitial { RangeMeasurement() }
@@ -1566,6 +1576,56 @@ class LocalPoseEstimator(
         )
         fix.setProfile(profile)
         return poseProcessor.enqueue(fix)
+    }
+
+    /**
+     * Submits an Android [Location] as a geodetic position fix.
+     *
+     * The location can come from any provider (GNSS, network, fused or the application itself)
+     * and this method can be called from any thread, with the same non-blocking queue as the
+     * object overload of [submitPositionFix] for global fixes. It is turned into a fix by a
+     * [LocationPositionFixConverter], which documents how the position and its covariance are
+     * obtained: the horizontal accuracy is read as the radius holding the true position with a
+     * probability of 0.68, and the fix has a height only when the location has an altitude and a
+     * positive vertical accuracy.
+     *
+     * The time of the fix is [Location.getElapsedRealtimeNanos], not the wall clock of
+     * [Location.getTime]. The samples must be on that clock, `SystemClock.elapsedRealtimeNanos`.
+     * This was checked on one device (a Pixel 7a with Android 17, one run): the locations and the
+     * `SensorEvent.timestamp` values were both on the elapsed realtime clock, so no correction was
+     * needed there. Other devices have not been checked.
+     *
+     * Why a location cannot be used is returned also without [externalSettings].
+     *
+     * @param location location to submit. It is not modified or kept.
+     * @param sourceId caller defined identifier of the source of the fix.
+     * @param profile number chosen by the caller to tell apart kinds of fix, 0 (default) or
+     * positive, with no meaning about the technology.
+     * @return [LocationFixStatus.USABLE] if the fix was queued. Otherwise, the first problem found
+     * with the location, and nothing is queued. A usable location gives
+     * [LocationFixStatus.NOT_QUEUED] when there is no [externalSettings], no sample has been
+     * processed, the fix is not valid or its timestamp is too far in the future. A queued fix can
+     * still be rejected when it is processed (see [externalMeasurementListener]).
+     * @throws IllegalArgumentException if [profile] is negative.
+     */
+    @JvmOverloads
+    @Throws(IllegalArgumentException::class)
+    fun submitLocationFix(
+        location: Location,
+        sourceId: Int = 0,
+        profile: Int = 0
+    ): LocationFixStatus {
+        val converter = locationConverterScratch.get() ?: return LocationFixStatus.NOT_QUEUED
+        val fix = globalFixScratch.get() ?: return LocationFixStatus.NOT_QUEUED
+        val status = converter.convert(location, fix, sourceId, profile)
+        if (status != LocationFixStatus.USABLE) {
+            return status
+        }
+        return if (externalSettings != null && poseProcessor.enqueue(fix)) {
+            LocationFixStatus.USABLE
+        } else {
+            LocationFixStatus.NOT_QUEUED
+        }
     }
 
     /**
