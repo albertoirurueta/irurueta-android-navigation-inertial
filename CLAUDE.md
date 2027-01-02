@@ -506,9 +506,8 @@ before changing an area.
     500 m is 1.0038 pooled over seeds 1 to 10 but 1.29 for seed 3 (1 `@Ignore`d test; the same with the origin kept, fix
     errors correlated over 30 s); the height error is kept at each move without a vertical measurement; a library frame read
     from `mapFrame` is overwritten by the second move after it; `getPositionCovariance` in ECEF or GEODETIC still uses the
-    rotation at `initialLocation` (about 1e-4 relative, read from the code, not tested); after a calibration change the
-    stored caller alignment is not converted; vehicle speeds are out of scope; the truth is a rhumb line without transport
-    rate, `v²/R`, Earth rotation or gravity and magnetic variation. Computed in simulation, not measured on a device.
+    rotation at `initialLocation` (about 1e-4 relative, read from the code, not tested); vehicle speeds are
+    out of scope; the truth is a rhumb line without transport rate, `v²/R`, Earth rotation or gravity and magnetic variation. Computed in simulation, not measured on a device.
   The filter is to be replaced by the upstream one (#35). The device figures of #17 are still
   to be measured (slot in `docs/modules/ROOT/pages/stationarity-zero-updates.adoc`).
 - **Calibration.** Calibrators were fixed (#18): atomic `start()`, `calibrate()` valid when ready, the solve runs on

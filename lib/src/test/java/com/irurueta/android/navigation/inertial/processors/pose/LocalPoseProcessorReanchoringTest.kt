@@ -18,6 +18,8 @@ package com.irurueta.android.navigation.inertial.processors.pose
 
 import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorMeasurement
 import com.irurueta.android.navigation.inertial.collectors.measurements.AccelerometerSensorType
+import com.irurueta.android.navigation.inertial.collectors.measurements.GyroscopeSensorMeasurement
+import com.irurueta.android.navigation.inertial.collectors.measurements.GyroscopeSensorType
 import com.irurueta.android.navigation.inertial.collectors.measurements.SensorCoordinateSystem
 import com.irurueta.android.navigation.inertial.processors.distance.DistanceEstimate
 import com.irurueta.android.navigation.inertial.processors.distance.DistanceSettings
@@ -30,6 +32,7 @@ import com.irurueta.android.navigation.inertial.processors.external.GlobalPositi
 import com.irurueta.android.navigation.inertial.processors.external.GlobalPositionStatus
 import com.irurueta.android.navigation.inertial.processors.external.HeadingAidingSettings
 import com.irurueta.android.navigation.inertial.processors.external.HeadingAidingState
+import com.irurueta.android.navigation.inertial.processors.external.MapAlignment
 import com.irurueta.android.navigation.inertial.processors.external.MapFrame
 import com.irurueta.android.navigation.inertial.processors.external.MapGeoReference
 import com.irurueta.android.navigation.inertial.processors.external.MapPlaneStatus
@@ -50,6 +53,8 @@ import org.junit.Assume
 import org.junit.Test
 import java.lang.management.ManagementFactory
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
 
 /**
  * Re-anchoring of the map of [LocalPoseProcessor], for a device that moves north east at constant
@@ -108,6 +113,80 @@ class LocalPoseProcessorReanchoringTest {
             filterSettings = PoseFilterSettings(floorConstraintEnabled = true)
         )
         assertGloballyContinuous(processor, explicitFloorHeight = 0.0)
+    }
+
+    @Test
+    fun process_farReanchoringWithAFloorHeightOfTheCaller_keepsTheHeightOfTheCaller() {
+        for (threshold in FAR_THRESHOLDS) {
+            val processor = farProcessor(threshold)
+            val heightBefore = DoubleArray(3)
+            val heightAfter = DoubleArray(3)
+            processor.processorListener =
+                LocalPoseProcessor.OnProcessedListener { _, _, _ ->
+                    processor.getMapPosition(heightBefore)
+                }
+            processor.reanchoringListener = listener { _, _ ->
+                processor.getMapPosition(heightAfter)
+                // the plane was off the surface by more than the threshold of the detector
+                assertTrue(abs(heightAfter[2] - heightBefore[2]) > 0.5)
+            }
+
+            run(processor, 0 until 8000)
+
+            assertTrue(processor.reanchoringCount >= 2)
+            assertEquals(0.0, processor.getFloorReferenceHeight(), 0.0)
+            assertEquals(FloorConstraintState.ACTIVE, processor.floorConstraintState)
+            assertEquals(0.0, processor.suspendedSeconds, 0.0)
+            assertEquals(0L, processor.rejectedFloorUpdateCount.toLong())
+        }
+    }
+
+    @Test
+    fun process_farReanchoringWithAFloorHeightOfTheCaller_movesTheHeightToIt() {
+        val processor = farProcessor(FAR_THRESHOLDS[0])
+        var index = 0
+        while (processor.reanchoringCount == 0) {
+            run(processor, index..index)
+            index++
+        }
+        val position = DoubleArray(3)
+        processor.getMapPosition(position)
+        assertTrue(abs(position[2]) > 0.5)
+
+        run(processor, index until index + 500)
+
+        assertEquals(1, processor.reanchoringCount)
+        processor.getMapPosition(position)
+        assertEquals(0.0, position[2], 0.05)
+    }
+
+    @Test
+    fun process_farReanchoringJustBeforeAStop_keepsTheFloorHeightOfTheCaller() {
+        val processor = farProcessor(FAR_THRESHOLDS[0])
+        var index = 0
+        while (processor.reanchoringCount == 0) {
+            run(processor, index..index)
+            index++
+        }
+
+        // with a gyroscope the same readings are those of a device at rest
+        val gyroscope = GyroscopeSensorMeasurement(
+            wx = 0.0f,
+            wy = 0.0f,
+            wz = 0.0f,
+            sensorType = GyroscopeSensorType.GYROSCOPE,
+            sensorCoordinateSystem = SensorCoordinateSystem.NED
+        )
+        var stationary = false
+        repeat(200) {
+            processor.process(ATTITUDE, accelerometer(), gyroscope, timestamp(index++))
+            stationary = stationary || processor.isStationary
+        }
+        run(processor, index until index + 200)
+
+        assertTrue(stationary)
+        assertEquals(0.0, processor.getFloorReferenceHeight(), 0.0)
+        assertEquals(0.0, processor.suspendedSeconds, 0.0)
     }
 
     @Test
@@ -241,6 +320,58 @@ class LocalPoseProcessorReanchoringTest {
 
         assertTrue(processor.reanchoringCount >= 3)
         assertNotSame(LATITUDE, requireNotNull(processor.mapFrame.geoReference).latitudeRadians)
+    }
+
+    @Test
+    fun reset_afterAMoveWithAKnownAlignment_returnsToThePlaceOfTheAlignment() {
+        val source = processor()
+        run(source, 0 until 10)
+        val processor = processor(settings = HeadingAidingSettings(alignmentKnown = true))
+        processor.mapFrame = source.mapFrame
+        processor.mapAlignment = MapAlignment().set(3.0, 4.0, 1.0, 0.5)
+        val converter = GeodeticMapConverter(source.mapFrame)
+        val expected = NEDPosition()
+        converter.mapToGeodetic(3.0, 4.0, 1.0, expected)
+        val expectedNorth = DoubleArray(3)
+        converter.mapToEcefVelocity(cos(0.5), sin(0.5), 0.0, expectedNorth)
+
+        // the second run checks that the alignment put back is converted again
+        repeat(2) {
+            run(processor, 10 until 200)
+            assertTrue(processor.reanchoringCount >= 3)
+            assertEquals(0.0, processor.mapAlignment.x, 0.0)
+
+            processor.reset()
+
+            val alignment = processor.mapAlignment
+            val moved = GeodeticMapConverter(processor.mapFrame)
+            val geodetic = NEDPosition()
+            moved.mapToGeodetic(alignment.x, alignment.y, alignment.height, geodetic)
+            assertEquals(1.0, alignment.height, 0.0)
+            assertEquals(expected.latitude, geodetic.latitude, 1e-9)
+            assertEquals(expected.longitude, geodetic.longitude, 1e-9)
+            val north = DoubleArray(3)
+            moved.mapToEcefVelocity(cos(alignment.yawRad), sin(alignment.yawRad), 0.0, north)
+            assertArrayEquals(expectedNorth, north, 1e-3)
+        }
+    }
+
+    @Test
+    fun mapAlignment_givenAfterAMove_isTheOneResetKeeps() {
+        val source = processor()
+        run(source, 0 until 10)
+        val processor = processor(settings = HeadingAidingSettings(alignmentKnown = true))
+        processor.mapFrame = source.mapFrame
+        run(processor, 10 until 60)
+        assertTrue(processor.reanchoringCount >= 1)
+
+        processor.mapAlignment = MapAlignment().set(1.0, 2.0, 3.0, 0.1)
+        processor.reset()
+
+        assertEquals(1.0, processor.mapAlignment.x, 0.0)
+        assertEquals(2.0, processor.mapAlignment.y, 0.0)
+        assertEquals(3.0, processor.mapAlignment.height, 0.0)
+        assertEquals(0.1, processor.mapAlignment.yawRad, 0.0)
     }
 
     @Test
@@ -428,6 +559,22 @@ class LocalPoseProcessorReanchoringTest {
     )
 
     /**
+     * Processor of a fast device, with the floor height 0 given by the caller, that re-anchors
+     * beyond [threshold], far enough for the plane to be off the surface by more than the
+     * threshold of the detector of floor changes. The speed is moderate because the level turns
+     * with the move, and at hundreds of meters per second that alone looks like a climb.
+     */
+    private fun farProcessor(threshold: Double): LocalPoseProcessor {
+        val processor = processor(
+            threshold = threshold,
+            filterSettings = PoseFilterSettings(floorConstraintEnabled = true),
+            velocity = FAR_VELOCITY
+        )
+        processor.setFloorReferenceHeight(0.0)
+        return processor
+    }
+
+    /**
      * Feeds the samples of [indices] and, at the third one of a run that starts at 0, a global
      * fix at the given place, which creates or uses the map and aligns it.
      */
@@ -503,6 +650,12 @@ class LocalPoseProcessorReanchoringTest {
 
         /** Threshold of the re-anchoring, in meters. */
         const val THRESHOLD = 10.0
+
+        /** North and east velocity of the device that moves far, in m/s. */
+        const val FAR_VELOCITY = 100.0
+
+        /** Thresholds whose plane is about 1 m and 8 m off the surface at a move, in meters. */
+        val FAR_THRESHOLDS = doubleArrayOf(3500.0, 10000.0)
 
         /** North and east velocity of the device, in m/s. */
         const val VELOCITY = 20.0

@@ -97,6 +97,7 @@ import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.sin
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sqrt
 
 /**
@@ -711,17 +712,19 @@ class LocalPoseProcessor(
      * [HeadingAidingState.UNALIGNED] the coarse initialisation starts again without the fixes
      * stored so far. A change made directly to the fields of the instance is not noticed: it
      * does not restart the initialisation, and it is lost at [reset] when the alignment had been
-     * estimated. An alignment that is known beforehand is only trusted with
+     * estimated or re-anchored. An alignment that is known beforehand is only trusted with
      * [HeadingAidingSettings.alignmentKnown]; otherwise it is replaced by the estimated one.
      *
      * A re-anchoring of a map created by the library also writes into the instance held here:
-     * the alignment then has no translation, and its yaw is that in the new map.
+     * the alignment then has no translation, and its yaw is that in the new map. The values of
+     * the caller, estimated or known, are converted to the new map too, and [reset] puts those
+     * back: the same place and direction as before the moves.
      */
     var mapAlignment: MapAlignment = MapAlignment()
         set(value) {
             field = value
             headingAiding?.let {
-                it.alignmentEstimated = false
+                it.alignmentReplaced = false
                 if (headingAidingState == HeadingAidingState.UNALIGNED) {
                     it.initializer.clear()
                 }
@@ -1985,6 +1988,14 @@ class LocalPoseProcessor(
     private var floorCallerHeight = Double.NaN
 
     /**
+     * Part of `reference − dd` that re-anchorings have added and the updates of the floor
+     * constraint have not removed yet, in meters down: the height the old plane was off the
+     * surface. It is known not to be a motion, so neither the detector of floor changes nor the
+     * gate takes it as one. Zero unless the constraint is active with a height of the caller.
+     */
+    private var floorPlaneOffset = 0.0
+
+    /**
      * Integral of the down velocity over the last half of the quiet period that ends a
      * suspension, in meters.
      */
@@ -3080,7 +3091,8 @@ class LocalPoseProcessor(
      * returns [headingAidingState] to its initial value ([HeadingAidingState.UNALIGNED], or
      * [HeadingAidingState.ALIGNED] with [HeadingAidingSettings.alignmentKnown]). The start frame
      * changes with a reset, so an estimated [mapAlignment] is no longer valid: the values the
-     * caller had set (the identity when none) are put back into it.
+     * caller had set (the identity when none) are put back into it. A re-anchored alignment is
+     * also put back, converted to the current map, which a reset keeps.
      */
     fun reset() {
         initialized = false
@@ -3168,6 +3180,20 @@ class LocalPoseProcessor(
             floorExplicitHeight = height
             floorExplicitDirty = !height.isNaN()
         }
+    }
+
+    /**
+     * Gets the alignment [reset] would put into [mapAlignment], in the current map: the one the
+     * caller gave, converted at every re-anchoring, or the current one when nothing has replaced
+     * it.
+     *
+     * @param result receives the alignment.
+     */
+    internal fun getCallerAlignment(result: MapAlignment) {
+        val aiding = headingAiding
+        result.copyFrom(
+            if (aiding?.alignmentReplaced == true) aiding.callerAlignment else mapAlignment
+        )
     }
 
     /**
@@ -4047,6 +4073,7 @@ class LocalPoseProcessor(
             floorCallerHeight = explicitHeight
             if (explicitHeight.isNaN() && !suspended) {
                 floorReferenceDown = dd
+                floorPlaneOffset = 0.0
             }
         }
         if (floorConstraintState == FloorConstraintState.INACTIVE) {
@@ -4145,6 +4172,7 @@ class LocalPoseProcessor(
         if (!innovation.isFinite()) {
             return
         }
+        limitFloorPlaneOffset()
 
         val filter = drift.filter
         val noiseScale = settings.zeroUpdateNoiseScale(dt)
@@ -4157,7 +4185,10 @@ class LocalPoseProcessor(
                 recoverFromFilterFault(filter)
                 return
             }
-            val nis = filter.verticalPositionInnovationStatistic(innovation, variance)
+            // what a re-anchoring added is known, so it does not count as an outlier
+            val nis = filter.verticalPositionInnovationStatistic(
+                innovation - floorPlaneOffset, variance
+            )
             // a NaN statistic fails this comparison: it is a rejection
             if (!(nis <= floorGateThreshold)) {
                 rejectedFloorUpdateCount++
@@ -4189,18 +4220,33 @@ class LocalPoseProcessor(
     private fun suspendFloorConstraint() {
         floorSettleVd = floorFilteredVd
         floorQuietSeconds = 0.0
+        floorPlaneOffset = 0.0
         floorConstraintState = FloorConstraintState.SUSPENDED
     }
 
     /**
-     * Starts both checkpoints of the floor constraint at the current vertical state.
+     * Reduces [floorPlaneOffset] to what is left of it in `reference − dd`, without changing its
+     * sign, as the updates move the height to the reference.
+     */
+    private fun limitFloorPlaneOffset() {
+        val remaining = floorReferenceDown - dd
+        floorPlaneOffset = if (floorPlaneOffset >= 0.0) {
+            min(floorPlaneOffset, max(remaining, 0.0))
+        } else {
+            max(floorPlaneOffset, min(remaining, 0.0))
+        }
+    }
+
+    /**
+     * Starts both checkpoints of the floor constraint at the current vertical state, with the
+     * height it has once [floorPlaneOffset] is removed.
      *
      * @param filter filter that holds the covariance.
      */
     private fun restartFloorCheckpoints(filter: PoseErrorStateKalmanFilter) {
         floorBounceVd = vd
         for (i in 0 until FLOOR_CHECKPOINTS) {
-            restartFloorCheckpoint(filter, i, vd, dd)
+            restartFloorCheckpoint(filter, i, vd, dd + floorPlaneOffset)
         }
     }
 
@@ -4391,6 +4437,7 @@ class LocalPoseProcessor(
         val variance = drift.settings.floorHeightNoiseStandardDeviation *
                 drift.settings.floorHeightNoiseStandardDeviation
         val difference = floorReferenceDown - dd
+        floorPlaneOffset = 0.0
         if (!(variance > 0.0 && variance.isFinite()) || !difference.isFinite()) {
             return
         }
@@ -4426,6 +4473,7 @@ class LocalPoseProcessor(
         rejectedFloorUpdateCount = 0
         suspendedSeconds = 0.0
         floorReferenceDown = 0.0
+        floorPlaneOffset = 0.0
         floorFilteredVd = 0.0
         floorSettleVd = 0.0
         floorMeanAd.fill(0.0)
@@ -4809,15 +4857,15 @@ class LocalPoseProcessor(
 
     /**
      * Returns the heading aiding to the state it has before the first sample: no stored fixes,
-     * the initial state and, when [mapAlignment] had been estimated, the values the caller had
-     * set in it. Does nothing without heading aiding.
+     * the initial state and, when [mapAlignment] had been estimated or re-anchored, the values the
+     * caller had set in it, in the current map. Does nothing without heading aiding.
      */
     private fun resetHeadingAiding() {
         val aiding = headingAiding ?: return
         aiding.initializer.clear()
-        if (aiding.alignmentEstimated) {
+        if (aiding.alignmentReplaced) {
             mapAlignment.copyFrom(aiding.callerAlignment)
-            aiding.alignmentEstimated = false
+            aiding.alignmentReplaced = false
         }
         headingAidingState = if (aiding.settings.alignmentKnown) {
             HeadingAidingState.ALIGNED
@@ -5186,7 +5234,7 @@ class LocalPoseProcessor(
             // h = a_h − d: the height of the start above the floor
             alignment.height = fix.height + state.position[2]
         }
-        aiding.alignmentEstimated = true
+        aiding.alignmentReplaced = true
 
         aiding.setAlignmentUncertainty(
             yawStandardDeviation,
@@ -5737,15 +5785,18 @@ class LocalPoseProcessor(
         }
         headingAiding?.let {
             it.transformPivot(rotation, translation, dd)
-            if (it.alignmentEstimated) {
-                transformCallerAlignment(
-                    it.callerAlignment,
-                    support,
-                    oldFrame,
-                    newFrame,
-                    support.newAlignment.yawRad - mapAlignment.yawRad
-                )
+            if (!it.alignmentReplaced) {
+                // a known alignment: this move is what replaces the values of the caller
+                it.callerAlignment.copyFrom(mapAlignment)
+                it.alignmentReplaced = true
             }
+            transformCallerAlignment(
+                it.callerAlignment,
+                support,
+                oldFrame,
+                newFrame,
+                support.newAlignment.yawRad - mapAlignment.yawRad
+            )
         }
 
         val previousDd = dd
@@ -5798,8 +5849,8 @@ class LocalPoseProcessor(
     }
 
     /**
-     * Re-expresses in the new map the alignment the caller had given before the estimated one,
-     * which [reset] puts back: its translation keeps its geographic position and its yaw turns
+     * Re-expresses in the new map the alignment the caller had given, known or later replaced by
+     * the estimated one, which [reset] puts back: its translation keeps its geographic position and its yaw turns
      * with the axes of the map. The height above the floor is kept.
      *
      * @param alignment alignment of the caller, modified in place.
@@ -5825,19 +5876,30 @@ class LocalPoseProcessor(
     /**
      * Moves what the floor constraint keeps along the down axis with the device at a
      * re-anchoring. With a height given by the caller the reference is that height in the new
-     * map.
+     * map. While the constraint is active, its difference with the moved old reference is the
+     * height the old plane was off the surface, not a motion of the device: the checkpoints of
+     * the detector move with the reference, and [floorPlaneOffset] keeps it until the updates
+     * have removed it from the state. Otherwise the detector would take it as a floor change and
+     * discard the height of the caller.
      *
      * @param displacement change of the down position of the device, in meters.
      * @param velocity change of the down velocity of the device, in m/s.
      */
     private fun transformFloorConstraint(displacement: Double, velocity: Double) {
+        val moved = floorReferenceDown + displacement
         floorReferenceDown = if (floorCallerHeight.isNaN()) {
-            floorReferenceDown + displacement
+            moved
         } else {
             mapAlignment.height - floorCallerHeight
         }
+        val offset = if (floorConstraintState == FloorConstraintState.ACTIVE) {
+            floorReferenceDown - moved
+        } else {
+            0.0
+        }
+        floorPlaneOffset += offset
         for (i in 0 until FLOOR_CHECKPOINTS) {
-            floorInertialDisplacement[i] += displacement
+            floorInertialDisplacement[i] += displacement + offset
             floorInertialVelocity[i] += velocity
         }
         floorFilteredVd += velocity
@@ -6131,8 +6193,9 @@ class LocalPoseProcessor(
         val mapPoint = DoubleArray(COMPONENTS)
 
         /**
-         * Values [mapAlignment] had when the estimated alignment was written into it, put back
-         * by [reset]. Only meaningful while [alignmentEstimated] is `true`.
+         * Values the caller had given to [mapAlignment] before the estimated alignment or a
+         * re-anchoring was written into it, in the current map, put back by [reset]. Only
+         * meaningful while [alignmentReplaced] is `true`.
          */
         val callerAlignment = MapAlignment()
 
@@ -6142,10 +6205,10 @@ class LocalPoseProcessor(
         val timeoutNs = (settings.aidingTimeoutSeconds * NANOS_PER_SECOND).toLong()
 
         /**
-         * Whether [mapAlignment] holds an alignment written by the heading aiding since the last
-         * time the caller assigned it or [reset] was called.
+         * Whether [mapAlignment] holds an alignment written by the heading aiding or by a
+         * re-anchoring since the last time the caller assigned it or [reset] was called.
          */
-        var alignmentEstimated = false
+        var alignmentReplaced = false
 
         /**
          * Standard deviation of the yaw of the alignment when it was written or given, in

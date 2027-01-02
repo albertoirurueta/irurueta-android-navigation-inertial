@@ -1140,8 +1140,8 @@ class LocalPoseEstimator(
     private val alignment = MapAlignment()
 
     /**
-     * Alignment last given by the caller through [mapAlignment] (the identity when none),
-     * guarded by [lock]. A new pose processor starts from it, because [alignment] may hold the
+     * Alignment last given by the caller through [mapAlignment] (the identity when none), in the
+     * current map (a re-anchoring converts it), guarded by [lock]. A new pose processor starts from it, because [alignment] may hold the
      * estimate of the processor it replaces.
      */
     private val callerAlignment = MapAlignment()
@@ -1184,7 +1184,7 @@ class LocalPoseEstimator(
     }
 
     /**
-     * Keeps [mapFrame] on the map of a re-anchoring and then forwards to [reanchoringListener],
+     * Keeps [mapFrame] and [callerAlignment] on the map of a re-anchoring and then forwards to [reanchoringListener],
      * so that it can change after construction.
      */
     private val reanchoringListenerForwarder = object : OnReanchoringListener {
@@ -1199,6 +1199,7 @@ class LocalPoseEstimator(
             previousHeightMeters: Double
         ) {
             currentMapFrame = processor.mapFrame
+            processor.getCallerAlignment(callerAlignment)
             reanchoringListener?.onReanchored(
                 processor,
                 timestampNs,

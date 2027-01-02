@@ -873,7 +873,9 @@ A queued fix or range without height is converted at the height of the device.
 
 With a floor height given by the caller (`setFloorReferenceHeight`), the reference becomes that height in the new plane
 and the height of the state is not stepped: the constraint removes the difference (the height the old plane was off the
-surface) gradually through its updates.
+surface) gradually through its updates. That known difference counts neither as a floor change nor as an outlier, so the
+height of the caller is kept also with a long re-anchoring distance, where it exceeds the 0.5 m of the detector (beyond
+about 2.5 km).
 
 [#reanchoring-event]
 ==== The event
@@ -903,7 +905,9 @@ is skipped under the JaCoCo agent).
 The library owns and reuses two `MapFrame` instances. A frame read from `mapFrame`, and its geo-reference, are valid until
 the next move and are overwritten by the one after it: copy the values instead of holding them. A library frame read from
 one processor or estimator and given to another one with re-anchoring can be overwritten by the moves of the second.
-A `reset`, a new `start` or a change of `calibration` keeps the moved map and zeroes the count.
+A `reset`, a new `start` or a change of `calibration` keeps the moved map and zeroes the count. They put back the
+alignment the caller had given, also one trusted with `alignmentKnown`, converted to the moved map: the same place and
+direction on the Earth.
 
 [#map-plane-status]
 === A map given by the caller: the status
@@ -950,8 +954,6 @@ correlated error model of the outdoor walk), re-anchoring distance 900 m, which 
 * `getPositionCovariance` with `ECEF` or `GEODETIC` uses the rotation at `initialLocation`, not that of the map (as
   before this change). After a move the local axes have turned with respect to it, by about stem:[d / R], about 1e-4
   relative. Read from the code, not tested. Frames derived from `initialLocation` do not move with the map.
-* When a change of `calibration` rebuilds the processor of the estimator, the alignment the estimator had stored from
-  the caller is not converted to the new map.
 * Vehicle speeds are out of scope.
 * The truth of the simulation is a rhumb line. It models neither the rotation of the local level as the device moves,
   nor stem:[v^2 / R], the rotation of the Earth, or the variation of gravity and of the magnetic field with position.

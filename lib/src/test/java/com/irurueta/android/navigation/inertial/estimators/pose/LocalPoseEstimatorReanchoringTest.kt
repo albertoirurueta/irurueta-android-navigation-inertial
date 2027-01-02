@@ -27,9 +27,11 @@ import com.irurueta.android.navigation.inertial.collectors.measurements.Gyroscop
 import com.irurueta.android.navigation.inertial.collectors.measurements.GyroscopeSensorType
 import com.irurueta.android.navigation.inertial.collectors.measurements.SensorAccuracy
 import com.irurueta.android.navigation.inertial.processors.external.ExternalMeasurementSettings
+import com.irurueta.android.navigation.inertial.processors.external.GeodeticMapConverter
 import com.irurueta.android.navigation.inertial.processors.external.GlobalPosition
 import com.irurueta.android.navigation.inertial.processors.external.GlobalPositionStatus
 import com.irurueta.android.navigation.inertial.processors.external.HeadingAidingSettings
+import com.irurueta.android.navigation.inertial.processors.external.MapAlignment
 import com.irurueta.android.navigation.inertial.processors.external.MapFrame
 import com.irurueta.android.navigation.inertial.processors.external.MapPlaneStatus
 import com.irurueta.android.navigation.inertial.processors.pose.LocalPoseProcessor
@@ -38,6 +40,7 @@ import com.irurueta.android.navigation.inertial.releaseMocks
 import com.irurueta.android.testutils.getPrivateProperty
 import com.irurueta.android.testutils.setPrivateProperty
 import com.irurueta.geometry.Quaternion
+import com.irurueta.navigation.frames.NEDPosition
 import com.irurueta.navigation.frames.NEDVelocity
 import io.mockk.every
 import io.mockk.impl.annotations.MockK
@@ -154,17 +157,61 @@ class LocalPoseEstimatorReanchoringTest {
         assertTrue(requireNotNull(estimator.mapFrame.geoReference).latitudeRadians > latitude)
     }
 
+    @Test
+    fun startAndCalibration_afterAMoveWithAKnownAlignment_returnToThePlaceOfTheAlignment() {
+        val source = estimator()
+        feed(source, 0, 5)
+        val estimator = estimator(HeadingAidingSettings(alignmentKnown = true))
+        estimator.mapFrame = source.mapFrame
+        estimator.mapAlignment = MapAlignment().set(3.0, 4.0, 1.0, 0.5)
+        val expected = geodetic(estimator)
+        spyCollector(estimator)
+        assertTrue(estimator.start(START_TIMESTAMP))
+        feed(estimator, 0, 100)
+        assertTrue(estimator.reanchoringCount >= 2)
+        estimator.stop()
+
+        assertTrue(estimator.start(START_TIMESTAMP))
+        assertSamePlace(expected, geodetic(estimator))
+
+        feed(estimator, 0, 100)
+        assertTrue(estimator.reanchoringCount >= 2)
+
+        // builds a new pose processor
+        estimator.stop()
+        estimator.calibration = null
+        assertSamePlace(expected, geodetic(estimator))
+    }
+
+    /** Geodetic position of the alignment of [estimator] in its map. */
+    private fun geodetic(estimator: LocalPoseEstimator): NEDPosition {
+        val alignment = estimator.mapAlignment
+        val result = NEDPosition()
+        GeodeticMapConverter(estimator.mapFrame).mapToGeodetic(
+            alignment.x, alignment.y, alignment.height, result
+        )
+        return result
+    }
+
+    /** Asserts that two geodetic positions have the same latitude and longitude. */
+    private fun assertSamePlace(expected: NEDPosition, actual: NEDPosition) {
+        assertEquals(expected.latitude, actual.latitude, 1e-9)
+        assertEquals(expected.longitude, actual.longitude, 1e-9)
+    }
+
     /**
      * Estimator with re-anchoring every [THRESHOLD] meters, moving at [VELOCITY] north and east.
      */
-    private fun estimator() = LocalPoseEstimator(
+    private fun estimator(
+        settings: HeadingAidingSettings = HeadingAidingSettings(useMagneticHeading = true)
+    ) = LocalPoseEstimator(
         context,
         initialVelocity = NEDVelocity(VELOCITY, VELOCITY, 0.0),
         externalSettings = ExternalMeasurementSettings(
             createGeoReferenceFromFirstFix = true,
             reanchoringDistanceMeters = THRESHOLD
         ),
-        headingAidingSettings = HeadingAidingSettings(useMagneticHeading = true)
+        headingAidingSettings = settings
     )
 
     /** Makes the collector of [estimator] start and stop without sensors. */
