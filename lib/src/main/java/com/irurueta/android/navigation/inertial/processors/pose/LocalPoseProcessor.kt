@@ -732,6 +732,13 @@ class LocalPoseProcessor(
     var externalMeasurementListener: OnExternalMeasurementProcessedListener? = null
 
     /**
+     * Listener notified once per re-initialisation of the position by a fix and of the covariance
+     * by rejected ranges, or `null` (the default). Called on the thread that processes the
+     * samples; see [OnReinitialisationListener] for what the getters hold during the call.
+     */
+    var reinitialisationListener: OnReinitialisationListener? = null
+
+    /**
      * Number of external measurements dropped because the queue was full.
      */
     val externalDroppedCount: Long
@@ -1268,6 +1275,34 @@ class LocalPoseProcessor(
      * Converts the global position fixes of the external measurements pipeline.
      */
     private val globalFixResolver = GlobalFixResolver { fix, result -> resolveGlobalFix(fix, result) }
+
+    /**
+     * Listener given to the external measurements pipeline, called when a measurement has been
+     * completely processed: notifies its re-initialisation, if any, and then
+     * [externalMeasurementListener].
+     */
+    private val processedMeasurementListener = OnExternalMeasurementProcessedListener {
+        notifyReinitialisation()
+        externalMeasurementListener?.onProcessed(it)
+    }
+
+    /**
+     * Re-initialisation done by the measurement being processed and not notified yet:
+     * [NO_REINITIALISATION], [POSITION_REINITIALISATION] or [RANGE_REINITIALISATION].
+     */
+    private var pendingReinitialisation = NO_REINITIALISATION
+
+    /** Source of the measurement of [pendingReinitialisation]. */
+    private var pendingReinitialisationSourceId = 0
+
+    /** Profile of the fix of a pending position re-initialisation. */
+    private var pendingReinitialisationProfile = 0
+
+    /** Change of the displacement of a pending position re-initialisation, in NED and meters. */
+    private val pendingReinitialisationDelta = DoubleArray(COMPONENTS)
+
+    /** Standard deviation of a pending re-initialisation by ranges, in meters. */
+    private var pendingReinitialisationDeviation = 0.0
 
     /**
      * Filter, detector and their settings, or `null` in the pure mechanisation.
@@ -2393,7 +2428,7 @@ class LocalPoseProcessor(
             if (driftFilter != null) externalCovarianceSource else null,
             // with heading aiding the built-in updater runs after the one of the caller
             headingUpdater ?: externalMeasurementUpdater,
-            externalMeasurementListener,
+            processedMeasurementListener,
             externalStateSource,
             globalFixResolver
         )
@@ -4886,13 +4921,17 @@ class LocalPoseProcessor(
         if (limit <= 0 || rangeRejectionScore < limit || !rejectedRunHasSeveralSources) {
             return
         }
+        val positionStandardDeviation = sqrt(rejectedRunSumSquares / rejectedRunCount)
         filter.reinitialiseHorizontalCovariance(
-            sqrt(rejectedRunSumSquares / rejectedRunCount),
+            positionStandardDeviation,
             REINITIALISED_VELOCITY_STANDARD_DEVIATION,
             REINITIALISED_TILT_STANDARD_DEVIATION
         )
         rangeRejectionScore = 0.0
         rangeReinitialisationCount++
+        pendingReinitialisation = RANGE_REINITIALISATION
+        pendingReinitialisationSourceId = sourceId
+        pendingReinitialisationDeviation = positionStandardDeviation
     }
 
     /**
@@ -5260,6 +5299,44 @@ class LocalPoseProcessor(
         reinitialisationCountsOfProfiles[countedFixProfile(fix.profile)]++
         endAllRejectionRuns()
         markFixApplied(fix)
+        pendingReinitialisation = POSITION_REINITIALISATION
+        pendingReinitialisationSourceId = fix.sourceId
+        pendingReinitialisationProfile = fix.profile
+        for (i in 0 until COMPONENTS) {
+            pendingReinitialisationDelta[i] = if (i < size) innovation[i] else 0.0
+        }
+    }
+
+    /**
+     * Tells [reinitialisationListener] the re-initialisation done by the measurement that has just
+     * been processed, if any. It is called once the update has finished and the history has been
+     * shifted, out of the handling of the filter faults, so that the listener reads a consistent
+     * state and an exception it throws reaches the caller instead of being taken as a fault.
+     */
+    private fun notifyReinitialisation() {
+        val kind = pendingReinitialisation
+        if (kind == NO_REINITIALISATION) {
+            return
+        }
+        // before the call: nothing is left pending if the listener throws
+        pendingReinitialisation = NO_REINITIALISATION
+        val listener = reinitialisationListener ?: return
+        if (kind == POSITION_REINITIALISATION) {
+            listener.onPositionReinitialised(
+                previousTimestamp,
+                pendingReinitialisationSourceId,
+                pendingReinitialisationProfile,
+                pendingReinitialisationDelta[0],
+                pendingReinitialisationDelta[1],
+                pendingReinitialisationDelta[2]
+            )
+        } else {
+            listener.onRangeCovarianceReinitialised(
+                previousTimestamp,
+                pendingReinitialisationSourceId,
+                pendingReinitialisationDeviation
+            )
+        }
     }
 
     /**
@@ -5897,6 +5974,15 @@ class LocalPoseProcessor(
          * limit.
          */
         private const val MAX_FIX_SOURCES = 8
+
+        /** Nothing to notify to the re-initialisation listener. */
+        private const val NO_REINITIALISATION = 0
+
+        /** A position fix has replaced the position. */
+        private const val POSITION_REINITIALISATION = 1
+
+        /** Rejected ranges have made the covariance large again. */
+        private const val RANGE_REINITIALISATION = 2
 
         /**
          * Number of position fix sources whose run of rejections is tracked at once.

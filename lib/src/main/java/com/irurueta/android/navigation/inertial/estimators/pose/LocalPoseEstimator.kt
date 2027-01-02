@@ -63,6 +63,7 @@ import com.irurueta.android.navigation.inertial.processors.external.RangeOffsetE
 import com.irurueta.android.navigation.inertial.processors.external.RangeOffsetPrior
 import com.irurueta.android.navigation.inertial.processors.pose.FloorConstraintState
 import com.irurueta.android.navigation.inertial.processors.pose.LocalPoseProcessor
+import com.irurueta.android.navigation.inertial.processors.pose.OnReinitialisationListener
 import com.irurueta.android.navigation.inertial.processors.pose.PoseFilterSettings
 import com.irurueta.android.navigation.inertial.processors.pose.PositionFixCounts
 import com.irurueta.android.navigation.inertial.processors.pose.PositionFixGateAction
@@ -1069,6 +1070,21 @@ class LocalPoseEstimator(
     var externalMeasurementListener: OnExternalMeasurementProcessedListener? = null
 
     /**
+     * Listener notified once per re-initialisation of the position by a fix and of the covariance
+     * by rejected ranges (see [OnReinitialisationListener]), or `null` (default).
+     *
+     * It is called on the sensor thread, while a sample is being processed and holding the lock
+     * of this estimator. The getters of this estimator can be called from inside it without
+     * deadlock and return current values (new displacement, map and global positions and
+     * covariance); do not block there waiting for another thread that uses this estimator. It is
+     * called before [externalMeasurementListener] receives the measurement that caused it and
+     * before [poseAvailableListener] receives the pose of the sample, which still has the old
+     * position: a jump of the position reaches the published pose with the next sample.
+     */
+    @Volatile
+    var reinitialisationListener: OnReinitialisationListener? = null
+
+    /**
      * Updater offered every accepted external measurement with its aligned innovation. It is
      * called on the sensor thread.
      */
@@ -1091,6 +1107,39 @@ class LocalPoseEstimator(
     /** Forwards to [externalMeasurementListener], so that it can change after construction. */
     private val externalListenerForwarder =
         OnExternalMeasurementProcessedListener { externalMeasurementListener?.onProcessed(it) }
+
+    /** Forwards to [reinitialisationListener], so that it can change after construction. */
+    private val reinitialisationListenerForwarder = object : OnReinitialisationListener {
+        override fun onPositionReinitialised(
+            timestampNs: Long,
+            sourceId: Int,
+            profile: Int,
+            deltaNorthMeters: Double,
+            deltaEastMeters: Double,
+            deltaDownMeters: Double
+        ) {
+            reinitialisationListener?.onPositionReinitialised(
+                timestampNs,
+                sourceId,
+                profile,
+                deltaNorthMeters,
+                deltaEastMeters,
+                deltaDownMeters
+            )
+        }
+
+        override fun onRangeCovarianceReinitialised(
+            timestampNs: Long,
+            sourceId: Int,
+            positionStandardDeviationMeters: Double
+        ) {
+            reinitialisationListener?.onRangeCovarianceReinitialised(
+                timestampNs,
+                sourceId,
+                positionStandardDeviationMeters
+            )
+        }
+    }
 
     /** Forwards to [externalMeasurementUpdater], so that it can change after construction. */
     private val externalUpdaterForwarder = ExternalMeasurementUpdater { innovation, m, state, t ->
@@ -2189,6 +2238,7 @@ class LocalPoseEstimator(
             alignment.copyFrom(callerAlignment)
             it.mapAlignment = alignment
             it.externalMeasurementListener = externalListenerForwarder
+            it.reinitialisationListener = reinitialisationListenerForwarder
             it.externalMeasurementUpdater = externalUpdaterForwarder
             // called on the sensor thread, under the lock: keeps the frame for a new processor
             it.onMapFrameCreated = { frame -> currentMapFrame = frame }

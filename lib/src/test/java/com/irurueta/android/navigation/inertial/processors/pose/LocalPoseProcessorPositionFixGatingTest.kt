@@ -440,6 +440,25 @@ class LocalPoseProcessorPositionFixGatingTest {
         assertEquals(0, processor.reinitialisationCount)
     }
 
+    @Test
+    fun reinitialisationListener_isNotifiedOnceWithTheChangeOfThePosition() {
+        val processor = processor(reinitialisationCount = 3)
+        val events = RecordingReinitialisationListener()
+        processor.reinitialisationListener = events
+
+        run(processor, 156, mapOf(51 to OUTLIER, 101 to OUTLIER, 151 to OUTLIER))
+
+        assertEquals(1, events.positions.size)
+        val event = events.positions.single()
+        assertEquals(timestamp(151), event[0].toLong())
+        assertEquals(SOURCE, event[1].toInt())
+        assertEquals(0, event[2].toInt())
+        assertEquals(OUTLIER, event[3].toDouble(), 1e-6)
+        assertEquals(0.0, event[4].toDouble(), 1e-6)
+        assertEquals(0.0, event[5].toDouble(), 0.0)
+        assertTrue(events.ranges.isEmpty())
+    }
+
     private fun processor(
         action: PositionFixGateAction = PositionFixGateAction.REJECT,
         minInterval: Double = 0.0,

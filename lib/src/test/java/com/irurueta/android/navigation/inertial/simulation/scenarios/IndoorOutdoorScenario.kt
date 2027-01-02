@@ -119,23 +119,35 @@ internal object IndoorOutdoorScenario {
      * @param trajectory trajectory, whose ENU frame is the map frame.
      * @return instants in seconds, in order.
      */
-    private fun crossings(trajectory: WalkingTrajectory): List<Double> {
-        fun indoorsAt(t: Double) = IndoorOutdoorWalk.isIndoors(trajectory.truthAt(t).positionEnu)
+    private fun crossings(trajectory: WalkingTrajectory): List<Double> =
+        changes(0.0, trajectory.durationSeconds) {
+            IndoorOutdoorWalk.isIndoors(trajectory.truthAt(it).positionEnu)
+        }
 
+    /**
+     * Instants at which a condition changes.
+     *
+     * @param from start of the search, in seconds.
+     * @param to end of the search, in seconds.
+     * @param condition condition at an instant; changes shorter than [SEARCH_STEP_SECONDS] can be
+     * missed.
+     * @return first instants with the new value, in order.
+     */
+    private fun changes(from: Double, to: Double, condition: (Double) -> Boolean): List<Double> {
         val result = ArrayList<Double>()
-        var previous = 0.0
-        var indoors = indoorsAt(previous)
-        while (previous < trajectory.durationSeconds) {
-            val next = minOf(previous + SEARCH_STEP_SECONDS, trajectory.durationSeconds)
-            if (indoorsAt(next) != indoors) {
+        var previous = from
+        var value = condition(previous)
+        while (previous < to) {
+            val next = minOf(previous + SEARCH_STEP_SECONDS, to)
+            if (condition(next) != value) {
                 var low = previous
                 var high = next
                 repeat(BISECTIONS) {
                     val middle = (low + high) / 2.0
-                    if (indoorsAt(middle) == indoors) low = middle else high = middle
+                    if (condition(middle) == value) low = middle else high = middle
                 }
                 result.add(high)
-                indoors = !indoors
+                value = !value
             }
             previous = next
         }
@@ -222,6 +234,20 @@ internal object IndoorOutdoorScenario {
             }
         }
 
+        /**
+         * Instant the walker, outdoors, leaves the degraded zone around the door (the disc of
+         * [Options.degradedRadiusMeters]) for the first time, or `null` if it never does or the
+         * walk does not leave the building. The zone is entered at [exitSeconds].
+         */
+        val degradedZoneLeftSeconds: Double? by lazy { degradedZoneChange(inside = false) }
+
+        /**
+         * Instant the walker, outdoors, enters the degraded zone for the last time, or `null` if
+         * it never does or the walk does not leave the building. The zone is left at
+         * [entrySeconds].
+         */
+        val degradedZoneEnteredSeconds: Double? by lazy { degradedZoneChange(inside = true) }
+
         /** Inertial samples. */
         val samples: List<SimulatedSample> by lazy {
             SensorStreamSimulator.simulate(
@@ -293,6 +319,28 @@ internal object IndoorOutdoorScenario {
             availability,
             offset
         )
+
+        /**
+         * Crossing of the border of the degraded zone between exit and entry.
+         *
+         * @param inside true for the last time the zone is entered, false for the first time it
+         * is left.
+         * @return instant in seconds, or `null` if there is none.
+         */
+        private fun degradedZoneChange(inside: Boolean): Double? {
+            val from = exitSeconds ?: return null
+            val to = entrySeconds ?: return null
+            fun insideAt(t: Double) = IndoorOutdoorWalk.doorDistance(
+                trajectory.truthAt(t).positionEnu
+            ) <= options.degradedRadiusMeters
+
+            val changes = changes(from, to) { insideAt(it) }
+            return if (inside) {
+                changes.lastOrNull { insideAt(it) }
+            } else {
+                changes.firstOrNull { !insideAt(it) }
+            }
+        }
     }
 
     /** Nanoseconds in one second. */

@@ -25,8 +25,12 @@ import com.irurueta.android.navigation.inertial.processors.external.MapFrame
 import com.irurueta.android.navigation.inertial.processors.pose.LocalPoseProcessor
 import com.irurueta.android.navigation.inertial.processors.pose.PoseFilterSettings
 import com.irurueta.android.navigation.inertial.processors.pose.RangeUpdateMode
+import com.irurueta.android.navigation.inertial.processors.pose.RecordingReinitialisationListener
+import com.irurueta.android.navigation.inertial.processors.uncertainty.PositionCovariance
+import com.irurueta.android.navigation.inertial.processors.uncertainty.PositionFrame
 import com.irurueta.android.navigation.inertial.simulation.AttitudeRunner
 import com.irurueta.android.navigation.inertial.simulation.AttitudeRunnerAdapter
+import com.irurueta.android.navigation.inertial.simulation.HandoverSmoothnessMetric
 import com.irurueta.android.navigation.inertial.simulation.SimulatedPositionFix
 import com.irurueta.android.navigation.inertial.simulation.SimulatedSample
 import com.irurueta.android.navigation.inertial.simulation.toSyncedAccelerometerGyroscope
@@ -57,6 +61,14 @@ import kotlin.math.sqrt
  *
  * Every range and every outdoor fix is enqueued at its delivery time, before the first sample not
  * older than it. The range fixes are never enqueued.
+ *
+ * ## Transitions and smoothness (#117)
+ *
+ * The [Transition] instants of a walk are those at which the sources change. The position of the
+ * processor at every sample, with `s = sqrt(σN² + σE²)` of its position covariance, feeds a
+ * [HandoverSmoothnessMetric] with those instants, and the re-initialisations that its listener
+ * reports are marked in it. The errors of the fused position and of each source alone are also
+ * pooled in the [TRANSITION_WINDOW_SECONDS] after each transition.
  *
  * ## Errors
  *
@@ -113,6 +125,31 @@ internal object HandoverRunFixture {
         FUSED("fused")
     }
 
+    /**
+     * Instant at which the sources of position change.
+     *
+     * @property label name in the printed tables.
+     */
+    enum class Transition(val label: String) {
+        /** The building is left; the degraded zone is also entered. */
+        EXIT("exit"),
+
+        /** The degraded zone is left, outdoors. */
+        DEGRADED_LEFT("left degraded"),
+
+        /** The gap without any measurement starts. */
+        GAP_START("gap start"),
+
+        /** The gap ends. */
+        GAP_END("gap end"),
+
+        /** The degraded zone is entered again, outdoors. */
+        DEGRADED_ENTERED("entered degraded"),
+
+        /** The building is entered again; the degraded zone is also left. */
+        ENTRY("entry")
+    }
+
     /** Sums of squared horizontal errors per kind and phase, of one run or of several. */
     class Errors {
         /** Sums of the squared errors, in m². */
@@ -157,6 +194,77 @@ internal object HandoverRunFixture {
         fun rms(kind: Kind, phase: Phase): Double {
             val count = counts[kind.ordinal][phase.ordinal]
             return if (count > 0) sqrt(sumSquares[kind.ordinal][phase.ordinal] / count) else Double.NaN
+        }
+    }
+
+    /**
+     * Sums of squared horizontal errors per kind in the [TRANSITION_WINDOW_SECONDS] after each
+     * transition, of one run or of several.
+     */
+    class TransitionErrors {
+        /** Sums of the squared errors, in m². */
+        private val sumSquares =
+            Array(Kind.entries.size) { DoubleArray(Transition.entries.size) }
+
+        /** Number of errors added. */
+        private val counts = Array(Kind.entries.size) { IntArray(Transition.entries.size) }
+
+        /**
+         * Adds one error.
+         *
+         * @param kind what the error belongs to.
+         * @param transition transition of the window.
+         * @param squared squared horizontal error, in m².
+         */
+        fun add(kind: Kind, transition: Transition, squared: Double) {
+            sumSquares[kind.ordinal][transition.ordinal] += squared
+            counts[kind.ordinal][transition.ordinal]++
+        }
+
+        /**
+         * Adds the errors of another run.
+         *
+         * @param other errors to add.
+         */
+        fun add(other: TransitionErrors) {
+            for (kind in Kind.entries.indices) {
+                for (transition in Transition.entries.indices) {
+                    sumSquares[kind][transition] += other.sumSquares[kind][transition]
+                    counts[kind][transition] += other.counts[kind][transition]
+                }
+            }
+        }
+
+        /**
+         * Root mean square of the errors.
+         *
+         * @param kind what the errors belong to.
+         * @param transition transition of the window.
+         * @return horizontal RMS error in meters, or `NaN` if there is none.
+         */
+        fun rms(kind: Kind, transition: Transition): Double {
+            val count = counts[kind.ordinal][transition.ordinal]
+            return if (count > 0) {
+                sqrt(sumSquares[kind.ordinal][transition.ordinal] / count)
+            } else {
+                Double.NaN
+            }
+        }
+
+        /**
+         * RMS of the best single source that has a fix in the window of a transition.
+         *
+         * @param transition transition of the window.
+         * @return the lower RMS of the indoor and outdoor sources, or `NaN` if neither has a fix.
+         */
+        fun bestSourceRms(transition: Transition): Double {
+            val indoor = rms(Kind.INDOOR_SOURCE, transition)
+            val outdoor = rms(Kind.OUTDOOR_SOURCE, transition)
+            return when {
+                indoor.isNaN() -> outdoor
+                outdoor.isNaN() -> indoor
+                else -> minOf(indoor, outdoor)
+            }
         }
     }
 
@@ -246,8 +354,17 @@ internal object HandoverRunFixture {
      *
      * @property errors squared errors.
      * @property counters counters.
+     * @property transitionErrors squared errors after each transition.
      */
     class Result(val errors: Errors = Errors(), val counters: Counters = Counters()) {
+        val transitionErrors = TransitionErrors()
+
+        /** Transitions of the walk, in the order of the indices of [smoothness]. */
+        var transitions: List<Transition> = emptyList()
+
+        /** Smoothness of the published position, or `null` before a run is added. */
+        var smoothness: HandoverSmoothnessMetric? = null
+
         /**
          * Adds another run.
          *
@@ -256,6 +373,15 @@ internal object HandoverRunFixture {
         fun add(other: Result) {
             errors.add(other.errors)
             counters.add(other.counters)
+            transitionErrors.add(other.transitionErrors)
+            val added = other.smoothness ?: return
+            val pooled = smoothness ?: HandoverSmoothnessMetric(
+                DoubleArray(added.transitionCount) { added.transitionTime(it) }
+            ).also {
+                smoothness = it
+                transitions = other.transitions
+            }
+            pooled.add(added)
         }
     }
 
@@ -266,16 +392,25 @@ internal object HandoverRunFixture {
      * @param attitudes body-to-NED attitude given to the processor at each sample of [data].
      * @param rangeUpdateMode measurements that the built-in updater applies; a walk without
      * ranges has to use [RangeUpdateMode.FIXES], the default of the library.
-     * @return the errors and counters of the run.
+     * @param filterSettings settings of the filter; `rangeUpdateMode` is taken from them, so the
+     * default uses the argument above and everything else at its default.
+     * @return the errors, smoothness and counters of the run.
      */
     fun run(
         data: IndoorOutdoorScenario.Data,
         attitudes: List<Quaternion?>,
-        rangeUpdateMode: RangeUpdateMode = RangeUpdateMode.BOTH
+        rangeUpdateMode: RangeUpdateMode = RangeUpdateMode.BOTH,
+        filterSettings: PoseFilterSettings =
+            PoseFilterSettings(rangeUpdateMode = rangeUpdateMode)
     ): Result {
         val result = Result()
-        addSource(result.errors, Kind.INDOOR_SOURCE, data, data.rangeFixes)
-        addSource(result.errors, Kind.OUTDOOR_SOURCE, data, data.outdoorFixes)
+        result.transitions = Transition.entries.filter { transitionSeconds(data, it) != null }
+        val smoothness = HandoverSmoothnessMetric(
+            result.transitions.map { checkNotNull(transitionSeconds(data, it)) }.toDoubleArray()
+        )
+        result.smoothness = smoothness
+        addSource(result, Kind.INDOOR_SOURCE, data, data.rangeFixes)
+        addSource(result, Kind.OUTDOOR_SOURCE, data, data.outdoorFixes)
 
         val pending = ArrayList<ExternalRunFixture.Pending>()
         for (range in data.ranges) {
@@ -300,7 +435,7 @@ internal object HandoverRunFixture {
         val velocity = start.velocityEnu
         val processor = LocalPoseProcessor(
             initialVelocity = NEDVelocity(velocity[1], velocity[0], -velocity[2]),
-            filterSettings = PoseFilterSettings(rangeUpdateMode = rangeUpdateMode),
+            filterSettings = filterSettings,
             externalSettings = ExternalMeasurementSettings(),
             headingAidingSettings = HeadingAidingSettings(alignmentKnown = true)
         )
@@ -309,6 +444,10 @@ internal object HandoverRunFixture {
             startMap[0], startMap[1], startMap[2], HeadingAidingFixture.TRUE_NED_ALIGNMENT_YAW_RAD
         )
 
+        val reinitialisations = RecordingReinitialisationListener()
+        processor.reinitialisationListener = reinitialisations
+        var reinitialisationEvents = 0
+        val covariance = PositionCovariance()
         val counters = result.counters
         val attitude = Quaternion()
         val position = DoubleArray(ExternalRunFixture.COMPONENTS)
@@ -340,7 +479,29 @@ internal object HandoverRunFixture {
                 counters.notAligned++
             }
             processor.getMapPosition(position)
-            addError(result.errors, Kind.FUSED, data, sample, position)
+            addError(result, Kind.FUSED, data, sample, position)
+
+            check(processor.getPositionCovariance(covariance, PositionFrame.LOCAL_NED)) {
+                "no position covariance"
+            }
+            val events = reinitialisations.positions.size + reinitialisations.ranges.size
+            val truth = frame.enuToMap(sample.truth.positionEnu)
+            smoothness.add(
+                data.secondsOf(sample.timestampNs),
+                position[1],
+                position[0],
+                truth[1],
+                truth[0],
+                sqrt(covariance.covariance[0] + covariance.covariance[4]),
+                events > reinitialisationEvents
+            )
+            reinitialisationEvents = events
+        }
+        check(reinitialisations.positions.size == processor.reinitialisationCount) {
+            "position re-initialisations without event"
+        }
+        check(reinitialisations.ranges.size == processor.rangeReinitialisationCount) {
+            "range re-initialisations without event"
         }
 
         counters.undelivered = (pending.size - next).toLong()
@@ -356,6 +517,26 @@ internal object HandoverRunFixture {
         counters.ignoredRanges = processor.ignoredRangeCount.toLong()
         counters.rangeReinitialisations = processor.rangeReinitialisationCount.toLong()
         return result
+    }
+
+    /**
+     * Instant of a transition of a walk.
+     *
+     * @param data run of the scenario.
+     * @param transition transition.
+     * @return instant in seconds, or `null` if the walk does not have it (the outdoor walk has
+     * none, and a walk with a gap of 0 s has no gap).
+     */
+    fun transitionSeconds(data: IndoorOutdoorScenario.Data, transition: Transition): Double? {
+        val hasGap = data.options.gapSeconds > 0.0
+        return when (transition) {
+            Transition.EXIT -> data.exitSeconds
+            Transition.DEGRADED_LEFT -> data.degradedZoneLeftSeconds
+            Transition.GAP_START -> if (hasGap) data.gapStartSeconds else null
+            Transition.GAP_END -> if (hasGap) data.gapEndSeconds else null
+            Transition.DEGRADED_ENTERED -> data.degradedZoneEnteredSeconds
+            Transition.ENTRY -> data.entrySeconds
+        }
     }
 
     /**
@@ -386,13 +567,13 @@ internal object HandoverRunFixture {
     /**
      * Adds the errors of the fixes of one source.
      *
-     * @param errors where they are accumulated.
+     * @param result where they are accumulated.
      * @param kind source.
      * @param data run of the scenario.
      * @param fixes fixes of the source.
      */
     private fun addSource(
-        errors: Errors,
+        result: Result,
         kind: Kind,
         data: IndoorOutdoorScenario.Data,
         fixes: List<SimulatedPositionFix>
@@ -401,21 +582,21 @@ internal object HandoverRunFixture {
             val t = data.secondsOf(fix.timestampNs)
             val dx = fix.positionMap[0] - fix.truePositionMap[0]
             val dy = fix.positionMap[1] - fix.truePositionMap[1]
-            addToPhases(errors, kind, data, t, dx * dx + dy * dy)
+            addToPhases(result, kind, data, t, dx * dx + dy * dy)
         }
     }
 
     /**
      * Adds the error of the position of the processor at one sample.
      *
-     * @param errors where it is accumulated.
+     * @param result where it is accumulated.
      * @param kind what the position is.
      * @param data run of the scenario.
      * @param sample sample with the truth.
      * @param position position in the map, in meters.
      */
     private fun addError(
-        errors: Errors,
+        result: Result,
         kind: Kind,
         data: IndoorOutdoorScenario.Data,
         sample: SimulatedSample,
@@ -423,25 +604,31 @@ internal object HandoverRunFixture {
     ) {
         val truth = data.floorPlan.frame.enuToMap(sample.truth.positionEnu)
         val distance = hypot(position[0] - truth[0], position[1] - truth[1])
-        addToPhases(errors, kind, data, data.secondsOf(sample.timestampNs), distance * distance)
+        addToPhases(result, kind, data, data.secondsOf(sample.timestampNs), distance * distance)
     }
 
     /**
-     * Adds an error to every phase that contains its instant.
+     * Adds an error to every phase and transition window that contains its instant.
      *
-     * @param errors where it is accumulated.
+     * @param result where it is accumulated.
      * @param kind what the error belongs to.
      * @param data run of the scenario.
      * @param t instant of the error, in seconds.
      * @param squared squared horizontal error, in m².
      */
     private fun addToPhases(
-        errors: Errors,
+        result: Result,
         kind: Kind,
         data: IndoorOutdoorScenario.Data,
         t: Double,
         squared: Double
     ) {
+        val errors = result.errors
+        for (transition in Transition.entries) {
+            if (isInWindowAfter(t, transitionSeconds(data, transition))) {
+                result.transitionErrors.add(kind, transition, squared)
+            }
+        }
         val exit = data.exitSeconds
         val entry = data.entrySeconds
         val indoors = exit != null && entry != null && (t < exit || t >= entry)
