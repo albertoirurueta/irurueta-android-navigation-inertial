@@ -33,11 +33,13 @@ package com.irurueta.android.navigation.inertial.processors.pose
  * fault.
  *
  * **Thread and time of the call.** The event is raised on the thread that processes the samples,
- * while the measurement is being processed: after the sample has been integrated and
+ * as soon as the measurement has been processed: after the sample has been integrated and
  * [LocalPoseProcessor.OnProcessedListener] notified, and before
  * [com.irurueta.android.navigation.inertial.processors.external.OnExternalMeasurementProcessedListener]
  * receives the result of the measurement that caused it. Only primitives are passed, so nothing
- * is allocated. Return quickly and do not feed the processor from inside the call.
+ * is allocated. Return quickly and do not feed the processor from inside the call. An exception
+ * thrown by the listener is not caught: it reaches the code that feeds the samples, with the
+ * re-initialisation already complete.
  *
  * `timestampNs` is the time of the last processed sample, in nanoseconds on the clock of the
  * inertial samples, which is the state that was changed. It is not the time of the measurement,
@@ -58,7 +60,7 @@ interface OnReinitialisationListener {
      * already hold the new values. [LocalPoseProcessor.poseTransformation], and so the pose
      * delivered for this sample, still holds the old position: the jump reaches it with the next
      * sample, together with the motion of that sample. The history of past positions
-     * ([LocalPoseProcessor.getMapPositionAt]) is shifted after the call returns.
+     * ([LocalPoseProcessor.getMapPositionAt]) has already been shifted too.
      *
      * @param timestampNs time of the sample whose state changed, in nanoseconds.
      * @param sourceId source of the fix that replaced the position.

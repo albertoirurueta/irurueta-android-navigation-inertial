@@ -357,7 +357,7 @@ class HandoverSmoothnessScenariosTest {
             for (transition in result.transitions) {
                 val best = result.transitionErrors.bestSourceRms(transition)
                 val fused = result.transitionErrors.rms(Kind.FUSED, transition)
-                if (!best.isNaN() && fused > best) {
+                if (!best.isNaN() && !(fused <= best)) {
                     failing.add(
                         "$name, ${transition.label}: ${number(fused)} m over ${number(best)} m"
                     )
@@ -465,7 +465,7 @@ class HandoverSmoothnessScenariosTest {
             if (!c2.holds) {
                 failingC2.add(transition.label)
             }
-            if (!best.isNaN() && fused > best) {
+            if (!best.isNaN() && !(fused <= best)) {
                 failingRms.add(transition.label)
             }
             val bestText = if (best.isNaN()) "no source" else number(best)

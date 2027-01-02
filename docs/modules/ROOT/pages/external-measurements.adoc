@@ -2114,6 +2114,8 @@ constraint, the estimation of the map alignment or the covariance restored after
   getters called from inside return the new values.
 * The estimator calls it while holding its lock: return quickly and do not wait for another thread that uses the
   estimator. Only primitives are passed, so nothing is allocated.
+* An exception thrown by the listener is not caught: it reaches the code that feeds the samples, with the
+  re-initialisation already complete, and it is not counted as a filter fault.
 
 [source,kotlin]
 ----

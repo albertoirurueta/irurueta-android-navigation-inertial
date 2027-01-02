@@ -161,6 +161,9 @@ Parallelizable: yes (single task). Depends on Group 3.
     kept and a rotated-map case needs it.
   - [x] Task 7.2. Unit tests of the update (observability, slot reset, no allocation, bit-identical
     when off) and the comparison of Task 6.1 with and without it.
+    The unit tests (observability, slot reset, no allocation) were not written: the decision rule
+    removed the prototype after the measurement. Only the comparison and a check of the update
+    against a dense 17-state Kalman update were done.
   - [x] Task 7.3. Apply the decision rule. If it fails, remove the production code and its unit tests
     and record the figures and the reason. Note that an offset is only observable while both groups
     are available, which in the walk of #112 is nowhere (ranges only indoors, fixes only outdoors);

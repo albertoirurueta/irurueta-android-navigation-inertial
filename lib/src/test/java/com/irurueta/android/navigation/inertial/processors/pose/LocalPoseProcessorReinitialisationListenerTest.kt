@@ -30,7 +30,9 @@ import com.irurueta.android.navigation.inertial.simulation.scenarios.HeadingAidi
 import com.irurueta.android.navigation.inertial.simulation.scenarios.WalkingWifiScenario
 import com.irurueta.geometry.Quaternion
 import com.irurueta.navigation.frames.NEDVelocity
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.abs
@@ -200,6 +202,58 @@ class LocalPoseProcessorReinitialisationListenerTest {
     }
 
     @Test
+    fun positionReinitialisation_listenerThrows_exceptionPropagatesAndIsNotAFilterFault() {
+        val processor = processor(fixCount = 1)
+        val reference = processor(fixCount = 1)
+        processor.reinitialisationListener = object : IgnoringListener() {
+            override fun onPositionReinitialised(
+                timestampNs: Long,
+                sourceId: Int,
+                profile: Int,
+                deltaNorthMeters: Double,
+                deltaEastMeters: Double,
+                deltaDownMeters: Double
+            ) = throw IllegalStateException(LISTENER_ERROR)
+        }
+        val fixes = mapOf(51 to Fix(OUTLIER))
+
+        val error = assertThrows(IllegalStateException::class.java) {
+            run(processor, 60, fixes = fixes)
+        }
+        run(reference, 52, fixes = fixes)
+
+        assertEquals(LISTENER_ERROR, error.message)
+        assertEquals(1, processor.reinitialisationCount)
+        assertSameStateWithoutFaults(reference, processor)
+        // the event is not raised again and the next samples are processed
+        run(processor, 60, from = 52)
+        assertEquals(0, processor.filterFaultCount)
+    }
+
+    @Test
+    fun rangeReinitialisation_listenerThrows_exceptionPropagatesAndIsNotAFilterFault() {
+        val processor = processor()
+        val reference = processor()
+        processor.reinitialisationListener = object : IgnoringListener() {
+            override fun onRangeCovarianceReinitialised(
+                timestampNs: Long,
+                sourceId: Int,
+                positionStandardDeviationMeters: Double
+            ) = throw IllegalStateException(LISTENER_ERROR)
+        }
+
+        val error = assertThrows(IllegalStateException::class.java) {
+            run(processor, 100, ranges = displacedRanges(51..60))
+        }
+        // the fourth range re-initialises the covariance
+        run(reference, 55, ranges = displacedRanges(51..54))
+
+        assertEquals(LISTENER_ERROR, error.message)
+        assertEquals(1, processor.rangeReinitialisationCount)
+        assertSameStateWithoutFaults(reference, processor)
+    }
+
+    @Test
     fun walkingScenario_wrongStartWithFixes_eventsEqualTheCounter() {
         val (processor, events) = walk(
             PoseFilterSettings(positionFixReinitialisationCount = 2), FIX_START_ERROR, useRanges = false
@@ -277,6 +331,26 @@ class LocalPoseProcessorReinitialisationListenerTest {
             assertEquals(down, event[5].toDouble(), 1e-6)
         }
         assertTrue(events.ranges.isEmpty())
+    }
+
+    /**
+     * Checks that two processors have the same displacement and position covariance, and that
+     * neither has had a filter fault.
+     */
+    private fun assertSameStateWithoutFaults(
+        expected: LocalPoseProcessor,
+        actual: LocalPoseProcessor
+    ) {
+        assertEquals(0, expected.filterFaultCount)
+        assertEquals(0, actual.filterFaultCount)
+        val expectedValues = DoubleArray(3)
+        val actualValues = DoubleArray(3)
+        expected.getNedDisplacement(expectedValues)
+        actual.getNedDisplacement(actualValues)
+        assertArrayEquals(expectedValues, actualValues, 0.0)
+        assertTrue(expected.getPositionStandardDeviations(expectedValues))
+        assertTrue(actual.getPositionStandardDeviations(actualValues))
+        assertArrayEquals(expectedValues, actualValues, 0.0)
     }
 
     /**
@@ -447,6 +521,9 @@ class LocalPoseProcessorReinitialisationListenerTest {
     private class Range(val error: Double, val accessPoint: Double = AP, val sourceId: Int = SOURCE)
 
     private companion object {
+        /** Message of the exception thrown by a listener. */
+        const val LISTENER_ERROR = "listener"
+
         const val START = 1_000_000_000L
         const val INTERVAL = 20_000_000L
         const val SOURCE = 7
