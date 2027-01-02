@@ -1740,6 +1740,53 @@ class PoseErrorStateKalmanFilter(
     }
 
     /**
+     * Expresses the covariance in a rotated navigation frame: `P ← T P Tᵀ` with
+     * `T = diag(C, C, C, I, I)`. It is the change of the error state when the local frame is
+     * replaced by another one, for which a position reads `p' = C p + t` and a velocity
+     * `v' = C v` (re-anchoring of a map). The attitude, velocity and position errors are vectors of
+     * the navigation frame and turn with it; the biases are in the body frame and do not change. A
+     * translation does not change an error, so it is not an argument.
+     *
+     * Unlike [rotateHorizontalErrors], which turns horizontal components about the down axis by an
+     * angle per block, [rotation] is a full 3×3 matrix, the same for every block.
+     *
+     * Everything the filter keeps in the local frame is turned with `P`: the cross covariances,
+     * clones, estimates and path row of the [augmentation] ([FilterAugmentation.transform]) and
+     * the cross covariances of the [rangeOffsets] ([RangeOffsetStates.transform]), so the caller
+     * must not transform them again. The corrections returned by the last update
+     * ([augmentedCorrections] included) are outputs of that update and are left as they are, so
+     * apply them before calling this. The nominal state belongs to the caller. Nothing is
+     * allocated.
+     *
+     * @param rotation rotation matrix `C` from the old local axes to the new ones, 9 elements
+     * row-major. It is expected to be orthonormal, which is not checked. Not modified.
+     * @throws IllegalArgumentException if [rotation] does not have 9 finite elements. Nothing is
+     * modified.
+     */
+    fun rotateFrame(rotation: DoubleArray) {
+        require(rotation.size == MEASUREMENT_SIZE * MEASUREMENT_SIZE) {
+            "rotation must have 9 elements"
+        }
+        for (i in rotation.indices) {
+            require(rotation[i].isFinite()) { "rotation must be finite" }
+        }
+        // T P, then (T P) Tᵀ; the blocks of the frame are the first three of the state
+        for (block in ATTITUDE_INDEX..POSITION_INDEX step MEASUREMENT_SIZE) {
+            for (j in 0 until STATE_SIZE) {
+                rotateTriple(p, block * STATE_SIZE + j, STATE_SIZE, rotation)
+            }
+        }
+        for (block in ATTITUDE_INDEX..POSITION_INDEX step MEASUREMENT_SIZE) {
+            for (i in 0 until STATE_SIZE) {
+                rotateTriple(p, i * STATE_SIZE + block, 1, rotation)
+            }
+        }
+        symmetrise()
+        augmentation?.transform(rotation)
+        rangeOffsets?.transform(rotation)
+    }
+
+    /**
      * Copies the error covariance `P`.
      *
      * @param result array of [STATE_SIZE]² elements that receives `P` row-major, in the state

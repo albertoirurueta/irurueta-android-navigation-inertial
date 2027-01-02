@@ -243,6 +243,13 @@ class SensorStreamSimulatorTest {
     }
 
     @Test
+    fun stream_invalidArguments_throwBeforeItIsRead() {
+        assertThrows(IllegalArgumentException::class.java) {
+            SensorStreamSimulator.stream(Trajectories.staticFlat(1.0), 0)
+        }
+    }
+
+    @Test
     fun errorModel_validatesSizes() {
         assertThrows(IllegalArgumentException::class.java) {
             ImuErrorModel(accelerometerBias = DoubleArray(2))

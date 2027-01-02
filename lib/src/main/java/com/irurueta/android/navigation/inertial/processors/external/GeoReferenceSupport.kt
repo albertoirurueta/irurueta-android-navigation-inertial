@@ -50,6 +50,13 @@ internal class GeoReferenceSupport {
     private var cachedConverter: GeodeticMapConverter? = null
 
     /**
+     * Maps of a library-created map that moves, or `null`. Their frames are reused with another
+     * origin, so their converters are taken from here, which keeps them up to date, and never
+     * from the cache by identity.
+     */
+    var reanchoring: Reanchoring? = null
+
+    /**
      * Scratch geodetic position obtained from an ECEF fix.
      */
     private val geodetic = NEDPosition()
@@ -70,15 +77,16 @@ internal class GeoReferenceSupport {
     private val mapCovariance = Matrix(COMPONENTS, COMPONENTS)
 
     /**
-     * Gets the converter of a map frame. It is created, which allocates, only when the frame is
-     * not the one of the previous call.
+     * Gets the converter of a map frame: that of [reanchoring] when it holds the frame. Otherwise
+     * it is created, which allocates, only when the frame is not the one of the previous call.
      *
      * @param mapFrame geo-referenced map frame.
      * @return the converter of [mapFrame].
      * @throws IllegalArgumentException if [mapFrame] has no geo-reference.
      */
     fun converter(mapFrame: MapFrame): GeodeticMapConverter =
-        cachedConverter?.takeIf { it.mapFrame === mapFrame }
+        reanchoring?.takeIf { it.holds(mapFrame) }?.converter(mapFrame)
+            ?: cachedConverter?.takeIf { it.mapFrame === mapFrame }
             ?: GeodeticMapConverter(mapFrame).also { cachedConverter = it }
 
     /**
@@ -159,10 +167,8 @@ internal class GeoReferenceSupport {
         if (!(latitude.isFinite() && longitude.isFinite() && originHeight.isFinite())) {
             return null
         }
-        return MapFrame(
-            yDown = false,
-            floorHeightMeters = 0.0,
-            geoReference = MapGeoReference.eastNorth(latitude, longitude, originHeight)
+        return MapFrame.libraryCreated(
+            MapGeoReference.eastNorth(latitude, longitude, originHeight)
         )
     }
 

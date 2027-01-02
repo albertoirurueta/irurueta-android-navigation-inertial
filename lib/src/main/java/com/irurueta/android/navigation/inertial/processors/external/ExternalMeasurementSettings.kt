@@ -40,15 +40,26 @@ package com.irurueta.android.navigation.inertial.processors.external
  * accepted position fix in global (geodetic or ECEF) coordinates creates the geo-reference of
  * the map at that fix. It is meant to be used with heading aiding, which aligns the created map.
  * Default `false`: such a fix is rejected as [MeasurementStatus.REJECTED_NO_GEO_REFERENCE].
- * @throws IllegalArgumentException if [queueCapacity] is not positive or any other value is not
- * finite and strictly positive.
+ * @property reanchoringDistanceMeters horizontal distance from the origin of a map **created by
+ * the library** beyond which the origin is moved to the device (re-anchoring), in meters, or
+ * `null` to never move it. A map is a plane tangent to the Earth at its origin, which leaves the
+ * surface by about `d² / (2 R)` at a distance `d`. Global coordinates are continuous across a move;
+ * local and map coordinates jump and are notified to
+ * [com.irurueta.android.navigation.inertial.processors.pose.OnReanchoringListener]. Maps given by
+ * the caller never move (see [MapPlaneStatus]). Must be finite and positive, and needs
+ * [createGeoReferenceFromFirstFix]. Default `null`; the usual value to enable it is
+ * [DEFAULT_REANCHORING_DISTANCE_METERS].
+ * @throws IllegalArgumentException if [queueCapacity] is not positive, any other value is not
+ * finite and strictly positive, or [reanchoringDistanceMeters] is set without
+ * [createGeoReferenceFromFirstFix].
  */
 data class ExternalMeasurementSettings(
     val queueCapacity: Int = DEFAULT_QUEUE_CAPACITY,
     val historyWindowSeconds: Double = DEFAULT_HISTORY_WINDOW_SECONDS,
     val historyMinIntervalSeconds: Double = DEFAULT_HISTORY_MIN_INTERVAL_SECONDS,
     val maxFutureSeconds: Double = DEFAULT_MAX_FUTURE_SECONDS,
-    val createGeoReferenceFromFirstFix: Boolean = false
+    val createGeoReferenceFromFirstFix: Boolean = false,
+    val reanchoringDistanceMeters: Double? = null
 ) {
 
     init {
@@ -56,6 +67,12 @@ data class ExternalMeasurementSettings(
         requirePositive(historyWindowSeconds, "historyWindowSeconds")
         requirePositive(historyMinIntervalSeconds, "historyMinIntervalSeconds")
         requirePositive(maxFutureSeconds, "maxFutureSeconds")
+        if (reanchoringDistanceMeters != null) {
+            requirePositive(reanchoringDistanceMeters, "reanchoringDistanceMeters")
+            require(createGeoReferenceFromFirstFix) {
+                "reanchoringDistanceMeters needs createGeoReferenceFromFirstFix"
+            }
+        }
     }
 
     companion object {
@@ -78,6 +95,14 @@ data class ExternalMeasurementSettings(
          * Default value of [maxFutureSeconds], in seconds.
          */
         const val DEFAULT_MAX_FUTURE_SECONDS = 1.0
+
+        /**
+         * Suggested value of [reanchoringDistanceMeters], and range of the plane of a map for
+         * [MapPlaneStatus], in meters: the largest round figure that keeps the height error of the
+         * plane (`d² / (2 R)`, worst at latitude 0 towards north) below 0.1 m at every latitude.
+         * It is not the default of the setting, which is `null`.
+         */
+        const val DEFAULT_REANCHORING_DISTANCE_METERS = 1120.0
 
         /**
          * Requires a finite and strictly positive value.

@@ -489,6 +489,25 @@ before changing an area.
     `HandoverSmoothnessScenariosTest`, and the sweep of `HandoverCandidatesScenariosTest` is skipped by `Assume` unless
     `HANDOVER_SWEEP_OUTPUT` is set. The tests add about 59 s (smoothness), 38 s (candidates) and under 1 s (others),
     measured on arm64; reproduction on x86 is unverified. Not measured on a device.
+  - positions far from the origin (#118, `ExternalMeasurementSettings.reanchoringDistanceMeters` (`null` by default, needs
+    `createGeoReferenceFromFirstFix`), `DEFAULT_REANCHORING_DISTANCE_METERS` 1120 m, `OnReanchoringListener`,
+    `reanchoringCount`, `MapPlaneStatus`, internal `Reanchoring`): while aligned or lost, the origin of a **library-created**
+    map moves to the latitude and longitude of the device (height of the old origin) beyond that distance; position, velocity,
+    covariance, marks, history, queued map-frame measurements, floor reference and step calibration are transformed by a
+    rigid transform, the attitude is not tilted (the globally read tilt changes by `d/R`). Global coordinates are continuous;
+    the local pose and local and map coordinates jump, later map-frame measurements are read in the new map, and
+    `covarianceNed` is in axes at the map origin, which move. A caller map never moves; `mapPlaneStatus` reports it beyond
+    1120 m. The errors of the plane are, analytically, `d³/(3R²)` in position, `d²/(2R)` in height (1.97 m at 5 km) and
+    `d tan φ / R` in heading towards east (0.254 degrees at 5 km at latitude 80), and a simulated dead-reckoned walk is off
+    horizontally by `d² sin A tan φ / (2R)` (azimuth `A`; 1.38 m at 5 km, 45 / 45). In simulation (`ReanchoringScenariosTest`,
+    5 km walk, distance 900 m, 5 moves) the global position steps by at most 2.64e-9 m, the ECEF covariance by 1.1e-15
+    relative and the 3D distance in progress by 9.1e-13 m (the horizontal one, horizontal in the map level, by 1.1 to 1.7 mm);
+    within the distance the results are bit-identical. Known limits: the horizontal RMS of the walk against that of its first
+    500 m is 1.0038 pooled over seeds 1 to 10 but 1.29 for seed 3 (1 `@Ignore`d test; the same with the origin kept, fix
+    errors correlated over 30 s); the height error is kept at each move without a vertical measurement; a library frame read
+    from `mapFrame` is overwritten by the second move after it; `getPositionCovariance` in ECEF or GEODETIC still uses the
+    rotation at `initialLocation` (about 1e-4 relative, read from the code, not tested); vehicle speeds are
+    out of scope; the truth is a rhumb line without transport rate, `v²/R`, Earth rotation or gravity and magnetic variation. Computed in simulation, not measured on a device.
   The filter is to be replaced by the upstream one (#35). The device figures of #17 are still
   to be measured (slot in `docs/modules/ROOT/pages/stationarity-zero-updates.adoc`).
 - **Calibration.** Calibrators were fixed (#18): atomic `start()`, `calibrate()` valid when ready, the solve runs on

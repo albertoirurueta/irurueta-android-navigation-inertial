@@ -215,9 +215,97 @@ class PedestrianCalibratorTest {
     }
 
     @Test
+    fun transform_identity_keepsEverything() {
+        val reference = Walk(BOTH, boresight = 0.5, turnPerStep = 0.05)
+        val walk = Walk(BOTH, boresight = 0.5, turnPerStep = 0.05)
+        reference.run(fixes = 30, sigma = 1.0)
+        walk.run(fixes = 30, sigma = 1.0)
+
+        walk.calibrator.transform(tilt(0.0, 0.0), DoubleArray(3))
+        reference.run(fixes = 1, sigma = 1.0)
+        walk.run(fixes = 1, sigma = 1.0)
+
+        assertEquals(reference.model.c0, walk.model.c0, 0.0)
+        assertEquals(reference.calibrator.boresight, walk.calibrator.boresight, 0.0)
+    }
+
+    @Test
+    fun transform_nextEstimatesEqualThoseOfTheUntransformedRunWithTransformedFixes() {
+        // a move of 1.1 km tilts the frame by 1.76e-4 rad, whose second order is 1.6e-8
+        assertSameEstimatesAfterTransform(down = 0.0, tolerance = 1e-6)
+    }
+
+    @Test
+    fun transform_fixesAtAnotherHeight_differNegligibly() {
+        // the height is not stored: fixes 50 m below the origin are off by 9 mm, against 1 m of noise
+        assertSameEstimatesAfterTransform(down = 50.0, tolerance = 1e-3)
+    }
+
+    @Test
     fun wrap_isWithinPi() {
         assertEquals(PI, PedestrianCalibrator.wrap(-PI), 1e-12)
         assertEquals(0.5, PedestrianCalibrator.wrap(0.5 + 4.0 * PI), 1e-9)
+    }
+
+    /**
+     * Runs two equal walks, moves the frame of one of them, and checks that both give the same
+     * estimates with the following fixes.
+     *
+     * @param down down position of the fixes in the old frame, in meters.
+     * @param tolerance largest difference of the estimates.
+     */
+    private fun assertSameEstimatesAfterTransform(down: Double, tolerance: Double) {
+        val rotation = tilt(1.76e-4, 0.7)
+        val translation = doubleArrayOf(-900.0, -650.0, 0.1)
+        val reference = Walk(BOTH, boresight = 0.6, turnPerStep = 0.05)
+        val walk = Walk(BOTH, boresight = 0.6, turnPerStep = 0.05)
+        reference.run(fixes = 20, sigma = 1.0)
+        walk.run(fixes = 20, sigma = 1.0)
+
+        walk.calibrator.transform(rotation, translation)
+        walk.frame = { north, east ->
+            doubleArrayOf(
+                rotation[0] * north + rotation[1] * east + rotation[2] * down + translation[0],
+                rotation[3] * north + rotation[4] * east + rotation[5] * down + translation[1]
+            )
+        }
+
+        repeat(10) {
+            reference.run(fixes = 1, sigma = 1.0)
+            walk.run(fixes = 1, sigma = 1.0)
+
+            assertEquals(reference.model.c0, walk.model.c0, tolerance)
+            assertEquals(reference.model.c0Variance, walk.model.c0Variance, tolerance)
+            assertEquals(
+                reference.calibrator.boresight, walk.calibrator.boresight, tolerance
+            )
+            assertEquals(
+                reference.calibrator.boresightVariance, walk.calibrator.boresightVariance,
+                tolerance
+            )
+        }
+        // fixes in the new frame would be 1.1 km outliers without the transform
+        assertEquals(30, walk.calibrator.acceptedCount)
+        assertEquals(0, walk.calibrator.rejectedCount)
+    }
+
+    /**
+     * Rotation by a small angle about a horizontal axis, so without rotation about down.
+     *
+     * @param angle angle of the tilt, in rad.
+     * @param direction azimuth of the horizontal axis, in rad.
+     * @return row-major 3x3 rotation matrix.
+     */
+    private fun tilt(angle: Double, direction: Double): DoubleArray {
+        val x = cos(direction)
+        val y = sin(direction)
+        val c = cos(angle)
+        val s = sin(angle)
+        return doubleArrayOf(
+            c + (1.0 - c) * x * x, (1.0 - c) * x * y, s * y,
+            (1.0 - c) * x * y, c + (1.0 - c) * y * y, -s * x,
+            -s * y, s * x, c
+        )
     }
 
     /** A person who walks with a constant step and a boresight, and the calibrator that sees it. */
@@ -233,6 +321,8 @@ class PedestrianCalibratorTest {
         var north = 5.0
         var east = -3.0
         var timeNs = 0L
+        /** Local frame in which the fixes are given: north and east of a position. */
+        var frame: (Double, Double) -> DoubleArray = { n, e -> doubleArrayOf(n, e) }
         private var heading = 0.4
         private val random = Random(seed * 7919L)
 
@@ -245,10 +335,10 @@ class PedestrianCalibratorTest {
                     east += (trueC0 + REST) * sin(heading + boresight)
                 }
                 timeNs += 3_000_000_000L
-                calibrator.addFix(
-                    north + sigma * random.nextGaussian(), east + sigma * random.nextGaussian(),
-                    sigma * sigma, timeNs
+                val fix = frame(
+                    north + sigma * random.nextGaussian(), east + sigma * random.nextGaussian()
                 )
+                calibrator.addFix(fix[0], fix[1], sigma * sigma, timeNs)
             }
         }
     }

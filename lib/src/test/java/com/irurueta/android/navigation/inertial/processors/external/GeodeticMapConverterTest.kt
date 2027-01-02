@@ -739,6 +739,58 @@ class GeodeticMapConverterTest {
     }
 
     @Test
+    fun refresh_afterMovingTheOrigin_givesTheResultsOfANewConverter() {
+        for (latitude in LATITUDES_DEGREES) {
+            for (yDown in booleanArrayOf(false, true)) {
+                val frame = frame(10.0, 30.0, yDown)
+                val converter = GeodeticMapConverter(frame)
+                val geoReference = requireNotNull(frame.geoReference)
+
+                geoReference.update(Math.toRadians(latitude), -1.2, 250.0)
+                converter.refresh()
+
+                val expected = GeodeticMapConverter(
+                    MapFrame(
+                        yDown = yDown,
+                        floorHeightMeters = 7.0,
+                        geoReference = MapGeoReference(
+                            Math.toRadians(latitude),
+                            -1.2,
+                            250.0,
+                            geoReference.northAngleRad
+                        )
+                    )
+                )
+                assertSameResults(expected, converter)
+            }
+        }
+    }
+
+    @Test
+    fun refresh_allocatesNothing() {
+        // the coverage agent instruments the code and allocates on its own
+        Assume.assumeTrue(
+            "coverage agent present",
+            System.getProperty("jacoco-agent.destfile") == null &&
+                    ManagementFactory.getRuntimeMXBean().inputArguments
+                        .none { it.contains("jacoco") }
+        )
+        val frame = frame(45.0, 30.0, true)
+        val converter = GeodeticMapConverter(frame)
+        val geoReference = requireNotNull(frame.geoReference)
+        val run = {
+            for (i in 0 until 2_000) {
+                geoReference.update(0.7854 + i * 1e-7, 0.3, 120.0)
+                converter.refresh()
+            }
+        }
+        repeat(5) { run() }
+
+        assertEquals(0L, minAllocatedBytes { run() })
+        assertTrue(converter.nedToEcefRotation.a.isFinite())
+    }
+
+    @Test
     fun conversions_allocateNothing() {
         // the coverage agent instruments the code and allocates on its own
         Assume.assumeTrue(
@@ -798,6 +850,49 @@ class GeodeticMapConverterTest {
 
         assertEquals(0L, minAllocatedBytes { run() })
         assertTrue(array[0].isFinite() && geodetic.latitude.isFinite())
+    }
+
+    /**
+     * Asserts that two converters give exactly the same values for positions, velocities,
+     * covariances and the rotation and alignment they keep.
+     *
+     * @param expected converter with the expected results.
+     * @param actual converter under test.
+     */
+    private fun assertSameResults(expected: GeodeticMapConverter, actual: GeodeticMapConverter) {
+        val e = expected.nedToEcefRotation
+        val a = actual.nedToEcefRotation
+        assertArrayEquals(
+            doubleArrayOf(e.a, e.b, e.c),
+            doubleArrayOf(a.a, a.b, a.c),
+            0.0
+        )
+        assertEquals(e.d, a.d, 0.0)
+        assertEquals(
+            expected.trueNorthAlignment.yawRad,
+            actual.trueNorthAlignment.yawRad,
+            0.0
+        )
+        val expectedPoint = DoubleArray(3)
+        val actualPoint = DoubleArray(3)
+        for (point in MAP_POINTS) {
+            expected.mapToEcef(point[0], point[1], point[2], expectedPoint)
+            actual.mapToEcef(point[0], point[1], point[2], actualPoint)
+            assertArrayEquals(expectedPoint, actualPoint, 0.0)
+
+            val (x, y, z) = expectedPoint
+            expected.ecefToMap(x, y, z, expectedPoint)
+            actual.ecefToMap(x, y, z, actualPoint)
+            assertArrayEquals(expectedPoint, actualPoint, 0.0)
+        }
+        expected.mapToEcefVelocity(1.0, -2.0, 0.5, expectedPoint)
+        actual.mapToEcefVelocity(1.0, -2.0, 0.5, actualPoint)
+        assertArrayEquals(expectedPoint, actualPoint, 0.0)
+        val expectedCovariance = Matrix(3, 3)
+        val actualCovariance = Matrix(3, 3)
+        expected.rotateCovarianceMapToEcef(covariance(), expectedCovariance)
+        actual.rotateCovarianceMapToEcef(covariance(), actualCovariance)
+        assertMatrixEquals(expectedCovariance, actualCovariance)
     }
 
     /**

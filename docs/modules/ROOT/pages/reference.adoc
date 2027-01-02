@@ -73,17 +73,19 @@ xref:complementary-attitude.adoc[Complementary attitude filter], xref:kalman-att
 
 |`processors.pose`
 |`LocalPoseProcessor`, `PoseErrorStateKalmanFilter`, `PoseFilterSettings`, `PositionFixProfileSettings`,
-`PositionFixCounts` and `OnReinitialisationListener`.
+`PositionFixCounts`, `OnReinitialisationListener` and `OnReanchoringListener`.
 |xref:pose-mechanisation.adoc[Pose mechanisation], xref:pose-error-state-filter.adoc[Pose error-state Kalman filter],
 xref:external-measurements.adoc#position-fix-profiles[Profiles and counters of position fixes],
-xref:external-measurements.adoc#reinitialisation-listener[Re-initialisation listener]
+xref:external-measurements.adoc#reinitialisation-listener[Re-initialisation listener],
+xref:external-measurements.adoc#reanchoring[Re-anchoring]
 
 |`processors.external`
-|`MapFrame`, `MapAlignment`, `MapGeoReference`, `GeodeticMapConverter`, `GlobalPosition` and the external measurement
-types (including `GlobalPositionFixMeasurement`).
+|`MapFrame`, `MapAlignment`, `MapGeoReference`, `GeodeticMapConverter`, `GlobalPosition`, `MapPlaneStatus` and the
+external measurement types (including `GlobalPositionFixMeasurement`).
 |xref:external-measurements.adoc[External measurements],
 xref:external-measurements.adoc#geodetic-conversions[Geodetic, ECEF and map coordinates],
-xref:external-measurements.adoc#global-coordinates[Global inputs and outputs]
+xref:external-measurements.adoc#global-coordinates[Global inputs and outputs],
+xref:external-measurements.adoc#positions-far-from-origin[Positions far from the origin]
 
 |`processors.pose.zupt`
 |`StationarityDetector` and `StationarityDetectorSettings`.

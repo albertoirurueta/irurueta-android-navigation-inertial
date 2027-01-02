@@ -499,6 +499,27 @@ internal class RangeOffsetStates(
     }
 
     /**
+     * Expresses the cross covariance in a rotated navigation frame: `C ← diag(C_r, C_r, C_r, I, I) C`,
+     * with `C_r` the rotation, on the attitude, velocity and position rows. The offsets are scalar
+     * range errors, so `ô`, `Σ` and the priors do not depend on the frame. Nothing is allocated.
+     *
+     * `PoseErrorStateKalmanFilter.rotateFrame` calls it, do not call it again after that.
+     *
+     * @param rotation rotation matrix `C_r`, 9 elements row-major. Not modified.
+     * @throws IllegalArgumentException if [rotation] does not have 9 elements.
+     */
+    fun transform(rotation: DoubleArray) {
+        require(rotation.size == MEASUREMENT_SIZE * MEASUREMENT_SIZE) {
+            "rotation must have 9 elements"
+        }
+        for (block in ATTITUDE_INDEX..POSITION_INDEX step MEASUREMENT_SIZE) {
+            for (s in 0 until maxSlots) {
+                rotateTriple(cross, block * maxSlots + s, maxSlots, rotation)
+            }
+        }
+    }
+
+    /**
      * Propagates the offsets over one step: `C ← f Φ C`, `Σ ← f_a f_b Σ + Q_o`, `ô ← f ô`, with `f = 1`
      * and `Q_o = S dt` for [RangeOffsetModel.RANDOM_CONSTANT], and `f = exp(−dt/τ)` and
      * `Q_o = S τ (1 − f²) / 2` for [RangeOffsetModel.GAUSS_MARKOV], the model being that of each slot
@@ -797,6 +818,11 @@ internal class RangeOffsetStates(
         const val NO_SOURCE = Int.MIN_VALUE
 
         private const val STATE_SIZE = PoseErrorStateKalmanFilter.STATE_SIZE
+
+        /**
+         * Index of the first attitude error state `δψ` of the filter.
+         */
+        private const val ATTITUDE_INDEX = PoseErrorStateKalmanFilter.ATTITUDE_INDEX
 
         private const val POSITION_INDEX = PoseErrorStateKalmanFilter.POSITION_INDEX
 

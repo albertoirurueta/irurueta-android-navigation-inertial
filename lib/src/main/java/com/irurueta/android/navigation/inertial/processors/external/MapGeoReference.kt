@@ -30,20 +30,49 @@ import kotlin.math.abs
  * [MapAlignment] of the true-north NED frame at the map origin, so that the conversions of
  * [MapFrame] turn a map position or vector into true-north components.
  *
- * @property latitudeRadians geodetic latitude of the map origin, in radians, within `[-π/2, π/2]`.
- * @property longitudeRadians geodetic longitude of the map origin, in radians.
- * @property heightMeters height of the map origin above the reference ellipsoid, in meters. The
+ * The values of an instance created by a caller never change. Only the library changes, in place
+ * and without allocating, the origin of a geo-reference that it created itself. A
+ * [GeodeticMapConverter] of a map evaluates the origin when it is created, so it has to be
+ * refreshed by the library after such a change.
+ *
+ * @param latitudeRadians geodetic latitude of the map origin, in radians, within `[-π/2, π/2]`.
+ * @param longitudeRadians geodetic longitude of the map origin, in radians.
+ * @param heightMeters height of the map origin above the reference ellipsoid, in meters. The
  * floor of the map is at [MapFrame.floorHeightMeters] above it.
- * @property northAngleRad bearing of the map x axis: the angle from true north to the map x axis,
+ * @param northAngleRad bearing of the map x axis: the angle from true north to the map x axis,
  * clockwise seen from above, in radians (`π/2` when x points east, `0` when it points north).
  * @throws IllegalArgumentException if a value is not finite or the latitude is out of range.
  */
 class MapGeoReference(
-    val latitudeRadians: Double,
-    val longitudeRadians: Double,
-    val heightMeters: Double = 0.0,
-    val northAngleRad: Double = 0.0
+    latitudeRadians: Double,
+    longitudeRadians: Double,
+    heightMeters: Double = 0.0,
+    northAngleRad: Double = 0.0
 ) {
+    /**
+     * Geodetic latitude of the map origin, in radians.
+     */
+    var latitudeRadians: Double = latitudeRadians
+        private set
+
+    /**
+     * Geodetic longitude of the map origin, in radians.
+     */
+    var longitudeRadians: Double = longitudeRadians
+        private set
+
+    /**
+     * Height of the map origin above the reference ellipsoid, in meters.
+     */
+    var heightMeters: Double = heightMeters
+        private set
+
+    /**
+     * Bearing of the map x axis from true north, clockwise seen from above, in radians.
+     */
+    var northAngleRad: Double = northAngleRad
+        private set
+
     /**
      * Latitude of the map origin, in degrees.
      */
@@ -75,11 +104,7 @@ class MapGeoReference(
         get() = northAngleRad
 
     init {
-        require(latitudeRadians.isFinite() && abs(latitudeRadians) <= HALF_PI) {
-            "latitudeRadians must be finite and within [-π/2, π/2]"
-        }
-        require(longitudeRadians.isFinite()) { "longitudeRadians must be finite" }
-        require(heightMeters.isFinite()) { "heightMeters must be finite" }
+        checkOrigin(latitudeRadians, longitudeRadians, heightMeters)
         require(northAngleRad.isFinite()) { "northAngleRad must be finite" }
     }
 
@@ -98,6 +123,46 @@ class MapGeoReference(
      */
     fun trueNorthAlignment(result: MapAlignment): MapAlignment =
         result.set(0.0, 0.0, 0.0, trueNorthYawRad)
+
+    /**
+     * Moves the map origin in place, without allocating. [northAngleRad] is kept. Nothing is
+     * changed when a value is rejected.
+     *
+     * It is meant for a geo-reference created by the library. A [GeodeticMapConverter] of the map
+     * must be refreshed afterwards. It is not thread safe.
+     *
+     * @param latitudeRadians geodetic latitude of the new origin, in radians, within
+     * `[-π/2, π/2]`.
+     * @param longitudeRadians geodetic longitude of the new origin, in radians.
+     * @param heightMeters height of the new origin above the ellipsoid, in meters.
+     * @throws IllegalArgumentException if a value is not finite or the latitude is out of range.
+     */
+    internal fun update(latitudeRadians: Double, longitudeRadians: Double, heightMeters: Double) {
+        checkOrigin(latitudeRadians, longitudeRadians, heightMeters)
+        this.latitudeRadians = latitudeRadians
+        this.longitudeRadians = longitudeRadians
+        this.heightMeters = heightMeters
+    }
+
+    /**
+     * Checks the position of a map origin.
+     *
+     * @param latitudeRadians geodetic latitude, in radians.
+     * @param longitudeRadians geodetic longitude, in radians.
+     * @param heightMeters height above the ellipsoid, in meters.
+     * @throws IllegalArgumentException if a value is not finite or the latitude is out of range.
+     */
+    private fun checkOrigin(
+        latitudeRadians: Double,
+        longitudeRadians: Double,
+        heightMeters: Double
+    ) {
+        require(latitudeRadians.isFinite() && abs(latitudeRadians) <= HALF_PI) {
+            "latitudeRadians must be finite and within [-π/2, π/2]"
+        }
+        require(longitudeRadians.isFinite()) { "longitudeRadians must be finite" }
+        require(heightMeters.isFinite()) { "heightMeters must be finite" }
+    }
 
     /**
      * Factory and constants of [MapGeoReference].

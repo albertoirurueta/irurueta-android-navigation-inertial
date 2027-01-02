@@ -227,6 +227,7 @@ class GeoReferenceSupportTest {
 
     private fun assertCreated(frame: MapFrame?, height: Double) {
         checkNotNull(frame)
+        assertTrue(frame.isLibraryCreated)
         assertEquals(false, frame.yDown)
         assertEquals(0.0, frame.floorHeightMeters, 0.0)
         val geoReference = checkNotNull(frame.geoReference)

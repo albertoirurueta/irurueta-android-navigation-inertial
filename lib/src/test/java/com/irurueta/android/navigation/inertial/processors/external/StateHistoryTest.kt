@@ -324,6 +324,114 @@ class StateHistoryTest {
         assertEquals(5.5, state.position[0], 1e-12)
     }
 
+    @Test
+    fun transform_whenRingHasWrapped_rotatesAndTranslatesEveryStoredState() {
+        // capacity 4 and six samples: the head is not at the start of the ring
+        val history = StateHistory(20L, 10L)
+        for (i in 0 until 6) {
+            history.record(
+                i * 10L, i.toDouble(), 2.0, 3.0, 4.0, 5.0 + i, 6.0, 0.5, 0.5, 0.5, 0.5
+            )
+        }
+        val q = DoubleArray(4)
+        val state = ExternalHistoricState()
+
+        history.transform(ROTATION, TRANSLATION)
+
+        assertEquals(4, history.size)
+        assertEquals(20L, history.oldestTimestampNs)
+        assertEquals(50L, history.newestTimestampNs)
+        for (i in 2 until 6) {
+            assertEquals(StateHistory.Status.OK, history.interpolate(i * 10L, state, q))
+            assertTransformed(doubleArrayOf(i.toDouble(), 2.0, 3.0), TRANSLATION, state.position)
+            assertTransformed(doubleArrayOf(4.0, 5.0 + i, 6.0), DoubleArray(3), state.velocity)
+            // attitudes are not changed
+            assertArrayEquals(doubleArrayOf(0.5, 0.5, 0.5, 0.5), q)
+        }
+        // interpolating between the transformed states is transforming the interpolated one
+        assertEquals(StateHistory.Status.OK, history.interpolate(35L, state))
+        assertTransformed(doubleArrayOf(3.5, 2.0, 3.0), TRANSLATION, state.position)
+        assertTransformed(doubleArrayOf(4.0, 8.5, 6.0), DoubleArray(3), state.velocity)
+    }
+
+    @Test
+    fun transform_whenNewestEntryIsProvisional_transformsItAndKeepsTheDecimation() {
+        val history = StateHistory(100 * MS, 10 * MS)
+        val state = ExternalHistoricState()
+        assertTrue(recordIdentity(history, 0L, 1.0))
+        assertFalse(recordIdentity(history, 5 * MS, 2.0))
+
+        history.transform(ROTATION, TRANSLATION)
+
+        assertEquals(2, history.size)
+        assertEquals(StateHistory.Status.OK, history.interpolate(5 * MS, state))
+        assertTransformed(doubleArrayOf(2.0, 0.0, 0.0), TRANSLATION, state.position)
+        assertTransformed(doubleArrayOf(0.0, 4.0, 0.0), DoubleArray(3), state.velocity)
+
+        // the next sample, already in the new frame, still replaces the provisional entry
+        assertTrue(recordIdentity(history, 10 * MS, 7.0))
+        assertEquals(2, history.size)
+        assertEquals(StateHistory.Status.OK, history.interpolate(10 * MS, state))
+        assertEquals(7.0, state.position[0], 0.0)
+        assertEquals(StateHistory.Status.OK, history.interpolate(0L, state))
+        assertTransformed(doubleArrayOf(1.0, 0.0, 0.0), TRANSLATION, state.position)
+    }
+
+    @Test
+    fun transform_whenEmpty_doesNothing() {
+        val history = StateHistory(10 * MS, MS)
+
+        history.transform(ROTATION, TRANSLATION)
+
+        assertEquals(0, history.size)
+        assertEquals(StateHistory.Status.EMPTY, history.interpolate(0L, ExternalHistoricState()))
+    }
+
+    @Test
+    fun transform_whenWrongSizes_throws() {
+        val history = StateHistory(10 * MS, MS)
+        assertThrows(IllegalArgumentException::class.java) {
+            history.transform(DoubleArray(8), TRANSLATION)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            history.transform(ROTATION, DoubleArray(4))
+        }
+    }
+
+    @Test
+    fun transform_doesNotAllocate() {
+        val history = StateHistory(100 * MS, MS)
+        for (i in 0 until history.capacity) {
+            recordIdentity(history, i * MS, 1.0)
+        }
+
+        fun run() {
+            for (i in 0 until 1_000) {
+                history.transform(ROTATION, TRANSLATION)
+            }
+        }
+
+        run()
+        run()
+
+        assertEquals(0L, minAllocatedBytes { run() })
+    }
+
+    /** Asserts the stored states are those recorded, after the transform. */
+    private fun assertTransformed(
+        vector: DoubleArray,
+        translation: DoubleArray,
+        actual: DoubleArray
+    ) {
+        for (row in 0 until 3) {
+            var expected = translation[row]
+            for (column in 0 until 3) {
+                expected += ROTATION[row * 3 + column] * vector[column]
+            }
+            assertEquals(expected, actual[row], 1e-12)
+        }
+    }
+
     private fun recordIdentity(history: StateHistory, timestampNs: Long, value: Double) =
         history.record(
             timestampNs, value, 0.0, 0.0, 0.0, 2.0 * value, 0.0, 0.0, 0.0, 0.0, 1.0
@@ -335,5 +443,14 @@ class StateHistoryTest {
 
     private companion object {
         const val MS = 1_000_000L
+
+        /** Tilt of 0.2 rad about north followed by 0.1 rad about east, row-major. */
+        val ROTATION = doubleArrayOf(
+            cos(0.1), sin(0.1) * sin(0.2), sin(0.1) * cos(0.2),
+            0.0, cos(0.2), -sin(0.2),
+            -sin(0.1), cos(0.1) * sin(0.2), cos(0.1) * cos(0.2)
+        )
+
+        val TRANSLATION = doubleArrayOf(-1_000.0, 250.0, 0.08)
     }
 }

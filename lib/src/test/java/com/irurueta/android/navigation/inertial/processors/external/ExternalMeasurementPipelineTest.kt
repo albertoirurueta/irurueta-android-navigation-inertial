@@ -346,6 +346,22 @@ class ExternalMeasurementPipelineTest {
     }
 
     @Test
+    fun stateAt_afterTransformHistory_returnsTheStateInTheNewFrame() {
+        val pipeline = ExternalMeasurementPipeline(ExternalMeasurementSettings())
+        recordConstant(pipeline, nominalWithNorthError(), 11)
+        val state = ExternalHistoricState()
+        // quarter turn about the east axis, row-major
+        val rotation = doubleArrayOf(0.0, 0.0, 1.0, 0.0, 1.0, 0.0, -1.0, 0.0, 0.0)
+
+        pipeline.transformHistory(rotation, doubleArrayOf(10.0, 20.0, 30.0))
+
+        assertEquals(StateHistory.Status.OK, pipeline.stateAt(timestamp(5), state))
+        assertEquals(10.0, state.position[0], TOLERANCE)
+        assertEquals(20.0, state.position[1], TOLERANCE)
+        assertEquals(30.0 - NORTH_ERROR, state.position[2], TOLERANCE)
+    }
+
+    @Test
     fun recordAndStateAt_doNotAllocate() {
         val iterations = 5_000
         val state = ExternalHistoricState()

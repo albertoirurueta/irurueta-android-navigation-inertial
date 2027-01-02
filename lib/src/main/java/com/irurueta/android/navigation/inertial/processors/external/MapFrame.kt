@@ -83,6 +83,14 @@ class MapFrame(
      */
     private val ySign: Double = if (yDown) -1.0 else 1.0
 
+    /**
+     * Whether the library created this map, so that it owns its [geoReference] and may move its
+     * origin in place. It is `false` for every frame built with the public constructor; only
+     * [libraryCreated] sets it.
+     */
+    internal var isLibraryCreated: Boolean = false
+        private set
+
     init {
         require(floorHeightMeters.isFinite()) { "floorHeightMeters must be finite" }
     }
@@ -352,11 +360,23 @@ class MapFrame(
         result.setElementAt(2, 2, s22)
     }
 
-    private companion object {
+    /**
+     * Factory of the maps the library creates, and constants of the conversions.
+     */
+    internal companion object {
         /**
          * Number of components of a position, velocity or direction.
          */
-        const val COMPONENTS = 3
+        private const val COMPONENTS = 3
 
+        /**
+         * Creates a map that the library owns, with the floor at the origin and the y axis not
+         * pointing down, and with [isLibraryCreated] set. It allocates.
+         *
+         * @param geoReference geo-reference of the map, which no caller may share.
+         * @return the map frame.
+         */
+        fun libraryCreated(geoReference: MapGeoReference): MapFrame =
+            MapFrame(geoReference = geoReference).also { it.isLibraryCreated = true }
     }
 }

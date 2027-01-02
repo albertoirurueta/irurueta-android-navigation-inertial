@@ -124,7 +124,29 @@ object SensorStreamSimulator {
         magneticFieldEnuMicroTesla: DoubleArray = defaultField(),
         seed: Long = 1,
         timestampJitterNs: Long = 0
-    ): List<SimulatedSample> {
+    ): List<SimulatedSample> = stream(
+        trajectory, sampleRateHz, errors, magneticFieldEnuMicroTesla, seed, timestampJitterNs
+    ).toList()
+
+    /**
+     * Same samples as [simulate], computed one by one as they are read, so that a long trajectory
+     * needs no list in memory. Every iteration of the returned sequence starts again from the
+     * first sample with the same seeds, and gives the same values.
+     *
+     * The parameters are those of [simulate]. Invalid arguments are rejected by this call, not
+     * when the sequence is read.
+     *
+     * @return lazy sequence of the samples.
+     * @throws IllegalArgumentException if any argument is invalid.
+     */
+    fun stream(
+        trajectory: Trajectory,
+        sampleRateHz: Int,
+        errors: ImuErrorModel = ImuErrorModel.NONE,
+        magneticFieldEnuMicroTesla: DoubleArray = defaultField(),
+        seed: Long = 1,
+        timestampJitterNs: Long = 0
+    ): Sequence<SimulatedSample> {
         require(sampleRateHz > 0) { "sampleRateHz must be positive" }
         require(magneticFieldEnuMicroTesla.size == 3) { "magnetic field must have 3 elements" }
         val periodNs = NANOS_PER_SECOND / sampleRateHz
@@ -132,59 +154,66 @@ object SensorStreamSimulator {
             "timestampJitterNs must be in [0, period / 4)"
         }
 
-        val noiseRandom = Random(seed)
-        // own generator, so adding the gravity reading does not change the other streams
-        val gravityRandom = Random(seed xor GRAVITY_SEED_MASK)
-        val jitterRandom = Random(seed xor JITTER_SEED_MASK)
-        val dt = 1.0 / sampleRateHz
-        val accBias = errors.accelerometerBias.copyOf()
-        val gyroBias = errors.gyroscopeBias.copyOf()
-        val magBias = errors.magnetometerBias.copyOf()
+        return sequence {
+            val noiseRandom = Random(seed)
+            // own generator, so adding the gravity reading does not change the other streams
+            val gravityRandom = Random(seed xor GRAVITY_SEED_MASK)
+            val jitterRandom = Random(seed xor JITTER_SEED_MASK)
+            val dt = 1.0 / sampleRateHz
+            val accBias = errors.accelerometerBias.copyOf()
+            val gyroBias = errors.gyroscopeBias.copyOf()
+            val magBias = errors.magnetometerBias.copyOf()
 
-        val count = (trajectory.durationSeconds * sampleRateHz + 1e-9).toInt() + 1
-        val result = ArrayList<SimulatedSample>(count)
-        for (k in 0 until count) {
-            val t = k * dt
-            val truth = trajectory.truthAt(t)
-            val ideal = ideal(trajectory, truth, t, magneticFieldEnuMicroTesla)
+            val count = (trajectory.durationSeconds * sampleRateHz + 1e-9).toInt() + 1
+            for (k in 0 until count) {
+                val t = k * dt
+                val truth = trajectory.truthAt(t)
+                val ideal = ideal(trajectory, truth, t, magneticFieldEnuMicroTesla)
 
-            if (k > 0) {
-                walk(accBias, errors.accelerometerBiasRandomWalk, dt, noiseRandom)
-                walk(gyroBias, errors.gyroscopeBiasRandomWalk, dt, noiseRandom)
-                walk(magBias, errors.magnetometerBiasRandomWalk, dt, noiseRandom)
-            }
+                if (k > 0) {
+                    walk(accBias, errors.accelerometerBiasRandomWalk, dt, noiseRandom)
+                    walk(gyroBias, errors.gyroscopeBiasRandomWalk, dt, noiseRandom)
+                    walk(magBias, errors.magnetometerBiasRandomWalk, dt, noiseRandom)
+                }
 
-            val jitter = if (timestampJitterNs > 0) {
-                ((jitterRandom.nextDouble() * 2.0 - 1.0) * timestampJitterNs).roundToLong()
-            } else {
-                0L
-            }
-            result.add(
-                SimulatedSample(
-                    START_TIMESTAMP_NS + (k * periodNs).roundToLong() + jitter,
-                    corrupt(
-                        ideal[0], accBias, errors.accelerometerScaleFactor,
-                        errors.accelerometerCrossCoupling, errors.accelerometerNoiseStd, noiseRandom
-                    ),
-                    corrupt(
-                        ideal[1], gyroBias, errors.gyroscopeScaleFactor,
-                        errors.gyroscopeCrossCoupling, errors.gyroscopeNoiseStd, noiseRandom
-                    ),
-                    corrupt(
-                        ideal[2], magBias, errors.magnetometerScaleFactor,
-                        errors.magnetometerCrossCoupling, errors.magnetometerNoiseStd, noiseRandom,
-                        if (errors.isMagnetometerDisturbed(t)) errors.magnetometerDisturbance else null
-                    ),
-                    corrupt(
-                        gravityInDevice(truth.attitude), accBias, errors.accelerometerScaleFactor,
-                        errors.accelerometerCrossCoupling, errors.accelerometerNoiseStd,
-                        gravityRandom
-                    ),
-                    truth
+                val jitter = if (timestampJitterNs > 0) {
+                    ((jitterRandom.nextDouble() * 2.0 - 1.0) * timestampJitterNs).roundToLong()
+                } else {
+                    0L
+                }
+                yield(
+                    SimulatedSample(
+                        START_TIMESTAMP_NS + (k * periodNs).roundToLong() + jitter,
+                        corrupt(
+                            ideal[0], accBias, errors.accelerometerScaleFactor,
+                            errors.accelerometerCrossCoupling, errors.accelerometerNoiseStd,
+                            noiseRandom
+                        ),
+                        corrupt(
+                            ideal[1], gyroBias, errors.gyroscopeScaleFactor,
+                            errors.gyroscopeCrossCoupling, errors.gyroscopeNoiseStd, noiseRandom
+                        ),
+                        corrupt(
+                            ideal[2], magBias, errors.magnetometerScaleFactor,
+                            errors.magnetometerCrossCoupling, errors.magnetometerNoiseStd,
+                            noiseRandom,
+                            if (errors.isMagnetometerDisturbed(t)) {
+                                errors.magnetometerDisturbance
+                            } else {
+                                null
+                            }
+                        ),
+                        corrupt(
+                            gravityInDevice(truth.attitude), accBias,
+                            errors.accelerometerScaleFactor,
+                            errors.accelerometerCrossCoupling, errors.accelerometerNoiseStd,
+                            gravityRandom
+                        ),
+                        truth
+                    )
                 )
-            )
+            }
         }
-        return result
     }
 
     private const val JITTER_SEED_MASK = 0x5DEECE66DL
