@@ -82,6 +82,8 @@ import kotlin.math.sqrt
  * direction in the frame of the fixes, so a constant heading error of either is part of it. That is
  * the angle that the steps need, but it is only the physical one when the heading is right.
  *
+ * If the local frame of the fixes moves (re-anchoring of a map), [transform] keeps what was learnt.
+ *
  * Not thread safe; nothing is allocated after construction.
  *
  * @param settings settings of the pedestrian dead reckoning: what is estimated, the initial
@@ -273,6 +275,39 @@ class PedestrianCalibrator(
         hasFix = false
         lastFixNs = 0L
         interrupt()
+    }
+
+    /**
+     * Expresses the calibrator in a new local frame, related to the old one by the rigid transform
+     * `p' = C p + t` of NED coordinates, where `C` is a pure tilt (no rotation about down). It is
+     * used when the origin of the map moves, so that the fixes given afterwards in the new frame
+     * agree with the ones already added.
+     *
+     * Only the mean `f̄` of the fixes is an absolute position, so it is the only state that changes:
+     *
+     * ```
+     * f̄_N' = C00 f̄_N + C01 f̄_E + t_N
+     * f̄_E' = C10 f̄_N + C11 f̄_E + t_E
+     * ```
+     *
+     * The paths of the steps and their mean are displacements along the device heading, `S_pp`,
+     * `S_pf` and the boresight are relative to them, and `c0` is a length. A pure tilt by `θ`
+     * changes the horizontal part of a horizontal vector only at second order, `θ² / 2` (1.6e-8 for
+     * 1.1 km), so all of them are kept. The calibrator stores no height: `f̄` is moved as a point at
+     * down 0, which leaves out `C02 d` and `C12 d` for fixes at down `d`, at most `θ |d|` (2 cm for
+     * `d` = 100 m at 1.1 km), far below the error of a fix.
+     *
+     * Nothing is allocated.
+     *
+     * @param rotation `C`, row-major 3x3 matrix (9 elements) from the old NED axes to the new ones.
+     * @param translation `t`, NED position of the old origin in the new frame (3 elements), in
+     * meters.
+     */
+    internal fun transform(rotation: DoubleArray, translation: DoubleArray) {
+        val north = meanFixNorth
+        val east = meanFixEast
+        meanFixNorth = rotation[0] * north + rotation[1] * east + translation[0]
+        meanFixEast = rotation[3] * north + rotation[4] * east + translation[1]
     }
 
     /**

@@ -4,6 +4,15 @@ NOTE: This documentation was generated with the assistance of AI. Please report 
 
 == Unreleased
 
+* ✨ Positions far from the origin (#118): with the opt-in `ExternalMeasurementSettings.reanchoringDistanceMeters`
+(`null`, off, by default) the origin of a map created from the first global fix moves with the device. Positions,
+velocities and headings in global coordinates are continuous, local and map coordinates jump and are reported by
+`OnReanchoringListener` (`reanchoringListener`, `reanchoringCount`). Maps given by the caller never move:
+`mapPlaneStatus` (`MapPlaneStatus`) says when the device is more than 1120 m from their origin. The errors of the tangent
+plane against distance are documented. In a simulated 5 km walk the global position steps by less than 3e-9 m at a move;
+the horizontal RMS of the walk is not within 10 % of that of its first 500 m in every run (up to 1.29), with or without
+re-anchoring. New `PoseErrorStateKalmanFilter.rotateFrame` and `StateHistory.transform`. Simulation only. See
+xref:external-measurements.adoc#positions-far-from-origin[Positions far from the origin].
 * ✨ Re-initialisation listener (#117): `LocalPoseProcessor` and `LocalPoseEstimator` accept an `OnReinitialisationListener`
 (`reinitialisationListener`, `null` by default), told once when a position fix replaces the position or rejected ranges
 enlarge the covariance. See xref:external-measurements.adoc#reinitialisation-listener[Re-initialisation listener].

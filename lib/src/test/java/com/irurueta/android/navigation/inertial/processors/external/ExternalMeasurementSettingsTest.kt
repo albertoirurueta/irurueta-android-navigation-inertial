@@ -18,6 +18,7 @@ package com.irurueta.android.navigation.inertial.processors.external
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -32,6 +33,12 @@ class ExternalMeasurementSettingsTest {
         assertEquals(0.002, s.historyMinIntervalSeconds, 0.0)
         assertEquals(1.0, s.maxFutureSeconds, 0.0)
         assertFalse(s.createGeoReferenceFromFirstFix)
+        assertNull(s.reanchoringDistanceMeters)
+        assertEquals(
+            1120.0,
+            ExternalMeasurementSettings.DEFAULT_REANCHORING_DISTANCE_METERS,
+            0.0
+        )
     }
 
     @Test
@@ -46,6 +53,36 @@ class ExternalMeasurementSettingsTest {
         val s = ExternalMeasurementSettings().copy(queueCapacity = 8)
         assertEquals(8, s.queueCapacity)
         assertEquals(2.0, s.historyWindowSeconds, 0.0)
+    }
+
+    @Test
+    fun reanchoringDistance_withGeoReferenceFromFirstFix_isKept() {
+        val s = ExternalMeasurementSettings(
+            createGeoReferenceFromFirstFix = true,
+            reanchoringDistanceMeters =
+                ExternalMeasurementSettings.DEFAULT_REANCHORING_DISTANCE_METERS
+        )
+        assertEquals(1120.0, requireNotNull(s.reanchoringDistanceMeters), 0.0)
+        assertNull(s.copy(reanchoringDistanceMeters = null).reanchoringDistanceMeters)
+    }
+
+    @Test
+    fun reanchoringDistance_withoutGeoReferenceFromFirstFix_throws() {
+        assertThrows(IllegalArgumentException::class.java) {
+            ExternalMeasurementSettings(reanchoringDistanceMeters = 900.0)
+        }
+    }
+
+    @Test
+    fun reanchoringDistance_notFiniteOrNotPositive_throws() {
+        for (v in doubleArrayOf(0.0, -1.0, Double.NaN, Double.POSITIVE_INFINITY)) {
+            assertThrows(IllegalArgumentException::class.java) {
+                ExternalMeasurementSettings(
+                    createGeoReferenceFromFirstFix = true,
+                    reanchoringDistanceMeters = v
+                )
+            }
+        }
     }
 
     @Test

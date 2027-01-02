@@ -56,6 +56,7 @@ import com.irurueta.android.navigation.inertial.processors.external.HistoricMapP
 import com.irurueta.android.navigation.inertial.processors.external.HistoricPositionStatus
 import com.irurueta.android.navigation.inertial.processors.external.MapAlignment
 import com.irurueta.android.navigation.inertial.processors.external.MapFrame
+import com.irurueta.android.navigation.inertial.processors.external.MapPlaneStatus
 import com.irurueta.android.navigation.inertial.processors.external.OnExternalMeasurementProcessedListener
 import com.irurueta.android.navigation.inertial.processors.external.PositionFixMeasurement
 import com.irurueta.android.navigation.inertial.processors.external.RangeMeasurement
@@ -63,6 +64,7 @@ import com.irurueta.android.navigation.inertial.processors.external.RangeOffsetE
 import com.irurueta.android.navigation.inertial.processors.external.RangeOffsetPrior
 import com.irurueta.android.navigation.inertial.processors.pose.FloorConstraintState
 import com.irurueta.android.navigation.inertial.processors.pose.LocalPoseProcessor
+import com.irurueta.android.navigation.inertial.processors.pose.OnReanchoringListener
 import com.irurueta.android.navigation.inertial.processors.pose.OnReinitialisationListener
 import com.irurueta.android.navigation.inertial.processors.pose.PoseFilterSettings
 import com.irurueta.android.navigation.inertial.processors.pose.PositionFixCounts
@@ -830,6 +832,13 @@ class LocalPoseEstimator(
      * while [headingAidingState] is [HeadingAidingState.UNALIGNED], that is, after the next
      * [start]: while the aiding is aligned, global fixes are rejected with
      * `MeasurementStatus.REJECTED_NO_GEO_REFERENCE`.
+     *
+     * With [ExternalMeasurementSettings.reanchoringDistanceMeters] the origin of a created map
+     * moves with the device (see [reanchoringListener]) and this property returns the moved
+     * map. **The library owns and reuses those instances**: a frame read from here, and its
+     * geo-reference, keep their values until the next move and are overwritten by the one after
+     * it, on the sensor thread. Do not hold them; copy the values, or take the ones given to the
+     * listener.
      */
     var mapFrame: MapFrame
         get() = currentMapFrame
@@ -1085,6 +1094,39 @@ class LocalPoseEstimator(
     var reinitialisationListener: OnReinitialisationListener? = null
 
     /**
+     * Listener notified once per re-anchoring, that is, per move of the origin of a map created
+     * by the library (see [LocalPoseProcessor.reanchoringListener] and
+     * [ExternalMeasurementSettings.reanchoringDistanceMeters]), or `null` (default). Global
+     * positions are continuous across a move; the pose, the local displacements and the map
+     * coordinates jump, [mapFrame] and [mapAlignment] change and measurements submitted
+     * afterwards in map coordinates are read in the new map.
+     *
+     * It is called on the sensor thread, while a sample is being processed and holding the lock
+     * of this estimator, after the move: the getters of this estimator can be called from inside
+     * it and already refer to the new map. The processor it is given is the internal one of this
+     * estimator, use the getters of the estimator instead. [poseAvailableListener] receives the
+     * pose of that sample afterwards, already in the new frame, so the jump of the published pose
+     * is reported here before it is delivered. Do not block in this listener waiting for another
+     * thread that uses this estimator.
+     */
+    @Volatile
+    var reanchoringListener: OnReanchoringListener? = null
+
+    /**
+     * Number of re-anchorings since the last [start]. It is zero again after a change of
+     * [calibration], which keeps the moved map. Read under the lock that guards the samples.
+     */
+    val reanchoringCount: Int
+        get() = synchronized(lock) { poseProcessor.reanchoringCount }
+
+    /**
+     * Whether the device is within the range of the plane of [mapFrame] (see
+     * [LocalPoseProcessor.mapPlaneStatus]). Read under the lock that guards the samples.
+     */
+    val mapPlaneStatus: MapPlaneStatus
+        get() = synchronized(lock) { poseProcessor.mapPlaneStatus }
+
+    /**
      * Updater offered every accepted external measurement with its aligned innovation. It is
      * called on the sensor thread.
      */
@@ -1137,6 +1179,35 @@ class LocalPoseEstimator(
                 timestampNs,
                 sourceId,
                 positionStandardDeviationMeters
+            )
+        }
+    }
+
+    /**
+     * Keeps [mapFrame] on the map of a re-anchoring and then forwards to [reanchoringListener],
+     * so that it can change after construction.
+     */
+    private val reanchoringListenerForwarder = object : OnReanchoringListener {
+        override fun onReanchored(
+            processor: LocalPoseProcessor,
+            timestampNs: Long,
+            latitudeRadians: Double,
+            longitudeRadians: Double,
+            heightMeters: Double,
+            previousLatitudeRadians: Double,
+            previousLongitudeRadians: Double,
+            previousHeightMeters: Double
+        ) {
+            currentMapFrame = processor.mapFrame
+            reanchoringListener?.onReanchored(
+                processor,
+                timestampNs,
+                latitudeRadians,
+                longitudeRadians,
+                heightMeters,
+                previousLatitudeRadians,
+                previousLongitudeRadians,
+                previousHeightMeters
             )
         }
     }
@@ -2239,6 +2310,7 @@ class LocalPoseEstimator(
             it.mapAlignment = alignment
             it.externalMeasurementListener = externalListenerForwarder
             it.reinitialisationListener = reinitialisationListenerForwarder
+            it.reanchoringListener = reanchoringListenerForwarder
             it.externalMeasurementUpdater = externalUpdaterForwarder
             // called on the sensor thread, under the lock: keeps the frame for a new processor
             it.onMapFrameCreated = { frame -> currentMapFrame = frame }

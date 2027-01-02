@@ -1292,6 +1292,37 @@ removed are in xref:external-measurements.adoc#mixing-sources[Mixing sources and
 *Cost.* On arm64 `HandoverSmoothnessScenariosTest` adds about 59 s, `HandoverCandidatesScenariosTest` about 38 s and the
 other tests of #117 under 1 s.
 
+[#long-walk]
+=== Long walks on the ellipsoid (#118)
+
+The other scenarios are flat: positions are ENU meters in one plane. To measure what a tangent plane costs over
+kilometres (xref:external-measurements.adoc#positions-far-from-origin[Positions far from the origin]) the fixture also has
+a truth on the WGS84 ellipsoid.
+
+* `GeodeticTruth(trajectory, latitude, longitude, height)` makes the walk of a flat `Trajectory` on the surface of the
+  Earth. Its east, north and up components are read along the *local* axes of the point where the device is, so a
+  straight segment keeps its azimuth from local north (a rhumb line, not a geodesic):
++
+[stem]
+++++
+\dot\varphi = \frac{v_n}{R_N(\varphi) + h}, \qquad \dot\lambda = \frac{v_e}{(R_E(\varphi) + h)\cos\varphi}, \qquad
+h = h_0 + u
+++++
++
+It gives geodetic and ECEF positions and NED and ECEF velocities at any time. The inertial samples of the flat trajectory
+are read in the local level and heading of each point; transport rate, stem:[v^2 / R], the rotation of the Earth and the
+variation of gravity and magnetic field are not modelled.
+* `SensorStreamSimulator.stream(...)` takes the arguments of `simulate` and returns the same samples as a lazy sequence,
+  so a walk of about an hour needs no list in memory.
+* `LongWalkScenario.create(...)` (package `simulation.scenarios`) is a straight walk of 5 km at 50 Hz, azimuth 45° from
+  latitude 45°, with `ImuErrorModel.TYPICAL_PHONE`, the true attitude and geodetic fixes with the errors of the outdoor
+  fixes of #112 (`SyntheticFixSettings.outdoor`). Seed, length, rate, azimuth, latitude and sensor errors are arguments.
+
+`PlaneErrorScenariosTest` gives the errors of the plane against distance and `ReanchoringScenariosTest` the continuity
+when the origin moves (one `@Ignore`d test: the error of the whole walk against that of its first 500 m).
+`GeodeticTruthTest`, `LongWalkScenarioTest` and `SensorStreamSimulatorTest` check the fixture. Computed in simulation,
+not measured on a device.
+
 === Fixed known bugs of issue #14
 
 Two bugs were reproduced before being fixed, and their tests are now active:

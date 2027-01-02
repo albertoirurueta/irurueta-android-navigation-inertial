@@ -44,7 +44,7 @@ import com.irurueta.navigation.frames.converters.NEDtoECEFPositionConverter
  *   axes are north, east and down **at that origin**. It is not the local NED frame of the
  *   filter, whose origin and yaw are given by a [MapAlignment].
  *
- * **Equations.** The ECEF position `r₀` of the origin is obtained once, at construction, with
+ * **Equations.** The ECEF position `r₀` of the origin is obtained at construction with
  * `NEDtoECEFPositionConverter` (Groves 2.112), together with the rotation from NED to ECEF there
  * (the transpose of Groves 2.150):
  * ```
@@ -106,9 +106,11 @@ import com.irurueta.navigation.frames.converters.NEDtoECEFPositionConverter
  * the result can be NaN.
  *
  * **Use.** Every method writes into the object given as `result` and allocates nothing, so an
- * instance can be kept and used at the rate of the samples. The map frame and its geo-reference
- * are immutable, so the values evaluated at construction stay valid. An instance has scratch
- * values and is **not thread safe**: use one per thread, or synchronise the calls.
+ * instance can be kept and used at the rate of the samples. The map frame and a geo-reference
+ * created by a caller do not change, so the values evaluated at construction stay valid; when the
+ * library moves the origin of a geo-reference that it created, it evaluates them again in the same
+ * instance, also without allocating. An instance has scratch values and is **not thread safe**:
+ * use one per thread, or synchronise the calls.
  *
  * @property mapFrame geo-referenced map frame the conversions refer to.
  * @throws IllegalArgumentException if [mapFrame] has no geo-reference ([MapFrame.geoReference]
@@ -149,7 +151,7 @@ class GeodeticMapConverter(val mapFrame: MapFrame) {
     private val ecefScratch = ECEFPosition()
 
     /**
-     * Scratch matrix that receives `C_n^e` at construction and the NED covariance of the
+     * Scratch matrix used to evaluate `C_n^e` and for the NED covariance of the
      * conversions between map and ECEF covariances.
      */
     private val matrixScratch = Matrix(COMPONENTS, COMPONENTS)
@@ -166,27 +168,7 @@ class GeodeticMapConverter(val mapFrame: MapFrame) {
     private val product = DoubleArray(COMPONENTS * COMPONENTS)
 
     init {
-        val geoReference = requireNotNull(mapFrame.geoReference) {
-            "mapFrame must have a geo-reference"
-        }
-        val latitude = geoReference.latitudeRadians
-        val longitude = geoReference.longitudeRadians
-        NEDtoECEFPositionConverter.convertNEDtoECEF(
-            latitude,
-            longitude,
-            geoReference.heightMeters + mapFrame.floorHeightMeters,
-            originEcef
-        )
-        // allocates (Matrix.transpose): only here, never per conversion
-        CoordinateTransformation.nedToEcefMatrix(latitude, longitude, matrixScratch)
-        for (row in 0 until COMPONENTS) {
-            for (column in 0 until COMPONENTS) {
-                nedToEcef[row * COMPONENTS + column] = matrixScratch.getElementAt(row, column)
-            }
-        }
-        nedToEcefRotation.fromMatrix(matrixScratch)
-        nedToEcefRotation.normalize()
-        geoReference.trueNorthAlignment(trueNorthAlignment)
+        refresh()
     }
 
     /**
@@ -709,6 +691,46 @@ class GeodeticMapConverter(val mapFrame: MapFrame) {
      */
     fun rotateCovarianceEcefToNed(covariance: Matrix, result: Matrix) {
         rotateCovariance(covariance, result, true)
+    }
+
+    /**
+     * Evaluates again, from the current values of the geo-reference of [mapFrame], everything the
+     * conversions take from it: the ECEF position of the origin, the rotation from NED to ECEF
+     * there and the true-north alignment. The library calls it after moving the origin of a
+     * geo-reference that it created. It allocates nothing and is not thread safe.
+     *
+     * The rotation is `ecefToNedMatrix` of `irurueta-navigation` transposed here, because its
+     * `nedToEcefMatrix` transposes with an allocation.
+     *
+     * @throws IllegalArgumentException if [mapFrame] has no geo-reference.
+     */
+    internal fun refresh() {
+        val geoReference = requireNotNull(mapFrame.geoReference) {
+            "mapFrame must have a geo-reference"
+        }
+        val latitude = geoReference.latitudeRadians
+        val longitude = geoReference.longitudeRadians
+        NEDtoECEFPositionConverter.convertNEDtoECEF(
+            latitude,
+            longitude,
+            geoReference.heightMeters + mapFrame.floorHeightMeters,
+            originEcef
+        )
+        // C_e^n, then transposed into C_n^e
+        CoordinateTransformation.ecefToNedMatrix(latitude, longitude, matrixScratch)
+        for (row in 0 until COMPONENTS) {
+            for (column in 0 until COMPONENTS) {
+                nedToEcef[row * COMPONENTS + column] = matrixScratch.getElementAt(column, row)
+            }
+        }
+        for (row in 0 until COMPONENTS) {
+            for (column in 0 until COMPONENTS) {
+                matrixScratch.setElementAt(row, column, nedToEcef[row * COMPONENTS + column])
+            }
+        }
+        nedToEcefRotation.fromMatrix(matrixScratch)
+        nedToEcefRotation.normalize()
+        geoReference.trueNorthAlignment(trueNorthAlignment)
     }
 
     /**

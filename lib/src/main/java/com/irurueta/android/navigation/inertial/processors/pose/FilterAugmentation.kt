@@ -110,6 +110,9 @@ import com.irurueta.algebra.Matrix
  * [rotateCrossRows] and [rotateClones] turn the horizontal components of the errors in `C` and
  * `Σ` (`PoseErrorStateKalmanFilter.rotateHorizontalErrors`).
  *
+ * When the local frame itself is replaced by a rotated one (`PoseErrorStateKalmanFilter.rotateFrame`),
+ * [transform] turns everything that is expressed in it.
+ *
  * ## Estimates
  *
  * [estimates] holds one value per column, accumulated as `â ← â + K_a δz` at every [update], in
@@ -488,6 +491,64 @@ internal class FilterAugmentation {
                 val east = sigma[b * m + e]
                 sigma[b * m + n] = cos * north - sin * east
                 sigma[b * m + e] = sin * north + cos * east
+            }
+        }
+    }
+
+    /**
+     * Expresses the augmented states in a rotated navigation frame, `p' = C p + t`: the joint
+     * covariance becomes `T_a P_a T_aᵀ` with `T_a = diag(C, C, C, I, I, C_clones, 1)`, that is,
+     *
+     * ```
+     * C' = diag(C, C, C, I, I) C diag(C, C, C, 1)        (a C per active clone, 1 for the path)
+     * Σ' = diag(C, C, C, 1) Σ diag(Cᵀ, Cᵀ, Cᵀ, 1)
+     * ```
+     *
+     * The estimates of the clones are errors of positions and turn with `C`; a translation does not
+     * change an error, and this class stores no position (the marks belong to the caller), so `t` is
+     * not an argument. The path length and its estimate are scalars and do not change. The path row
+     * `g` set by [setPathStep] multiplies the errors of the frame, so it becomes `g Tᵀ`. Distances
+     * between clones and their variances are unchanged. The estimate a caller seeded with
+     * [cloneCurrentPosition] is turned too. Nothing is allocated.
+     *
+     * `PoseErrorStateKalmanFilter.rotateFrame` calls it, do not call it again after that.
+     *
+     * @param rotation rotation matrix `C`, 9 elements row-major. Not modified.
+     * @throws IllegalArgumentException if [rotation] does not have 9 elements.
+     */
+    fun transform(rotation: DoubleArray) {
+        require(rotation.size == CLONE_SIZE * CLONE_SIZE) { "rotation must have 9 elements" }
+        for (block in ATTITUDE_INDEX..POSITION_INDEX step CLONE_SIZE) {
+            rotateTriple(pathStep, block, 1, rotation)
+        }
+        val m = columnCount
+        // cross covariance rows of the frame, every column
+        for (block in ATTITUDE_INDEX..POSITION_INDEX step CLONE_SIZE) {
+            for (c in 0 until m) {
+                rotateTriple(cross, block * m + c, m, rotation)
+            }
+        }
+        for (slot in START..ROLLING) {
+            val offset = offsets[slot]
+            if (offset < 0 || !active[slot]) {
+                continue
+            }
+            for (r in 0 until STATE_SIZE) {
+                rotateTriple(cross, r * m + offset, 1, rotation)
+            }
+            for (b in 0 until m) {
+                rotateTriple(sigma, offset * m + b, m, rotation)
+            }
+            for (b in 0 until m) {
+                rotateTriple(sigma, b * m + offset, 1, rotation)
+            }
+            rotateTriple(estimates, offset, 1, rotation)
+        }
+        for (a in 0 until m) {
+            for (b in a + 1 until m) {
+                val mean = 0.5 * (sigma[a * m + b] + sigma[b * m + a])
+                sigma[a * m + b] = mean
+                sigma[b * m + a] = mean
             }
         }
     }
@@ -1122,6 +1183,10 @@ internal class FilterAugmentation {
      * Number of error states of the filter.
      */
         private const val STATE_SIZE = PoseErrorStateKalmanFilter.STATE_SIZE
+    /**
+     * Index of the first attitude error state `δψ` of the filter.
+     */
+        private const val ATTITUDE_INDEX = PoseErrorStateKalmanFilter.ATTITUDE_INDEX
     /**
      * Index of the first position error state `δp` of the filter.
      */

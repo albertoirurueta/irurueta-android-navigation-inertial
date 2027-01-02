@@ -18,6 +18,7 @@ package com.irurueta.android.navigation.inertial.processors.external
 
 import com.irurueta.algebra.Matrix
 import com.irurueta.android.navigation.inertial.simulation.MapFrame as FixtureMapFrame
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -31,6 +32,20 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 class MapFrameTest {
+
+    @Test
+    fun isLibraryCreated_isOnlySetByTheLibraryFactory() {
+        val geoReference = MapGeoReference.eastNorth(0.7, -0.1)
+        assertFalse(MapFrame().isLibraryCreated)
+        assertFalse(MapFrame(geoReference = geoReference).isLibraryCreated)
+
+        val frame = MapFrame.libraryCreated(geoReference)
+
+        assertTrue(frame.isLibraryCreated)
+        assertFalse(frame.yDown)
+        assertEquals(0.0, frame.floorHeightMeters, 0.0)
+        assertSame(geoReference, frame.geoReference)
+    }
 
     @Test
     fun constructor_defaults() {

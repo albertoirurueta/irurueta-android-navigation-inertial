@@ -227,6 +227,38 @@ class StateHistory(val windowNs: Long, val minIntervalNs: Long) {
     }
 
     /**
+     * Applies a rigid transform of the local NED frame to every stored entry, the provisional
+     * newest one included: positions become `p' = C p + t` and velocities `v' = C v`. Does not
+     * allocate.
+     *
+     * It is used when the local NED frame itself changes, as when a map is re-anchored, so that
+     * states stored before and after the change are expressed in the same frame. Since positions
+     * and velocities are interpolated linearly, interpolating after the transform is the same as
+     * transforming the interpolated state. The attitudes are not changed: `C` is a small tilt
+     * between the down directions of the two frames, and the stored attitudes are kept as they
+     * were recorded. Timestamps and decimation are not affected.
+     *
+     * The matrix is applied as given: it is not checked to be a rotation.
+     *
+     * @param rotation row-major 3x3 rotation `C` from the previous NED frame to the new one.
+     * @param translation translation `t` in meters, in the new frame, in NED order.
+     * @throws IllegalArgumentException if [rotation] does not have 9 entries or [translation]
+     * does not have 3.
+     */
+    fun transform(rotation: DoubleArray, translation: DoubleArray) {
+        require(rotation.size == 9) { "rotation must have 9 entries" }
+        require(translation.size == 3) { "translation must have 3 entries" }
+        for (logical in 0 until size) {
+            val p = physical(logical) * 3
+            rotate(rotation, positions, p)
+            positions[p] += translation[0]
+            positions[p + 1] += translation[1]
+            positions[p + 2] += translation[2]
+            rotate(rotation, velocities, p)
+        }
+    }
+
+    /**
      * Removes all the stored entries.
      */
     fun clear() {
@@ -305,6 +337,22 @@ class StateHistory(val windowNs: Long, val minIntervalNs: Long) {
      * @return physical index of the state in the ring buffer.
      */
     private fun physical(logicalIndex: Int): Int = (head + logicalIndex) % capacity
+
+    /**
+     * Multiplies in place a stored 3D vector by a rotation matrix, without allocating.
+     *
+     * @param rotation row-major 3x3 matrix.
+     * @param values buffer that holds the vector.
+     * @param offset index of the first component of the vector in [values].
+     */
+    private fun rotate(rotation: DoubleArray, values: DoubleArray, offset: Int) {
+        val x = values[offset]
+        val y = values[offset + 1]
+        val z = values[offset + 2]
+        values[offset] = rotation[0] * x + rotation[1] * y + rotation[2] * z
+        values[offset + 1] = rotation[3] * x + rotation[4] * y + rotation[5] * z
+        values[offset + 2] = rotation[6] * x + rotation[7] * y + rotation[8] * z
+    }
 
     /**
      * Normalised linear interpolation of two stored quaternions, written into [out] without

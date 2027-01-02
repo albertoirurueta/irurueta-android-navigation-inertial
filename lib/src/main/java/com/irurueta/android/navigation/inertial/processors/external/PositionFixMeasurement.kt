@@ -138,6 +138,20 @@ class PositionFixMeasurement : ExternalMeasurement {
     }
 
     /**
+     * Replaces the map-frame coordinates, keeping every other value. Used when the map moves
+     * to a new origin ([MapMeasurementConverter]). The covariance is not changed here.
+     *
+     * @param x first map-axis coordinate, in meters.
+     * @param y second map-axis coordinate, in meters.
+     * @param height height in meters, `NaN` for a 2D measurement.
+     */
+    internal fun setMapCoordinates(x: Double, y: Double, height: Double) {
+        this.x = x
+        this.y = y
+        this.height = height
+    }
+
+    /**
      * Stores the values of the fix other than its covariance.
      *
      * @param timestampNs time of the fix, in nanoseconds.

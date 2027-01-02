@@ -17,6 +17,22 @@
 package com.irurueta.android.navigation.inertial.processors.external
 
 /**
+ * Change applied in place to a measurement that is still queued
+ * ([MeasurementQueue.transformPending]).
+ */
+internal fun interface PendingMeasurementTransform {
+
+    /**
+     * Changes a queued measurement. It is called with the lock of the queue held, so it must be
+     * short, must not call the queue and must not keep the instance, which belongs to the queue.
+     * The timestamp must not change.
+     *
+     * @param measurement a [PositionFixMeasurement] or a [RangeMeasurement].
+     */
+    fun transform(measurement: ExternalMeasurement)
+}
+
+/**
  * Bounded, preallocated queue that hands external measurements (position fixes and ranges) from
  * the threads that produce them to the thread that consumes them, ordered by timestamp.
  *
@@ -184,6 +200,27 @@ class MeasurementQueue(val capacity: Int) {
         synchronized(lock) {
             count = 0
             dropped = 0L
+        }
+    }
+
+    /**
+     * Changes in place every measurement still queued that is expressed in map coordinates (map
+     * position fixes and ranges), oldest first, for example to re-express it in a map with another
+     * origin ([MapMeasurementConverter]). Global fixes are left as they are: their coordinates do
+     * not depend on the map. The whole pass is done with the lock held, so submitters wait for it
+     * and every measurement is either changed or submitted after the change. Order and counters
+     * are kept, and nothing is allocated if [action] does not allocate.
+     *
+     * @param action change to apply to each measurement.
+     */
+    internal fun transformPending(action: PendingMeasurementTransform) {
+        synchronized(lock) {
+            for (i in 0 until count) {
+                val slot = slots[order[i]]
+                if (!slot.isGlobal) {
+                    action.transform(slot.measurement)
+                }
+            }
         }
     }
 

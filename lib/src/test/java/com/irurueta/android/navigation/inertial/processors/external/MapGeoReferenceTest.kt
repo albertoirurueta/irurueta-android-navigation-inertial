@@ -20,7 +20,9 @@ import com.irurueta.navigation.frames.NEDPosition
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
+import org.junit.Assume
 import org.junit.Test
+import java.lang.management.ManagementFactory
 
 class MapGeoReferenceTest {
 
@@ -114,6 +116,51 @@ class MapGeoReferenceTest {
     }
 
     @Test
+    fun update_movesTheOriginAndKeepsTheNorthAngle() {
+        val geo = MapGeoReference(0.7, -0.1, 12.0, 0.3)
+
+        geo.update(-0.2, 1.5, -7.0)
+
+        assertEquals(-0.2, geo.latitudeRadians, 0.0)
+        assertEquals(1.5, geo.longitudeRadians, 0.0)
+        assertEquals(-7.0, geo.heightMeters, 0.0)
+        assertEquals(0.3, geo.northAngleRad, 0.0)
+    }
+
+    @Test
+    fun update_invalid_throwsAndChangesNothing() {
+        val geo = MapGeoReference(0.7, -0.1, 12.0, 0.3)
+        val calls = listOf<() -> Unit>(
+            { geo.update(2.0, 0.0, 0.0) },
+            { geo.update(Double.NaN, 0.0, 0.0) },
+            { geo.update(0.0, Double.POSITIVE_INFINITY, 0.0) },
+            { geo.update(0.0, 0.0, Double.NaN) }
+        )
+        for (call in calls) {
+            assertThrows(IllegalArgumentException::class.java) { call() }
+        }
+
+        assertEquals(0.7, geo.latitudeRadians, 0.0)
+        assertEquals(-0.1, geo.longitudeRadians, 0.0)
+        assertEquals(12.0, geo.heightMeters, 0.0)
+    }
+
+    @Test
+    fun update_allocatesNothing() {
+        assumeNoCoverageAgent()
+        val geo = MapGeoReference(0.7, -0.1, 12.0, 0.3)
+        val run = {
+            for (i in 0 until 10_000) {
+                geo.update(0.7 + i * 1e-8, -0.1, 12.0)
+            }
+        }
+        repeat(5) { run() }
+
+        assertEquals(0L, minAllocatedBytes { run() })
+        assertEquals(0.7 + 9_999 * 1e-8, geo.latitudeRadians, 0.0)
+    }
+
+    @Test
     fun constructor_invalid_throws() {
         assertThrows(IllegalArgumentException::class.java) { MapGeoReference(2.0, 0.0) }
         assertThrows(IllegalArgumentException::class.java) { MapGeoReference(Double.NaN, 0.0) }
@@ -122,5 +169,18 @@ class MapGeoReferenceTest {
         assertThrows(IllegalArgumentException::class.java) {
             MapGeoReference(0.0, 0.0, 0.0, Double.POSITIVE_INFINITY)
         }
+    }
+
+    /**
+     * Skips a test that measures allocations when the coverage agent, which allocates on its
+     * own, is present.
+     */
+    private fun assumeNoCoverageAgent() {
+        Assume.assumeTrue(
+            "coverage agent present",
+            System.getProperty("jacoco-agent.destfile") == null &&
+                    ManagementFactory.getRuntimeMXBean().inputArguments
+                        .none { it.contains("jacoco") }
+        )
     }
 }

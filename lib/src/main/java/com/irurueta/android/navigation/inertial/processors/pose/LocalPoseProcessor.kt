@@ -44,6 +44,8 @@ import com.irurueta.android.navigation.inertial.processors.external.HistoricPosi
 import com.irurueta.android.navigation.inertial.processors.external.MapAlignment
 import com.irurueta.android.navigation.inertial.processors.external.MapFrame
 import com.irurueta.android.navigation.inertial.processors.external.MapGeoReference
+import com.irurueta.android.navigation.inertial.processors.external.MapMeasurementConverter
+import com.irurueta.android.navigation.inertial.processors.external.MapPlaneStatus
 import com.irurueta.android.navigation.inertial.processors.external.MapYawFit
 import com.irurueta.android.navigation.inertial.processors.external.MapYawInitializer
 import com.irurueta.android.navigation.inertial.processors.external.MeasurementStatus
@@ -54,6 +56,7 @@ import com.irurueta.android.navigation.inertial.processors.external.PositionFixM
 import com.irurueta.android.navigation.inertial.processors.external.RangeMeasurement
 import com.irurueta.android.navigation.inertial.processors.external.RangeOffsetEstimate
 import com.irurueta.android.navigation.inertial.processors.external.RangeOffsetPrior
+import com.irurueta.android.navigation.inertial.processors.external.Reanchoring
 import com.irurueta.android.navigation.inertial.processors.external.StateHistory
 import com.irurueta.android.navigation.inertial.processors.pose.pdr.ActivityClassifier
 import com.irurueta.android.navigation.inertial.processors.pose.pdr.ActivityState
@@ -677,8 +680,19 @@ class LocalPoseProcessor(
      * Map frame in which external measurements are expressed and the map outputs
      * ([getMapPosition], [getMapVelocity], [getMapHeading], [PositionFrame.MAP]) are given.
      * Not thread safe: change it from the thread that processes the samples.
+     *
+     * A re-anchoring (see [reanchoringListener]) replaces a map created by the library with
+     * another one. **The library owns and reuses those instances**: a frame read from here, and
+     * its geo-reference, keep their values until the next move and are overwritten by the one
+     * after it. Do not hold them; copy the values, or take the ones given to the listener. This
+     * also applies to a library-created frame read here and given to another processor or
+     * estimator with re-anchoring: its moves can overwrite the shared instance.
      */
     var mapFrame: MapFrame = MapFrame()
+        set(value) {
+            field = value
+            prepareReanchoring(value)
+        }
 
     /**
      * Pose of the start frame of this processor in the map (see [MapAlignment]); identity by
@@ -699,6 +713,9 @@ class LocalPoseProcessor(
      * does not restart the initialisation, and it is lost at [reset] when the alignment had been
      * estimated. An alignment that is known beforehand is only trusted with
      * [HeadingAidingSettings.alignmentKnown]; otherwise it is replaced by the estimated one.
+     *
+     * A re-anchoring of a map created by the library also writes into the instance held here:
+     * the alignment then has no translation, and its yaw is that in the new map.
      */
     var mapAlignment: MapAlignment = MapAlignment()
         set(value) {
@@ -737,6 +754,60 @@ class LocalPoseProcessor(
      * samples; see [OnReinitialisationListener] for what the getters hold during the call.
      */
     var reinitialisationListener: OnReinitialisationListener? = null
+
+    /**
+     * Listener notified once per re-anchoring, or `null` (the default). Called on the thread
+     * that processes the samples, after the state has been re-expressed in the new map.
+     *
+     * **Re-anchoring.** With [ExternalMeasurementSettings.reanchoringDistanceMeters] set, and
+     * while [mapFrame] is a map created by the library and [headingAidingState] is
+     * [HeadingAidingState.ALIGNED] or [HeadingAidingState.LOST], the origin of the map is moved
+     * to the latitude and longitude of the device (at the height of the old origin) as soon as a
+     * processed sample leaves the device farther than that distance, horizontally, from the
+     * origin. It is checked after the external measurements of the sample, so [processorListener]
+     * has already received the pose of that sample in the old frame. Maps given by the caller
+     * never move (see [mapPlaneStatus]).
+     *
+     * The move is a rigid transform of everything kept in the local frame: position, velocity,
+     * the covariance of the filter, the marks of a distance, the history of past positions, the
+     * queued measurements given in map coordinates, the reference of the floor constraint and
+     * the calibration of the step model. The attitude is not tilted. **Global coordinates**
+     * ([getGlobalPosition], [getGlobalPositionAt], [getEcefFrame]) **are continuous; the local
+     * pose, local displacements and map coordinates jump.** Measurements submitted afterwards
+     * in map coordinates are read in the new map. Nothing is allocated.
+     */
+    var reanchoringListener: OnReanchoringListener? = null
+
+    /**
+     * Number of re-anchorings since construction or [reset] (see [reanchoringListener]).
+     */
+    var reanchoringCount = 0
+        private set
+
+    /**
+     * Whether the device is within the range of the plane of [mapFrame]: its horizontal distance
+     * from the map origin against
+     * [ExternalMeasurementSettings.DEFAULT_REANCHORING_DISTANCE_METERS], whatever the value of
+     * [ExternalMeasurementSettings.reanchoringDistanceMeters]. It is meant for maps given by the
+     * caller, which never move. [MapPlaneStatus.NOT_AVAILABLE] before the first sample, when
+     * [mapFrame] has no geo-reference and, with heading aiding, while [headingAidingState] is
+     * [HeadingAidingState.UNALIGNED]. Thread that processes the samples only.
+     */
+    val mapPlaneStatus: MapPlaneStatus
+        get() {
+            if (!initialized || mapFrame.geoReference == null ||
+                (headingAiding != null && headingAidingState == HeadingAidingState.UNALIGNED)
+            ) {
+                return MapPlaneStatus.NOT_AVAILABLE
+            }
+            return if (distanceFromMapOrigin() >
+                ExternalMeasurementSettings.DEFAULT_REANCHORING_DISTANCE_METERS
+            ) {
+                MapPlaneStatus.BEYOND_RANGE
+            } else {
+                MapPlaneStatus.WITHIN_RANGE
+            }
+        }
 
     /**
      * Number of external measurements dropped because the queue was full.
@@ -1251,6 +1322,22 @@ class LocalPoseProcessor(
     private val geoReferenceSupport = GeoReferenceSupport()
 
     /**
+     * The two maps between which the origin of a library-created map moves, created when such a
+     * map is assigned to [mapFrame] and re-anchoring is enabled; `null` before.
+     */
+    private var reanchoring: Reanchoring? = null
+
+    /**
+     * Converts the queued measurements to the new map at a re-anchoring.
+     */
+    private val measurementMapConverter = MapMeasurementConverter()
+
+    /**
+     * Scratch map position of the device, and of the alignment of the caller at a re-anchoring.
+     */
+    private val reanchoringPoint = DoubleArray(COMPONENTS)
+
+    /**
      * Scratch map position `(x, y, height)` converted by [getGlobalPosition] and
      * [getGlobalPositionAt].
      */
@@ -1628,11 +1715,21 @@ class LocalPoseProcessor(
     }
 
     /**
-     * What [getEcefFrame] needs of the geo-reference of [mapFrame] (a [GeodeticMapConverter] and
-     * scratch values), created the first time a geo-referenced frame is requested and again only
-     * when [mapFrame] changes.
+     * Scratch vector of the geo-referenced [getEcefFrame]: the map coordinates and then the ECEF
+     * components of a position and of a velocity.
      */
-    private var geoReferencedOrigin: GeoReferencedOrigin? = null
+    private val ecefFramePoint = DoubleArray(COMPONENTS)
+
+    /**
+     * Scratch rotation about the down axis from the local NED frame of the filter to the
+     * true-north one.
+     */
+    private val ecefFrameTwist = Quaternion()
+
+    /**
+     * Scratch attitude from the body to the true-north NED frame.
+     */
+    private val ecefFrameAttitude = Quaternion()
 
     /**
      * Updater given to the pipeline of external measurements with heading aiding, or `null`
@@ -3002,6 +3099,7 @@ class LocalPoseProcessor(
         isStationary = false
         stationarityConfidence = 0.0
         filterFaultCount = 0
+        reanchoringCount = 0
         resetFixGate()
         positionHeld = false
         hasDetectorSample = false
@@ -3165,7 +3263,10 @@ class LocalPoseProcessor(
         updatePose()
 
         processorListener?.onProcessed(this, timestamp, poseTransformation)
-        externalPipeline?.let { recordAndProcessExternal(it, timestamp) }
+        externalPipeline?.let {
+            recordAndProcessExternal(it, timestamp)
+            reanchorIfNeeded(timestamp)
+        }
         return true
     }
 
@@ -5468,11 +5569,9 @@ class LocalPoseProcessor(
      */
     private fun getGeoReferencedEcefFrame(result: ECEFFrame) {
         val frame = mapFrame
-        val origin = geoReferencedOrigin?.takeIf { it.converter.mapFrame === frame }
-            ?: GeoReferencedOrigin(frame).also { geoReferencedOrigin = it }
-        val converter = origin.converter
+        val converter = geoReferenceSupport.converter(frame)
         val alignment = mapAlignment
-        val point = origin.point
+        val point = ecefFramePoint
 
         // position: local NED of the filter -> map -> true-north NED at the map origin -> ECEF
         frame.localNedToMap(dn, de, dd, alignment, point)
@@ -5486,13 +5585,13 @@ class LocalPoseProcessor(
 
         // attitude: twist about down by θ = α_T − α, then C_t^e
         val halfAngle = 0.5 * (converter.trueNorthAlignment.yawRad - alignment.yawRad)
-        val twist = origin.twist
+        val twist = ecefFrameTwist
         twist.a = cos(halfAngle)
         twist.b = 0.0
         twist.c = 0.0
         twist.d = sin(halfAngle)
-        Quaternion.product(twist, nedAttitude, origin.attitude)
-        Quaternion.product(converter.nedToEcefRotation, origin.attitude, bodyToEcefRotation)
+        Quaternion.product(twist, nedAttitude, ecefFrameAttitude)
+        Quaternion.product(converter.nedToEcefRotation, ecefFrameAttitude, bodyToEcefRotation)
         bodyToEcefRotation.normalize()
         result.setCoordinateTransformationRotation(bodyToEcefRotation)
     }
@@ -5553,6 +5652,271 @@ class LocalPoseProcessor(
         result.covarianceNed.set(globalCovariance, PositionFrame.LOCAL_NED)
         converter.rotateCovarianceMapToEcef(mapCovariance, globalCovariance)
         result.covarianceEcef.set(globalCovariance, PositionFrame.ECEF)
+    }
+
+    /**
+     * Creates what a re-anchoring needs for a map created by the library, so that the moves do
+     * not allocate. Does nothing when re-anchoring is disabled, the map was not created by the
+     * library or it is already one of the two held.
+     *
+     * @param frame map just assigned to [mapFrame].
+     */
+    private fun prepareReanchoring(frame: MapFrame) {
+        if (externalSettings?.reanchoringDistanceMeters == null || !frame.isLibraryCreated ||
+            reanchoring?.holds(frame) == true
+        ) {
+            return
+        }
+        val created = Reanchoring(frame)
+        reanchoring = created
+        geoReferenceSupport.reanchoring = created
+    }
+
+    /**
+     * Horizontal distance of the device from the origin of [mapFrame], with [mapAlignment].
+     *
+     * @return distance in meters.
+     */
+    private fun distanceFromMapOrigin(): Double {
+        mapFrame.localNedToMap(dn, de, dd, mapAlignment, reanchoringPoint)
+        return hypot(reanchoringPoint[0], reanchoringPoint[1])
+    }
+
+    /**
+     * Re-anchors the map when the conditions of [reanchoringListener] hold.
+     *
+     * @param timestamp time of the current sample, in nanoseconds.
+     */
+    private fun reanchorIfNeeded(timestamp: Long) {
+        val threshold = externalSettings?.reanchoringDistanceMeters ?: return
+        val support = reanchoring ?: return
+        val frame = mapFrame
+        if (!support.holds(frame) || headingAidingState == HeadingAidingState.UNALIGNED ||
+            !(distanceFromMapOrigin() > threshold)
+        ) {
+            return
+        }
+        reanchor(support, frame, timestamp)
+    }
+
+    /**
+     * Moves the origin of the map to the device and re-expresses in the new local frame
+     * everything kept in the old one, with the rigid transform `p' = C p + t`, `v' = C v` of
+     * [Reanchoring]: positions are transformed, vectors rotated and the vertical quantities of
+     * the floor constraint moved by the change of the down position and velocity of the device.
+     * The attitude and the accelerations derived from it are relative to the level at the device,
+     * which is the level of the new frame, and are kept, as the heading of the start is.
+     *
+     * With a floor height given by the caller, the reference of the constraint becomes that
+     * height in the new map and the height of the state is not moved: the updates of the
+     * constraint remove the difference, which is the height the old plane was off the surface.
+     *
+     * Nothing is allocated. It must not be called from inside an update of the pipeline.
+     *
+     * @param support maps of the move.
+     * @param oldFrame current map.
+     * @param timestamp time of the current sample, in nanoseconds.
+     */
+    private fun reanchor(support: Reanchoring, oldFrame: MapFrame, timestamp: Long) {
+        if (!support.compute(oldFrame, mapAlignment, dn, de, dd)) {
+            return
+        }
+        val newFrame = support.newMapFrame
+        val rotation = support.rotation
+        val translation = support.translation
+
+        externalPipeline?.let {
+            // while the alignment and the down position still are those of the old map
+            measurementMapConverter.set(
+                support.converter(oldFrame),
+                support.converter(newFrame),
+                mapAlignment.height - dd
+            )
+            it.transformPending(measurementMapConverter)
+            it.transformHistory(rotation, translation)
+        }
+        headingAiding?.let {
+            it.transformPivot(rotation, translation, dd)
+            if (it.alignmentEstimated) {
+                transformCallerAlignment(
+                    it.callerAlignment,
+                    support,
+                    oldFrame,
+                    newFrame,
+                    support.newAlignment.yawRad - mapAlignment.yawRad
+                )
+            }
+        }
+
+        val previousDd = dd
+        val previousVd = vd
+        val north = dn
+        val east = de
+        dn = transformed(rotation, translation, 0, north, east, previousDd)
+        de = transformed(rotation, translation, 1, north, east, previousDd)
+        dd = transformed(rotation, translation, 2, north, east, previousDd)
+        val speedNorth = vn
+        val speedEast = ve
+        vn = rotated(rotation, 0, speedNorth, speedEast, previousVd)
+        ve = rotated(rotation, 1, speedNorth, speedEast, previousVd)
+        vd = rotated(rotation, 2, speedNorth, speedEast, previousVd)
+
+        transformPoint(rotation, translation, heldDisplacement)
+        if (segmentStarted) {
+            transformPoint(rotation, translation, segmentStart)
+            transformPoint(rotation, translation, chordStart)
+            if (segmentEnded) {
+                transformPoint(rotation, translation, segmentEnd)
+            }
+            rotateVector(rotation, pathDirection, 0)
+        }
+        for (run in 0 until MAX_REJECTION_RUNS) {
+            rotateVector(rotation, rejectionRunFirstInnovations, run * COMPONENTS)
+        }
+        pedestrian?.calibrator?.transform(rotation, translation)
+        driftFilter?.filter?.rotateFrame(rotation)
+
+        mapFrame = newFrame
+        mapAlignment.copyFrom(support.newAlignment)
+        transformFloorConstraint(dd - previousDd, vd - previousVd)
+        updatePose()
+        reanchoringCount++
+
+        val listener = reanchoringListener ?: return
+        val geoReference = newFrame.geoReference ?: return
+        val previous = oldFrame.geoReference ?: return
+        listener.onReanchored(
+            this,
+            timestamp,
+            geoReference.latitudeRadians,
+            geoReference.longitudeRadians,
+            geoReference.heightMeters,
+            previous.latitudeRadians,
+            previous.longitudeRadians,
+            previous.heightMeters
+        )
+    }
+
+    /**
+     * Re-expresses in the new map the alignment the caller had given before the estimated one,
+     * which [reset] puts back: its translation keeps its geographic position and its yaw turns
+     * with the axes of the map. The height above the floor is kept.
+     *
+     * @param alignment alignment of the caller, modified in place.
+     * @param support maps of the move.
+     * @param oldFrame map before the move.
+     * @param newFrame map after the move.
+     * @param yawChange change of the yaw of an alignment between both maps, in radians.
+     */
+    private fun transformCallerAlignment(
+        alignment: MapAlignment,
+        support: Reanchoring,
+        oldFrame: MapFrame,
+        newFrame: MapFrame,
+        yawChange: Double
+    ) {
+        val point = reanchoringPoint
+        support.converter(oldFrame).mapToEcef(alignment.x, alignment.y, alignment.height, point)
+        support.converter(newFrame).ecefToMap(point[0], point[1], point[2], point)
+        val yaw = alignment.yawRad + yawChange
+        alignment.set(point[0], point[1], alignment.height, atan2(sin(yaw), cos(yaw)))
+    }
+
+    /**
+     * Moves what the floor constraint keeps along the down axis with the device at a
+     * re-anchoring. With a height given by the caller the reference is that height in the new
+     * map.
+     *
+     * @param displacement change of the down position of the device, in meters.
+     * @param velocity change of the down velocity of the device, in m/s.
+     */
+    private fun transformFloorConstraint(displacement: Double, velocity: Double) {
+        floorReferenceDown = if (floorCallerHeight.isNaN()) {
+            floorReferenceDown + displacement
+        } else {
+            mapAlignment.height - floorCallerHeight
+        }
+        for (i in 0 until FLOOR_CHECKPOINTS) {
+            floorInertialDisplacement[i] += displacement
+            floorInertialVelocity[i] += velocity
+        }
+        floorFilteredVd += velocity
+        floorSettleVd += velocity
+        floorBounceVd += velocity
+        floorQuietDisplacement += velocity * floorQuietDisplacementSeconds
+    }
+
+    /**
+     * One component of `C p + t`.
+     *
+     * @param rotation row-major 3x3 rotation `C`.
+     * @param translation translation `t`.
+     * @param row component to compute.
+     * @param north north component of `p`.
+     * @param east east component of `p`.
+     * @param down down component of `p`.
+     * @return the component.
+     */
+    private fun transformed(
+        rotation: DoubleArray,
+        translation: DoubleArray,
+        row: Int,
+        north: Double,
+        east: Double,
+        down: Double
+    ): Double = rotated(rotation, row, north, east, down) + translation[row]
+
+    /**
+     * One component of `C v`.
+     *
+     * @param rotation row-major 3x3 rotation `C`.
+     * @param row component to compute.
+     * @param north north component of `v`.
+     * @param east east component of `v`.
+     * @param down down component of `v`.
+     * @return the component.
+     */
+    private fun rotated(
+        rotation: DoubleArray,
+        row: Int,
+        north: Double,
+        east: Double,
+        down: Double
+    ): Double = rotation[row * COMPONENTS] * north + rotation[row * COMPONENTS + 1] * east +
+            rotation[row * COMPONENTS + 2] * down
+
+    /**
+     * Replaces a position `p` with `C p + t`.
+     *
+     * @param rotation row-major 3x3 rotation `C`.
+     * @param translation translation `t`.
+     * @param position position in NED order, modified in place.
+     */
+    private fun transformPoint(
+        rotation: DoubleArray,
+        translation: DoubleArray,
+        position: DoubleArray
+    ) {
+        rotateVector(rotation, position, 0)
+        for (i in 0 until COMPONENTS) {
+            position[i] += translation[i]
+        }
+    }
+
+    /**
+     * Replaces a vector `v` with `C v`.
+     *
+     * @param rotation row-major 3x3 rotation `C`.
+     * @param values array that holds the vector in NED order, modified in place.
+     * @param offset index of its north component.
+     */
+    private fun rotateVector(rotation: DoubleArray, values: DoubleArray, offset: Int) {
+        val north = values[offset]
+        val east = values[offset + 1]
+        val down = values[offset + 2]
+        for (i in 0 until COMPONENTS) {
+            values[offset + i] = rotated(rotation, i, north, east, down)
+        }
     }
 
     /**
@@ -5831,39 +6195,22 @@ class LocalPoseProcessor(
             this.pivotNorth = pivotNorth
             this.pivotEast = pivotEast
         }
-    }
-
-    /**
-     * What [getEcefFrame] needs of one geo-referenced [MapFrame]: the converter between the map,
-     * the true-north NED frame at the map origin and ECEF, and the scratch values of the
-     * conversion of a frame. A new instance is created when the map frame changes.
-     *
-     * @param mapFrame geo-referenced map frame the converter is created for.
-     * @throws IllegalArgumentException if [mapFrame] has no geo-reference.
-     */
-    private class GeoReferencedOrigin(mapFrame: MapFrame) {
-        /**
-         * Converter of [mapFrame]: it holds the ECEF position of the map origin at floor level,
-         * `C_n^e` there and the true-north alignment, evaluated once at construction.
-         */
-        val converter = GeodeticMapConverter(mapFrame)
 
         /**
-         * Scratch vector for the map coordinates and then the ECEF components of a position and
-         * of a velocity.
+         * Moves the pivot of the yaw error to another local frame (re-anchoring).
+         *
+         * @param rotation row-major 3x3 rotation from the old local axes to the new ones.
+         * @param translation position of the old local origin in the new frame.
+         * @param down down position, in the old frame, taken for the pivot, which has none.
          */
-        val point = DoubleArray(COMPONENTS)
-
-        /**
-         * Scratch rotation about the down axis from the local NED frame of the filter to the
-         * true-north one.
-         */
-        val twist = Quaternion()
-
-        /**
-         * Scratch attitude from the body to the true-north NED frame.
-         */
-        val attitude = Quaternion()
+        fun transformPivot(rotation: DoubleArray, translation: DoubleArray, down: Double) {
+            val north = pivotNorth
+            val east = pivotEast
+            pivotNorth = rotation[0] * north + rotation[1] * east + rotation[2] * down +
+                    translation[0]
+            pivotEast = rotation[3] * north + rotation[4] * east + rotation[5] * down +
+                    translation[1]
+        }
     }
 
     /**

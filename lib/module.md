@@ -148,6 +148,13 @@ the filter in the map is a `MapAlignment`, and `MapGeoReference` optionally plac
 `GeodeticMapConverter` converts positions, velocities and 3x3 covariances between geodetic coordinates,
 ECEF, the true-north NED frame at the map origin and the map, without allocating; the map is the plane
 tangent to the ellipsoid at its origin, so it is meant for a building or a campus.
+When the origin of a map created by the library moves (`MapFrame.libraryCreated`, for example a map made from the first
+global fix), the local NED frame of the filter is re-anchored: `MapMeasurementConverter` re-expresses the map fixes and
+ranges still queued in the new map (through ECEF, with their covariances rotated), `StateHistory.transform` applies the same
+rigid transform to the stored states, and `MeasurementQueue.transformPending` does it under the queue lock. A map given by
+the caller never moves. It is off by default (`ExternalMeasurementSettings.reanchoringDistanceMeters`), each move is
+notified to `OnReanchoringListener`, and `MapPlaneStatus` reports whether the device is within the range of the plane.
+`GlobalPosition` values stay continuous; local and map coordinates jump.
 `GlobalPositionFixMeasurement` is a reusable position fix in geodetic (`GlobalCoordinateSystem.GEODETIC`) or ECEF
 coordinates, with its 3x3 covariance along the NED axes at the map origin or along the ECEF axes
 (`GlobalCovarianceAxes`); `GlobalPosition` is the reusable result of a query of the position in those coordinates,
@@ -235,6 +242,10 @@ See the "Pose mechanisation" page (`pose-mechanisation.adoc`) and "Pose error-st
 position in them with its covariance (`getGlobalPosition`, `getGlobalPositionAt`), through a geo-referenced map that
 the first fix can create when heading aiding is used.
 
+When the local frame is re-anchored, `PoseErrorStateKalmanFilter.rotateFrame` turns the covariance, the clones of the distance
+augmentation and the range offset states with the rotation of the new frame (`FrameRotation.kt`, `rotateTriple`), so the
+covariance stays consistent with the moved origin without a new initialisation.
+
 The gate and the counters of the position fixes can differ per profile: `PositionFixProfileSettings` overrides the gate confidence and action, the re-initialisation count, the noise inflation and the minimum interval of the fixes of one profile (element `k - 1` of `PoseFilterSettings.positionFixProfiles` for profile `k >= 1`, profile 0 keeps the values of `PoseFilterSettings`). `PositionFixCounts` is a reusable result that reports, for one profile, how many fixes were applied, skipped, rejected, inflated and how many re-initialisations they triggered. Nothing is measured on a device.
 
 # Package com.irurueta.android.navigation.inertial.processors.pose.pdr
@@ -248,7 +259,8 @@ boresight angle (`BoresightSettings`, from the device heading to the walking dir
 fixes. `ActivityClassifier` tells walking from rest and from handheld motion.
 `PedestrianSettings` groups the settings of all of them and the noise, gate and minimum speed of the
 update. The walking direction and the step lengths they produce are the inputs of the walking-frame
-horizontal velocity pseudo-measurement per step (`PoseErrorStateKalmanFilter.updateHorizontalVelocity`).
+horizontal velocity pseudo-measurement per step (`PoseErrorStateKalmanFilter.updateHorizontalVelocity`). When the origin of the map moves, `PedestrianCalibrator.transform` re-expresses the mean position of its fixes in the
+new frame so that the calibration keeps what was learnt.
 
 # Package com.irurueta.android.navigation.inertial.processors.pose.zupt
 

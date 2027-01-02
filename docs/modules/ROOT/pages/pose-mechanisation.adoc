@@ -408,7 +408,9 @@ device the drift is not measured.
   are ignored: about 10^-4^ m/s^2^ at walking speed, two orders of magnitude below the accelerometer bias of a phone. The
   derived absolute frames use stem:[C_n^e] at the start, so the curvature of the Earth adds a height error of
   stem:[d^2 / 2R] (0.8 mm at 100 m from the start). The pipeline is meant for displacements of tens of meters, not for
-  vehicle navigation.
+  vehicle navigation. With external measurements, the origin of a map created by the library can be moved with the
+  device, which bounds this error for a walker (off by default, see
+  xref:external-measurements.adoc#positions-far-from-origin[Positions far from the origin]).
 * *Constant gravity.* The norm is evaluated once and the direction is the down axis of the tangent plane.
 * *The attitude is trusted.* A tilt error stem:[\delta\theta] of the injected attitude leaks stem:[g \sin\delta\theta]
   of gravity into the horizontal acceleration, which is then integrated twice (see <<drift>>). A heading error rotates

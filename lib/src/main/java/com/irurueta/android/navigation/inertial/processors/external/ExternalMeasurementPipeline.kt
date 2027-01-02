@@ -486,6 +486,32 @@ internal class ExternalMeasurementPipeline(val settings: ExternalMeasurementSett
     }
 
     /**
+     * Applies a rigid transform `p' = C p + t`, `v' = C v` of the local NED frame to every state
+     * of the history, see [StateHistory.transform]. Does not allocate. Sensor thread only, and
+     * not from inside an [ExternalMeasurementUpdater]: the change of the nominal state during an
+     * update is read as a correction and added to the history.
+     *
+     * @param rotation row-major 3x3 rotation `C` from the previous NED frame to the new one.
+     * @param translation translation `t` in meters, in the new frame, in NED order.
+     * @throws IllegalArgumentException if [rotation] does not have 9 entries or [translation]
+     * does not have 3.
+     */
+    fun transformHistory(rotation: DoubleArray, translation: DoubleArray) {
+        history.transform(rotation, translation)
+    }
+
+    /**
+     * Changes the queued measurements given in map coordinates, see
+     * [MeasurementQueue.transformPending]. Used when the origin of the map moves. Does not
+     * allocate.
+     *
+     * @param action change applied to every queued position fix and range in map coordinates.
+     */
+    fun transformPending(action: PendingMeasurementTransform) {
+        queue.transformPending(action)
+    }
+
+    /**
      * Discards the history and keeps the queue and the counters. Used when the processor that
      * feeds this pipeline is replaced by a new one, whose states start again: measurements already
      * queued are kept and are processed, or rejected as stale, against the new history. Sensor

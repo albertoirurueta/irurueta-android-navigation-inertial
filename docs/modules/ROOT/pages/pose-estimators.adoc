@@ -66,6 +66,8 @@ xref:pose-mechanisation.adoc[Pose mechanisation]. What a caller of the estimator
 * *Pose.* `poseTransformation` and `getVelocity` are expressed in the _start frame_: origin at the position of the
   first sample, gravity aligned, heading equal to the heading of the device at the first sample, ENU-style axes (z up),
   which is what a renderer expects. For a device that starts lying flat it is the device frame of the first sample.
+  One opt-in moves this origin: when a map created from a global fix is re-anchored, the translation of the pose is about
+  zero again (xref:external-measurements.adoc#reanchoring-continuity[What is continuous and what jumps]).
 * *Absolute frames.* With an initial location, `getNedFrame(result)` and `getEcefFrame(result)` derive the geodetic NED
   and ECEF frames from the same local state; both return `false` without one (see
   xref:pose-mechanisation.adoc#absolute[Absolute NED and ECEF frames]). With heading aiding and a geo-referenced map
@@ -682,6 +684,10 @@ The position and velocity of the last line are computed by a `GeodeticMapConvert
 geodetic, ECEF and map coordinates; the size of the tangent-plane error is in
 xref:external-measurements.adoc#tangent-plane-error[The map is a plane: error against distance].
 
+A map given by the caller keeps its origin; far from it `mapPlaneStatus` reports `BEYOND_RANGE`. The origin of a map
+created by the library can move with the device (off by default), and these frames stay continuous; see
+xref:external-measurements.adoc#positions-far-from-origin[Positions far from the origin].
+
 Position fixes can also be given, and the current and a past position read, directly in geodetic and ECEF coordinates;
 see xref:external-measurements.adoc#global-coordinates[Global inputs and outputs].
 
@@ -891,6 +897,11 @@ enlarge the covariance, after consecutive rejections. It runs on the sensor thre
 delivered for the sample at which it happens still has the old position. See
 xref:external-measurements.adoc#reinitialisation-listener[Re-initialisation listener] and, for how smooth the position is
 when sources change, xref:external-measurements.adoc#mixing-sources[Mixing sources].
+
+*Re-anchoring* (needs `ExternalMeasurementSettings.reanchoringDistanceMeters`, `null` by default).
+`reanchoringListener` (`OnReanchoringListener`) is told once when the origin of a library-created map moves, and
+`reanchoringCount` counts the moves. The pose delivered for the sample of a move is already in the new frame. See
+xref:external-measurements.adoc#reanchoring-event[The event].
 
 [#floor-constraint-api]
 === Floor constraint (optional)
