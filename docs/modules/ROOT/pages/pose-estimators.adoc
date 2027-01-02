@@ -885,6 +885,13 @@ the values of the notified pose. The listener runs while that lock is held, so i
 for another thread that calls the estimator. `LocalPoseProcessor` itself is not thread-safe and allocates nothing per
 sample.
 
+*Re-initialisations* (needs `externalSettings`). `reinitialisationListener` (`OnReinitialisationListener`, `null` by
+default, on the processor and the estimator) is told once when a position fix replaces the position, or rejected ranges
+enlarge the covariance, after consecutive rejections. It runs on the sensor thread with the estimator lock held; the pose
+delivered for the sample at which it happens still has the old position. See
+xref:external-measurements.adoc#reinitialisation-listener[Re-initialisation listener] and, for how smooth the position is
+when sources change, xref:external-measurements.adoc#mixing-sources[Mixing sources].
+
 [#floor-constraint-api]
 === Floor constraint (optional)
 

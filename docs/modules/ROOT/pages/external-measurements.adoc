@@ -1627,6 +1627,8 @@ One realisation at each rate, timed on a development machine with the coverage a
   (`ACCEPTED`, `REJECTED_STALE`, `REJECTED_INVALID`, `REJECTED_NOT_READY`, `REJECTED_NO_GEO_REFERENCE`), `latencySeconds`, the `innovation` (NED, only
   the first `innovationSize` entries are valid), `normalisedInnovationSquared` and `updateApplied`. Copy it with
   `copyFrom` to keep it.
+* `reinitialisationListener` (`OnReinitialisationListener`) is notified once per re-initialisation of the position or of
+  the range covariance (<<reinitialisation-listener>>).
 * `externalMeasurementUpdater` (`ExternalMeasurementUpdater`, a `fun interface`) is called for every accepted measurement
   with the aligned innovation, the measurement, the historic state and the transform; it returns whether it corrected the
   state. It is `null` by default; see <<updaters>>.
@@ -1834,6 +1836,300 @@ attitude, 5.16 against 5.73 m with the Kalman one at 200 Hz). Against it:
 * The inflation suits the simulated correlation; another source needs its own value. Nothing was measured on a device.
 
 The figures are asserted by `CorrelatedFixScenariosTest`, the diverging ones only as bounds.
+
+[#mixing-sources]
+== Mixing sources and the handover between them (#117)
+
+The filter weighs every measurement by its covariance, so there is no switch from one source of position to another:
+ranges, ranges converted from received power and position fixes of several sources can be submitted to the same
+processor, in any order. The published position can still jump when the *available* signals change: when two systems
+disagree by a constant, when a source degrades without saying so, and when a source returns after a long gap. This
+section defines what "smooth" means, gives what was measured, and says which remedies were tried. **No remedy was kept**:
+no default or behaviour of the library changed with #117, apart from the new
+<<reinitialisation-listener,re-initialisation listener>>. Everything here is simulation; nothing was measured on a device.
+
+=== How to mix them
+
+* Give each source its own `sourceId`: the run of rejected fixes and the minimum interval are kept per source
+  (<<position-fix-profiles>>), and range offset states per located point.
+* Give each *kind* of source its own `profile`, with its own settings: `PoseFilterSettings.positionFixProfiles` for
+  fixes (<<position-fix-profiles>>) and `PoseFilterSettings.rangeProfiles` for ranges (<<received-power-profile>>).
+* Set `rangeUpdateMode` to `BOTH` to use ranges and fixes in the same run. With `RANGES` every position fix is ignored, and
+  the setting cannot change while the processor runs. `BOTH` counts the information twice when the fixes are computed from
+  the same ranges, and adds `rangeAccelerationNoisePsd` while the device moves, also where there is no range.
+* Read what each source did with `getPositionFixCounts(profile, result)` and the range counters
+  (`rejectedRangeCount`, `inflatedRangeCount`, `ignoredRangeCount`, `rangeReinitialisationCount`). There is no count of
+  applied ranges; `externalMeasurementListener` reports `updateApplied` for each one.
+
+[source,kotlin]
+----
+// Values used by MixedSourcesScenariosTest to tell the sources apart; not recommendations.
+val settings = PoseFilterSettings(
+    rangeUpdateMode = RangeUpdateMode.BOTH,
+    rangeProfiles = listOf(                      // range profile 1: ranges from received power
+        RangeProfileSettings(rangeNoiseInflation = 10.0, positiveRangeInnovationInflation = 6.0)
+    ),
+    positionFixProfiles = listOf(
+        PositionFixProfileSettings(              // fix profile 1: fixes solved from the ranges
+            positionFixGateAction = PositionFixGateAction.INFLATE,
+            minPositionFixIntervalSeconds = 4.0
+        ),
+        PositionFixProfileSettings()             // fix profile 2: a global source, counted apart
+    )
+)
+----
+
+`MixedSourcesScenariosTest` runs the walk of xref:simulation-tests.adoc#indoor-outdoor[#112] (true attitude, 200 Hz, one
+seed) with RTT-like ranges, ranges from received power, fixes solved from the ranges and geodetic fixes of another source,
+plus outliers, and checks that the per-profile counts add up to the totals and that the range counters match what the
+listener reported. It asserts no accuracy.
+
+=== What "smooth" means
+
+For two published samples stem:[a] and stem:[b], the error is the change of the estimated horizontal position that the true
+displacement does not explain, stem:[e_{ab} = \lVert (\hat p_b - \hat p_a) - (p_b - p_a) \rVert], so a constant offset of the
+estimate gives none. With stem:[s = \sqrt{\sigma_N^2 + \sigma_E^2}] from `getPositionCovariance` in NED:
+
+[cols="1,4",options="header"]
+|===
+|Criterion |Holds when
+
+|Condition 1 (C1)
+|stem:[e_{ab} < 3 s_b] for every pair of *consecutive* samples in the transition windows. The whole run gives the same
+verdict in every cell measured.
+
+|Condition 2 (C2)
+|stem:[e_{ab} < 3 \sqrt{s_a^2 + s_b^2}] for every window of 1 s (stem:[b] the first sample at least 1 s after stem:[a])
+that starts in a transition window.
+
+|10 s RMS
+|In the 10 s after each transition, the fused horizontal RMS error is not higher than that of the best single source with
+a fix in that time (the lower of the indoor range fixes and the outdoor fixes, each against the truth at its own
+timestamp, so a source alone pays no latency).
+|===
+
+A *transition window* is stem:[[T - 1\,s, T + 10\,s\]] of a transition stem:[T]: the building is left (30.9 s; the degraded
+zone near the door starts there), the degraded zone is left (38.0 s), the gap starts (60.5 s) and ends (120.5 s), the
+degraded zone is entered again (142.9 s) and the building is entered (150.1 s). The ratios below are the error over its
+bound, so a value below 1 holds. A *cell* is one case, rate, attitude and criterion: 5 x 3 x 2 x 3 = 90. The metric is
+`HandoverSmoothnessMetric` of the test fixture.
+
+=== Settings of the measurement
+
+The walk is `IndoorOutdoorScenario.standard` of #112: ranges only indoors, fixes only outdoors (every 1 s, degraded within
+10 m of the door). `HandoverRunFixture` runs it with the default `PoseFilterSettings` except `rangeUpdateMode = BOTH`, the
+default `ExternalMeasurementSettings` and heading aiding with a known alignment. The cases are an offset between the two
+systems of 0, 1, 3 and 5 m, all with the gap of 60 s without any measurement (the 0 m case is the gap case), and the walk
+without gap, which leaves the degraded zone on its own. Rates of 50, 200 and 500 Hz, true and Kalman attitude, seeds 1 to
+10 pooled. Measured on arm64; reproducibility on x86 is unverified.
+
+=== Figures before and after
+
+Nothing that changes the position was kept, so *the figures before #117 and after it are the same*, and
+`HandoverSmoothnessScenariosTest` asserts them after the change. In total 22 of the 90 cells pass: condition 1 in 0 of 30,
+condition 2 in 22 of 30 and the 10 s RMS in 0 of 30.
+
+.Conditions 1 and 2, before and after (worst ratio, violations over the ten seeds in brackets)
+[cols="3,1,1,2,2,4",options="header"]
+|===
+|Case |Rate |Attitude |Condition 1 |Condition 2 |Transitions failing condition 2
+
+|0 m (default, 60 s gap) |50 |true |FAIL 26.999 (25) |pass 0.669 (0) |-
+|0 m (default, 60 s gap) |50 |Kalman |FAIL 558.363 (115) |FAIL 3.945 (2300) |gap end 1.35, entered degraded 2.63, entry 3.94
+|0 m (default, 60 s gap) |200 |true |FAIL 27.045 (25) |pass 0.668 (0) |-
+|0 m (default, 60 s gap) |200 |Kalman |FAIL 27.160 (40) |FAIL 2.183 (810) |entered degraded 2.18, entry 2.18
+|0 m (default, 60 s gap) |500 |true |FAIL 27.017 (25) |pass 0.668 (0) |-
+|0 m (default, 60 s gap) |500 |Kalman |FAIL 68.511 (34) |pass 0.739 (0) |-
+|1 m, gap |50 |true |FAIL 28.283 (25) |pass 0.676 (0) |-
+|1 m, gap |50 |Kalman |FAIL 442.710 (112) |FAIL 3.424 (1540) |gap end 1.30, entered degraded 2.59, entry 3.42
+|1 m, gap |200 |true |FAIL 28.321 (25) |pass 0.676 (0) |-
+|1 m, gap |200 |Kalman |FAIL 26.736 (40) |FAIL 1.232 (600) |entered degraded 1.23, entry 1.23
+|1 m, gap |500 |true |FAIL 28.300 (25) |pass 0.675 (0) |-
+|1 m, gap |500 |Kalman |FAIL 69.835 (35) |pass 0.740 (0) |-
+|3 m, gap |50 |true |FAIL 31.049 (24) |pass 0.799 (0) |-
+|3 m, gap |50 |Kalman |FAIL 443.169 (108) |FAIL 2.807 (1566) |gap end 1.31, entered degraded 2.50, entry 2.81
+|3 m, gap |200 |true |FAIL 31.073 (24) |pass 0.802 (0) |-
+|3 m, gap |200 |Kalman |FAIL 26.112 (35) |pass 0.906 (0) |-
+|3 m, gap |500 |true |FAIL 31.064 (24) |pass 0.800 (0) |-
+|3 m, gap |500 |Kalman |FAIL 72.576 (35) |pass 0.773 (0) |-
+|5 m, gap |50 |true |FAIL 35.155 (25) |pass 0.860 (0) |-
+|5 m, gap |50 |Kalman |FAIL 443.689 (108) |FAIL 3.661 (1599) |gap end 1.32, entered degraded 2.58, entry 3.66
+|5 m, gap |200 |true |FAIL 35.141 (25) |pass 0.862 (0) |-
+|5 m, gap |200 |Kalman |FAIL 25.863 (33) |pass 0.901 (0) |-
+|5 m, gap |500 |true |FAIL 35.102 (25) |pass 0.861 (0) |-
+|5 m, gap |500 |Kalman |FAIL 76.681 (34) |pass 0.810 (0) |-
+|no gap, 0 m |50 |true |FAIL 4.410 (15) |pass 0.764 (0) |-
+|no gap, 0 m |50 |Kalman |FAIL 20.047 (74) |FAIL 2.689 (1620) |entered degraded 2.69, entry 2.69
+|no gap, 0 m |200 |true |FAIL 4.403 (15) |pass 0.764 (0) |-
+|no gap, 0 m |200 |Kalman |FAIL 3.999 (18) |FAIL 1.073 (168) |entry 1.07
+|no gap, 0 m |500 |true |FAIL 4.426 (15) |pass 0.764 (0) |-
+|no gap, 0 m |500 |Kalman |FAIL 5.289 (15) |pass 0.841 (0) |-
+|===
+
+.Horizontal RMS in the 10 s after each transition, before and after: fused / best single source, m
+[cols="3,1,1,2,2,1,2,2,2,1",options="header"]
+|===
+|Case |Rate |Attitude |Exit |Left degraded |Gap start |Gap end |Entered degraded |Entry |Cell
+
+|0 m (default, 60 s gap) |50 |true |14.459 / 12.376 |13.362 / 4.549 |8.566 / - |89.282 / 5.065 |10.620 / 1.564 |5.277 / 1.315 |FAIL
+|0 m (default, 60 s gap) |50 |Kalman |20.041 / 12.376 |26.723 / 4.549 |65.143 / - |4839.198 / 5.065 |78.221 / 1.564 |34.950 / 1.315 |FAIL
+|0 m (default, 60 s gap) |200 |true |14.466 / 12.376 |13.388 / 4.549 |8.543 / - |89.054 / 5.065 |10.623 / 1.564 |5.280 / 1.315 |FAIL
+|0 m (default, 60 s gap) |200 |Kalman |14.713 / 12.376 |13.600 / 4.549 |9.544 / - |90.362 / 5.065 |10.258 / 1.564 |6.293 / 1.315 |FAIL
+|0 m (default, 60 s gap) |500 |true |14.468 / 12.376 |13.396 / 4.549 |8.555 / - |89.200 / 5.065 |10.622 / 1.564 |5.283 / 1.315 |FAIL
+|0 m (default, 60 s gap) |500 |Kalman |14.742 / 12.376 |13.655 / 4.549 |13.109 / - |258.646 / 5.065 |12.007 / 1.564 |5.514 / 1.315 |FAIL
+|1 m, gap |50 |true |14.155 / 12.440 |13.064 / 4.770 |9.150 / - |91.998 / 5.225 |10.747 / 1.564 |5.312 / 1.315 |FAIL
+|1 m, gap |50 |Kalman |20.241 / 12.440 |27.120 / 4.770 |48.287 / - |4602.162 / 5.225 |74.981 / 1.564 |28.258 / 1.315 |FAIL
+|1 m, gap |200 |true |14.164 / 12.440 |13.088 / 4.770 |9.126 / - |91.753 / 5.225 |10.751 / 1.564 |5.315 / 1.315 |FAIL
+|1 m, gap |200 |Kalman |14.353 / 12.440 |13.248 / 4.770 |10.109 / - |82.600 / 5.225 |10.307 / 1.564 |6.266 / 1.315 |FAIL
+|1 m, gap |500 |true |14.167 / 12.440 |13.096 / 4.770 |9.130 / - |91.840 / 5.225 |10.749 / 1.564 |5.319 / 1.315 |FAIL
+|1 m, gap |500 |Kalman |14.395 / 12.440 |13.310 / 4.770 |13.677 / - |268.232 / 5.225 |12.150 / 1.564 |5.564 / 1.315 |FAIL
+|3 m, gap |50 |true |14.442 / 12.804 |13.543 / 5.732 |8.983 / - |97.124 / 6.047 |11.163 / 1.564 |5.384 / 1.315 |FAIL
+|3 m, gap |50 |Kalman |21.280 / 12.804 |29.092 / 5.732 |50.799 / - |4624.903 / 6.047 |71.297 / 1.564 |29.961 / 1.315 |FAIL
+|3 m, gap |200 |true |14.450 / 12.804 |13.567 / 5.732 |8.958 / - |96.870 / 6.047 |11.168 / 1.564 |5.388 / 1.315 |FAIL
+|3 m, gap |200 |Kalman |14.557 / 12.804 |13.659 / 5.732 |9.966 / - |80.046 / 6.047 |10.558 / 1.564 |5.112 / 1.315 |FAIL
+|3 m, gap |500 |true |14.453 / 12.804 |13.574 / 5.732 |8.959 / - |96.978 / 6.047 |11.167 / 1.564 |5.392 / 1.315 |FAIL
+|3 m, gap |500 |Kalman |14.627 / 12.804 |13.805 / 5.732 |12.326 / - |269.342 / 6.047 |12.616 / 1.564 |5.697 / 1.315 |FAIL
+|5 m, gap |50 |true |14.295 / 13.458 |13.529 / 7.139 |8.815 / - |102.240 / 7.338 |11.866 / 1.564 |5.599 / 1.315 |FAIL
+|5 m, gap |50 |Kalman |22.515 / 13.458 |31.182 / 7.139 |50.456 / - |4640.914 / 7.338 |66.821 / 1.564 |28.094 / 1.315 |FAIL
+|5 m, gap |200 |true |14.304 / 13.458 |13.553 / 7.139 |8.793 / - |102.004 / 7.338 |11.873 / 1.564 |5.603 / 1.315 |FAIL
+|5 m, gap |200 |Kalman |14.339 / 13.458 |13.591 / 7.139 |9.691 / - |79.587 / 7.338 |11.376 / 1.564 |5.285 / 1.315 |FAIL
+|5 m, gap |500 |true |14.307 / 13.458 |13.560 / 7.139 |8.790 / - |102.062 / 7.338 |11.872 / 1.564 |5.608 / 1.315 |FAIL
+|5 m, gap |500 |Kalman |14.437 / 13.458 |13.687 / 7.139 |11.994 / - |276.661 / 7.338 |13.207 / 1.564 |5.836 / 1.315 |FAIL
+|no gap, 0 m |50 |true |14.459 / 12.376 |13.362 / 4.549 |- |- |11.703 / 1.564 |5.258 / 1.315 |FAIL
+|no gap, 0 m |50 |Kalman |20.041 / 12.376 |26.723 / 4.549 |- |- |70.570 / 1.564 |36.220 / 1.315 |FAIL
+|no gap, 0 m |200 |true |14.466 / 12.376 |13.388 / 4.549 |- |- |11.706 / 1.564 |5.261 / 1.315 |FAIL
+|no gap, 0 m |200 |Kalman |14.713 / 12.376 |13.600 / 4.549 |- |- |11.062 / 1.564 |5.794 / 1.315 |FAIL
+|no gap, 0 m |500 |true |14.468 / 12.376 |13.396 / 4.549 |- |- |11.706 / 1.564 |5.265 / 1.315 |FAIL
+|no gap, 0 m |500 |Kalman |14.742 / 12.376 |13.655 / 4.549 |- |- |12.867 / 1.564 |5.473 / 1.315 |FAIL
+|===
+
+What the figures show:
+
+* *Condition 1 never holds.* With the true attitude at every rate, and with the Kalman one at 500 Hz, the violations are
+  ordinary large corrections, not re-initialisations: the worst is 1 s after the gap ends (121.5 s), and 1 s after entry
+  (151.1 s) without gap.
+* *Condition 2 fails only with the Kalman attitude*: in every case at 50 Hz, and at 200 Hz with offsets of 0 and 1 m and
+  without gap. Position re-initialisations only happen at 50 Hz (32 in each case with gap and 81 without, over the ten
+  seeds), so no violation at a higher rate comes from a position jump. At 200 Hz only re-initialisations of the range
+  covariance happen: with offset 0 m every violation of condition 2 coincides with one, with offset 1 m only part of those
+  at entry, and without gap none of the 168 does.
+* *The Kalman attitude at 500 Hz passes condition 2 partly because a diverging filter reports a large standard deviation*:
+  from the gap on its error grows (258 to 277 m RMS after the gap) and the bound grows with it. This is not smoothness to
+  rely on, and those transitions are not asserted as passing.
+* *The Kalman attitude at 50 Hz diverges* (the tilt of that filter at low rates, #99); use 200 Hz or more.
+* *The 10 s RMS is above the best source in every cell*: after each transition the fused position is worse than the source
+  alone, which pays no latency. After the gap it still contains the drift of the gap.
+* *No criterion fails only because of the offset between systems*: every one that fails with an offset also fails without
+  it at the same rate and attitude.
+
+Of the 90 cells, the 68 that fail are recorded by `@Ignore`d tests that assert the correct behaviour (15 tests, one per
+criterion and case; the condition 2 test of each case has an active part for the cells that pass).
+
+=== Remedies measured and removed
+
+The rule was fixed before measuring: keep a remedy only if strictly more cells pass, no 10 s RMS of a cell that does not
+diverge rises by more than 5 % or 0.05 m, and the existing scenarios are bit-identical when it is off. None met it.
+
+*1. Other settings of the outdoor fixes* (no library change): the 24 combinations of noise inflation 1.5 / 3, minimum
+interval 2.5 / 0 s, gate `REJECT` / `INFLATE` and re-initialisation count 5 / 10 / 0, on all 90 cells. The count changes no
+cell and no RMS of a cell that does not diverge (it changes the number of position re-initialisations: 209, 132 and 0),
+so each row below stands for its three counts.
+
+[cols="1,1,1,1,3,2,2",options="header"]
+|===
+|Inflation |Interval |Gate |Cells passing |Gained / lost against the default |RMS windows above 5 % or 0.05 m |Largest rise
+
+|1.5 |2.5 s |`REJECT` |22 |default |- |-
+|1.5 |2.5 s |`INFLATE` |22 |0 / 0 |31 |5.622 m
+|1.5 |0 s |`REJECT` |6 |2 / 18 |54 |32.588 m
+|1.5 |0 s |`INFLATE` |6 |2 / 18 |54 |31.681 m
+|3 |2.5 s |`REJECT` or `INFLATE` |15 |0 / 7 |7 |0.798 m
+|3 |0 s |`REJECT` or `INFLATE` |21 |3 / 4 |29 |14.495 m
+|===
+
+The proposed profile for time-correlated fixes of <<correlated-fixes>> (inflation 3, interval 0) is therefore not a remedy
+for the handover. `HandoverCandidatesScenariosTest` asserts five combinations at 200 Hz; the whole sweep runs when the
+environment variable `HANDOVER_SWEEP_OUTPUT` names an output file.
+
+*2. An offset state between the two groups of sources* (a prototype, not part of the library): north and east offset of the
+fixes of one profile, two extra states correlated with the 15 of the filter, prior of 0 with a sigma of 3 m and no process
+noise. Its update matched a dense 17-state Kalman update, and with it off the figures were those of the table.
+
+* On the walk of #112 it passed *13 cells against 22* (2 gained, 11 lost, all of condition 2), with 54 RMS windows risen
+  above 5 % or 0.05 m (largest 1.742 m).
+* The offset can only be estimated while both groups of sources are available, and in this walk they *never overlap*: at
+  entry the estimate stayed below 1.7 m with a sigma of 2.56 m (prior 3 m), that is, hardly observed.
+* With ranges also outdoors within 10 m of the door, added to measure it fairly and outside the rule, it passed 29 cells
+  against 25 but 40 RMS windows rose (largest 7.663 m). With the true attitude and an injected offset of 0 / 1 / 3 / 5 m the
+  estimate at entry was -0.16 / 0.49 / 1.94 / 3.39 m with a sigma of about 1.6 m, and the other axis, whose true offset is
+  0, showed about 1.26 m of the time-correlated error of the fixes.
+
+*3. Publishing the jump of a position re-initialisation over a time constant* (a prototype in the test fixture; the filter
+state untouched, the published position carrying an offset that decays as stem:[e^{-dt/\tau}]), with stem:[\tau] of 1, 5, 20
+and 60 s fixed before measuring. Only the Kalman attitude at 50 Hz re-initialises the position, so only 15 of the 90 cells
+can change. *None of the 15 passed with any* stem:[\tau], so the total stayed at 22. In the cases with gap the largest ratio of condition 1 falls
+from 443 to 558 down to 47 to 56, which still fails, but condition 2 gets worse (largest ratios of 9.6, 31, 19 and 16
+against 3.9 without it) and the fused RMS after the transitions rises, because the published position lags behind a filter
+that has just been moved to the fixes.
+
+=== Limits of the handover
+
+* The published position can still jump at a transition; nothing in the library smooths it. An application that needs a
+  smooth track has to filter the display itself, and can use the listener below to know when the jump is a
+  re-initialisation. Most violations of condition 1 are not re-initialisations.
+* The 10 s after a transition are less accurate than the best single source read at its own timestamps.
+* One walk, guessed error models of the fixes (#112), walls that only decide availability, no multipath.
+* Nothing was measured on a device, and the figures were not reproduced on x86.
+
+[#reinitialisation-listener]
+=== Re-initialisation listener
+
+A re-initialisation is not a correction weighted by the uncertainties: it is the moment at which the published position can
+jump. `LocalPoseProcessor.reinitialisationListener` and `LocalPoseEstimator.reinitialisationListener`
+(`OnReinitialisationListener`, `null` by default) are told once per re-initialisation, so an application can animate the
+change, mark it on the track or discard what it accumulated over it.
+
+[cols="3,4",options="header"]
+|===
+|Method |Raised when, and its arguments
+
+|`onPositionReinitialised(timestampNs, sourceId, profile, deltaNorthMeters, deltaEastMeters, deltaDownMeters)`
+|The position was replaced by a fix after the consecutive rejections of one source
+(xref:pose-error-state-filter.adoc#position-fix-gate[gate of position fixes]). The deltas are the change of the position in
+NED; `deltaDown` is 0 for a fix without height. Counted by `reinitialisationCount`.
+
+|`onRangeCovarianceReinitialised(timestampNs, sourceId, positionStandardDeviationMeters)`
+|The horizontal position, velocity and tilt covariance was made large again after consecutive rejected ranges. The
+position itself does not change at this moment. Counted by `rangeReinitialisationCount`.
+|===
+
+Applied, inflated, skipped and rejected measurements raise nothing, and neither do the height replaced by the floor
+constraint, the estimation of the map alignment or the covariance restored after a filter fault.
+
+* `timestampNs` is the time of the *last processed sample* (the state that was changed), not that of the measurement, which
+  is older and reported by `externalMeasurementListener` right after.
+* It is called on the thread that processes the samples, after that sample has been integrated: after the
+  `OnProcessedListener` of the processor, but before the `poseAvailableListener` of the estimator. In both, **the pose
+  delivered for that sample still holds the old position**; the jump reaches the published pose with the next sample. The
+  getters called from inside return the new values.
+* The estimator calls it while holding its lock: return quickly and do not wait for another thread that uses the
+  estimator. Only primitives are passed, so nothing is allocated.
+
+[source,kotlin]
+----
+estimator.reinitialisationListener = object : OnReinitialisationListener {
+    override fun onPositionReinitialised(
+        timestampNs: Long, sourceId: Int, profile: Int,
+        deltaNorthMeters: Double, deltaEastMeters: Double, deltaDownMeters: Double
+    ) {
+        // mark the jump on the track; do not block
+    }
+
+    override fun onRangeCovarianceReinitialised(
+        timestampNs: Long, sourceId: Int, positionStandardDeviationMeters: Double
+    ) = Unit
+}
+----
 
 == Settings
 

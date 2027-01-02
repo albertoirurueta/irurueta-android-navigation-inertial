@@ -470,6 +470,25 @@ before changing an area.
     correlation of consecutive locations is not modelled (#115 profiles); the clock check is one phone, one run, one
     provider, with a background location request (locations 30 s apart); the allocation test is skipped under the JaCoCo
     agent. Apart from the clock check, not measured on a device.
+  - smooth handover between sources (#117, `OnReinitialisationListener`, `reinitialisationListener` of `LocalPoseProcessor`
+    and `LocalPoseEstimator`, `null` by default; test fixture `HandoverSmoothnessMetric`): "smooth" is an error over
+    consecutive samples below `3 s` (C1), over 1 s windows below `3 sqrt(s1² + s2²)` (C2) and a fused 10 s horizontal RMS
+    not above the best single source after each transition, with `s = sqrt(σN² + σE²)`. The listener is told once per
+    re-initialisation of the position or of the range covariance, on the sample thread and with primitives only; its
+    timestamp is that of the last processed sample, whose delivered pose still holds the old position. No default or
+    behaviour changed apart from it. In simulation (indoor and outdoor walk of #112, offsets of 0 / 1 / 3 / 5 m and no gap,
+    50 / 200 / 500 Hz, true and Kalman attitude, seeds 1 to 10) 22 of 90 cells pass (C1 0 of 30, C2 22 of 30, RMS 0 of 30),
+    before and after: no remedy was kept. No criterion fails only because of the offset. C2 fails only with the Kalman
+    attitude (every case at 50 Hz; at 200 Hz offsets 0 and 1 m and no gap), and at 500 Hz it passes partly because the
+    diverging filter reports a large sigma. Rejected with the rule fixed before measuring: other settings of the outdoor
+    fixes (no more than 22), an offset state between groups of sources (13 against 22; with an added overlap outdoors 29
+    against 25 but RMS windows risen up to 7.7 m; the offset is not observable when the sources never overlap, as in the
+    walk of #112) and publishing the jump of a re-initialisation over 1 to 60 s (0 of the 15 cells it can change). Known
+    limits: the position can still jump and most C1 violations are not re-initialisations; the fused position after a
+    transition is worse than the source alone; the Kalman attitude at 50 Hz diverges (#99); 15 `@Ignore`d tests in
+    `HandoverSmoothnessScenariosTest`, and the sweep of `HandoverCandidatesScenariosTest` is skipped by `Assume` unless
+    `HANDOVER_SWEEP_OUTPUT` is set. The tests add about 59 s (smoothness), 38 s (candidates) and under 1 s (others),
+    measured on arm64; reproduction on x86 is unverified. Not measured on a device.
   The filter is to be replaced by the upstream one (#35). The device figures of #17 are still
   to be measured (slot in `docs/modules/ROOT/pages/stationarity-zero-updates.adoc`).
 - **Calibration.** Calibrators were fixed (#18): atomic `start()`, `calibrate()` valid when ready, the solve runs on

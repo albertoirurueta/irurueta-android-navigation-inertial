@@ -4,6 +4,14 @@ NOTE: This documentation was generated with the assistance of AI. Please report 
 
 == Unreleased
 
+* ✨ Re-initialisation listener (#117): `LocalPoseProcessor` and `LocalPoseEstimator` accept an `OnReinitialisationListener`
+(`reinitialisationListener`, `null` by default), told once when a position fix replaces the position or rejected ranges
+enlarge the covariance. See xref:external-measurements.adoc#reinitialisation-listener[Re-initialisation listener].
+* 📝 Smooth handover between sources of position (#117): measured, with no change of any default or behaviour. Across the
+transitions of a simulated indoor and outdoor walk only 22 of 90 combinations of case, rate, attitude and criterion pass;
+the position can still jump, and in the 10 s after a transition it is less accurate than the best source alone. Other fix
+settings, an offset state between sources and a slower publication of a re-initialisation were measured and removed.
+Simulation only. See xref:external-measurements.adoc#mixing-sources[Mixing sources].
 * ✨ Android locations as position fixes (#116): the new `LocationPositionFixConverter` turns an
 `android.location.Location` into a geodetic position fix without allocating per location, reading the horizontal accuracy
 as a 68% radius (standard deviation per axis = accuracy / 1.5096), and `LocalPoseEstimator.submitLocationFix` converts

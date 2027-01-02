@@ -270,6 +270,22 @@ class LocalPoseProcessorRangeUpdateTest {
         assertEquals(0, processor.rangeReinitialisationCount)
     }
 
+    @Test
+    fun reinitialisationListener_isNotifiedOnceWhenRangesReinitialise() {
+        val processor = processor()
+        val events = RecordingReinitialisationListener()
+        processor.reinitialisationListener = events
+
+        run(processor, 100, displacedRanges(51..60))
+
+        assertEquals(1, events.ranges.size)
+        val event = events.ranges.single()
+        assertEquals(timestamp(54), event[0].toLong())
+        assertEquals(SOURCE, event[1].toInt())
+        assertEquals(FAR, event[2].toDouble(), 1.0)
+        assertTrue(events.positions.isEmpty())
+    }
+
     /** Ranges of two access points measured [FAR] metres north of where the processor starts. */
     private fun displacedRanges(samples: IntRange) = samples.associateWith {
         if (it % 2 == 0) Range(-FAR) else Range(FAR, -AP, SOURCE_SOUTH)

@@ -55,6 +55,26 @@ class IndoorOutdoorScenarioTest {
     }
 
     @Test
+    fun degradedZone_isLeftAfterExitAndEnteredBeforeEntry() {
+        val data = IndoorOutdoorScenario.standard(RATE_HZ)
+
+        val exit = requireNotNull(data.exitSeconds)
+        val left = requireNotNull(data.degradedZoneLeftSeconds)
+        val entered = requireNotNull(data.degradedZoneEnteredSeconds)
+        val entry = requireNotNull(data.entrySeconds)
+        assertTrue(exit < left && left < entered && entered < entry)
+        for (t in listOf(left, entered)) {
+            assertEquals(
+                data.options.degradedRadiusMeters,
+                IndoorOutdoorWalk.doorDistance(data.trajectory.truthAt(t).positionEnu),
+                0.05
+            )
+        }
+        assertNull(IndoorOutdoorScenario.outdoor(RATE_HZ).degradedZoneLeftSeconds)
+        assertNull(IndoorOutdoorScenario.outdoor(RATE_HZ).degradedZoneEnteredSeconds)
+    }
+
+    @Test
     fun standard_rejectsInvalidOptions() {
         assertThrows(IllegalArgumentException::class.java) {
             IndoorOutdoorScenario.Options(gapSeconds = -1.0)

@@ -29,6 +29,7 @@ import com.irurueta.android.navigation.inertial.collectors.measurements.SensorAc
 import com.irurueta.android.navigation.inertial.processors.external.ExternalMeasurementResult
 import com.irurueta.android.navigation.inertial.processors.external.ExternalMeasurementSettings
 import com.irurueta.android.navigation.inertial.processors.external.ExternalMeasurementUpdater
+import com.irurueta.android.navigation.inertial.processors.external.HeadingAidingSettings
 import com.irurueta.android.navigation.inertial.processors.external.MapAlignment
 import com.irurueta.android.navigation.inertial.processors.external.MapFrame
 import com.irurueta.android.navigation.inertial.processors.external.MeasurementStatus
@@ -39,9 +40,11 @@ import com.irurueta.android.navigation.inertial.processors.external.RangeOffsetE
 import com.irurueta.android.navigation.inertial.processors.external.RangeOffsetPrior
 import com.irurueta.android.navigation.inertial.processors.external.minAllocatedBytes
 import com.irurueta.android.navigation.inertial.processors.pose.LocalPoseProcessor
+import com.irurueta.android.navigation.inertial.processors.pose.OnReinitialisationListener
 import com.irurueta.android.navigation.inertial.processors.pose.PoseFilterSettings
 import com.irurueta.android.navigation.inertial.processors.pose.PositionFixCounts
 import com.irurueta.android.navigation.inertial.processors.pose.PositionFixProfileSettings
+import com.irurueta.android.navigation.inertial.processors.pose.RecordingReinitialisationListener
 import com.irurueta.android.navigation.inertial.processors.pose.RangeOffsetModel
 import com.irurueta.android.navigation.inertial.processors.uncertainty.PositionCovariance
 import com.irurueta.android.navigation.inertial.processors.uncertainty.PositionFrame
@@ -555,6 +558,101 @@ class LocalPoseEstimatorExternalMeasurementsTest {
         assertEquals(0L, estimator.externalStaleCount)
     }
 
+    @Test
+    fun reinitialisationListener_isForwardedAndCanBeReplaced() {
+        val estimator = LocalPoseEstimator(context)
+        assertNull(estimator.reinitialisationListener)
+        val processor: LocalPoseProcessor =
+            requireNotNull(estimator.getPrivateProperty("poseProcessor"))
+        val forwarder = requireNotNull(processor.reinitialisationListener)
+        // without a listener the events are ignored
+        forwarder.onPositionReinitialised(1L, 2, 3, 4.0, 5.0, 6.0)
+        forwarder.onRangeCovarianceReinitialised(7L, 8, 9.0)
+        val events = mutableListOf<List<Any>>()
+        val listener = object : OnReinitialisationListener {
+            override fun onPositionReinitialised(
+                timestampNs: Long,
+                sourceId: Int,
+                profile: Int,
+                deltaNorthMeters: Double,
+                deltaEastMeters: Double,
+                deltaDownMeters: Double
+            ) {
+                events += listOf(
+                    timestampNs, sourceId, profile, deltaNorthMeters, deltaEastMeters,
+                    deltaDownMeters
+                )
+            }
+
+            override fun onRangeCovarianceReinitialised(
+                timestampNs: Long,
+                sourceId: Int,
+                positionStandardDeviationMeters: Double
+            ) {
+                events += listOf(timestampNs, sourceId, positionStandardDeviationMeters)
+            }
+        }
+
+        estimator.reinitialisationListener = listener
+        forwarder.onPositionReinitialised(1L, 2, 3, 4.0, 5.0, 6.0)
+        forwarder.onRangeCovarianceReinitialised(7L, 8, 9.0)
+
+        assertSame(listener, estimator.reinitialisationListener)
+        assertEquals(listOf(listOf<Any>(1L, 2, 3, 4.0, 5.0, 6.0), listOf<Any>(7L, 8, 9.0)), events)
+    }
+
+    @Test
+    fun reinitialisationListener_setAfterConstruction_receivesTheEventsOfTheProcessor() {
+        val estimator = LocalPoseEstimator(
+            context,
+            poseFilterSettings = PoseFilterSettings(
+                positionFixReinitialisationCount = 1,
+                minPositionFixIntervalSeconds = 0.0
+            ),
+            externalSettings = ExternalMeasurementSettings(),
+            headingAidingSettings = HeadingAidingSettings(alignmentKnown = true)
+        )
+        val first = RecordingReinitialisationListener()
+        val second = RecordingReinitialisationListener()
+        feed(estimator, 0, 10)
+
+        estimator.reinitialisationListener = first
+        assertTrue(estimator.submitPositionFix(timestamp(9), FAR_FIX, 0.0, COVARIANCE))
+        feed(estimator, 10, 11)
+        estimator.reinitialisationListener = second
+        assertTrue(estimator.submitPositionFix(timestamp(10), -FAR_FIX, 0.0, COVARIANCE))
+        feed(estimator, 11, 12)
+
+        assertEquals(2, estimator.reinitialisationCount)
+        assertEquals(1, first.positions.size)
+        assertEquals(timestamp(10), first.positions.single()[0].toLong())
+        assertEquals(1, second.positions.size)
+        assertEquals(timestamp(11), second.positions.single()[0].toLong())
+        val position = DoubleArray(3)
+        estimator.getMapPosition(position)
+        assertEquals(-FAR_FIX, position[0], 0.5)
+    }
+
+    @Test
+    fun reinitialisationListener_isKeptByThePoseProcessorRebuiltByACalibrationChange() {
+        val estimator = LocalPoseEstimator(context, externalSettings = ExternalMeasurementSettings())
+        val listener = RecordingReinitialisationListener()
+        estimator.reinitialisationListener = listener
+        val method = LocalPoseEstimator::class.java.getDeclaredMethod(
+            "applyCalibration",
+            com.irurueta.android.navigation.inertial.calibration.CalibrationResult::class.java
+        )
+        method.isAccessible = true
+        method.invoke(estimator, null)
+
+        val processor: LocalPoseProcessor =
+            requireNotNull(estimator.getPrivateProperty("poseProcessor"))
+        requireNotNull(processor.reinitialisationListener)
+            .onRangeCovarianceReinitialised(7L, 8, 9.0)
+
+        assertEquals(listOf(listOf<Number>(7L, 8, 9.0)), listener.ranges)
+    }
+
     private fun setCounter(processor: LocalPoseProcessor, name: String, value: Int) {
         val field = LocalPoseProcessor::class.java.getDeclaredField(name)
         field.isAccessible = true
@@ -624,6 +722,9 @@ class LocalPoseEstimatorExternalMeasurementsTest {
         const val START_TIMESTAMP = 1_000_000_000L
 
         const val INTERVAL_NANOS = 20_000_000L
+
+        /** Map x coordinate of a fix far outside the gate, in metres. */
+        const val FAR_FIX = 50.0
 
         val COVARIANCE: Matrix = Matrix.identity(3, 3).apply { multiplyByScalar(0.01) }
 

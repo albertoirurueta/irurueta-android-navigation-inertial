@@ -732,6 +732,13 @@ class LocalPoseProcessor(
     var externalMeasurementListener: OnExternalMeasurementProcessedListener? = null
 
     /**
+     * Listener notified once per re-initialisation of the position by a fix and of the covariance
+     * by rejected ranges, or `null` (the default). Called on the thread that processes the
+     * samples; see [OnReinitialisationListener] for what the getters hold during the call.
+     */
+    var reinitialisationListener: OnReinitialisationListener? = null
+
+    /**
      * Number of external measurements dropped because the queue was full.
      */
     val externalDroppedCount: Long
@@ -4886,13 +4893,19 @@ class LocalPoseProcessor(
         if (limit <= 0 || rangeRejectionScore < limit || !rejectedRunHasSeveralSources) {
             return
         }
+        val positionStandardDeviation = sqrt(rejectedRunSumSquares / rejectedRunCount)
         filter.reinitialiseHorizontalCovariance(
-            sqrt(rejectedRunSumSquares / rejectedRunCount),
+            positionStandardDeviation,
             REINITIALISED_VELOCITY_STANDARD_DEVIATION,
             REINITIALISED_TILT_STANDARD_DEVIATION
         )
         rangeRejectionScore = 0.0
         rangeReinitialisationCount++
+        reinitialisationListener?.onRangeCovarianceReinitialised(
+            previousTimestamp,
+            sourceId,
+            positionStandardDeviation
+        )
     }
 
     /**
@@ -5260,6 +5273,15 @@ class LocalPoseProcessor(
         reinitialisationCountsOfProfiles[countedFixProfile(fix.profile)]++
         endAllRejectionRuns()
         markFixApplied(fix)
+        // last, so that the listener reads a consistent state
+        reinitialisationListener?.onPositionReinitialised(
+            previousTimestamp,
+            fix.sourceId,
+            fix.profile,
+            innovation[0],
+            innovation[1],
+            if (size == COMPONENTS) innovation[2] else 0.0
+        )
     }
 
     /**
